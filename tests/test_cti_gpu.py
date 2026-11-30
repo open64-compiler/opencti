@@ -46,7 +46,7 @@ elif command == "squeue":
     if database.get("query_error"):
         sys.exit(1)
     for number, job in jobs.items():
-        if job["name"] == option("--job-name") and job["state"] in {
+        if job["name"] == option("--name") and job["state"] in {
             "PENDING", "RUNNING", "COMPLETING",
         }:
             print(f'{number}|{user}|{job["name"]}|{job["state"]}|Resources')
@@ -56,7 +56,7 @@ elif command == "sacct":
             print(f'{number}|{user}|{job["name"]}|test-cluster|{job["state"]}|0:0')
 elif command == "scancel":
     assert option("--user") == user
-    assert option("--job-name") == jobs[args[-1]]["name"]
+    assert option("--name") == jobs[args[-1]]["name"]
     database["cancel_calls"].append(args[-1])
     path.write_text(json.dumps(database))
 """

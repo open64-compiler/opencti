@@ -109,7 +109,7 @@ class Slurm:
         live = {}
         output = self.run(
             "squeue", "--noheader", "--states=all", f"--user={self.user}",
-            f"--job-name={token}", "--format=%i|%u|%j|%T|%r",
+            f"--name={token}", "--format=%i|%u|%j|%T|%r",
         )
         for line in output.splitlines():
             fields = line.split("|", 4)
@@ -156,4 +156,4 @@ class Slurm:
         return (job_id, observation) if observation else None
 
     def cancel(self, token, job_id):
-        self.run("scancel", f"--user={self.user}", f"--job-name={token}", job_id)
+        self.run("scancel", f"--user={self.user}", f"--name={token}", job_id)

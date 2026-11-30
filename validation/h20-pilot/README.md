@@ -2,6 +2,8 @@
 
 Use a scheduled pilot window on one eight-GPU H20 node. The workload inventories the GPUs and optionally holds the allocation while the operator submits a second job. It does not run a benchmark or change GPU settings. Capture scheduler allocation evidence as well as the device inventory. `nvidia-smi` visibility alone does not prove that Slurm reserved or isolated the node.
 
+To run a CUDA correctness workload after deployment, follow the [H20 GEMM quickstart](../../doc/guide/h20-gemm-quickstart.md).
+
 ## Details to request from the administrator
 
 | Area | Required site details |
