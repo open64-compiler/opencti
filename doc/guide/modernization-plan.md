@@ -304,6 +304,8 @@ The DSL pilot should use representative real cases from the Open64 project: a po
 
 ## Delivery sequence and acceptance gates
 
+The [detailed Phase 1-3 implementation plan](phase1-3-implementation-plan.md), prepared on 2026-11-13 from the latest Phase 0 evidence, defines 19 proposed PR-sized milestones, dependencies, accountable roles, concrete acceptance checks and reversible release gates. Its evidence baseline is PR #17 commit `c6e06a8`; the evidence package has since merged into master. Formal creator signoff was pending at the planning baseline. The plan supports preparation without implying production cutover approval.
+
 These phases are ordered by usable deliverables, not estimated calendar dates. Dashboard work starts first and remains an acceptance condition in every later phase.
 
 | Phase | Deliverable | Required evidence before advancing |
