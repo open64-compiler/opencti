@@ -135,14 +135,24 @@ grep -E '^(compile|execution)_wall_seconds=' "$RESULTS/stdout.log"
 
 The compile time measures the `nvcc` invocation. The execution time covers the full GEMM program, including CUDA setup and CPU validation. One H20 validation run recorded 2.032 seconds for compilation and 3.253 seconds for execution.
 
-## One-command option for a single-host pilot
+## Run tests and review results in your browser
 
-If the submit host is also the compute node, the demo driver can stage, submit, wait, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.
+If the submit host is also the compute node, you can stage, submit, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.
 
 ```sh
-./validation/h20-pilot/run-gemm.py --host opencti-h20 --profile h20-pilot \
+./validation/h20-pilot/run-cti-test.sh --host opencti-h20 --profile h20-pilot \
   --groups /absolute/local/path/to/gpu_test --node h20-01 \
-  --staging /absolute/remote/staging/root
+  --staging /absolute/remote/staging/root --unit CUDA/h20 --open
 ```
 
-Use `--nvcc /absolute/path/to/nvcc` to override the default toolkit path. The driver prints the local results directory. If interrupted, use its printed resume command with the same SSH destination and directory.
+To run more tests, repeat `--unit` with another path relative to your test root. Each additional unit needs a `tmconfig` beside `Src/`, and a `Src/run-cti-test.sh` launcher. The launcher runs from the staged directory and should exit nonzero on failure and create an empty `compare.results` on success. Keep build artifacts out of `Src/`. Units run sequentially and each gets its own whole-node reservation.
+
+Use `--nvcc /absolute/path/to/nvcc` to override the default CUDA toolkit path. If the command is interrupted before release, use the printed resume command to finish collecting the same attempt.
+
+The results page lists saved attempts, their verdicts and Slurm states, compile and execution times when reported, and links to the logs. Open it again without contacting the server:
+
+```sh
+./validation/h20-pilot/run-cti-test.sh --report-only --open
+```
+
+The page and logs are under `~/opencti-h20-results`. Use `--results DIR` for a different local directory.

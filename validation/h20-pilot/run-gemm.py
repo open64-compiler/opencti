@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the CUDA/h20 OpenCTI unit through the H20 reservation gateway."""
+"""Run CTI test units through the H20 reservation gateway."""
 import argparse
 import io
 import json
@@ -12,8 +12,10 @@ import time
 import uuid
 from pathlib import Path
 
-FILES = ("run_h20_gemm.sh", "gemm_driver.cu", "selected.cu")
+from h20_report import write_report
+
 MAKE_WRAPPER = Path(__file__).resolve().with_name("Makefile.CTI")
+
 TERMINAL = {"completed", "failed", "cancelled", "timed_out"}
 
 
@@ -36,15 +38,25 @@ def request(cli, host, body):
     return reply["reservation"]
 
 
-def stage(host, src, work):
+def stage(host, src, work, entry):
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w") as archive:
-        archive.add(MAKE_WRAPPER, arcname=MAKE_WRAPPER.name, recursive=False)
-        for name in FILES:
-            archive.add(src / name, arcname=name, recursive=False)
+        for path in sorted(src.rglob("*")):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise ValueError(f"Expected a regular source file or directory: {path}")
+            relative = path.relative_to(src).as_posix()
+            if relative == "launch.sh":
+                raise ValueError(f"launch.sh is reserved by the H20 runner: {path}")
+            if path.name == "compare.results":
+                continue
+            if entry == "run_h20_gemm.sh" and relative in {"Makefile.CTI", "gemm_driver"}:
+                continue
+            archive.add(path, arcname=relative, recursive=False)
+        if entry == "run_h20_gemm.sh":
+            archive.add(MAKE_WRAPPER, arcname=MAKE_WRAPPER.name, recursive=False)
     root = shlex.quote(work)
     remote(host, f"umask 077; mkdir -- {root} && tar -xf - -C {root}"
-           f" && chmod u+x -- {root}/run_h20_gemm.sh", payload.getvalue())
+           f" && chmod u+x -- {shlex.quote(f'{work}/{entry}')}", payload.getvalue())
 
 
 def collect(host, snapshot, work, results):
@@ -66,70 +78,63 @@ def collect(host, snapshot, work, results):
     return not failed
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--groups", type=Path, help="Local CTI_GROUPS root")
-    mode.add_argument("--resume", type=Path, help="Local attempt directory to resume")
-    parser.add_argument("--host", required=True, help="SSH destination for the H20 submit host")
-    parser.add_argument("--profile", default="h20-pilot")
-    parser.add_argument("--staging", help="Approved absolute staging root on the H20 host")
-    parser.add_argument("--node", help="Slurm node name for the preflight check")
-    parser.add_argument("--nvcc", default="/usr/local/cuda/bin/nvcc")
-    parser.add_argument("--unit", default="CUDA/h20", choices=["CUDA/h20"])
-    parser.add_argument("--results", type=Path, default=Path.home() / "opencti-h20-results")
-    args = parser.parse_args()
-    cli = str(Path(__file__).resolve().parents[2] / "tools" / "cti-gpu")
+def save_json(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def prepare(args, groups, unit_name, results_root):
     host = args.host
+    unit = (groups / unit_name).resolve()
+    if groups not in unit.parents:
+        raise ValueError(f"Unit must be inside CTI_GROUPS: {unit_name}")
+    src = unit / "Src"
+    if not (unit / "tmconfig").is_file() or not src.is_dir() or src.is_symlink():
+        raise ValueError(f"Expected a CTI unit with tmconfig and Src/: {unit}")
+    entry = "run-cti-test.sh"
+    if unit_name == "CUDA/h20" and not (src / entry).exists():
+        entry = "run_h20_gemm.sh"
+    if not (src / entry).is_file() or (src / entry).is_symlink():
+        raise ValueError(f"Expected a regular test launcher: {src / entry}")
 
-    if args.resume:
-        results = args.resume.resolve()
-        body = json.loads((results / "request.json").read_text())
-        reservation_id = str(uuid.UUID(body["reservation_id"], version=None))
-        work = body["job"]["work_dir"]
-        if (not posixpath.isabs(work) or posixpath.basename(work) != f"gemm-{reservation_id}"
-                or body["job"]["argv"] != [f"{work}/launch.sh"]):
-            raise ValueError("Saved request does not describe an H20 GEMM attempt.")
-    else:
-        if not args.node or not args.staging or not posixpath.isabs(args.staging):
-            parser.error("--node and an absolute --staging path are required for a new attempt")
-        if not posixpath.isabs(args.nvcc):
-            parser.error("--nvcc must be an absolute path")
-        unit = args.groups / args.unit
-        src = unit / "Src"
-        for file in [unit / "tmconfig", *(src / name for name in FILES)]:
-            if not file.is_file() or file.is_symlink():
-                raise ValueError(f"Expected a regular test file: {file}")
-        # Exclusive Slurm allocations do not fence off existing direct GPU use.
-        node = shlex.quote(args.node)
-        nvcc = shlex.quote(args.nvcc)
-        remote(host, f'set -eu; test "$(sinfo -h -n {node} -o %T)" = idle || '
-               '{ echo "Slurm node is not idle." >&2; exit 1; }; '
-               'processes=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader); '
-               'test -z "$processes" || { echo "GPU compute processes are active." >&2; exit 1; }; '
-               f'test -x {nvcc}; command -v make >/dev/null')
-        reservation_id = str(uuid.uuid4())
-        work = posixpath.join(posixpath.normpath(args.staging), f"gemm-{reservation_id}")
-        results = (args.results / reservation_id).resolve()
-        results.mkdir(parents=True, mode=0o700)
-        body = {
-            "schema": "opencti.reservation-request/v1",
-            "operation": "submit",
-            "profile": args.profile,
-            "reservation_id": reservation_id,
-            "job": {
-                "work_dir": work,
-                "argv": [f"{work}/launch.sh"],
-                "time_minutes": 5,
-            },
-        }
-        # The gateway requires argv[0] to be a staged executable.
-        stage(host, src, work)
-        launcher = f"#!/bin/sh\nexport NVCC={nvcc}\nexec ./run_h20_gemm.sh\n".encode()
-        target = shlex.quote(f"{work}/launch.sh")
-        remote(host, f"umask 077; cat > {target} && chmod u+x -- {target}", launcher)
-        (results / "request.json").write_text(json.dumps(body, indent=2) + "\n")
+    # Direct GPU work on the host may be invisible to Slurm.
+    remote(host, f'set -eu; test "$(sinfo -h -n {shlex.quote(args.node)} -o %T)" = idle || '
+           '{ echo "Slurm node is not idle." >&2; exit 1; }; '
+           'processes=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader); '
+           'test -z "$processes" || { echo "GPU compute processes are active." >&2; exit 1; }')
+    reservation_id = str(uuid.uuid4())
+    work = posixpath.join(posixpath.normpath(args.staging), f"cti-{reservation_id}")
+    results = results_root / reservation_id
+    results.mkdir(parents=True, mode=0o700)
+    save_json(results / "attempt.json", {"unit": unit_name})
+    body = {
+        "schema": "opencti.reservation-request/v1",
+        "operation": "submit",
+        "profile": args.profile,
+        "reservation_id": reservation_id,
+        "job": {"work_dir": work, "argv": [f"{work}/launch.sh"], "time_minutes": 5},
+    }
+    stage(host, src, work, entry)
+    launcher = f"#!/bin/sh\nexport NVCC={shlex.quote(args.nvcc)}\nexec ./{entry}\n"
+    target = shlex.quote(f"{work}/launch.sh")
+    remote(host, f"umask 077; cat > {target} && chmod u+x -- {target}", launcher.encode())
+    save_json(results / "request.json", body)
+    return results, body
 
+
+def resume(results):
+    body = json.loads((results / "request.json").read_text())
+    reservation_id = str(uuid.UUID(body["reservation_id"]))
+    work = body["job"]["work_dir"]
+    if (not posixpath.isabs(work)
+            or posixpath.basename(work) not in {f"{prefix}-{reservation_id}" for prefix in ("gemm", "cti")}
+            or body["job"]["argv"] != [f"{work}/launch.sh"]):
+        raise ValueError("Saved request does not describe an H20 test attempt.")
+    return body
+
+
+def run_attempt(cli, host, results, body):
+    reservation_id = body["reservation_id"]
+    work = body["job"]["work_dir"]
     print(f"Reservation {reservation_id}\nResults: {results}", flush=True)
     try:
         snapshot = request(cli, host, body)
@@ -150,17 +155,69 @@ def main():
                 raise RuntimeError("Wait expired before Slurm confirmed allocation release.")
             time.sleep(5)
             snapshot = request(cli, host, get)
-        (results / "reservation.json").write_text(json.dumps(snapshot, indent=2) + "\n")
+        save_json(results / "reservation.json", snapshot)
         collected = collect(host, snapshot, work, results)
         if collected and snapshot["state"] == "completed" and (results / "compare.results").stat().st_size == 0:
             print((results / "stdout.log").read_text(errors="replace"), end="")
-            print("PASS: GEMM validated and Slurm released the node.")
+            print("PASS: CTI validation succeeded and Slurm released the node.")
             return 0
         print(f"FAIL: inspect the reservation and collected logs in {results}", file=sys.stderr)
         return 1
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
         print(f"{exc}\nResume with {shlex.quote(sys.argv[0])} --host {shlex.quote(host)} --resume {shlex.quote(str(results))}", file=sys.stderr)
-        return 1
+        return 2
+
+
+def main():
+    cli = str(Path(__file__).resolve().parents[2] / "tools" / "cti-gpu")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--groups", type=Path, help="Local CTI_GROUPS root")
+    mode.add_argument("--resume", type=Path, help="Local attempt directory to resume")
+    mode.add_argument("--report-only", action="store_true", help="Regenerate the local results page")
+    parser.add_argument("--host", help="SSH destination for the submit host")
+    parser.add_argument("--profile", default="h20-pilot")
+    parser.add_argument("--staging", help="Approved absolute staging root")
+    parser.add_argument("--node", help="Slurm node name for the preflight check")
+    parser.add_argument("--nvcc", default="/usr/local/cuda/bin/nvcc")
+    parser.add_argument("--unit", action="append", help="CTI unit relative to CTI_GROUPS (repeatable)")
+    parser.add_argument("--results", type=Path, default=Path.home() / "opencti-h20-results")
+    parser.add_argument("--open", action="store_true", help="Open the results page in a browser")
+    args = parser.parse_args()
+    if not args.report_only and not args.host:
+        parser.error("--host is required for submissions and resumes")
+    if args.groups:
+        if not args.node or not args.staging or not posixpath.isabs(args.staging):
+            parser.error("--node and an absolute --staging path are required for a new attempt")
+        if not posixpath.isabs(args.nvcc):
+            parser.error("--nvcc must be an absolute path")
+    results_root = args.results.expanduser().resolve()
+    status = 0
+    if args.resume:
+        results = args.resume.expanduser().resolve()
+        results_root = results.parent
+        status = run_attempt(cli, args.host, results, resume(results))
+    elif args.groups:
+        groups = args.groups.expanduser().resolve()
+        units = list(dict.fromkeys(args.unit or ["CUDA/h20"]))
+        for unit in units:
+            print(f"Unit: {unit}", flush=True)
+            try:
+                results, body = prepare(args, groups, unit, results_root)
+            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f"Could not stage {unit}: {exc}", file=sys.stderr)
+                status = 2
+                break
+            attempt_status = run_attempt(cli, args.host, results, body)
+            status = max(status, attempt_status)
+            if attempt_status == 2:
+                break
+    path = write_report(results_root)
+    print(f"Results page: {path}")
+    if args.open:
+        import webbrowser
+        webbrowser.open(path.as_uri())
+    return status
 
 
 if __name__ == "__main__":
