@@ -64,3 +64,5 @@ Write one v1 request to stdin and read one JSON response from stdout. Save the r
 Submission acknowledges durable intent. The worker dispatches separately, so the first snapshot may say `submitting`. If Slurm never confirms whether a claimed submission ran and accounting has no conclusive match, the worker retains that state and continues looking for the exact job identity. Have a Slurm administrator check the scheduler records and worker logs before making a fresh submission. Inspect `logs.stdout` and `logs.stderr` in the snapshot for the expected remote files. The Test Manager execution backend collects those files and any structured test evidence.
 
 Before production use, test two simultaneous exclusive submissions, SSH disconnect and retry, cancellation, wall-time expiry, and release on the actual H20 host. Review the site policy for process cleanup and direct compute access.
+
+The [live H20 pilot](../../validation/h20-pilot/README.md) supplies the administrator checklist, test workload, and acceptance steps.
