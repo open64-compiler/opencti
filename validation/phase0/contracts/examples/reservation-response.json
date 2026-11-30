@@ -1,0 +1,26 @@
+{
+  "schema": "opencti.reservation-response/v1",
+  "ok": true,
+  "operation": "submit",
+  "reservation": {
+    "reservation_id": "b8257613-45ba-475a-8e3e-332f750c400f",
+    "profile": "gpu-bench",
+    "state": "queued",
+    "allocation": "unconfirmed",
+    "cancel_requested": false,
+    "slurm": {
+      "cluster": "site-gpu",
+      "job_id": "12345",
+      "state": "PENDING",
+      "reason": "Resources",
+      "exit_code": null,
+      "signal": null
+    },
+    "observation": "current",
+    "last_observed_at": "2026-11-26T19:05:00Z",
+    "logs": {
+      "stdout": "/shared/opencti/attempts/run-001/slurm-12345.out",
+      "stderr": "/shared/opencti/attempts/run-001/slurm-12345.err"
+    }
+  }
+}

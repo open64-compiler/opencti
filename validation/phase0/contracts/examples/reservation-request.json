@@ -1,0 +1,13 @@
+{
+  "schema": "opencti.reservation-request/v1",
+  "operation": "submit",
+  "profile": "gpu-bench",
+  "reservation_id": "b8257613-45ba-475a-8e3e-332f750c400f",
+  "job": {
+    "work_dir": "/shared/opencti/attempts/run-001",
+    "argv": [
+      "/shared/opencti/attempts/run-001/run.py"
+    ],
+    "time_minutes": 30
+  }
+}
