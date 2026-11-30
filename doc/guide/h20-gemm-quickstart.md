@@ -65,20 +65,19 @@ The last command should print the submit host, your login, and the gateway execu
 
 ## 2. Stage the GEMM unit
 
-Get the CUDA/H20 fixture from the test maintainer. The validated demo uses `gemm_driver.cu` for the host-side driver and CPU reference, and `selected.cu` for the generated GPU kernel. Keep both files with the supplied wrapper:
+Get the CUDA/H20 fixture from the test maintainer. The validated demo uses `gemm_driver.cu` for the host-side driver and CPU reference, and `selected.cu` for the generated GPU kernel. Keep both CUDA files and the launcher in the test unit:
 
 ```text
 gpu_test/
 └── CUDA/h20/
     ├── tmconfig
     └── Src/
-        ├── Makefile.CTI
         ├── gemm_driver.cu
         ├── run_h20_gemm.sh
         └── selected.cu
 ```
 
-For Test Manager discovery, set `CTI_GROUPS` to the local `gpu_test` root and use `SELECTIONS=CUDA/h20`. This walkthrough submits the executable directly through the reservation CLI. The Make wrapper builds both sources and creates an empty `compare.results` after the numerical check passes.
+For Test Manager discovery, set `CTI_GROUPS` to the local `gpu_test` root and use `SELECTIONS=CUDA/h20`. This walkthrough submits the executable directly through the reservation CLI. The demo stages the timed `Makefile.CTI` from this checkout. It builds both sources and creates an empty `compare.results` after the numerical check passes.
 
 Run these commands from your OpenCTI checkout. Substitute the profile and paths supplied by your site. These commands assume a staging path without spaces and a pre-existing staging root.
 
@@ -95,7 +94,8 @@ ssh opencti-h20 'test -x /usr/local/cuda/bin/nvcc && command -v make'
 ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
 WORK="$STAGING/gemm-$ID"
 ssh opencti-h20 "umask 077; mkdir -- '$WORK'"
-scp "$SRC"/{gemm_driver.cu,selected.cu,Makefile.CTI,run_h20_gemm.sh} "opencti-h20:$WORK/"
+scp "$SRC"/gemm_driver.cu "$SRC"/selected.cu "$SRC"/run_h20_gemm.sh \
+  validation/h20-pilot/Makefile.CTI "opencti-h20:$WORK/"
 ssh opencti-h20 "umask 077; cat > '$WORK/launch.sh' && chmod u+x '$WORK/launch.sh' '$WORK/run_h20_gemm.sh'" <<'LAUNCH'
 #!/bin/sh
 export NVCC=/usr/local/cuda/bin/nvcc
@@ -130,7 +130,10 @@ scp "opencti-h20:$WORK/slurm-$JOB_ID.err" "$RESULTS/stderr.log"
 scp "opencti-h20:$WORK/compare.results" "$RESULTS/compare.results"
 grep -F 'PASS: 16384 FP32 results match the CPU reference' "$RESULTS/stdout.log"
 test -f "$RESULTS/compare.results" && test ! -s "$RESULTS/compare.results"
+grep -E '^(compile|execution)_wall_seconds=' "$RESULTS/stdout.log"
 ```
+
+The compile time measures the `nvcc` invocation. The execution time covers the full GEMM program, including CUDA setup and CPU validation. One H20 validation run recorded 2.032 seconds for compilation and 3.253 seconds for execution.
 
 ## One-command option for a single-host pilot
 

@@ -12,7 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-FILES = ("Makefile.CTI", "run_h20_gemm.sh", "gemm_driver.cu", "selected.cu")
+FILES = ("run_h20_gemm.sh", "gemm_driver.cu", "selected.cu")
+MAKE_WRAPPER = Path(__file__).resolve().with_name("Makefile.CTI")
 TERMINAL = {"completed", "failed", "cancelled", "timed_out"}
 
 
@@ -38,6 +39,7 @@ def request(cli, host, body):
 def stage(host, src, work):
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w") as archive:
+        archive.add(MAKE_WRAPPER, arcname=MAKE_WRAPPER.name, recursive=False)
         for name in FILES:
             archive.add(src / name, arcname=name, recursive=False)
     root = shlex.quote(work)
