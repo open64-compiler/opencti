@@ -2,6 +2,24 @@
 
 This walkthrough submits the OpenCTI CUDA test unit from your laptop through the site's deployed reservation gateway. Ask the site operator for your SSH login, host key fingerprint, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. Use an OpenCTI checkout with `tools/cti-gpu` and the Slurm adapter fix for `squeue --name` and `scancel --name`. The site must provision the gateway profile and worker for your account.
 
+## Download OpenCTI
+
+On your laptop, clone the repository and enter the checkout:
+
+```sh
+git clone https://github.com/open64-compiler/opencti.git
+cd opencti
+```
+
+To try the integration while PR #23 is under review, fetch and switch to its branch:
+
+```sh
+git fetch origin pull/23/head:opencti-h20-demo
+git switch opencti-h20-demo
+```
+
+Once the integration is merged, use the default branch. Run the remaining commands from the checkout.
+
 ## 1. Set up SSH from your laptop
 
 Create a dedicated key with a passphrase. If the key file already exists, reuse it or choose a new filename.
