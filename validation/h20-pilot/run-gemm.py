@@ -182,10 +182,12 @@ def main():
     parser.add_argument("--nvcc", default="/usr/local/cuda/bin/nvcc")
     parser.add_argument("--unit", action="append", help="CTI unit relative to CTI_GROUPS (repeatable)")
     parser.add_argument("--results", type=Path, default=Path.home() / "opencti-h20-results")
+    parser.add_argument("--usage", action="store_true", help="Refresh H20 usage over SSH")
+    parser.add_argument("--partition", default="h20", help="Slurm partition for the usage snapshot")
     parser.add_argument("--open", action="store_true", help="Open the results page in a browser")
     args = parser.parse_args()
-    if not args.report_only and not args.host:
-        parser.error("--host is required for submissions and resumes")
+    if (not args.report_only or args.usage) and not args.host:
+        parser.error("--host is required for submissions, resumes, and usage refreshes")
     if args.groups:
         if not args.node or not args.staging or not posixpath.isabs(args.staging):
             parser.error("--node and an absolute --staging path are required for a new attempt")
@@ -212,6 +214,16 @@ def main():
             status = max(status, attempt_status)
             if attempt_status == 2:
                 break
+    if args.usage:
+        try:
+            collector = Path(__file__).with_name("h20_usage.py")
+            snapshot = json.loads(remote(args.host, f"python3 - {shlex.quote(args.partition)}",
+                                         collector.read_bytes()))
+            results_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            save_json(results_root / "h20-usage.json", snapshot)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Could not refresh H20 usage: {exc}", file=sys.stderr)
+            status = max(status, 2)
     path = write_report(results_root)
     print(f"Results page: {path}")
     if args.open:

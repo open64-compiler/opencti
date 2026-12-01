@@ -11,14 +11,7 @@ git clone https://github.com/open64-compiler/opencti.git
 cd opencti
 ```
 
-To try the integration while PR #23 is under review, fetch and switch to its branch:
-
-```sh
-git fetch origin pull/23/head:opencti-h20-demo
-git switch opencti-h20-demo
-```
-
-Once the integration is merged, use the default branch. Run the remaining commands from the checkout.
+Run the remaining commands from the checkout.
 
 ## 1. Set up SSH from your laptop
 
@@ -156,3 +149,16 @@ The results page lists saved attempts, their verdicts and Slurm states, compile 
 ```
 
 The page and logs are under `~/opencti-h20-results`. Use `--results DIR` for a different local directory.
+
+## View and refresh H20 usage
+
+On a site where the SSH submit host is also the H20 compute node, refresh the usage snapshot and open the results page:
+
+```sh
+./validation/h20-pilot/run-cti-test.sh --report-only --usage \
+  --host opencti-h20 --partition h20 --open
+```
+
+Replace `h20` with the Slurm partition for your site if it differs. Select **H20 usage** on the page to see running and queued jobs with their submitters, seven-day submission counts by user and state, and current GPU compute processes. The counts reflect the Slurm records visible to your account. The GPU table uses process cgroups to indicate Slurm association. A process with no Slurm job cgroup may be using a GPU outside Slurm.
+
+The page shows when the snapshot was collected. Rerun the command to refresh it. The command reads scheduler and GPU data without submitting jobs. Use `--report-only --open` to reopen the saved snapshot without SSH.
