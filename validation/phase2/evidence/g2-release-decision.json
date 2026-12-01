@@ -1,0 +1,27 @@
+{
+  "gate": "G2",
+  "status": "closed",
+  "scope": "Shin's laptop-only Phase 2 release with native linux/amd64 Docker and Open64",
+  "approved_by": "shinmingliu",
+  "approval_role": "local release and operations owner",
+  "approval_date": "2026-12-01",
+  "approved_revision": "3bf2473d474cb926ba72aaf36deb2cede39d6e6b",
+  "g1_approved_revision": "bb6a991706d43767040c0c8a02dd35e6af067dcf",
+  "approval_basis": "Explicit G2 signoff from the laptop release owner after review of the local acceptance result",
+  "acceptance": {
+    "report_path_on_laptop": "output/phase2-local-gate.WCGsrd/gate/summary.json",
+    "report_sha256": "a872033242fb252b002cdb23be332e45a0e996e6b7171a51cc663de94c82a9df",
+    "status": "pass_for_local_linux_amd64_scope",
+    "restored_records": 198,
+    "replay_result": "DiffPgmOut"
+  },
+  "runtime": {
+    "platform": "linux/amd64",
+    "compiler": "Open64 Compiler Suite: Version 5.0",
+    "validated_image_id": "sha256:5068a063373f2f2438b487ac7d5efcbf6a9c4c778d39cc2c2c257c098ca873ad",
+    "recovery_image_id": "sha256:493a746d4bdfe8e85fc9a2fa2c505d24f2042b6e3d8ace580146241cf751a46e",
+    "recovery_archive_sha256": "01d03500479f77c4c3dadf3aacb0d0c74b7cb2f436c310993e319efc8b92a28f"
+  },
+  "historical_captures": "FT01–FT08 and FT17 were recovered and audited as retained archives",
+  "adoption_rationale": "AI-assisted coding has drastically changed how software is developed, making OpenCTI adoption critical. Baseline comparisons and replayable evidence let individual contributors validate compiler changes as development speeds up."
+}
