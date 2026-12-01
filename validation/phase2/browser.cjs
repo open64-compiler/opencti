@@ -23,9 +23,20 @@ const [url, attempt, output] = process.argv.slice(2);
             page.waitForEvent("download"), page.getByRole("link", {name: "Download replay bundle"}).click(),
         ]);
         await download.saveAs(path.join(output, "replay.zip"));
+        const sessionRoute = `/v1/attempts/${attempt}/session`;
+        const prefetched = page.waitForResponse(response => response.request().method() === "GET"
+            && response.url().endsWith(sessionRoute), {timeout: 10000});
+        await page.evaluate(href => {
+            const link = document.createElement("link");
+            link.rel = "prefetch";
+            link.href = href;
+            document.head.append(link);
+        }, sessionRoute);
+        const prefetch = await prefetched;
+        assert.equal(prefetch.status(), 405);
+        assert.match((await prefetch.request().allHeaders())["sec-purpose"] || "", /prefetch/i);
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);
-        const sessionRoute = `/v1/attempts/${attempt}/session`;
         const [response] = await Promise.all([
             page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(sessionRoute)),
             page.getByRole("button", {name: "Open debugging session"}).click(),

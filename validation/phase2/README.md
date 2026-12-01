@@ -95,7 +95,7 @@ The native check injects a storage failure after one object installs, then resum
 
 From a verified local Docker attempt, preview the original source and select **Download replay bundle** or, with local Docker enabled, **Open debugging session**. The second action prepares private volumes and displays a Terminal attach command. The attempt still shows the original verdict. **Download inspected bundle** remains available for inspecting evidence. The replay bundle includes the captured environment, recipes, source, initial work, and dependency and baseline mounts. Provision the displayed immutable runtime image on native `linux/amd64` before opening a session. The runtime image is retained separately from the ZIP.
 
-`GET /v1/attempts/{id}/session-bundle` downloads the original bundle. The existing authorized `POST /v1/attempts/{id}/session` takes an empty body and returns the private session ID, readiness, and attach command for eligible Docker evidence. Existing Terminal bindings continue to use their original response. The dashboard shows a replay bundle when its inputs can be verified and reports runtime readiness after creation.
+`GET /v1/attempts/{id}/session-bundle` downloads the original bundle. The existing authorized `POST /v1/attempts/{id}/session` takes an empty body and returns the private session ID, readiness, and attach command for eligible Docker evidence. Existing Terminal bindings continue to use their original response. The dashboard shows a replay bundle when its inputs can be verified and reports runtime readiness after creation. [Session response contract](contracts/portable-session-v1.schema.json)
 
 ```sh
 tools/cti-session open --bundle /path/to/opencti-session.zip --no-attach --json
@@ -110,3 +110,15 @@ tools/cti-session remove SESSION
 Run each phase independently. The compile phase includes the captured link recipe when present. The compare recipe returns its stock exit status and reads the original read-only master. Downloads use `cti-session/v1`, and edits export with `opencti.session-derivative/v1`. Replacement of a missing session container reuses its private volumes. A missing volume blocks reconnect so the session cannot silently overwrite edits.
 
 Run the browser and standalone controls with `python3 -B validation/phase2/check_p2_05.py --image "$image" --output "$p205/check"`, where `p205=$(mktemp -d)`. Use the same Playwright and Chrome setup as the [Phase 1 acceptance runner](../phase1/README.md).
+
+## P2-06 destructive recovery and G2 review
+
+```sh
+p206=$(mktemp -d)
+image=$(docker image inspect opencti-revision-pilot:open64-amd64 --format '{{.Id}}')
+python3 -B validation/phase2/acceptance.py --image "$image" --output "$p206/gate"
+```
+
+Use a native Linux AMD64 Docker engine and the pinned Open64 runtime. The runner starts with a fresh private store and creates a disposable copy of the image for the deletion and relocation control. It verifies the prior dispatch, collection and authorization checks, then captures and opens a failure in the dashboard. It restarts the dashboard to rebuild its in-memory catalog with the same SQLite database. It separately deletes the validation SQLite database and rebuilds a fresh store from the checkpoint, complete journal tail and retained objects. The result bundle is replayed from the restored store after the original container, private session volumes and original input locations are gone. The runner temporarily unloads its disposable runtime and verifies its immutable ID after reloading from the relocated archive.
+
+The runner recovers and independently audits the retained FT01–FT08 and FT17 archives, including the shared-harness dependencies and original result tags. These historical originals retain their ARM64 runtime requirements and are inspection-only in the AMD64 gate. The executable gate covers the named local Open64 regression scope, including interruption, prerequisites and case-distinct inputs. Its `summary.json` records the checks and evidence for G2 review. G2 requires a recorded maintainer and peer scope decision under the [implementation plan](../../doc/guide/phase1-3-implementation-plan.md#acceptance-records-releases-and-operational-limits). Remote SSH, Mac sleep and physical GPU leases are outside this scope.
