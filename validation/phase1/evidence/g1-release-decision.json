@@ -1,0 +1,18 @@
+{
+  "gate": "G1",
+  "status": "closed",
+  "scope": "Shin’s laptop-only Phase 1 release",
+  "approved_by": "shinmingliu",
+  "approval_role": "local release and operations owner",
+  "approval_date": "2026-12-01",
+  "approved_revision": "bb6a991706d43767040c0c8a02dd35e6af067dcf",
+  "local_backup": {
+    "export": "exports/first",
+    "restored_sequence": 4,
+    "campaigns": 5,
+    "runs": 18,
+    "runtime_archive": "runtimes/ft18-open64-amd64/runtime-image.tar",
+    "runtime_sha256": "7fb1a9e00820b605c70f7abbbb6abccbee8f64603c4ef69429806cfde9b1d128"
+  },
+  "off_device_backup": "deferred_by_owner"
+}
