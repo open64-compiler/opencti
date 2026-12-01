@@ -213,30 +213,37 @@ python3 -B "$launcher" --state-dir "$replay_dir/sessions" remove "$session_id"
 
 ### G1 signoff
 
-**Open for individual-contributor release.** Shin owns the service, storage, backups, and retained replay runtime on his current Mac laptop. G1 covers a manually started, loopback-only dashboard for the measured alpha/beta CPU history and retained failures, verified bundle download, and standalone replay of the qualified Open64 capture with its pinned `linux/amd64` runtime. Legacy routes remain the default. Shared service and storage, organization actions, remote GPU jobs, and automatic Terminal launch are outside this release scope. See the [implementation plan's release gates](../../doc/guide/phase1-3-implementation-plan.md#acceptance-records-releases-and-operational-limits).
+**Technical acceptance and laptop handoff passed. G1 release approval is pending.** Shin owns the service, storage, backups, and retained replay runtime on his current Mac laptop. G1 covers a manually started, loopback-only dashboard for the measured alpha/beta CPU history and retained failures, verified bundle download, and standalone replay of the qualified Open64 capture with its pinned `linux/amd64` runtime. Legacy routes remain the default. Shared service and storage, organization actions, remote GPU jobs, and automatic Terminal launch are outside this release scope. See the [implementation plan's release gates](../../doc/guide/phase1-3-implementation-plan.md#acceptance-records-releases-and-operational-limits).
 
 #### Laptop setup and recovery
 
-Use a stable local checkout of the Phase 1 revision selected for review. Keep the private data under `~/Library/Application Support/OpenCTI/phase1/`.
+The private installation is under `~/Library/Application Support/OpenCTI/phase1/`. Its checkout is pinned to the tested PR #24 revision `bb6a991706d43767040c0c8a02dd35e6af067dcf`.
 The source for this laptop is the existing `output/ft18-open64-amd64.IAPvV2/` run in the original OpenCTI checkout. It contains both the captured dashboard store and the runtime archive.
 
 | Path under the Phase 1 data directory | Contents |
 | --- | --- |
+| `checkout/` | Pinned local service and evidence tools |
 | `state/` | Live store with the metadata checkpoint, committed journal, artifact objects, and disposable SQLite projection |
 | `exports/` | Verified store exports in separate directories |
 | `runtimes/ft18-open64-amd64/runtime-image.tar` | Pinned Open64 runtime required for replay |
+| `evidence/` | Private full acceptance receipts and standalone replay transcript |
 
 1. Create the private data directory and its export and runtime subdirectories. Use `Store.export()` from the retained FT18 `acceptance/dashboard-state` to seed the fresh `state/` directory. Then run `python3 -B -m cti.ingest --state-dir "$state"` with `state` pointing to that directory. This combines the qualified AMD64 capture with the checked-in reference history. Keep the original capture as evidence.
 2. Copy the retained `runtime-image.tar` into the runtime directory and check its size and SHA-256 against the [FT18 receipt](evidence/ft18-open64-amd64-001/summary.json). Start the service with `python3 -B -m cti.serve --state-dir "$state" --port 0` and open the printed loopback URL. Confirm alpha/beta history and the AMD64 failure are available. This command leaves the dashboard's Terminal action disabled. Stop with Ctrl-C when finished.
 3. After setup and after changes to the store, use [checkpoint and export](#checkpoint-backup-and-recovery) to save a fresh verified copy. Restore a copy of the first export into a fresh directory, rebuild SQLite with `Store.recover()`, and open it in the dashboard without reimporting. Check that the run history and FT18 bundle match. Include the verified export and pinned runtime in the laptop's backup so they can be recovered after disk loss.
 
-The setup and restore were rehearsed on this laptop with disposable directories. The restored service showed five campaigns and 18 runs, preserved the exact AMD64 bundle bytes, and opened the recovered store without reimporting. The live data directory and its first backup are the remaining operational setup. [Laptop rehearsal receipt](evidence/g1-laptop-rehearsal.json)
+On December 1, 2026, the first store export restored five campaigns and 18 runs at sequence 4 without reimporting. The restored dashboard downloaded the same AMD64 bundle verified during the original capture. After stopping the qualification dashboard, standalone replay from the installed runtime matched the original transcript byte for byte. The pinned runtime and the first verified export are retained on the laptop. [Laptop handoff receipt](evidence/g1-laptop-handoff.json)
 
-#### Closeout record
+#### G00 decisions for the candidate
 
-1. Complete the laptop setup and record the selected Phase 1 revision, state and export locations, runtime checksum, and first restore result.
-2. Add the G00 decisions to the same review record. Use the pinned Phase 0 reference `c6e06a80c7ddb75587ec91d2d3c7b971250b9f7f`, the ten Phase 0 v1 schemas as the review baseline, the v1 local API, and the separate `cti-session/v1` replay format. Confirm the measured CPU scope, continued legacy routing, and role assignments for this release. Record any roles one person covers together. The operations owner is already assigned.
-3. Have the maintainer and designated peer record their approval of the exact Phase 1 revision and this individual-contributor scope. Link the Phase 1 acceptance record, laptop restore receipt and [AMD64 FT18 receipt](evidence/ft18-open64-amd64-001/summary.json). Close G1 once that approval and the laptop handoff are recorded.
+- Use the approved Phase 0 reference at `c6e06a8` and its measured alpha/beta CPU scope. Keep the legacy campaign defaults and the reviewed Git workflow. [Phase 0 approval](../../doc/guide/phase0-readiness.md#current-decision)
+- Use the ten proposed Phase 0 v1 records as the contract review baseline. The tested service uses the local `/v1` API, v1 metadata checkpoint and journal, SQLite projection schema 1, and the separate `cti-session/v1` replay format.
+- Shin (`shinmingliu`) owns local operations, service, storage, and backups. Record the remaining role assignments and the project maintainer and peer review dispositions with the release decision. A contributor can cover multiple implementation roles if the record identifies them.
+
+#### Remaining release decisions
+
+1. Copy the first verified export and pinned runtime to an off-device backup destination and verify the copy. This Mac has no Time Machine destination configured. The local restore passed.
+2. Record the maintainer and designated peer's approval of `bb6a991` for this laptop-only scope. The exact candidate passed 24 contract tests, 25 Phase 1 tests, documentation validation, browser acceptance, and checkpoint recovery. Its private acceptance receipt is under `evidence/acceptance-bb6a991/summary.json`. [PR #24](https://github.com/open64-compiler/opencti/pull/24)
 
 ### Historical FT18 ARM64 pinned-runtime check
 
