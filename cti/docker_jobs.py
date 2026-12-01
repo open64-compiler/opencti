@@ -7,9 +7,8 @@ import json
 from pathlib import Path
 import re
 import stat
-import subprocess
 import tarfile
-import tempfile
+import time
 from threading import Event, Lock, Thread
 
 from .api import APIError, Route, unique_keys
@@ -19,7 +18,7 @@ from .ingest import BINARY_LIMIT, Batch, PHASE0, archive_files
 from .records import SHA256, StoreError
 from .snapshots import (EXECUTE, INPUT_ROOT, MAX_INPUT_BYTES, MOUNTS, OUTPUT_ROOT, Entry, archive_entries, file_bytes,
                         pack, read_regular, test_paths)
-from .store import canonical, read_file, sha256
+from .store import atomic_write, canonical, read_file, sha256
 from .test_manager import DEFAULT_OPTIONS, completed_archive, run_arguments
 
 CASE = "FT03"
@@ -29,7 +28,12 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 SUBMISSION_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 PLAN_ROUTE = re.compile(r"/v1/run-plans/([0-9a-f]{64})/submissions")
 SNAPSHOT_ROUTE = re.compile(r"/v1/run-plans/([0-9a-f]{64})/snapshot")
-JOB_ROUTE = re.compile(r"/v1/jobs/([0-9a-f]{64})")
+JOB_ROUTE = re.compile(r"/v1/jobs/([0-9a-f]{64})(/cancel)?")
+ACTIVE = {"pending", "running", "disconnected", "cancel_requested"}
+
+
+def dispatch_boundary(name):
+    """Fault injection point for the restart acceptance checks."""
 
 
 def invalid_request(message):
@@ -73,7 +77,7 @@ def load_docker_config(path):
 
 class DockerJobs:
     def __init__(self, store, worker, source=None, approvals=None):
-        if any(character in str(store.root.parent) for character in (",", "\r", "\n")):
+        if any(character in str(store.root) for character in (",", "\r", "\n")):
             raise ValueError("Use a Docker work path without commas or line breaks")
         self.store = store
         self.worker = worker
@@ -81,7 +85,8 @@ class DockerJobs:
         self.approvals = approvals
         self.lock = Lock()
         self.stop = Event()
-        self.thread = self.active = None
+        self.wake = Event()
+        self.scope = sha256(canonical(str(store.root.resolve())))
         # Only one opt-in controller may dispatch from a store.
         self.owner_lock = (store.root / ".local-docker-controller.lock").open("a")
         try:
@@ -89,13 +94,13 @@ class DockerJobs:
         except OSError as exc:
             self.owner_lock.close()
             raise ValueError("The store already has an active local Docker controller") from exc
+        self.thread = Thread(target=self.loop, name="opencti-docker-dispatch", daemon=True)
+        self.thread.start()
 
     def close(self):
-        with self.lock:
-            self.stop.set()
-            thread = self.thread
-        if thread is not None:
-            thread.join()
+        self.stop.set()
+        self.wake.set()
+        self.thread.join()
         self.owner_lock.close()
 
     def resolve(self, path):
@@ -108,6 +113,8 @@ class DockerJobs:
         if snapshot:
             return Route(read=lambda: self.snapshot(snapshot[1]))
         job = JOB_ROUTE.fullmatch(path)
+        if job and job[2]:
+            return Route(write=lambda: self.request_cancel(job[1]))
         if job:
             return Route(read=lambda: self.get(job[1]))
         return None
@@ -174,7 +181,7 @@ class DockerJobs:
 
     @staticmethod
     def history(records):
-        return {row["key"][1]: row["data"] for row in records
+        return {row["key"][1]: row for row in records
                 if row["kind"] == "run" and row["key"][0] == CAMPAIGN}
 
     def retained_plan(self, plan_id, records):
@@ -215,21 +222,20 @@ class DockerJobs:
             ],
         }
 
-    def status(self, original):
-        state = original["state"]
-        if state == "running" and (
-            self.active != original["id"] or self.thread is None or not self.thread.is_alive()
-        ):
-            return {**original, "state": "disconnected",
-                    "error": {"code": "controller_stopped", "message": "The original controller is unavailable"}}
-        return original
+    def status(self, run):
+        job = run["docker_job"]
+        if job["state"] in ACTIVE and run.get("docker_dispatch", {}).get("scope") != self.scope:
+            return {**job, "state": "disconnected", "error": {
+                "code": "controller_unavailable", "message": "The original dispatch store is unavailable",
+            }}
+        return job
 
     def get(self, job_id):
         with self.lock:
-            run = self.history(self.records()).get(job_id)
-            if run is None:
+            row = self.history(self.records()).get(job_id)
+            if row is None:
                 raise not_found()
-            return self.status(run["docker_job"])
+            return self.status(row["data"])
 
     def submit(self, plan_id, body):
         key = body.get("submission_key")
@@ -242,10 +248,18 @@ class DockerJobs:
             records = self.records()
             history = self.history(records)
             if job_id in history:
-                return self.status(history[job_id]["docker_job"])
-            if self.thread is not None and self.thread.is_alive():
-                raise APIError(HTTPStatus.CONFLICT, "worker_busy", "The local Docker worker is busy")
-            plan, packet, inputs, mounts = self.retained_plan(plan_id, records)
+                return self.status(history[job_id]["data"])
+            for row in history.values():
+                data = row["data"]
+                dispatch = data.get("docker_dispatch", {})
+                if dispatch.get("scope") != self.scope:
+                    continue
+                if dispatch["key"] == key:
+                    raise APIError(HTTPStatus.CONFLICT, "submission_key_conflict",
+                                   "The submission key is bound to another plan")
+                if data["docker_job"]["state"] in ACTIVE:
+                    raise APIError(HTTPStatus.CONFLICT, "worker_busy", "The local Docker worker is busy")
+            plan, _, inputs, mounts = self.retained_plan(plan_id, records)
             if mounts != list(MOUNTS) or plan["limits"] != LIMITS:
                 raise unavailable("snapshot_layout_unavailable", "The worker does not support the captured mount layout and limits")
             test = plan["test"]
@@ -255,21 +269,24 @@ class DockerJobs:
             worker = self.worker if self.worker.image == plan["image_id"] else DockerWorker(plan["image_id"])
             try:
                 compiler = worker.preflight(job_id)
+                engine = worker.engine_id()
             except WorkerError as exc:
                 raise unavailable(exc.code, str(exc)) from exc
 
             job = {
-                "id": job_id, "plan_id": plan_id, "state": "running",
+                "id": job_id, "plan_id": plan_id, "state": "pending",
                 "run_id": identity("run", [CAMPAIGN, job_id]),
                 "attempt_id": identity("attempt", [CAMPAIGN, job_id, test, "original"]),
                 "result_tag": None, "error": None,
             }
             run = {
-                "label": f"{plan['case']} · {job_id[:12]}", "state": "running", "totals": None,
+                "label": f"{plan['case']} · {job_id[:12]}", "state": "pending", "totals": None,
                 "started_at": datetime.now(timezone.utc).isoformat(), "order": len(history) + 1,
                 "options": {"worker platform": PLATFORM, "execution mode": "native",
                             "worker image": plan["image_id"]},
                 "compiler": compiler, "docker_job": job, "docker_plan": plan,
+                "docker_dispatch": {"scope": self.scope, "key": key, "engine": engine, "container_id": None,
+                                    "deadline": None, "stop_reason": None, "cleanup_pending": False},
             }
             batch = Batch()
             digest = plan["baseline_sha256"]
@@ -279,73 +296,234 @@ class DockerJobs:
             batch.data(master)
             batch.add("baseline", [baseline_id], {"label": "Captured output master", "sha256": digest}, [digest])
             batch.add("attempt", [CAMPAIGN, job_id, test, "original"], {
-                "label": test, "status": "running", "category": "running", "preservation": "unavailable",
+                "label": test, "status": "pending", "category": "pending", "preservation": "unavailable",
                 "baseline_id": baseline_id,
             })
             try:
                 self.store.commit(f"docker-submit:{job_id}", batch.records, batch.objects)
             except (OSError, StoreError) as exc:
                 raise unavailable("store_unavailable", "Could not record the submission") from exc
-            self.active = job_id
-            self.thread = Thread(target=self.execute, args=(run, worker, packet, inputs, baseline_id), name=f"opencti-docker-{job_id[:12]}")
-            self.thread.start()
+            self.wake.set()
             return job
 
-    def execute(self, run, worker, packet, entries, baseline_id):
+    def request_cancel(self, job_id):
+        with self.lock:
+            row = self.history(self.records()).get(job_id)
+            if row is None:
+                raise not_found()
+            run = row["data"]
+            job = run["docker_job"]
+            if job["state"] not in ACTIVE:
+                return job
+            dispatch = run.get("docker_dispatch")
+            if not dispatch or dispatch["scope"] != self.scope:
+                raise unavailable("controller_unavailable", "Cancellation requires the original dispatch store")
+            if dispatch["stop_reason"] is None:
+                job = self.transition(row, "cancel_requested", stop_reason="cancelled")
+            self.wake.set()
+            return job
+
+    def transition(self, row, state, error=None, **changes):
+        old = row["data"]
+        job = {**old["docker_job"], "state": state, "error": error}
+        data = {**old, "docker_job": job, "docker_dispatch": {**old["docker_dispatch"], **changes}}
+        if state in ACTIVE:
+            data["state"] = state
+        if data != old:
+            batch = Batch()
+            batch.add("run", row["key"], data, row["objects"])
+            batch.records[-1]["version"] = row["version"] + 1
+            self.store.commit(f"docker-job:{job['id']}:{row['version'] + 1}", batch.records, batch.objects)
+        return job
+
+    def loop(self):
+        retry = True
+        while not self.stop.is_set():
+            self.wake.wait(0.25 if retry else None)
+            self.wake.clear()
+            if self.stop.is_set():
+                break
+            dispatch_boundary("before_poll")
+            try:
+                with self.lock:
+                    if self.stop.is_set():
+                        return
+                    records = self.records()
+                    pending = [
+                        row for row in self.history(records).values()
+                        if row["data"].get("docker_dispatch", {}).get("scope") == self.scope
+                        and (row["data"]["docker_job"]["state"] in ACTIVE
+                             or row["data"]["docker_dispatch"]["cleanup_pending"])
+                    ]
+                    retry = bool(pending)
+                    for row in pending:
+                        try:
+                            self.reconcile(row, records)
+                        except WorkerError as exc:
+                            if row["data"]["docker_job"]["state"] in ACTIVE:
+                                dispatch = row["data"]["docker_dispatch"]
+                                state = "cancel_requested" if dispatch["stop_reason"] == "cancelled" else "disconnected"
+                                self.transition(row, state, {"code": exc.code, "message": str(exc)})
+            except (OSError, StoreError, APIError):
+                # Preserve the acknowledged state while its store is unavailable.
+                retry = True
+
+    def workspace(self, job_id, packet=None):
+        root = self.store.root / "docker-work" / job_id
+        for path in (root.parent, root, root / "input", root / "output"):
+            if packet is not None:
+                path.mkdir(mode=0o700, exist_ok=True)
+            if path.is_symlink() or not path.is_dir():
+                raise WorkerError("staging_unavailable", "The retained private work directory is unavailable")
+        if packet is not None:
+            staged = root / "input/inputs.tar"
+            if staged.is_symlink():
+                raise WorkerError("staging_unavailable", "The staged input packet is unsafe")
+            if not staged.exists():
+                atomic_write(staged, packet)
+            elif read_regular(staged) != packet:
+                raise WorkerError("staging_unavailable", "The staged input packet changed")
+        return root
+
+    @staticmethod
+    def capture(root, worker, container):
+        for name, data in zip(("launcher.stdout", "launcher.stderr"), worker.logs(container)):
+            target = root / name
+            if data and (not target.exists() or read_regular(target) != data):
+                atomic_write(target, data)
+
+    def reconcile(self, row, records):
+        run = row["data"]
+        job = run["docker_job"]
+        dispatch = run["docker_dispatch"]
+        reason, identifier = dispatch["stop_reason"], dispatch["container_id"]
         plan = run["docker_plan"]
+        worker = self.worker if self.worker.image == plan["image_id"] else DockerWorker(plan["image_id"])
+        name = f"opencti-run-{self.scope[:16]}-{job['id']}"
+        if worker.engine_id() != dispatch["engine"]:
+            raise WorkerError("docker_disconnected", "The original Docker engine is unavailable")
+        container = worker.inspect(name, job["id"], self.scope, identifier)
+        if job["state"] not in ACTIVE:
+            if container is not None:
+                worker.remove(container)
+            self.transition(row, job["state"], job["error"], cleanup_pending=False)
+            return
+        if container is None:
+            if identifier is not None:
+                self.finish(row, records, "incomplete", "worker_lost", "The bound Docker container is missing")
+            elif reason is not None:
+                self.finish(row, records, reason)
+            else:
+                _, packet, _, mounts = self.retained_plan(plan["id"], records)
+                if mounts != list(MOUNTS) or plan["limits"] != LIMITS:
+                    raise WorkerError("snapshot_layout_unavailable", "The captured worker layout is unavailable")
+                root = self.workspace(job["id"], packet)
+                unit, filename, _, master = test_paths(plan["test"])
+                args = run_arguments(unit, [filename], input_root=INPUT_ROOT, output_root=OUTPUT_ROOT,
+                                     use_real_workdir=True)
+                comparison = f"work/{unit}/{Path(filename).stem}.out.master"
+                command = ["/bin/bash", "-ec", EXECUTE, "opencti", f"{INPUT_ROOT}/{master}",
+                           comparison, "/usr/bin/perl", *args]
+                dispatch_boundary("before_create")
+                worker.create(name, job["id"], self.scope, command,
+                              [(root / "input", "/cti-input", True), (root / "output", "/cti-output", False)],
+                              plan["limits"]["timeout_seconds"])
+                dispatch_boundary("after_create")
+            return
+        if identifier is None:
+            if container.state != "created":
+                raise WorkerError("worker_identity_unverified", "An unbound worker already has start history")
+            self.transition(row, "cancel_requested" if reason else "pending", container_id=container.id)
+            return
+        root = self.workspace(job["id"])
+        if container.state != "created":
+            self.capture(root, worker, container)
+        if container.state in ("exited", "dead"):
+            if container.state == "exited" and container.exit_code == 0:
+                self.finish(row, records, "completed", cleanup=(worker, container))
+            elif reason is not None or container.exit_code == 124:
+                self.finish(row, records, reason or "timed_out", cleanup=(worker, container))
+            else:
+                self.finish(row, records, "incomplete", "worker_failed",
+                            "Docker exited without a verified comparison", cleanup=(worker, container))
+            return
+        deadline = dispatch["deadline"]
+        if reason is None and deadline is not None and time.time() >= deadline:
+            self.transition(row, job["state"], stop_reason="timed_out")
+            return
+        if reason is not None:
+            if container.state == "created":
+                self.finish(row, records, reason, cleanup=(worker, container))
+            else:
+                worker.stop(container)
+            return
+        if container.state == "created":
+            if deadline is None:
+                self.transition(row, "pending", deadline=time.time() + plan["limits"]["timeout_seconds"])
+                return
+            worker.start(container)
+            dispatch_boundary("after_start")
+        else:
+            self.transition(row, "running")
+
+    def finish(self, row, records, state, code=None, message=None, *, cleanup=None):
+        run = row["data"]
+        job = {**run["docker_job"], "state": state, "error": None}
+        plan, _, entries, mounts = self.retained_plan(job["plan_id"], records)
         unit, filename, source, master = test_paths(plan["test"])
-        job = {**run["docker_job"], "state": "incomplete"}
-        tag, log = None, b""
         files = {
             "source" + Path(filename).suffix: file_bytes(entries, source),
             "expected.out": file_bytes(entries, master),
-            "snapshot.json": canonical(self.snapshot_data(plan, entries, list(MOUNTS))),
+            "snapshot.json": canonical(self.snapshot_data(plan, entries, mounts)),
         }
         if "source.patch" in entries:
             files["source.patch"] = file_bytes(entries, "source.patch")
-        try:
-            with tempfile.TemporaryDirectory(prefix="opencti-docker-", dir=self.store.root.parent) as directory:
-                root = Path(directory)
-                inputs, output = root / "input", root / "output"
-                output.mkdir()
-                inputs.mkdir()
-                (inputs / "inputs.tar").write_bytes(packet)
-                if self.stop.is_set():
-                    state, launcher, status = "cancelled", b"", None
-                else:
-                    args = run_arguments(unit, [filename], input_root=INPUT_ROOT, output_root=OUTPUT_ROOT)
-                    comparison = f"work/{unit}/{Path(filename).stem}.out.master"
-                    command = ["/bin/bash", "-ec", EXECUTE, "opencti", f"{INPUT_ROOT}/{master}",
-                               comparison, "/usr/bin/perl", *args]
-                    status, launcher, state = worker.run(
-                        job["id"], "run", command,
-                        [(inputs, "/cti-input", True), (output, "/cti-output", False)],
-                        timeout=plan["limits"]["timeout_seconds"], stop=self.stop,
-                    )
-                files["launcher.log"] = launcher
-                if state != "exited" or status != 0:
-                    job["state"] = state if state in ("cancelled", "timed_out") else "incomplete"
-                    raise WorkerError(state if state != "exited" else "worker_failed",
-                                      "Docker execution ended without a verified comparison")
-                returned = archive_files(read_regular(output / "results.tar"))
+        tag, log = None, b""
+        root = self.store.root / "docker-work" / job["id"]
+        if root.exists():
+            root = self.workspace(job["id"])
+            for name in ("launcher.stdout", "launcher.stderr", "partial.stdout", "partial.stderr",
+                         "partial.compiler.stderr"):
+                path = root / "output" / name if name.startswith("partial.") else root / name
+                if path.exists():
+                    try:
+                        files[name] = read_regular(path, 64 * 1024)
+                    except (OSError, ValueError):
+                        # An incomplete or unsafe optional stream cannot supply retained evidence.
+                        continue
+        if state == "completed":
+            try:
+                returned = archive_files(read_regular(root / "output/results.tar"))
                 verdict, captured, log = completed_archive(returned, unit, filename)
                 if verdict in ("SuccessExec", "DiffPgmOut") and returned.get("used-master.out") != files["expected.out"]:
                     raise WorkerError("baseline_unverified", "Test Manager did not use the approved captured master")
                 tag = verdict
                 files.update(captured)
                 files["summary.log"] = log
-                job["state"] = "completed"
-                job["result_tag"] = tag
-        except WorkerError as exc:
-            job["error"] = {"code": exc.code, "message": str(exc)}
-        except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError):
-            job["error"] = {"code": "result_unavailable", "message": "Could not collect the Test Manager result"}
+            except WorkerError as exc:
+                code, message = exc.code, str(exc)
+            except (OSError, ValueError, tarfile.TarError):
+                code, message = "result_unavailable", "Could not collect the Test Manager result"
+            if tag is None:
+                job["state"] = "incomplete"
+        job["result_tag"] = tag
+        if code:
+            job["error"] = {"code": code, "message": message}
+        self.publish(row, job, files, log, tag, cleanup is not None)
+        if cleanup is not None:
+            dispatch_boundary("after_collection")
+            worker, container = cleanup
+            try:
+                worker.remove(container)
+            except WorkerError:
+                # The durable cleanup flag lets the next reconciler retry owned removal.
+                pass
 
-        self.publish(run, job, files, log, tag, baseline_id)
-
-    def publish(self, run, job, files, log, tag, baseline_id):
+    def publish(self, row, job, files, log, tag, cleanup):
+        run = row["data"]
         batch = Batch()
-        log_digest = batch.data(log or files.get("launcher.log", b""))
+        log_digest = batch.data(log or b"\n".join(files.get(name, b"")
+                                                for name in ("launcher.stdout", "launcher.stderr")))
         seen = tag is not None
         passed = tag == "SuccessExec"
         status = ("passed" if passed else "failed") if seen else job["state"]
@@ -355,11 +533,12 @@ class DockerJobs:
             **run, "state": "completed" if seen else "incomplete",
             "totals": [1, int(passed), int(not passed)] if seen else None,
             "log_digest": log_digest, "docker_job": job,
+            "docker_dispatch": {**run["docker_dispatch"], "cleanup_pending": cleanup},
         }, [log_digest])
-        batch.records[-1]["version"] = 2
+        batch.records[-1]["version"] = row["version"] + 1
         batch.add("attempt", key, {
             "label": plan["test"], "status": status, "category": status, "raw_tag": tag,
-            "preservation": "inspection_only", "baseline_id": baseline_id,
+            "preservation": "inspection_only", "baseline_id": "docker-master:" + plan["baseline_sha256"],
         })
         batch.records[-1]["version"] = 2
         batch.artifact(key, files, missing=() if seen else ("summary.log",), mounts=MOUNTS,

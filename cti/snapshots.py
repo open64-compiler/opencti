@@ -27,6 +27,10 @@ MOUNTS = (
 
 EXECUTE = f"""\
 set -eu
+if ! mkdir /cti-output/started; then
+    if test -f /cti-output/exit-code; then exit "$(cat /cti-output/exit-code)"; fi
+    exit 125
+fi
 master=$1
 comparison=$2
 shift 2
@@ -34,8 +38,32 @@ mkdir -p {INPUT_ROOT} {OUTPUT_ROOT}
 tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}
 export OPENCTI_DEPENDENCIES={INPUT_ROOT}/dependencies
 export OPENCTI_INITIAL_WORK={INPUT_ROOT}/initial-work
+save_tail() {{
+    local original="$1" target="$2"
+    if test -f "$original" && ! test -L "$original"; then
+        case "$(readlink -f -- "$original")" in
+            {OUTPUT_ROOT}/work/*)
+                # Test Manager can move or remove the stream while we sample it.
+                if tail -c 65536 -- "$original" 2>/dev/null > "$target.tmp"; then
+                    mv -- "$target.tmp" "$target"
+                fi
+                ;;
+        esac
+    fi
+}}
+prefix="{OUTPUT_ROOT}/${{comparison%.out.master}}"
+# Regression Driver moves these files into the unit directory after the case exits.
+active_prefix="$prefix/${{prefix##*/}}"
+"$@" &
+manager=$!
+while kill -0 "$manager" 2>/dev/null; do
+    save_tail "$active_prefix.out.1" /cti-output/partial.stdout
+    save_tail "$active_prefix.out.2" /cti-output/partial.stderr
+    save_tail "$active_prefix.err" /cti-output/partial.compiler.stderr
+    sleep 0.2
+done
 status=0
-"$@" || status=$?
+wait "$manager" || status=$?
 cd {OUTPUT_ROOT}
 rm -f -- used-master.out
 if test -L "$comparison" && test "$(readlink -f -- "$comparison")" = "$master" &&
@@ -47,6 +75,8 @@ fi
     if test -f summary.log && ! test -L summary.log; then printf 'summary.log\\0'; fi
     if test -d work && ! test -L work; then find work -type f -print0; fi
 ) | tar --null --no-recursion --hard-dereference -T - -cf /cti-output/results.tar
+printf '%s\\n' "$status" > /cti-output/exit-code.tmp
+mv -- /cti-output/exit-code.tmp /cti-output/exit-code
 exit "$status"
 """
 

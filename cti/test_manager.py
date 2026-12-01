@@ -39,7 +39,7 @@ def collect_artifacts(directory, filenames):
     return files
 
 
-def run_arguments(unit, filenames, *, input_root="/cti-input", output_root="/cti-output"):
+def run_arguments(unit, filenames, *, input_root="/cti-input", output_root="/cti-output", use_real_workdir=False):
     argv = ["/opt/cti/bin/TM.pl", "-nod", "-nomail", "-f", f"{input_root}/run.opt",
             "-w", f"{output_root}/work", "-l", f"{output_root}/summary.log"]
     overrides = {
@@ -47,6 +47,8 @@ def run_arguments(unit, filenames, *, input_root="/cti-input", output_root="/cti
         "CC": "/opt/open64/bin/opencc", "CXX": "/opt/open64/bin/openCC", "FC": "/opt/open64/bin/openf90",
         "CLEAN": "false", "SEND_LOG": "false", "CTI_REPORT_PASSES": "true",
     }
+    if use_real_workdir:
+        overrides["DTM_USE_REAL_WORKDIR"] = "true"
     for key, value in overrides.items():
         argv += ["-x", f"{key}={value}"]
     return argv + ["run"]

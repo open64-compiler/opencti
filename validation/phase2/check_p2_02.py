@@ -12,6 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from cti.docker_jobs import ACTIVE
 from cti.snapshots import Entry, INPUT_ROOT, pack
 from cti.store import Store
 from cti.test_manager import DEFAULT_OPTIONS
@@ -98,7 +99,7 @@ def start(url, plan, headers, key):
 
 def finish(url, job):
     deadline = time.monotonic() + 55
-    while job["state"] == "running" and time.monotonic() < deadline:
+    while job["state"] in ACTIVE and time.monotonic() < deadline:
         time.sleep(0.15)
         job = read_json(url, f"/v1/jobs/{job['id']}")
     require(job["state"] == "completed", f"Unexpected job state: {job}")
@@ -141,7 +142,7 @@ def run(output, image):
     with service(left, docker_config=recovery_config) as first, service(right, docker_config=recovery_config) as second:
         jobs = [start(url, plan, recovery_headers, f"restored-{index}")
                 for index, (url, plan) in enumerate(zip((first, second), plans))]
-        overlap = all(read_json(url, f"/v1/jobs/{job['id']}")["state"] == "running"
+        overlap = all(read_json(url, f"/v1/jobs/{job['id']}")["state"] in {"pending", "running"}
                       for url, job in zip((first, second), jobs))
         require(overlap, "the two independent restore jobs did not overlap")
         results = [finish(url, job) for url, job in zip((first, second), jobs)]

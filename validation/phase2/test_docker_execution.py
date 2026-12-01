@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from jsonschema import Draft202012Validator
 
-from cti.backends.docker import DockerWorker, WorkerError
+from cti.backends.docker import Container, DockerWorker, WorkerError
+from cti.docker_jobs import ACTIVE
 from cti.serve import make_server
 from cti.snapshots import Entry, archive_entries, file_bytes, pack
 from cti.store import Store
@@ -61,7 +62,8 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
 
     def test_api01_and_api03_denials_do_not_plan_or_dispatch(self):
         routes = [("/v1/run-plans", {"case": "FT03"}),
-                  (f"/v1/run-plans/{self.plan()['id']}/submissions", {"submission_key": "deny"})]
+                  (f"/v1/run-plans/{self.plan()['id']}/submissions", {"submission_key": "deny"}),
+                  ("/v1/jobs/" + "e" * 64 + "/cancel", None)]
         original = {path.relative_to(self.root): path.read_bytes()
                     for path in self.root.rglob("*") if path.is_file()}
         denied = [
@@ -83,9 +85,10 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
                 for method in ("GET", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"):
                     status, _ = self.json_call(method, route, {**self.browser, "Sec-Purpose": "prefetch"})
                     self.assertEqual(status, 405)
-                status, _, _ = self.call(self.server, "POST", route,
-                                         {**self.native, "Content-Type": "application/json"}, b'{"x":0,"x":1}')
-                self.assertEqual(status, 400)
+                if payload is not None:
+                    status, _, _ = self.call(self.server, "POST", route,
+                                             {**self.native, "Content-Type": "application/json"}, b'{"x":0,"x":1}')
+                    self.assertEqual(status, 400)
             self.assertEqual(self.submit({"id": "f" * 64}, "unknown")[0], 404)
             self.assertEqual(self.json_call("POST", routes[1][0], self.native,
                                             {"submission_key": "path", "command": ["bash"]})[0], 400)
@@ -107,50 +110,63 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
 
     def test_real_routes_commit_one_attempt_and_preserve_legacy_verdict(self):
         used_master = b"expected\n"
+        containers = {}
 
-        def execute(worker, owner, purpose, command, mounts, *, timeout, stop):
-            self.assertEqual((purpose, command[0], timeout), ("run", "/bin/bash", 30))
+        def create(name, owner, scope, command, mounts, timeout):
+            self.assertEqual((command[0], timeout), ("/bin/bash", 30))
             self.assertIn("/usr/bin/perl", command)
             self.assertEqual([(target, ro) for _, target, ro in mounts],
                              [("/cti-input", True), ("/cti-output", False)])
             entries = archive_entries((mounts[0][0] / "inputs.tar").read_bytes())
             self.assertEqual(file_bytes(entries, "groups/Regression/FT03/Masters/output_mismatch.out"),
                              b"expected\n")
-            output = mounts[1][0]
+            containers[owner] = (Container(owner, "created", 0), mounts[1][0])
+
+        def start(container):
+            _, output = containers[container.id]
             (output / "results.tar").write_bytes(pack({
                 "work/Regression/FT03/output_mismatch.result": Entry(0o644, b"DiffPgmOut\n"),
                 "work/Regression/FT03/output_mismatch.out": Entry(0o644, b"actual\n"),
                 "used-master.out": Entry(0o644, used_master),
                 "summary.log": Entry(0o644, b"# TOTAL TESTS=1, PASS=0, FAIL=1, RUNNING=0\n# End Time was now\n"),
             }))
-            return 0, b"stock Test Manager", "exited"
+            containers[container.id] = (Container(container.id, "exited", 0), output)
+
+        def finish(job):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                _, result = self.json_call("GET", f"/v1/jobs/{job['id']}", {})
+                if result["data"]["state"] not in ACTIVE:
+                    return result["data"]
+                time.sleep(0.03)
+            self.fail("the controller did not publish the job")
 
         plan = self.plan()
         with patch.object(DockerWorker, "preflight", return_value="Open64 Compiler Suite: Version 5.0") as probe, \
-                patch.object(DockerWorker, "run", autospec=True, side_effect=execute) as worker:
+                patch.object(DockerWorker, "engine_id", return_value="test-engine"), \
+                patch.object(DockerWorker, "inspect", side_effect=lambda name, owner, scope, identifier:
+                             containers.get(owner, (None, None))[0]), \
+                patch.object(DockerWorker, "create", side_effect=create) as created, \
+                patch.object(DockerWorker, "start", side_effect=start) as started, \
+                patch.object(DockerWorker, "logs", return_value=(b"stock Test Manager", b"")), \
+                patch.object(DockerWorker, "remove", side_effect=lambda container: containers.pop(container.id)):
             status, response = self.submit(plan, "local-key", self.browser)
             self.assertEqual(status, 200)
             job = response["data"]
-            for _ in range(100):
-                _, result = self.json_call("GET", f"/v1/jobs/{job['id']}", {})
-                if result["data"]["state"] != "running":
-                    break
-                time.sleep(0.02)
-            finished = result["data"]
+            finished = finish(job)
             self.assertEqual((finished["state"], finished["result_tag"]), ("completed", "DiffPgmOut"))
             self.assertEqual(self.submit(plan, "local-key")[1]["data"], finished)
             probe.assert_called_once()
-            worker.assert_called_once()
+            created.assert_called_once()
+            started.assert_called_once()
             used_master = b"some other master\n"
-            invalid = self.submit(plan, "different-master")[1]["data"]
-            for _ in range(100):
-                _, result = self.json_call("GET", f"/v1/jobs/{invalid['id']}", {})
-                if result["data"]["state"] != "running":
-                    break
-                time.sleep(0.02)
-            blocked = result["data"]
+            blocked = finish(self.submit(plan, "different-master")[1]["data"])
             self.assertEqual((blocked["state"], blocked["result_tag"]), ("incomplete", None))
             self.assertEqual(blocked["error"]["code"], "baseline_unverified")
+            deadline = time.monotonic() + 3
+            while containers and time.monotonic() < deadline:
+                time.sleep(0.03)
+            self.assertEqual(containers, {})
         _, _, response = self.call(self.server, "GET", f"/v1/runs/{job['run_id']}")
         self.assertEqual(response["data"]["totals"], [1, 0, 1])
         _, _, response = self.call(self.server, "GET", f"/v1/attempts/{job['attempt_id']}")

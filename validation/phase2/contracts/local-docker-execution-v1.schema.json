@@ -162,6 +162,8 @@
         },
         "state": {
           "enum": [
+            "cancel_requested",
+            "pending",
             "running",
             "completed",
             "cancelled",

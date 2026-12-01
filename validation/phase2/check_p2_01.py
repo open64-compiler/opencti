@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from cti.backends.docker import DockerWorker
+from cti.docker_jobs import ACTIVE
 from cti.store import Store
 from validation.phase1.acceptance import read_json, service
 
@@ -120,7 +121,7 @@ def run(output, image):
         job = reply["data"]
         job_route = f"/v1/jobs/{job['id']}"
         deadline = time.monotonic() + 60
-        while job["state"] == "running" and time.monotonic() < deadline:
+        while job["state"] in ACTIVE and time.monotonic() < deadline:
             time.sleep(0.1)
             job = read_json(url, job_route)
         run_view = read_json(url, f"/v1/runs/{job['run_id']}")

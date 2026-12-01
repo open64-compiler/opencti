@@ -1,23 +1,26 @@
 """Bounded access to the local Docker CLI for the Phase 2 CPU worker."""
 
+from dataclasses import dataclass
 import json
 import os
 import re
 import subprocess
 from threading import Thread
 import time
+import uuid
 
 PLATFORM = "linux/amd64"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 OWNER_LABEL = "org.opencti.local-job"
+STORE_LABEL = "org.opencti.local-store"
 LIMITS = {"cpus": 1, "memory_mib": 512, "pids": 128, "timeout_seconds": 30}
 LOG_LIMIT = 64 * 1024
 
 PROBE = (
     'test -r /opt/cti/bin/TM.pl && test -x /usr/bin/perl && test -x /bin/bash '
     '&& test -x /usr/local/bin/perl && test -x /opt/open64/bin/opencc '
-    '&& command -v ksh >/dev/null && /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
+    '&& test -x /usr/bin/timeout && command -v ksh >/dev/null && /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
 )
 
 
@@ -25,6 +28,13 @@ class WorkerError(ValueError):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True)
+class Container:
+    id: str
+    state: str
+    exit_code: int
 
 
 class DockerWorker:
@@ -35,24 +45,31 @@ class DockerWorker:
 
     def options(self, name, owner):
         return [
-            "docker", "run", "--rm", "--pull=never", "--platform", PLATFORM,
+            "--pull=never", "--platform", PLATFORM,
             "--name", name, "--label", f"{OWNER_LABEL}={owner}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m", "--shm-size", "16m",
             "--cpus", str(LIMITS["cpus"]), "--memory", f'{LIMITS["memory_mib"]}m',
-            "--pids-limit", str(LIMITS["pids"]), "--ulimit", "fsize=8388608:8388608", "--log-driver", "none",
+            "--pids-limit", str(LIMITS["pids"]), "--ulimit", "fsize=8388608:8388608",
         ]
 
-    def preflight(self, owner):
+    @staticmethod
+    def require_local():
         endpoint = os.environ.get("DOCKER_HOST") if not os.environ.get("DOCKER_CONTEXT") else None
-        try:
-            if not endpoint:
+        if not endpoint:
+            try:
                 endpoint = subprocess.check_output(
                     ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
                     text=True, stderr=subprocess.PIPE, timeout=5,
                 ).strip()
-            if not endpoint.startswith("unix://"):
-                raise WorkerError("docker_not_local", "Select a local Unix-socket Docker context")
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise WorkerError("docker_unavailable", "The local Docker context is unavailable") from exc
+        if not endpoint.startswith("unix://"):
+            raise WorkerError("docker_not_local", "Select a local Unix-socket Docker context")
+
+    def preflight(self, owner):
+        self.require_local()
+        try:
             engine = subprocess.check_output(
                 ["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"],
                 text=True, stderr=subprocess.PIPE, timeout=5,
@@ -77,7 +94,7 @@ class DockerWorker:
         if (image.get("Config") or {}).get("Volumes"):
             raise WorkerError("incompatible_image", "Worker declares an unapproved image volume")
         code, raw, state = self.run(
-            owner, "probe", ["/bin/sh", "-ec", PROBE], [], timeout=10,
+            f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", PROBE], [], timeout=10,
         )
         version = next((line for line in raw.decode("utf-8", errors="replace").splitlines()
                         if line.startswith("Open64 Compiler Suite:")), None)
@@ -108,14 +125,84 @@ class DockerWorker:
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             return False
 
-    def run(self, owner, purpose, command, mounts, *, timeout, stop=None):
-        name = f"opencti-{purpose}-{owner}"
-        args = self.options(name, owner)
+    @staticmethod
+    def mount_args(mounts):
+        args = []
         for source, target, read_only in mounts:
             if any(character in str(source) for character in (",", "\r", "\n")):
                 raise WorkerError("invalid_mount", "The local work path cannot be passed to Docker")
             args += ["--mount", f"type=bind,src={source},dst={target}" + (",readonly" if read_only else "")]
-        args += ["--entrypoint", command[0], self.image, *command[1:]]
+        return args
+
+    @staticmethod
+    def cli(*args, timeout=5, missing=False):
+        try:
+            result = subprocess.run(["docker", *args], capture_output=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise WorkerError("docker_disconnected", "Docker did not confirm the worker operation") from exc
+        if result.returncode:
+            if missing and (b"No such object:" in result.stderr or b"No such container:" in result.stderr):
+                return None
+            raise WorkerError("docker_disconnected", "Docker did not confirm the worker operation")
+        return result
+
+    def engine_id(self):
+        self.require_local()
+        identifier = self.cli("info", "--format", "{{.ID}}").stdout.decode().strip()
+        if not identifier or "<no value>" in identifier:
+            raise WorkerError("docker_disconnected", "Docker engine identity is unavailable")
+        return identifier
+
+    def inspect(self, name, owner, scope, identifier=None):
+        result = self.cli("container", "inspect", identifier or name, missing=True)
+        if result is None:
+            return None
+        try:
+            data, = json.loads(result.stdout)
+            labels = data["Config"]["Labels"] or {}
+            found, state = data["Id"], data["State"]
+            if (not CONTAINER_ID.fullmatch(found) or (identifier is not None and found != identifier)
+                    or data["Name"] != "/" + name or labels.get(OWNER_LABEL) != owner
+                    or labels.get(STORE_LABEL) != scope or data["Image"] != self.image):
+                raise ValueError("container binding mismatch")
+            status = state["Status"]
+            if status == "created" and not state["StartedAt"].startswith("0001-01-01"):
+                raise ValueError("created state contradicts start history")
+            if status not in ("created", "running", "exited", "dead") or type(state["ExitCode"]) is not int:
+                raise WorkerError("docker_disconnected", "Docker has not settled the worker state")
+            return Container(found, status, state["ExitCode"])
+        except (KeyError, TypeError, ValueError) as exc:
+            if isinstance(exc, WorkerError):
+                raise
+            raise WorkerError("worker_identity_unverified", "Docker worker ownership could not be verified") from exc
+
+    def create(self, name, owner, scope, command, mounts, timeout):
+        self.cli(
+            "create", *self.options(name, owner), "--label", f"{STORE_LABEL}={scope}",
+            "--init", "--stop-timeout", "1",
+            "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1",
+            "--log-opt", "compress=false",
+            *self.mount_args(mounts), "--entrypoint", "/usr/bin/timeout", self.image,
+            "--kill-after=2s", f"{timeout}s", *command,
+        )
+
+    def start(self, container):
+        self.cli("container", "start", container.id)
+
+    def stop(self, container):
+        self.cli("container", "stop", "--time", "1", container.id)
+
+    def logs(self, container):
+        result = self.cli("container", "logs", container.id)
+        return result.stdout[-LOG_LIMIT:], result.stderr[-LOG_LIMIT:]
+
+    def remove(self, container):
+        self.cli("container", "rm", container.id, missing=True)
+
+    def run(self, owner, purpose, command, mounts, *, timeout, stop=None):
+        name = f"opencti-{purpose}-{owner}"
+        args = ["docker", "run", "--rm", *self.options(name, owner), "--log-driver", "none",
+                *self.mount_args(mounts), "--entrypoint", command[0], self.image, *command[1:]]
         output = bytearray()
         try:
             process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
