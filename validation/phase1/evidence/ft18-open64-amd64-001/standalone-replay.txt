@@ -1,0 +1,20 @@
+FT18 platform linux/amd64
+FT18 compiler /opt/open64/bin/opencc
+bfb2111a1013df75c77140a06e5cfe72ef2cf869f730835044c7c43800a4c101  /opt/open64/bin/opencc
+FT18 phase compile 0
+FT18 phase link 0
+  Class:                             ELF64
+  Machine:                           Advanced Micro Devices X86-64
+FT18 phase run 0
+FT18 phase compare 1
+--- expected.out
++++ actual.out
+@@ -1 +1 @@
+-expected
++actual
+FT18 actual actual
+FT18 expected expected
+FT18 private work writable
+FT18 baseline read-only
+08e9e9a79f9aa79349f7775eb2fcc65a82d0ded7c20be4d6a3baa35bd51ceb30  /capture/source/output_mismatch.c
+1ea7a9b77da8c725742658e48d686d50bdaaf7f8b0289b1061adec3d249e5071  /capture/baseline/output_mismatch.out

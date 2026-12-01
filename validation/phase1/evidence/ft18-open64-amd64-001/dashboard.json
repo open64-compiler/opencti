@@ -1,0 +1,21 @@
+{
+  "browser": "158.0.8127.88",
+  "attempt": "62e9f0b5880474fc44512cd3213648517b1e7e6c95e1a05e3028015028a2999a",
+  "observed_status": "DiffPgmOut",
+  "inspected": [
+    "source.c",
+    "actual.out",
+    "expected.out",
+    "comparison.diff"
+  ],
+  "phase_recipes": [
+    "compile",
+    "link",
+    "run",
+    "compare"
+  ],
+  "baseline_read_only": true,
+  "bundle_downloaded": true,
+  "script_errors": [],
+  "write_requests": []
+}

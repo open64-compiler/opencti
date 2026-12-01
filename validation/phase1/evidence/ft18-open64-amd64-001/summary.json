@@ -1,0 +1,61 @@
+{
+  "capture_utc": "2026-12-01T03:51:42.749285+00:00",
+  "opencti_revision": "2225076d53688d40ad53e9170d3d61c7199e0ff8",
+  "scope": "Controlled FT03 output mismatch with the checked-in Open64 compiler",
+  "compiler": {
+    "path": "/opt/open64/bin/opencc",
+    "sha256": "bfb2111a1013df75c77140a06e5cfe72ef2cf869f730835044c7c43800a4c101",
+    "version": "Open64 Compiler Suite: Version 5.0\nBuilt on: 2026-12-01 03:48:45 +0000\nThread model: posix\nGNU gcc version 4.2.0 (Open64 5.0 driver)",
+    "revision": "2fc99993a93a0b70ce2a390986549408f1246ec7"
+  },
+  "platform": "linux/amd64",
+  "image": {
+    "id": "sha256:7ee7560260115b806bf52b66a07851a700317a4e726db0a49412ed3ce025db46",
+    "archive": null,
+    "archive_sha256": "7fb1a9e00820b605c70f7abbbb6abccbee8f64603c4ef69429806cfde9b1d128",
+    "archive_bytes": 1746094080
+  },
+  "phases": {
+    "compile": 0,
+    "link": 0,
+    "run": 0,
+    "compare": 1
+  },
+  "actual": "actual",
+  "expected": "expected",
+  "status": "passed",
+  "dashboard_stopped_before_replay": true,
+  "dashboard_url": "http://127.0.0.1:61494",
+  "capture_and_replay_stdout_identical": true,
+  "baseline_read_only": true,
+  "private_workspace_writable": true,
+  "source_and_dashboard_evidence_unchanged": true,
+  "verified_archive_loaded_for_replay": true,
+  "bundled_launcher_used": true,
+  "private_sessions_removed": true,
+  "dashboard": {
+    "browser": "158.0.8127.88",
+    "attempt": "62e9f0b5880474fc44512cd3213648517b1e7e6c95e1a05e3028015028a2999a",
+    "observed_status": "DiffPgmOut",
+    "inspected": [
+      "source.c",
+      "actual.out",
+      "expected.out",
+      "comparison.diff"
+    ],
+    "phase_recipes": [
+      "compile",
+      "link",
+      "run",
+      "compare"
+    ],
+    "baseline_read_only": true,
+    "bundle_downloaded": true,
+    "script_errors": [],
+    "write_requests": []
+  },
+  "baseline_sha256": "1ea7a9b77da8c725742658e48d686d50bdaaf7f8b0289b1061adec3d249e5071",
+  "bundle_sha256": "4bc47bcd10d4517ba2eda1e8d7a59e7fa69dadd32eeaa4ec1c0597d3b33de08f",
+  "session_spec_sha256": "b0a88b3f0a333e1529bd1178cc22c906f92633058ae0b15c5744bdffa7f902bf",
+  "completed_utc": "2026-12-01T03:52:35.074022+00:00"
+}

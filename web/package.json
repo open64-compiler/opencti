@@ -1,0 +1,11 @@
+{
+  "name": "opencti-local-dashboard",
+  "private": true,
+  "scripts": {
+    "build": "tsc --project tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "playwright-core": "1.62.1"
+  }
+}
