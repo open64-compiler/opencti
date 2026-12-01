@@ -1,0 +1,158 @@
+# Run the OpenCTI GEMM demo on H20
+
+This walkthrough submits the OpenCTI CUDA test unit from your laptop through the site's deployed reservation gateway. Ask the site operator for your SSH login, host key fingerprint, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. Use an OpenCTI checkout with `tools/cti-gpu` and the Slurm adapter fix for `squeue --name` and `scancel --name`. The site must provision the gateway profile and worker for your account.
+
+## Download OpenCTI
+
+On your laptop, clone the repository and enter the checkout:
+
+```sh
+git clone https://github.com/open64-compiler/opencti.git
+cd opencti
+```
+
+To try the integration while PR #23 is under review, fetch and switch to its branch:
+
+```sh
+git fetch origin pull/23/head:opencti-h20-demo
+git switch opencti-h20-demo
+```
+
+Once the integration is merged, use the default branch. Run the remaining commands from the checkout.
+
+## 1. Set up SSH from your laptop
+
+Create a dedicated key with a passphrase. If the key file already exists, reuse it or choose a new filename.
+
+```sh
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_opencti_h20 -C "opencti-h20"
+ssh-add ~/.ssh/id_ed25519_opencti_h20
+```
+
+Add this entry to `~/.ssh/config`, replacing the host, port, and login with the values the site gave you:
+
+```sshconfig
+Host opencti-h20
+    HostName submit.example.org
+    Port 22
+    User YOUR_LOGIN
+    IdentityFile ~/.ssh/id_ed25519_opencti_h20
+    IdentitiesOnly yes
+```
+
+If the site manages SSH keys, give the operator only the `id_ed25519_opencti_h20.pub` file. If the site permits self-enrollment, use your server password once to install the public key. Verify the host key fingerprint with the operator when you first connect.
+
+```sh
+ssh opencti-h20 '
+  set -e
+  umask 077
+  mkdir -p "$HOME/.ssh"
+  chmod 700 "$HOME/.ssh"
+  touch "$HOME/.ssh/authorized_keys"
+  chmod 600 "$HOME/.ssh/authorized_keys"
+  IFS= read -r key
+  if ! grep -qxF -- "$key" "$HOME/.ssh/authorized_keys"; then
+    printf "\n%s\n" "$key" >> "$HOME/.ssh/authorized_keys"
+  fi
+' < ~/.ssh/id_ed25519_opencti_h20.pub
+
+ssh -o BatchMode=yes opencti-h20 'hostname; id -un; command -v cti-gpu'
+```
+
+The last command should print the submit host, your login, and the gateway executable path without prompting. Keep the private key on your laptop.
+
+## 2. Stage the GEMM unit
+
+Get the CUDA/H20 fixture from the test maintainer. The validated demo uses `gemm_driver.cu` for the host-side driver and CPU reference, and `selected.cu` for the generated GPU kernel. Keep both CUDA files and the launcher in the test unit:
+
+```text
+gpu_test/
+└── CUDA/h20/
+    ├── tmconfig
+    └── Src/
+        ├── gemm_driver.cu
+        ├── run_h20_gemm.sh
+        └── selected.cu
+```
+
+For Test Manager discovery, set `CTI_GROUPS` to the local `gpu_test` root and use `SELECTIONS=CUDA/h20`. This walkthrough submits the executable directly through the reservation CLI. The demo stages the timed `Makefile.CTI` from this checkout. It builds both sources and creates an empty `compare.results` after the numerical check passes.
+
+Run these commands from your OpenCTI checkout. Substitute the profile and paths supplied by your site. These commands assume a staging path without spaces and a pre-existing staging root.
+
+```sh
+CLI=./tools/cti-gpu
+PROFILE=h20-pilot
+CTI_GROUPS=/absolute/local/path/to/gpu_test
+STAGING=/absolute/remote/staging/root
+SRC="$CTI_GROUPS/CUDA/h20/Src"
+
+"$CLI" --host opencti-h20 list --profile "$PROFILE"
+ssh opencti-h20 'test -x /usr/local/cuda/bin/nvcc && command -v make'
+
+ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+WORK="$STAGING/gemm-$ID"
+ssh opencti-h20 "umask 077; mkdir -- '$WORK'"
+scp "$SRC"/gemm_driver.cu "$SRC"/selected.cu "$SRC"/run_h20_gemm.sh \
+  validation/h20-pilot/Makefile.CTI "opencti-h20:$WORK/"
+ssh opencti-h20 "umask 077; cat > '$WORK/launch.sh' && chmod u+x '$WORK/launch.sh' '$WORK/run_h20_gemm.sh'" <<'LAUNCH'
+#!/bin/sh
+export NVCC=/usr/local/cuda/bin/nvcc
+exec ./run_h20_gemm.sh
+LAUNCH
+printf 'Reservation ID %s\n' "$ID"
+```
+
+Update the toolkit path in both commands if the site uses a different installation. The demo targets `sm_90`.
+
+## 3. Submit and verify
+
+During the approved window, submit the staged launcher. The pilot profile reserves the whole eight-GPU node, and this demo uses one GPU.
+
+```sh
+"$CLI" --host opencti-h20 submit --profile "$PROFILE" \
+  --reservation-id "$ID" --work-dir "$WORK" --time-minutes 5 -- "$WORK/launch.sh"
+
+"$CLI" --host opencti-h20 get --profile "$PROFILE" "$ID"
+```
+
+Save the ID and repeat `get` until the state is `completed`, allocation is `released`, and the Slurm exit code is `0`. If SSH drops after submission, query that same ID. If you retry submission, reuse the same ID and identical job arguments.
+
+Download the stdout and stderr paths returned by `get`, along with the success marker. Replace the example job ID below with `slurm.job_id` from the response.
+
+```sh
+JOB_ID=12345
+RESULTS="./gemm-results-$ID"
+mkdir -p "$RESULTS"
+scp "opencti-h20:$WORK/slurm-$JOB_ID.out" "$RESULTS/stdout.log"
+scp "opencti-h20:$WORK/slurm-$JOB_ID.err" "$RESULTS/stderr.log"
+scp "opencti-h20:$WORK/compare.results" "$RESULTS/compare.results"
+grep -F 'PASS: 16384 FP32 results match the CPU reference' "$RESULTS/stdout.log"
+test -f "$RESULTS/compare.results" && test ! -s "$RESULTS/compare.results"
+grep -E '^(compile|execution)_wall_seconds=' "$RESULTS/stdout.log"
+```
+
+The compile time measures the `nvcc` invocation. The execution time covers the full GEMM program, including CUDA setup and CPU validation. One H20 validation run recorded 2.032 seconds for compilation and 3.253 seconds for execution.
+
+## Run tests and review results in your browser
+
+If the submit host is also the compute node, you can stage, submit, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.
+
+```sh
+./validation/h20-pilot/run-cti-test.sh --host opencti-h20 --profile h20-pilot \
+  --groups /absolute/local/path/to/gpu_test --node h20-01 \
+  --staging /absolute/remote/staging/root --unit CUDA/h20 --open
+```
+
+To run more tests, repeat `--unit` with another path relative to your test root. Each additional unit needs a `tmconfig` beside `Src/`, and a `Src/run-cti-test.sh` launcher. The launcher runs from the staged directory and should exit nonzero on failure and create an empty `compare.results` on success. Keep build artifacts out of `Src/`. Units run sequentially and each gets its own whole-node reservation.
+
+Use `--nvcc /absolute/path/to/nvcc` to override the default CUDA toolkit path. If the command is interrupted before release, use the printed resume command to finish collecting the same attempt.
+
+The results page lists saved attempts, their verdicts and Slurm states, compile and execution times when reported, and links to the logs. Open it again without contacting the server:
+
+```sh
+./validation/h20-pilot/run-cti-test.sh --report-only --open
+```
+
+The page and logs are under `~/opencti-h20-results`. Use `--results DIR` for a different local directory.

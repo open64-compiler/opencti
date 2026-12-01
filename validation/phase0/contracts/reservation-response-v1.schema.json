@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open64-compiler.github.io/opencti/contracts/reservation-response-v1.schema.json",
+  "title": "GPU reservation subsystem response",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-response/v1"
+        },
+        "ok": {
+          "const": true
+        },
+        "operation": {
+          "enum": [
+            "submit",
+            "get",
+            "cancel"
+          ]
+        },
+        "reservation": {
+          "$ref": "#/$defs/reservation"
+        }
+      },
+      "required": [
+        "schema",
+        "ok",
+        "operation",
+        "reservation"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-response/v1"
+        },
+        "ok": {
+          "const": true
+        },
+        "operation": {
+          "const": "list"
+        },
+        "reservations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reservation"
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "ok",
+        "operation",
+        "reservations"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-response/v1"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      },
+      "required": [
+        "schema",
+        "ok",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "reservation-id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "reservation": {
+      "type": "object",
+      "properties": {
+        "reservation_id": {
+          "$ref": "#/$defs/reservation-id"
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "submitting",
+            "queued",
+            "running",
+            "finishing",
+            "completed",
+            "failed",
+            "timed_out",
+            "cancelled"
+          ]
+        },
+        "allocation": {
+          "enum": [
+            "unconfirmed",
+            "held",
+            "released"
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cluster": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+                },
+                "job_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "state": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "exit_code": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "signal": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cluster",
+                "job_id",
+                "state",
+                "reason",
+                "exit_code",
+                "signal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observation": {
+          "enum": [
+            "current",
+            "stale",
+            "none"
+          ]
+        },
+        "last_observed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logs": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "stdout": {
+                  "type": "string",
+                  "pattern": "^/[^\\u0000]+$"
+                },
+                "stderr": {
+                  "type": "string",
+                  "pattern": "^/[^\\u0000]+$"
+                }
+              },
+              "required": [
+                "stdout",
+                "stderr"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "reservation_id",
+        "profile",
+        "state",
+        "allocation",
+        "cancel_requested",
+        "slurm",
+        "observation",
+        "last_observed_at",
+        "logs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "observation": {
+                "const": "none"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "last_observed_at": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "last_observed_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "queued",
+                  "running",
+                  "finishing",
+                  "completed",
+                  "timed_out"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slurm": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "allocation": {
+                "const": "held"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slurm": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_version",
+            "forbidden",
+            "not_found",
+            "id_conflict",
+            "policy_rejected",
+            "backend_unavailable",
+            "internal_error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

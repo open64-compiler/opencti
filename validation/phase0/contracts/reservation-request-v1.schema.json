@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open64-compiler.github.io/opencti/contracts/reservation-request-v1.schema.json",
+  "title": "GPU reservation subsystem request",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-request/v1"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "operation": {
+          "const": "submit"
+        },
+        "reservation_id": {
+          "$ref": "#/$defs/reservation-id"
+        },
+        "job": {
+          "$ref": "#/$defs/job"
+        }
+      },
+      "required": [
+        "schema",
+        "profile",
+        "operation",
+        "reservation_id",
+        "job"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-request/v1"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "operation": {
+          "enum": [
+            "get",
+            "cancel"
+          ]
+        },
+        "reservation_id": {
+          "$ref": "#/$defs/reservation-id"
+        }
+      },
+      "required": [
+        "schema",
+        "profile",
+        "operation",
+        "reservation_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.reservation-request/v1"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "operation": {
+          "const": "list"
+        }
+      },
+      "required": [
+        "schema",
+        "profile",
+        "operation"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "profile": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    },
+    "reservation-id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "job": {
+      "type": "object",
+      "properties": {
+        "work_dir": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]+$"
+        },
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "pattern": "^/[^\\u0000]+$"
+            }
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "time_minutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "work_dir",
+        "argv",
+        "time_minutes"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

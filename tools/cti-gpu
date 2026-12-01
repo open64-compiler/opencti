@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Submit, inspect, and cancel OpenCTI reservations on an H20 Slurm site."""
+
+from cti_reservation.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

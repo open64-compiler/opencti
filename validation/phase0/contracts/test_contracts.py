@@ -18,9 +18,12 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises((ValueError, ValidationError)):
             validate(record)
 
-    def test_all_ten_design_records(self):
+    def test_all_design_records(self):
         paths = list((HERE / 'examples').glob('*.json'))
-        self.assertEqual(len(paths), 10)
+        self.assertEqual(
+            {path.stem for path in paths},
+            {path.name[:-len('-v1.schema.json')] for path in HERE.glob('*-v1.schema.json')},
+        )
         for path in paths:
             self.assertEqual(validate(json.loads(path.read_text())), path.stem)
 

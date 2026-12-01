@@ -56,3 +56,14 @@ documents opt-in legacy dashboard setup and original-run identity checks.
 Dashboard URLs, deployed paths and catalog settings are configured by each
 organization for its proprietary server or on-premises cloud; see the
 installation and debugging-session guides for the server and Mac settings.
+
+H20 GPU reservations
+--------------------
+
+The reservation worker runs on an SSH-accessible Slurm submit host. Manual
+commands and Test Manager's JSON requests use the same API and per-user
+SQLite journal. Slurm queues accepted reservations and enforces exclusive
+node allocation and wall time.
+
+  Deployment and commands: tools/cti_reservation/README.md
+  API and Test Manager:    validation/phase0/contracts/reservation-api.md

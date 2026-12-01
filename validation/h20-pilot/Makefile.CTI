@@ -1,0 +1,18 @@
+SHELL := /bin/bash
+NVCC ?= nvcc
+
+.PHONY: compile validate
+
+compile: gemm_driver
+
+gemm_driver: gemm_driver.cu selected.cu
+	@TIMEFORMAT='compile_wall_seconds=%3R'; \
+	{ time "$(NVCC)" -std=c++11 -arch=sm_90 --fmad=false gemm_driver.cu selected.cu -o "$@" 2>&3; } 3>&2 2>&1
+
+validate:
+	rm -f compare.results
+	@TIMEFORMAT='execution_wall_seconds=%3R'; \
+	{ time ./gemm_driver 2>&3; } 3>&2 2>&1
+	: > compare.results
+
+.DELETE_ON_ERROR:
