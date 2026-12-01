@@ -17,6 +17,9 @@
     },
     {
       "$ref": "#/$defs/error_response"
+    },
+    {
+      "$ref": "#/$defs/snapshot_response"
     }
   ],
   "$defs": {
@@ -27,16 +30,34 @@
       "maxLength": 64
     },
     "plan_request": {
-      "type": "object",
-      "properties": {
-        "case": {
-          "const": "FT03"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "case": {
+              "const": "FT03"
+            }
+          },
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "test": {
+              "type": "string",
+              "pattern": "^Regression(?:/[A-Za-z0-9_+.-]+){2,}$",
+              "maxLength": 160
+            }
+          },
+          "required": [
+            "test"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "case"
-      ],
-      "additionalProperties": false
+      ]
     },
     "submission_request": {
       "type": "object",
@@ -63,10 +84,15 @@
           "const": "opencti.local-docker-plan/v1"
         },
         "case": {
-          "const": "FT03"
+          "enum": [
+            "FT03",
+            "regression"
+          ]
         },
         "test": {
-          "const": "Regression/FT03/output_mismatch.c"
+          "type": "string",
+          "pattern": "^Regression(?:/[A-Za-z0-9_+.-]+){2,}$",
+          "maxLength": 160
         },
         "image_id": {
           "type": "string",
@@ -246,6 +272,112 @@
       "required": [
         "version",
         "error"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.local-docker-snapshot/v1"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "input_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "baseline_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "image_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "minLength": 71,
+          "maxLength": 71
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "read_only": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "destination",
+              "read_only"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mode": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 511
+              },
+              "sha256": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/sha256"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "mode",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "plan_id",
+        "input_sha256",
+        "baseline_sha256",
+        "image_id",
+        "mounts",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/snapshot"
+        }
+      },
+      "required": [
+        "version",
+        "data"
       ],
       "additionalProperties": false
     }

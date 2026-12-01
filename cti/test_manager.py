@@ -26,7 +26,7 @@ export LANG=C LC_ALL=C
 
 
 
-def collect_artifacts(directory, filenames, *, single_link=False):
+def collect_artifacts(directory, filenames):
     files = {}
     for label, filename in filenames.items():
         path = directory / filename
@@ -34,17 +34,16 @@ def collect_artifacts(directory, filenames, *, single_link=False):
             details = path.lstat()
         except FileNotFoundError:
             continue
-        if (stat.S_ISREG(details.st_mode) and details.st_size <= 1024 * 1024
-                and (not single_link or details.st_nlink == 1)):
+        if stat.S_ISREG(details.st_mode) and details.st_size <= 1024 * 1024:
             files[label] = path.read_bytes()
     return files
 
 
-def run_arguments(unit, filenames):
-    argv = ["/opt/cti/bin/TM.pl", "-nod", "-nomail", "-f", "/cti-input/run.opt",
-            "-w", "/cti-output/work", "-l", "/cti-output/summary.log"]
+def run_arguments(unit, filenames, *, input_root="/cti-input", output_root="/cti-output"):
+    argv = ["/opt/cti/bin/TM.pl", "-nod", "-nomail", "-f", f"{input_root}/run.opt",
+            "-w", f"{output_root}/work", "-l", f"{output_root}/summary.log"]
     overrides = {
-        "CTI_GROUPS": "/cti-input/groups", "SELECTIONS": unit, "TESTS": " ".join(filenames),
+        "CTI_GROUPS": f"{input_root}/groups", "SELECTIONS": unit, "TESTS": " ".join(filenames),
         "CC": "/opt/open64/bin/opencc", "CXX": "/opt/open64/bin/openCC", "FC": "/opt/open64/bin/openf90",
         "CLEAN": "false", "SEND_LOG": "false", "CTI_REPORT_PASSES": "true",
     }
@@ -53,40 +52,50 @@ def run_arguments(unit, filenames):
     return argv + ["run"]
 
 
-def completed_unit(result_dir, unit, stems, max_file_bytes=None):
-    def read(path):
-        if max_file_bytes is None:
-            return path.read_bytes()
-        details = path.lstat()
-        if not stat.S_ISREG(details.st_mode) or details.st_nlink != 1 or details.st_size > max_file_bytes:
-            raise ValueError("Test Manager returned an invalid output file")
-        return path.read_bytes()
-
-    results = {}
-    known_tags = {line.split("@", 1)[0] for line in RESULT_TYPES.read_text().splitlines()
-                  if line and not line.startswith("#") and "@" in line}
-    log = read(result_dir / "summary.log")
+def reconcile(log, unit, stems, tags):
     counts = re.findall(COUNTS, log)
     if not counts or b"# End Time was" not in log:
         raise ValueError(f"Test Manager did not finish {unit}")
+    if tags.keys() != stems.keys():
+        raise ValueError(f"Test Manager did not return exactly the requested tests in {unit}")
+    known = {line.split("@", 1)[0] for line in RESULT_TYPES.read_text().splitlines()
+             if line and not line.startswith("#") and "@" in line}
+    for stem, tag in tags.items():
+        if tag not in known or tag in UNAVAILABLE or tag.endswith("InternalError") or tag.startswith("CopyFail"):
+            raise ValueError(f"{unit}/{stems[stem]} is not comparable ({tag or 'missing result'})")
+    passed = sum(tag == "SuccessExec" for tag in tags.values())
+    if tuple(map(int, counts[-1])) != (len(stems), passed, len(stems) - passed, 0):
+        raise ValueError(f"Test Manager summary disagrees with the case results in {unit}")
+
+
+def result_paths(stem):
+    return {
+        "actual.out": stem + ".out", "comparison.diff": stem + ".out.diff",
+        "compiler.stderr": stem + ".err", "compile.sh": stem + ".compile.sh",
+        "link.sh": stem + ".link.sh", "run.sh": stem + ".run.sh",
+    }
+
+
+def completed_unit(result_dir, unit, stems):
+    log = (result_dir / "summary.log").read_bytes()
     directory = result_dir / "work" / unit
     if result_dir.resolve() not in directory.resolve().parents:
         raise ValueError("Test Manager work directory is outside its output root")
-    observed = {path.stem: path for path in directory.glob("*.result") if not path.is_symlink()}
-    if observed.keys() != stems.keys():
-        raise ValueError(f"Test Manager did not return exactly the requested tests in {unit}")
-    passed = 0
-    for stem, filename in stems.items():
-        tag = read(observed[stem]).decode().strip()
-        if tag not in known_tags or tag in UNAVAILABLE or tag.endswith("InternalError") or tag.startswith("CopyFail"):
-            raise ValueError(f"{unit}/{filename} is not comparable ({tag or 'missing result'})")
-        passed += tag == "SuccessExec"
-        artifacts = collect_artifacts(directory, {
-            "actual.out": stem + ".out", "comparison.diff": stem + ".out.diff",
-            "compiler.stderr": stem + ".err", "compile.sh": stem + ".compile.sh",
-            "link.sh": stem + ".link.sh", "run.sh": stem + ".run.sh",
-        }, single_link=max_file_bytes is not None)
-        results[f"{unit}/{filename}"] = (tag, artifacts)
-    if tuple(map(int, counts[-1])) != (len(stems), passed, len(stems) - passed, 0):
-        raise ValueError(f"Test Manager summary disagrees with the case results in {unit}")
-    return results, log
+    tags = {path.stem: path.read_text().strip()
+            for path in directory.glob("*.result") if not path.is_symlink()}
+    reconcile(log, unit, stems, tags)
+    return {f"{unit}/{filename}": (tags[stem], collect_artifacts(directory, result_paths(stem)))
+            for stem, filename in stems.items()}, log
+
+
+def completed_archive(files, unit, filename):
+    """Read an exact case result without extracting Linux work paths on the host."""
+    log = files.get("summary.log", b"")
+    directory = f"work/{unit}/"
+    stem = Path(filename).stem
+    tags = {Path(name).stem: raw.decode().strip() for name, raw in files.items()
+            if name.startswith(directory) and "/" not in name[len(directory):] and name.endswith(".result")}
+    reconcile(log, unit, {stem: filename}, tags)
+    artifacts = {label: files[directory + name] for label, name in result_paths(stem).items()
+                 if directory + name in files and len(files[directory + name]) <= 1024 * 1024}
+    return tags[stem], artifacts, log

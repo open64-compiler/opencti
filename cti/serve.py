@@ -73,12 +73,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
         if ROOT in config.parents:
             raise ValueError("session configuration must be outside the checkout")
         sessions = SessionBindings(config)
-    docker = client_token = None
+    docker = client_token = source = approvals = None
     if docker_config is not None:
         path = docker_config.absolute()
         if path.resolve() == ROOT or ROOT in path.resolve().parents:
             raise ValueError("Docker configuration must be outside the checkout")
-        docker, client_token = load_docker_config(path)
+        docker, client_token, source, approvals = load_docker_config(path)
     jobs = None
     # The journal head is atomically published. Each HTTP request uses one catalog
     # snapshot and rebuilds only after a new commit or checkpoint.
@@ -111,7 +111,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
-            jobs = DockerJobs(Store(root), docker)
+            jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
         if sessions is not None or jobs is not None:
             origin = f"http://127.0.0.1:{server.server_address[1]}"

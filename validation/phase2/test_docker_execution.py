@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 
 from cti.backends.docker import DockerWorker, WorkerError
 from cti.serve import make_server
+from cti.snapshots import Entry, archive_entries, file_bytes, pack
 from cti.store import Store
 from validation.phase1.test_local_service import HTTPHarness
 
@@ -92,7 +93,7 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
         retained = {path.relative_to(self.root): path.read_bytes()
                     for path in self.root.rglob("*") if path.is_file()}
         self.assertEqual(original, retained)
-        self.assertEqual(self.store.records(), [])
+        self.assertEqual([row["kind"] for row in self.store.records()], ["pin"])
 
     def test_prerequisites_leave_planning_and_browsing_available(self):
         expected = ("docker_unavailable", "image_unavailable", "incompatible_image", "worker_prerequisite")
@@ -102,19 +103,26 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
                 status, body = self.submit(plan, code)
                 self.assertEqual((status, body["error"]["code"]), (503, code))
                 self.assertEqual(self.call(self.server, "GET", "/v1/campaigns")[2]["data"]["total"], 0)
-        self.assertEqual(self.store.records(), [])
+        self.assertEqual([row["kind"] for row in self.store.records()], ["pin"])
 
     def test_real_routes_commit_one_attempt_and_preserve_legacy_verdict(self):
+        used_master = b"expected\n"
+
         def execute(worker, owner, purpose, command, mounts, *, timeout, stop):
-            self.assertEqual((purpose, command[0], timeout), ("run", "/usr/bin/perl", 30))
+            self.assertEqual((purpose, command[0], timeout), ("run", "/bin/bash", 30))
+            self.assertIn("/usr/bin/perl", command)
             self.assertEqual([(target, ro) for _, target, ro in mounts],
                              [("/cti-input", True), ("/cti-output", False)])
+            entries = archive_entries((mounts[0][0] / "inputs.tar").read_bytes())
+            self.assertEqual(file_bytes(entries, "groups/Regression/FT03/Masters/output_mismatch.out"),
+                             b"expected\n")
             output = mounts[1][0]
-            case = output / "work/Regression/FT03"
-            case.mkdir(parents=True)
-            (case / "output_mismatch.result").write_text("DiffPgmOut\n")
-            (case / "output_mismatch.out").write_text("actual\n")
-            (output / "summary.log").write_text("# TOTAL TESTS=1, PASS=0, FAIL=1, RUNNING=0\n# End Time was now\n")
+            (output / "results.tar").write_bytes(pack({
+                "work/Regression/FT03/output_mismatch.result": Entry(0o644, b"DiffPgmOut\n"),
+                "work/Regression/FT03/output_mismatch.out": Entry(0o644, b"actual\n"),
+                "used-master.out": Entry(0o644, used_master),
+                "summary.log": Entry(0o644, b"# TOTAL TESTS=1, PASS=0, FAIL=1, RUNNING=0\n# End Time was now\n"),
+            }))
             return 0, b"stock Test Manager", "exited"
 
         plan = self.plan()
@@ -133,6 +141,16 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
             self.assertEqual(self.submit(plan, "local-key")[1]["data"], finished)
             probe.assert_called_once()
             worker.assert_called_once()
+            used_master = b"some other master\n"
+            invalid = self.submit(plan, "different-master")[1]["data"]
+            for _ in range(100):
+                _, result = self.json_call("GET", f"/v1/jobs/{invalid['id']}", {})
+                if result["data"]["state"] != "running":
+                    break
+                time.sleep(0.02)
+            blocked = result["data"]
+            self.assertEqual((blocked["state"], blocked["result_tag"]), ("incomplete", None))
+            self.assertEqual(blocked["error"]["code"], "baseline_unverified")
         _, _, response = self.call(self.server, "GET", f"/v1/runs/{job['run_id']}")
         self.assertEqual(response["data"]["totals"], [1, 0, 1])
         _, _, response = self.call(self.server, "GET", f"/v1/attempts/{job['attempt_id']}")

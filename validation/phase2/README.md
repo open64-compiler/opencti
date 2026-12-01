@@ -1,4 +1,4 @@
-# P2-01 local Docker execution
+# Phase 2 local Docker execution
 
 The first Phase 2 slice runs the retained FT03 output-mismatch control through stock Test Manager and Open64. It uses a private store and a pinned native Linux AMD64 image with an installed Open64 toolchain and configured Test Manager. The case prints `actual` against the retained `expected` master, so a completed comparison should report `DiffPgmOut`.
 
@@ -29,8 +29,30 @@ The service binds to `127.0.0.1`. Supply `Content-Type: application/json` on POS
 
 | Method and route | Payload or result |
 | --- | --- |
-| `POST /v1/run-plans` | `{"case":"FT03"}` returns the resolved image, input and baseline digests, resource limits, and plan ID. Planning uses the fixture and configuration on disk. |
+| `POST /v1/run-plans` | `{"case":"FT03"}` returns the resolved image, input and baseline digests, resource limits, and plan ID. Planning captures and retains the source packet before any Docker work. |
 | `POST /v1/run-plans/{id}/submissions` | `{"submission_key":"example-1"}` returns a job with run and attempt IDs. Repeat the same plan and key to retrieve the original job. |
+| `GET /v1/run-plans/{id}/snapshot` | Returns the retained input paths, modes, digests, image ID, and mount graph. |
 | `GET /v1/jobs/{id}` | Reads the recorded state, result tag, and any error. The run and attempt IDs also resolve through the existing dashboard API. |
 
-The controller checks Docker, the image identity and architecture, and the worker prerequisites before recording a job. It runs one active regression case per store on a worker with one CPU, 512 MiB of memory, a 128-process limit, and a 30-second execution deadline. It mounts only the staged fixture and private work directory, gives the worker a read-only container filesystem, and disables container networking. An incomplete run has no pass/fail totals. Clean controller shutdown stops its active job. A previously active job is reported as disconnected after an abrupt controller exit. Durable dispatch reconciliation and the public cancellation endpoint are P2-03 work. General dependency snapshots and retry-safe artifact collection are later milestones.
+The controller checks Docker, the image identity and architecture, and the worker prerequisites before recording a job. It runs one active regression case per store on a worker with one CPU, 512 MiB of memory, a 128-process limit, and a 30-second execution deadline. It mounts only the staged fixture and private work directory, gives the worker a read-only container filesystem, and disables container networking. An incomplete run has no pass/fail totals. Clean controller shutdown stops its active job. A previously active job is reported as disconnected after an abrupt controller exit. Durable dispatch reconciliation and the public cancellation endpoint are P2-03 work. Retry-safe collection and cleanup acknowledgements are P2-04 work.
+
+## P2-02 immutable regression inputs
+
+A plan retains its normalized input packet in the store journal and object backup. Submission uses that packet and the originally pinned image ID, including after a controller restart and source relocation. An unavailable image blocks submission. The dashboard exposes the snapshot manifest and its mount graph and labels the retained artifacts as inspection-only.
+
+With the stock FT03 configuration, post `{"case":"FT03"}` as before. To use another regression in the same workflow, add both of these fields to the private Docker configuration:
+
+- `inputs_archive` points to a local, uncompressed tar file. Include `groups/Regression/<unit>/Src/<case>`, its `Masters/<stem>.out`, normal group settings, and `run.opt`. The optional `dependencies/` and `initial-work/` trees are available under `OPENCTI_DEPENDENCIES` and `OPENCTI_INITIAL_WORK` in the worker. Include a `source.patch` to retain the dirty Git diff alongside the already-materialized source bytes.
+- `approved_masters` maps each exact test path to the SHA-256 of its approved output master. A changed master requires the owner's updated approval before planning. The next plan gets a new baseline identity, and the existing attempt continues to refer to its captured master.
+
+Post `{"test":"Regression/<unit>/<case>"}` to plan one allowlisted case. Archive paths are relative and case-sensitive. Input packets accept up to 256 regular files and directories and 2 MiB of expanded file contents. The worker unpacks each packet on its Linux filesystem and returns a result archive. The Mac never extracts the case paths. When Test Manager reports an output comparison, the controller checks that it used the captured master before publishing a comparable verdict. The compiler, stock framework, runtime, and stock comparator come from the pinned worker image.
+
+Use the live check to exercise a moved and replaced source archive, case-distinct C and C++ cases, a dirty header and initial build state, overlapping runs from two independent restored stores, and a newly approved master:
+
+```sh
+p202=$(mktemp -d)
+image=$(docker image inspect opencti-revision-pilot:open64-amd64 --format '{{.Id}}')
+python3 -B validation/phase2/check_p2_02.py --image "$image" --output "$p202/check"
+```
+
+The check covers the local regression path. General application build and replay sessions have their own acceptance cases.

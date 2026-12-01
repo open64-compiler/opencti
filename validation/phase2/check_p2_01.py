@@ -24,13 +24,13 @@ from validation.phase1.acceptance import read_json, service
 
 
 @contextmanager
-def open_controller(output, image):
+def open_controller(output, image, **inputs):
     output.mkdir(mode=0o700)
     store = Store.create(output / "state")
     token = secrets.token_urlsafe(32)
     config = output / "docker.json"
     config.touch(mode=0o600)
-    config.write_text(json.dumps({"image_id": image, "client_token": token}) + "\n")
+    config.write_text(json.dumps({"image_id": image, "client_token": token, **inputs}) + "\n")
     with service(store, docker_config=config) as url:
         yield url, store, {"Authorization": "Bearer " + token}
 
@@ -81,7 +81,7 @@ def check_prerequisite(output, image, expected):
             raise RuntimeError("planning or browsing depends on the worker")
         route = f"/v1/run-plans/{plan['data']['id']}/submissions"
         status, response = request(url, "POST", route, {"submission_key": expected}, headers)
-        if status != 503 or response["error"]["code"] != expected or store.records():
+        if status != 503 or response["error"]["code"] != expected or any(row["kind"] != "pin" for row in store.records()):
             raise RuntimeError(f"wrong result for {expected}: {response}")
         return response["error"]["code"]
 
