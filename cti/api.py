@@ -5,9 +5,11 @@ from hmac import compare_digest
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from typing import Callable, Mapping, Optional
 
 API_VERSION = "v1"
+JSON_LIMIT = 4096
 
 
 @dataclass(frozen=True)
@@ -28,7 +30,8 @@ class APIError(ValueError):
 @dataclass(frozen=True)
 class Route:
     read: Optional[Callable[[], dict]] = None
-    write: Optional[Callable[[], dict]] = None
+    write: Optional[Callable[..., dict]] = None
+    json_body: bool = False
 
     @property
     def methods(self):
@@ -83,6 +86,15 @@ class IntentPolicy:
             raise APIError(HTTPStatus.FORBIDDEN, "invalid_intent", "Valid browser intent is required")
 
 
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
 class LocalHandler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(10)
@@ -120,6 +132,28 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.problem(code, "invalid_http_request", HTTPStatus(code).phrase)
 
+    def read_json_object(self):
+        if header(self.headers, "Transfer-Encoding") is not None:
+            raise APIError(HTTPStatus.BAD_REQUEST, "invalid_body", "Use a fixed Content-Length")
+        length = header(self.headers, "Content-Length")
+        if length is None or not re.fullmatch(r"[1-9][0-9]{0,8}", length):
+            raise APIError(HTTPStatus.BAD_REQUEST, "invalid_body", "A bounded JSON body is required")
+        if int(length) > JSON_LIMIT:
+            raise APIError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body_too_large", "The JSON body exceeds 4096 bytes")
+        content_type = header(self.headers, "Content-Type") or ""
+        if content_type.split(";", 1)[0].strip().lower() != "application/json":
+            raise APIError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_content_type", "Use application/json")
+        try:
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                raise ValueError("incomplete body")
+            value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+            if not isinstance(value, dict):
+                raise ValueError("expected a JSON object")
+            return value
+        except (ValueError, RecursionError, OSError) as exc:
+            raise APIError(HTTPStatus.BAD_REQUEST, "invalid_body", "Expected a valid JSON object") from exc
+
     def dispatch(self):
         try:
             if header(self.headers, "Host") not in self.server.local_hosts:
@@ -139,7 +173,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 if self.server.intent_policy is None:
                     raise APIError(HTTPStatus.FORBIDDEN, "writes_disabled", "Mutation policy is unavailable")
                 self.server.intent_policy.authorize(self.headers)
-                data = route.write()
+                data = route.write(self.read_json_object()) if route.json_body else route.write()
             else:
                 data = route.read()
             if isinstance(data, Payload):
@@ -156,9 +190,16 @@ class LocalServer(ThreadingHTTPServer):
     """Bind to IPv4 loopback and serve the declared routes."""
 
     def __init__(self, port: int, routes: Mapping[str, Route], intent_policy: Optional[IntentPolicy] = None, resolver=None):
+        self.on_close = None
         super().__init__(("127.0.0.1", port), LocalHandler)
         self.routes = dict(routes)
         self.intent_policy = intent_policy
         self.resolver = resolver
         selected_port = self.server_address[1]
         self.local_hosts = {f"127.0.0.1:{selected_port}", f"localhost:{selected_port}"}
+
+    def server_close(self):
+        super().server_close()
+        if self.on_close:
+            close, self.on_close = self.on_close, None
+            close()

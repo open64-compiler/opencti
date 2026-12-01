@@ -19,6 +19,7 @@ from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, ROOT
 from .serve import DEFAULT_PORT
 from .store import Store, atomic_write, canonical, sha256
+from .test_manager import DEFAULT_OPTIONS, collect_artifacts, completed_unit, run_arguments
 from tools.cti_reservation.slurm import state_code
 
 GEMM = "CUDA/h20/gemm"
@@ -28,24 +29,6 @@ GEMM_HOST_INPUTS = (GEMM_RECIPE, "pilot_gemm.py", "gemm-openpy")
 DEFAULT_CAMPAIGN = "Open64 revisions"
 SOURCE_GEMM_CAMPAIGN = "Open64 GEMM source-to-H20"
 IMAGE_PLATFORM = "linux/amd64"
-RESULT_TYPES = ROOT / "conf/TestResultTypes.conf"
-COUNTS = rb"(?m)^# TOTAL TESTS=(\d+),\s+PASS=(\d+),\s+FAIL=(\d+),\s+RUNNING=(\d+)$"
-UNAVAILABLE = {
-    "Missing", "Cancelled", "UnknownUnitOrGroup", "DebugDriverRun", "NoMasterOut", "NoMasterErr",
-    "PreRunHookError", "PostRunHookError",
-}
-DEFAULT_OPTIONS = """\
-export CTI_TARGET_COMPILER=OPENCC
-export DATA_MODE=+DD64
-export DATA_MODE_MAPPING='+DD64/-m64'
-export CTI_OPT_SIGN=-
-export OPT_LEVEL=0
-export CTI_COMPILE_HOST_OS=Linux
-export CTI_RUN_HOST_OS=Linux
-export DTM_CPUARCH=x86_64
-export DTM_OPSYS=Linux
-export LANG=C LC_ALL=C
-"""
 
 
 def file_hash(path):
@@ -151,13 +134,6 @@ def compiler_prefix_identity(prefix):
     return sha256(canonical(files))
 
 
-def collect_artifacts(directory, filenames):
-    files = {}
-    for label, filename in filenames.items():
-        path = directory / filename
-        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 1024 * 1024:
-            files[label] = path.read_bytes()
-    return files
 
 
 def gemm_host_compile(groups, execution, output, signature, timeout):
@@ -238,8 +214,6 @@ def cpu_results(args, tests, groups, output):
     version, driver_digest = receipt.strip().rsplit("\n", 1)
     if "open64" not in version.lower():
         raise ValueError("the selected worker must run Open64")
-    known_tags = {line.split("@", 1)[0] for line in RESULT_TYPES.read_text().splitlines()
-                  if line and not line.startswith("#") and "@" in line}
     results, logs = {}, []
     for number, (unit, filenames) in enumerate(units.items(), 1):
         stems = {Path(name).stem: name for name in filenames}
@@ -249,45 +223,16 @@ def cpu_results(args, tests, groups, output):
         result_dir.mkdir()
         argv = command + mount(groups.parent, "/cti-input", True) + mount(result_dir, "/cti-output")
         name = "opencti-post-build-" + uuid.uuid4().hex
-        argv += ["--name", name, "--entrypoint", "/usr/bin/perl", image, "/opt/cti/bin/TM.pl",
-                 "-nod", "-nomail", "-f", "/cti-input/run.opt", "-w", "/cti-output/work",
-                 "-l", "/cti-output/summary.log"]
-        overrides = {
-            "CTI_GROUPS": "/cti-input/groups", "SELECTIONS": unit, "TESTS": " ".join(filenames),
-            "CC": "/opt/open64/bin/opencc", "CXX": "/opt/open64/bin/openCC", "FC": "/opt/open64/bin/openf90",
-            "CLEAN": "false", "SEND_LOG": "false", "CTI_REPORT_PASSES": "true",
-        }
-        for key, value in overrides.items():
-            argv += ["-x", f"{key}={value}"]
+        argv += ["--name", name, "--entrypoint", "/usr/bin/perl", image, *run_arguments(unit, filenames)]
         with (result_dir / "launcher.log").open("wb") as launcher:
             try:
-                subprocess.run(argv + ["run"], stdout=launcher, stderr=subprocess.STDOUT,
+                subprocess.run(argv, stdout=launcher, stderr=subprocess.STDOUT,
                                check=True, timeout=args.timeout)
             except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
                 raise
-        log = (result_dir / "summary.log").read_bytes()
-        counts = re.findall(COUNTS, log)
-        if not counts or b"# End Time was" not in log:
-            raise ValueError(f"Test Manager did not finish {unit}")
-        directory = result_dir / "work" / unit
-        observed = {path.stem: path for path in directory.glob("*.result") if not path.is_symlink()}
-        if observed.keys() != stems.keys():
-            raise ValueError(f"Test Manager did not return exactly the requested tests in {unit}")
-        passed = 0
-        for stem, filename in stems.items():
-            tag = observed[stem].read_text().strip()
-            if tag not in known_tags or tag in UNAVAILABLE or tag.endswith("InternalError") or tag.startswith("CopyFail"):
-                raise ValueError(f"{unit}/{filename} is not comparable ({tag or 'missing result'})")
-            passed += tag == "SuccessExec"
-            artifacts = collect_artifacts(directory, {
-                "actual.out": stem + ".out", "comparison.diff": stem + ".out.diff",
-                "compiler.stderr": stem + ".err", "compile.sh": stem + ".compile.sh",
-                "link.sh": stem + ".link.sh", "run.sh": stem + ".run.sh",
-            })
-            results[f"{unit}/{filename}"] = (tag, artifacts)
-        if tuple(map(int, counts[-1])) != (len(filenames), passed, len(filenames) - passed, 0):
-            raise ValueError(f"Test Manager summary disagrees with the case results in {unit}")
+        unit_results, log = completed_unit(result_dir, unit, stems)
+        results.update(unit_results)
         logs.append(log)
     worker = {"image": image, "version": version.splitlines()[0], "driver_sha256": driver_digest.split()[0]}
     if prefix_digest:

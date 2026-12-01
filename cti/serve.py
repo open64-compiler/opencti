@@ -10,6 +10,7 @@ from threading import Lock
 
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
+from .docker_jobs import DockerJobs, load_docker_config
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
 
@@ -55,11 +56,13 @@ def dashboard_page(policy):
     ))
 
 
-def make_server(port, state_dir=None, session_config=None):
+def make_server(port, state_dir=None, session_config=None, docker_config=None):
     static = routes()
     if state_dir is None:
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
+        if docker_config is not None:
+            raise ValueError("Docker execution requires a retained results store")
         return LocalServer(port, static)
     root = state_dir.resolve()
     if root == ROOT or ROOT in root.parents:
@@ -70,6 +73,13 @@ def make_server(port, state_dir=None, session_config=None):
         if ROOT in config.parents:
             raise ValueError("session configuration must be outside the checkout")
         sessions = SessionBindings(config)
+    docker = client_token = None
+    if docker_config is not None:
+        path = docker_config.absolute()
+        if path.resolve() == ROOT or ROOT in path.resolve().parents:
+            raise ValueError("Docker configuration must be outside the checkout")
+        docker, client_token = load_docker_config(path)
+    jobs = None
     # The journal head is atomically published. Each HTTP request uses one catalog
     # snapshot and rebuilds only after a new commit or checkpoint.
     head_path = root / "head.json"
@@ -79,6 +89,10 @@ def make_server(port, state_dir=None, session_config=None):
 
     def resolve(path, query, headers):
         nonlocal head, catalog
+        if jobs is not None:
+            route = jobs.resolve(path)
+            if route is not None:
+                return route
         with catalog_lock:
             try:
                 current = read_file(head_path)
@@ -95,9 +109,17 @@ def make_server(port, state_dir=None, session_config=None):
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
     })
     server = LocalServer(port, static, resolver=resolve)
-    if sessions is not None:
-        origin = f"http://127.0.0.1:{server.server_address[1]}"
-        server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32), token_urlsafe(32))
+    try:
+        if docker is not None:
+            jobs = DockerJobs(Store(root), docker)
+            server.on_close = jobs.close
+        if sessions is not None or jobs is not None:
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
+                                                client_token or token_urlsafe(32))
+    except (OSError, ValueError):
+        server.server_close()
+        raise
     server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy))
     return server
 
@@ -112,12 +134,13 @@ def main():
     parser.add_argument("--port", type=int, help="local loopback port (0 assigns a free port)")
     parser.add_argument("--state-dir", type=Path, help="private store created by cti.ingest")
     parser.add_argument("--session-bindings", type=Path, help="optional external Terminal registration map")
+    parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
-        server = make_server(port, args.state_dir, args.session_bindings)
+        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

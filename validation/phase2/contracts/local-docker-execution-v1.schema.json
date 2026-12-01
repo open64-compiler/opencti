@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open64-compiler.github.io/opencti/contracts/local-docker-execution-v1.schema.json",
+  "title": "OpenCTI local Docker execution v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/plan_request"
+    },
+    {
+      "$ref": "#/$defs/submission_request"
+    },
+    {
+      "$ref": "#/$defs/plan_response"
+    },
+    {
+      "$ref": "#/$defs/job_response"
+    },
+    {
+      "$ref": "#/$defs/error_response"
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "plan_request": {
+      "type": "object",
+      "properties": {
+        "case": {
+          "const": "FT03"
+        }
+      },
+      "required": [
+        "case"
+      ],
+      "additionalProperties": false
+    },
+    "submission_request": {
+      "type": "object",
+      "properties": {
+        "submission_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "submission_key"
+      ],
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "schema": {
+          "const": "opencti.local-docker-plan/v1"
+        },
+        "case": {
+          "const": "FT03"
+        },
+        "test": {
+          "const": "Regression/FT03/output_mismatch.c"
+        },
+        "image_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "minLength": 71,
+          "maxLength": 71
+        },
+        "platform": {
+          "const": "linux/amd64"
+        },
+        "execution_mode": {
+          "const": "native"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "cpus": {
+              "const": 1
+            },
+            "memory_mib": {
+              "const": 512
+            },
+            "pids": {
+              "const": 128
+            },
+            "timeout_seconds": {
+              "const": 30
+            }
+          },
+          "required": [
+            "cpus",
+            "memory_mib",
+            "pids",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "input_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "baseline_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "id",
+        "schema",
+        "case",
+        "test",
+        "image_id",
+        "platform",
+        "execution_mode",
+        "limits",
+        "input_sha256",
+        "baseline_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "job": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "completed",
+            "cancelled",
+            "timed_out",
+            "incomplete",
+            "disconnected"
+          ]
+        },
+        "run_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result_tag": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/problem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "plan_id",
+        "state",
+        "run_id",
+        "attempt_id",
+        "result_tag",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "problem": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "plan_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/plan"
+        }
+      },
+      "required": [
+        "version",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "job_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/job"
+        }
+      },
+      "required": [
+        "version",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "error_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "error": {
+          "$ref": "#/$defs/problem"
+        }
+      },
+      "required": [
+        "version",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

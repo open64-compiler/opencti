@@ -27,8 +27,8 @@ from tools.cti_session import dashboard
 
 
 @contextmanager
-def service(store, bindings=None):
-    with make_server(0, store.root, bindings) as server:
+def service(store, bindings=None, docker_config=None):
+    with make_server(0, store.root, bindings, docker_config) as server:
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         thread.start()
         try:
