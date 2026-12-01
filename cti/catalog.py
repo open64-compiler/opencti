@@ -10,10 +10,11 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from .api import APIError, Payload, Route, header
 from .ingest import BINARY_LIMIT
 from .records import SHA256, StoreError, canonical
+from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
 
 COLLECTIONS = {"campaigns": "campaign", "runs": "run", "attempts": "attempt"}
-ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session))?")
+ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session|session-bundle))?")
 PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
@@ -73,7 +74,7 @@ def bounded(rows, query):
 
 
 class Catalog:
-    def __init__(self, store, sessions=None):
+    def __init__(self, store, sessions=None, session_state=None):
         self.store = store
         self.sessions = sessions
         self.items = {kind: {} for kind in PUBLIC_FIELDS}
@@ -81,8 +82,11 @@ class Catalog:
         self.baselines = {}
         self.session_keys = {}
         self.objects = {}
+        self.replay = Replay(store, session_state)
+        records = store.records()
+        self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
         approved_runs = {}
-        for row in store.records():
+        for row in records:
             kind, key, value = (row[field] for field in ("kind", "key", "data"))
             if kind not in PUBLIC_FIELDS:
                 if kind == "manifest":
@@ -154,7 +158,7 @@ class Catalog:
         if detail == "artifacts":
             return {"entries": manifest["entries"]}
         if detail == "preservation":
-            return {
+            result = {
                 "manifest_state": manifest["state"], "replay_state": attempt.get("preservation", "unavailable"),
                 "requirements": manifest.get("requirements", []),
                 "mounts": manifest.get("mounts", []),
@@ -162,10 +166,27 @@ class Catalog:
                 "session_available": bool(self.sessions and identifier in self.sessions.bindings
                                           and self.session_keys[identifier]),
             }
+            source = self.portable.get(identifier)
+            if source:
+                try:
+                    spec, _ = self.replay.bundle(identifier, source)
+                except APIError as exc:
+                    result["replay_problem"] = str(exc)
+                else:
+                    result.update(replay_state="portable_bundle_ready", session_kind="portable",
+                                  session_available=self.replay.session_state is not None, portable_bundle=True,
+                                  mounts=[{field: tree[field] for field in ("id", "destination", "read_only")}
+                                          for tree in spec["trees"]], replay_phases=list(spec["phases"]))
+            return result
         if detail == "baseline":
             return {"id": attempt.get("baseline_id"), "original": self.baselines.get(attempt.get("baseline_id"))}
         if detail == "bundle":
             return self.bundle(identifier, manifest)
+        if detail == "session-bundle":
+            source = self.portable.get(identifier)
+            if not source:
+                raise not_found()
+            return self.replay.download(identifier, source)
         return attempt
 
     def artifact(self, digest, headers):
@@ -216,6 +237,8 @@ class Catalog:
 
     def launch(self, identifier):
         self.lookup("attempt", identifier)
+        if identifier in self.portable:
+            return self.replay.launch(identifier, self.portable[identifier])
         expected = self.session_keys.get(identifier)
         if self.sessions is None or not expected:
             raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "This attempt has no qualified Terminal binding")

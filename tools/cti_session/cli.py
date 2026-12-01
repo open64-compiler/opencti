@@ -14,6 +14,7 @@ import sys
 import uuid
 
 from .capture import SessionError, digest, import_capture, load, normalize, snapshot_archives
+from .portable import BUNDLE_LIMIT, bundle_bytes, unpack_bundle
 
 HERE = Path(__file__).resolve().parent
 OWNER = 'org.opencti.session'
@@ -158,6 +159,23 @@ class Sessions:
     def open(self, args):
         if not args.no_attach and (not sys.stdin.isatty() or not sys.stdout.isatty()):
             raise SessionError('Interactive open requires a terminal. Use --no-attach for automation, then attach from a terminal.')
+        receipt = self.prepare(args)
+        session_id = receipt['session_id']
+        if args.json:
+            print(json.dumps(receipt))
+        else:
+            print('Session ' + session_id + '\nWorking directory: ' + receipt['cwd'], flush=True)
+            print('Reconnect: tools/cti-session --state-dir ' + shlex.quote(str(self.root)) + ' attach ' + session_id, flush=True)
+        if not args.no_attach:
+            return self.attach(session_id, False, None)
+        return 0
+
+    def prepare(self, args):
+        if getattr(args, 'bundle', None) is not None:
+            from cti.backends.docker import DockerWorker
+            DockerWorker.require_local()
+            with unpack_bundle(args.bundle) as spec:
+                return self.prepare(argparse.Namespace(**{**vars(args), 'bundle': None, 'spec': spec}))
         capture_root = Path(args.capture or args.spec).resolve()
         if args.spec:
             capture_root = capture_root.parent
@@ -233,15 +251,8 @@ class Sessions:
             session['initialized'] = True
             write(directory / 'session.json', session)
             initialized = True
-            if args.json:
-                print(json.dumps({'session_id': session_id, 'container': session['container'], 'cwd': session['cwd'],
-                                  'environment': session['environment_path'], 'readiness': status}))
-            else:
-                print('Session ' + session_id + '\nWorking directory: ' + session['cwd'], flush=True)
-                print('Reconnect: tools/cti-session --state-dir ' + shlex.quote(str(self.root)) + ' attach ' + session_id, flush=True)
-            if not args.no_attach:
-                return self.attach(session_id, False, None)
-            return 0
+            return {'session_id': session_id, 'container': session['container'], 'cwd': session['cwd'],
+                    'environment': session['environment_path'], 'readiness': status}
         except BaseException:
             if not initialized:
                 if session and session.get('session_id') == session_id:
@@ -272,11 +283,45 @@ class Sessions:
         print('Stopped; private files retained. Reconnect with attach ' + session_id)
         return 0
 
-    def remove(self, session_id):
+    def remove(self, session_id, quiet=False):
         with self.locked(session_id) as (directory, session):
             self.cleanup(session)
             shutil.rmtree(directory)
-        print('Removed private session ' + session_id + '; original capture retained.')
+        if not quiet:
+            print('Removed private session ' + session_id + '; original capture retained.')
+        return 0
+
+    def phase(self, session_id, phase):
+        with self.locked(session_id) as (directory, session):
+            if phase not in session.get('phases', {}):
+                raise SessionError('This session does not have a captured ' + phase + ' recipe')
+            if not load(directory / 'readiness.json')['replay_ready']:
+                raise SessionError('This session is available for inspection only')
+            self.running(directory, session)
+            argv = ['docker', 'exec', session['container'], '/usr/bin/timeout', '--kill-after=2s', '30s',
+                    '/usr/bin/python3', '/cti-launch/runtime.py', 'entry', 'phase', phase]
+            return subprocess.run(argv, timeout=40).returncode
+
+    def export(self, session_id, output):
+        with self.locked(session_id) as (directory, session):
+            self.running(directory, session)
+            archives = {}
+            for tree in session['trees']:
+                if tree['read_only']:
+                    continue
+                result = subprocess.run(['docker', 'exec', session['container'], '/usr/bin/timeout', '--kill-after=2s', '30s',
+                                         '/usr/bin/python3', '/cti-launch/runtime.py', 'export', tree['id'],
+                                         str(BUNDLE_LIMIT - sum(map(len, archives.values())))],
+                                        capture_output=True, timeout=40)
+                if result.returncode:
+                    raise SessionError(result.stderr.decode(errors='replace').strip() or 'Private workspace export failed')
+                archives[tree['id'] + '.tar'] = result.stdout
+            derived = bundle_bytes('opencti.session-derivative/v1', {
+                'attempt_id': session['attempt_id'], 'session_id': session_id, 'image_id': session['image']['id'],
+                'source_archives': {tree['id']: tree['source']['sha256'] for tree in session['trees']},
+            }, archives)
+            with output.open('xb') as stream:
+                stream.write(derived)
         return 0
 
     def list(self, machine):
@@ -308,6 +353,7 @@ def main(argv=None):
     origin = opening.add_mutually_exclusive_group(required=True)
     origin.add_argument('--capture', type=Path, help='Checksummed supported legacy capture directory')
     origin.add_argument('--spec', type=Path, help='Portable cti-session/v1 JSON specification')
+    origin.add_argument('--bundle', type=Path, help='Verified OpenCTI session bundle')
     opening.add_argument('--test', help='Captured unit/test identity when the archive contains several environments')
     opening.add_argument('--image-archive', type=Path, help='Explicit retained archive; hash must match the specification')
     opening.add_argument('--inspection-only', action='store_true', help='Explicitly permit unresolved phase prerequisites; shell/env must still be available')
@@ -315,6 +361,12 @@ def main(argv=None):
     opening.add_argument('--json', action='store_true')
     listing = sub.add_parser('list', help='List this registry’s sessions')
     listing.add_argument('--json', action='store_true')
+    phase = sub.add_parser('phase', help='Run a captured phase in the private session')
+    phase.add_argument('session_id')
+    phase.add_argument('phase', choices=('compile', 'run', 'compare'))
+    export = sub.add_parser('export', help='Export private edits as a derived workspace bundle')
+    export.add_argument('session_id')
+    export.add_argument('--output', type=Path, required=True)
     for action in ['attach', 'exec', 'stop', 'remove']:
         command = sub.add_parser(action)
         command.add_argument('session_id')
@@ -329,6 +381,10 @@ def main(argv=None):
             return sessions.open(args)
         if args.action == 'list':
             return sessions.list(args.json)
+        if args.action == 'phase':
+            return sessions.phase(args.session_id, args.phase)
+        if args.action == 'export':
+            return sessions.export(args.session_id, args.output)
         if args.action == 'exec':
             command = args.command[1:] if args.command[:1] == ['--'] else args.command
             if not command:

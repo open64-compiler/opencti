@@ -196,7 +196,13 @@ async function loadDetail(id) {
         bullet("requirements", "Mount " + mount.id + " · " + mount.destination + " · "
             + (mount.read_only ? "read-only" : "private writable"));
     }
-    if (!preservation.session_available)
+    if (preservation.replay_problem)
+        bullet("requirements", preservation.replay_problem);
+    if (preservation.replay_phases?.length)
+        bullet("requirements", "Replay phases · " + preservation.replay_phases.join(", "));
+    if (preservation.portable_bundle && !preservation.session_available)
+        bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
+    else if (!preservation.session_available)
         bullet("requirements", "Terminal binding unavailable for this attempt.");
     for (const phase of phases.items) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
@@ -225,8 +231,13 @@ async function loadDetail(id) {
     const bundle = get("bundle");
     bundle.hidden = !artifacts.entries.length;
     bundle.href = base + "/bundle";
+    const portable = get("session-bundle");
+    portable.hidden = !preservation.portable_bundle;
+    portable.href = base + "/session-bundle";
     launchId = preservation.session_available ? id : "";
+    launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
+    get("launch-result").textContent = "";
     get("preview").hidden = true;
     get("detail").scrollIntoView();
 }
@@ -239,10 +250,10 @@ async function launchSession() {
         throw new Error("Terminal launch is not configured");
     launch.disabled = true;
     try {
-        await api("/v1/attempts/" + launchId + "/session", {
+        const result = await api("/v1/attempts/" + launchId + "/session", {
             method: "POST", headers: { Authorization: "Bearer " + token, "X-CTI-Intent": intent },
         });
-        get("launch-result").textContent = "Requested Terminal session.";
+        get("launch-result").textContent = result.attach_command || "Requested Terminal session.";
     }
     finally {
         launch.disabled = !launchId;

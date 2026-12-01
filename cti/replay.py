@@ -1,0 +1,153 @@
+"""Build portable debugging sessions from acknowledged local Docker evidence."""
+
+from http import HTTPStatus
+from io import BytesIO
+from pathlib import Path
+import shlex
+import sqlite3
+import subprocess
+from types import SimpleNamespace
+import tarfile
+
+from tools.cti_session.capture import SessionError
+from tools.cti_session.cli import Sessions
+from tools.cti_session.portable import bundle_bytes, document
+
+from .api import APIError, Payload
+from .ingest import BINARY_LIMIT, ROOT, archive_files, row
+from .records import StoreError
+from .snapshots import Entry, INPUT_ROOT, OUTPUT_ROOT, archive_entries, file_bytes, pack, test_paths
+from .store import sha256
+
+BASELINE = "/tmp/opencti/replay-baseline"
+
+
+def portable_sources(records):
+    """Resolve a bundle source only from the latest verified collection for that attempt."""
+    runs = {tuple(row["key"]): row["data"] for row in records if row["kind"] == "run"}
+    manifests = {tuple(row["key"]): row for row in records if row["kind"] == "manifest"}
+    collections = {tuple(row["key"]): row["data"] for row in records if row["kind"] == "collection"}
+    pins = {row["key"][0]: row["data"].get("roles", {}) for row in records if row["kind"] == "pin"}
+    for key, collection in collections.items():
+        run = runs.get(key[:2], {})
+        plan = run.get("docker_plan", {})
+        job = run.get("docker_job", {})
+        manifest = manifests.get(key, {})
+        roles = pins.get("docker-retention:" + key[1], {})
+        if (collection["state"] == "acknowledged" and manifest.get("version") == collection["manifest_version"]
+                and manifest["data"]["state"] == "verified" and plan.get("test") == key[2]
+                and job.get("state") == "completed" and job.get("id") == key[1] and "results.tar" in roles
+                and roles.get("inputs.tar") == plan["input_sha256"] and roles.get("expected.out") == plan["baseline_sha256"]):
+            yield key, plan, roles
+
+
+def work_packet(raw, unit, stem, filename, source):
+    prefix = f"work/{unit}/"
+    entries = {name: data for name, data in archive_files(raw).items() if name.startswith(prefix) or name == "work/TMEnv"}
+    saved_env = f"{prefix}{stem}.env"
+    if saved_env not in entries:
+        raise SessionError("The original Test Manager environment is unavailable")
+    with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
+        modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
+    entries[prefix + filename] = source
+    entries[prefix + "opencti-replay.env"] = (
+        f"export OPENCTI_DEPENDENCIES={INPUT_ROOT}/dependencies\n"
+        f"export OPENCTI_INITIAL_WORK={INPUT_ROOT}/initial-work\n"
+        f". ./{stem}.env\n"
+    ).encode()
+    work = BytesIO(pack({name: Entry(modes.get(name, 0o644), data) for name, data in entries.items()}))
+    with tarfile.open(fileobj=work, mode="a") as archive:
+        alias = tarfile.TarInfo(prefix + stem + ".out.master")
+        alias.type = tarfile.SYMTYPE
+        alias.linkname = BASELINE + "/expected.out"
+        archive.addfile(alias)
+    phases = {}
+    for phase, suffixes in (("compile", ("compile", "link")), ("run", ("run",)), ("compare", ("compare-out",))):
+        scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
+        if scripts:
+            phases[phase] = scripts
+    return work.getvalue(), phases
+
+
+def payload(store, attempt_id, plan, roles):
+    unit, filename, source, master = test_paths(plan["test"])
+    stem = Path(filename).stem
+    inputs = archive_entries(store.read_object(roles["inputs.tar"], max_bytes=BINARY_LIMIT))
+    baseline = store.read_object(roles["expected.out"], max_bytes=BINARY_LIMIT)
+    if file_bytes(inputs, master) != baseline:
+        raise SessionError("Original replay baseline does not match the retained input packet")
+    raw = store.read_object(roles["results.tar"], max_bytes=BINARY_LIMIT)
+    work, phases = work_packet(raw, unit, stem, filename, file_bytes(inputs, source))
+    blobs = {}
+    trees = []
+
+    def mount(name, destination, data, read_only):
+        filename = name + ".tar"
+        blobs[filename] = data
+        trees.append({"id": name, "destination": destination, "read_only": read_only,
+                      "source": {"archive": filename, "prefix": name, "sha256": sha256(data)}})
+
+    mount("work", OUTPUT_ROOT + "/work", work, False)
+    mount("inputs", INPUT_ROOT, pack({"inputs/" + name: entry for name, entry in inputs.items()}), False)
+    dependencies = {name: entry for name, entry in inputs.items() if name.startswith("dependencies/")}
+    if dependencies:
+        mount("dependencies", INPUT_ROOT + "/dependencies", pack(dependencies), True)
+    mount("baseline", BASELINE, pack({"baseline/expected.out": Entry(0o444, baseline)}), True)
+    spec = {
+        "schema": "cti-session/v1", "attempt_id": attempt_id, "platform": plan["platform"],
+        "image": {"id": plan["image_id"]}, "trees": trees, "work_tree": "work",
+        "test_directory": unit, "environment": "opencti-replay.env", "phases": phases,
+        "capture_profile": "phase2-local", "capture_files": roles,
+        "requirements": [{"role": "baseline", "path": BASELINE + "/expected.out", "sha256": sha256(baseline)},
+                         {"role": "compiler", "path": "/opt/open64/bin/opencc", "executable": True}],
+    }
+    return spec, bundle_bytes("opencti.session-bundle/v1", {"attempt_id": attempt_id},
+                              {**blobs, "session.json": document(spec)})
+
+
+class Replay:
+    def __init__(self, store, session_state):
+        self.store = store
+        self.session_state = session_state
+
+    def bundle(self, identifier, source):
+        try:
+            return payload(self.store, identifier, source[1], source[2])
+        except (KeyError, OSError, ValueError, SessionError, tarfile.TarError) as exc:
+            raise APIError(HTTPStatus.CONFLICT, "replay_unavailable", str(exc)) from exc
+
+    def download(self, identifier, source):
+        _, data = self.bundle(identifier, source)
+        return Payload(data, "application/zip",
+                       headers=(("Content-Disposition", 'attachment; filename="opencti-session.zip"'),))
+
+    def launch(self, identifier, source):
+        if self.session_state is None:
+            raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "Enable local Docker to open a browser session")
+        spec, data = self.bundle(identifier, source)
+        try:
+            engine = Sessions(self.session_state)
+            receipt = engine.prepare(SimpleNamespace(bundle=data, capture=None, spec=None, test=None,
+                                                     image_archive=None, inspection_only=False))
+            session = receipt["session_id"]
+        except (OSError, ValueError, SessionError, KeyError, subprocess.SubprocessError) as exc:
+            raise APIError(HTTPStatus.CONFLICT, "session_unavailable", str(exc)) from exc
+        try:
+            digest = sha256(data)
+            record = row("session", [*source[0], session], {
+                "capsule": "cti-session/v1", "bundle_sha256": digest, "image_id": spec["image"]["id"],
+            }, [digest])
+            self.store.commit("docker-session:" + session, [record], {digest: data})
+        except (OSError, StoreError, sqlite3.Error) as exc:
+            # Check the journal before rolling back a creation that might already be committed.
+            try:
+                committed = record in self.store.records()
+                if not committed:
+                    engine.remove(session, quiet=True)
+            except (OSError, StoreError, SessionError, sqlite3.Error, subprocess.SubprocessError) as recovery:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
+                               f"Session {session} requires local reconciliation") from recovery
+            if not committed:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable", "Could not acknowledge the session reference") from exc
+        return {**receipt, "attempt_id": identifier, "bundle_sha256": digest,
+                "attach_command": shlex.join([str(ROOT / "tools/cti-session"), "--state-dir", str(self.session_state), "attach", session])}

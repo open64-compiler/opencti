@@ -84,7 +84,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
     # snapshot and rebuilds only after a new commit or checkpoint.
     head_path = root / "head.json"
     head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions)
+    session_state = root / "debug-sessions" if docker is not None else None
+    catalog = Catalog(Store(root), sessions, session_state)
     catalog_lock = Lock()
 
     def resolve(path, query, headers):
@@ -97,7 +98,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
             try:
                 current = read_file(head_path)
                 if current != head:
-                    catalog = Catalog(Store(root), sessions)
+                    catalog = Catalog(Store(root), sessions, session_state)
                     head = current
             except StoreError as exc:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",

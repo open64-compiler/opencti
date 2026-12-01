@@ -81,7 +81,7 @@ def normalize(spec):
         raise SessionError('Session specs cannot choose runtime resource IDs or existing volumes')
     allowed = {'schema', 'attempt_id', 'platform', 'image', 'trees', 'work_tree', 'test_directory',
                'environment', 'requirements', 'external_requirements', 'cpu_features',
-               'capture_profile', 'capture_files', 'capture_root'}
+               'capture_profile', 'capture_files', 'capture_root', 'phases'}
     if set(spec) - allowed:
         raise SessionError('Unsupported session fields: ' + ', '.join(sorted(set(spec) - allowed)))
     if not isinstance(spec.get('attempt_id'), str) or not spec['attempt_id'].strip():
@@ -123,6 +123,13 @@ def normalize(spec):
     spec['test_directory'], spec['environment'] = test_dir, environment
     spec['cwd'] = work['destination'] + '/' + test_dir
     spec['environment_path'] = spec['cwd'] + '/' + environment
+    if 'phases' in spec:
+        phases = spec['phases']
+        if (not isinstance(phases, dict) or set(phases) - {'compile', 'run', 'compare'}
+                or any(not isinstance(recipes, list) or not 1 <= len(recipes) <= 2
+                       or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_+.-]+\.sh', name)
+                              for name in recipes) for recipes in phases.values())):
+            raise SessionError('Invalid portable phase recipes')
     # Nested mounts are supported for read-only baseline overlays only.
     for left in trees:
         for right in trees:
