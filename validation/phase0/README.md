@@ -1,6 +1,6 @@
 # Phase 0 review and closeout
 
-The [readiness report](../../doc/guide/phase0-readiness.md#current-decision) records the current signoff owner and scope. This directory's evidence and catalogs record the status at the time of the pinned audit. Historical campaigns, live SVN and organization deployments are outside the measured local CPU scope. The H20 pilot supplies separate evidence for live Slurm execution.
+Shin (`shinmingliu`) approved the evidence at `c6e06a8` on December 1, 2026 for the measured local CPU reference and Git-owned scope. This directory's evidence and catalogs record the status at the time of the pinned audit. Historical campaigns, live SVN and organization deployments are outside the measured local CPU scope. The H20 pilot supplies separate evidence for live Slurm execution. [Phase 0 signoff](../../doc/guide/phase0-readiness.md#current-decision)
 
 Review inputs are `coverage.json`, `adoption-inventory.json`, `adoption-fixtures.json`, the prepared `adoption-fixtures/` inputs, `repository-authority.json`, `runtime-inventory.json`, `maintainer-decisions.json`, `discrepancies.json` and the ten proposed schemas/examples under `contracts/`. The existing framework and `cti-session/v1` format are unchanged. The 266-entry source inventory reconciles original identities and the three previously introduced presentation changes; it is not a full-package deployment audit.
 

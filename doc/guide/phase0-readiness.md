@@ -4,11 +4,11 @@
 
 ## Current decision
 
-**Phase 0 is technically ready. The final evidence signoff is pending.** On November 30, 2026, Shin (`shinmingliu`) confirmed that he will handle Phase 0 signoff. The evidence for that decision is pinned to `c6e06a80c7ddb75587ec91d2d3c7b971250b9f7f`, merged in [PR #17](https://github.com/open64-compiler/opencti/pull/17).
+**Phase 0 is closed for the measured local CPU reference and Git-owned OpenCTI scope.** On December 1, 2026, Shin (`shinmingliu`) approved the evidence pinned to `c6e06a80c7ddb75587ec91d2d3c7b971250b9f7f`. The approval covers the measured reference, the ten documented findings and their follow-up milestones, the proposed data contracts, and the repository authority rules within this scope. [PR #17](https://github.com/open64-compiler/opencti/pull/17)
 
-Shin confirmed that there is no available reviewer or operator for live SVN verification. The Phase 0 scope now covers Git-owned OpenCTI work and the measured local CPU reference. For Git-owned sources, settings, and approved masters, use topic branches from upstream `master`, contributor forks where needed, and reviewed GitHub pull requests back to `master`. The [repository workflow](modernization-plan.md#git-as-primary-repository-with-svn-coexistence) defines the one-writer rule for each source scope.
+For Git-owned sources, settings, and approved masters, use topic branches from upstream `master`, contributor forks where needed, and reviewed GitHub pull requests back to `master`. The [repository workflow](modernization-plan.md#git-as-primary-repository-with-svn-coexistence) defines the one-writer rule for each source scope.
 
-Record live SVN retrieval, publication, and migration as **deferred and unverified**. Retain the original helpers, recorded authority boundaries, and synthetic SVN metadata as evidence. Revisit a live SVN integration if a suite needs it and an owner and a configured repository are available. Git-owned qualification proceeds with SVN absent.
+Live SVN retrieval, publication, and migration are **deferred and unverified**. Retain the original helpers, recorded authority boundaries, and synthetic SVN metadata as evidence. Revisit a live SVN integration if a suite needs it and an owner and a configured repository are available. Git-owned qualification proceeds with SVN absent.
 
 The maintainer previously confirmed that no historical CTI campaign archive is available. The two measured five-test campaigns are the initial CPU reference. The [H20 pilot](https://github.com/open64-compiler/opencti/pull/23) supplies evidence of live Slurm execution. Full remote recovery and GPU failure replay remain later qualification work. Organization dashboard access and vendor dependencies require their own configured environments.
 
@@ -58,6 +58,6 @@ The original FT01–FT03 compact auditor now verifies archive member inventory, 
 
 ## Review and next phase
 
-Record Shin's approval of the pinned evidence in a dated review entry. It covers the measured CPU reference, ten documented findings and their follow-up milestones, proposed contracts, repository authority, and the declared limits. Link that approval from the [G00 preparation decision](phase1-3-implementation-plan.md#ownership-and-working-rules). G00 also records named implementation owners, accepted schema versions, and the legacy fallback routes.
+The [G00 preparation decision](phase1-3-implementation-plan.md#ownership-and-working-rules) cites this approval. G00 also records named implementation owners, accepted schema versions, and the legacy fallback routes.
 
 Phase 1 uses the measured five-case corpus and retained failure bundles for the Mac-native results store and dashboard. Changes to campaign routes and the retirement of legacy capabilities require their own release decisions.
