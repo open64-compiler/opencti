@@ -47,6 +47,7 @@ def boundary(event):
 
 
 jobs.dispatch_boundary = boundary
+{setup_code}
 raise SystemExit(main())
 """
 
@@ -110,12 +111,12 @@ int main(void) {
 
 
 @contextmanager
-def controller(store, config, hold="", env=None):
+def controller(store, config, hold="", env=None, setup_code=""):
     root = store.root.parent
     marker = root / ("hold-" + uuid.uuid4().hex)
     release = marker.with_suffix(".release")
     log = marker.with_suffix(".log")
-    command = [sys.executable, "-B", "-c", HOLD, hold, str(marker), str(release),
+    command = [sys.executable, "-B", "-c", HOLD.format(setup_code=setup_code), hold, str(marker), str(release),
                "--state-dir", str(store.root), "--docker-config", str(config), "--port", "0"]
     with log.open("wb") as stream:
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)

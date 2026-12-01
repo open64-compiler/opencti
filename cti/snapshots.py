@@ -26,7 +26,8 @@ MOUNTS = (
 )
 
 EXECUTE = f"""\
-set -eu
+set -euo pipefail
+export LC_ALL=C
 if ! mkdir /cti-output/started; then
     if test -f /cti-output/exit-code; then exit "$(cat /cti-output/exit-code)"; fi
     exit 125
@@ -74,7 +75,11 @@ fi
     if test -f used-master.out; then printf 'used-master.out\\0'; fi
     if test -f summary.log && ! test -L summary.log; then printf 'summary.log\\0'; fi
     if test -d work && ! test -L work; then find work -type f -print0; fi
-) | tar --null --no-recursion --hard-dereference -T - -cf /cti-output/results.tar
+) | tar --null --no-recursion --hard-dereference -T - -cf /cti-output/results.tar.tmp
+mv -- /cti-output/results.tar.tmp /cti-output/results.tar
+checksum=$(sha256sum /cti-output/results.tar)
+printf '%s\\n' "${{checksum%% *}}" > /cti-output/results.sha256.tmp
+mv -- /cti-output/results.sha256.tmp /cti-output/results.sha256
 printf '%s\\n' "$status" > /cti-output/exit-code.tmp
 mv -- /cti-output/exit-code.tmp /cti-output/exit-code
 exit "$status"

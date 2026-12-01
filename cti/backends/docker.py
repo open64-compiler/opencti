@@ -20,7 +20,8 @@ LOG_LIMIT = 64 * 1024
 PROBE = (
     'test -r /opt/cti/bin/TM.pl && test -x /usr/bin/perl && test -x /bin/bash '
     '&& test -x /usr/local/bin/perl && test -x /opt/open64/bin/opencc '
-    '&& test -x /usr/bin/timeout && command -v ksh >/dev/null && /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
+    '&& test -x /usr/bin/timeout && command -v sha256sum >/dev/null && command -v ksh >/dev/null '
+    '&& /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
 )
 
 

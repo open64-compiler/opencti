@@ -1,11 +1,14 @@
 """Opt-in local Docker plans and submissions for the retained FT03 control."""
 
 from datetime import datetime, timezone
+import errno
 import fcntl
 from http import HTTPStatus
 import json
 from pathlib import Path
 import re
+import shutil
+import sqlite3
 import stat
 import tarfile
 import time
@@ -14,12 +17,13 @@ from threading import Event, Lock, Thread
 from .api import APIError, Route, unique_keys
 from .backends.docker import DockerWorker, LIMITS, PLATFORM, WorkerError
 from .catalog import identity, not_found
-from .ingest import BINARY_LIMIT, Batch, PHASE0, archive_files
+from .docker_collection import diagnostic_files, verified_return
+from .ingest import BINARY_LIMIT, Batch, PHASE0
 from .records import SHA256, StoreError
 from .snapshots import (EXECUTE, INPUT_ROOT, MAX_INPUT_BYTES, MOUNTS, OUTPUT_ROOT, Entry, archive_entries, file_bytes,
                         pack, read_regular, test_paths)
-from .store import atomic_write, canonical, read_file, sha256
-from .test_manager import DEFAULT_OPTIONS, completed_archive, run_arguments
+from .store import atomic_write, canonical, read_file, sha256, sync_dir
+from .test_manager import DEFAULT_OPTIONS, run_arguments
 
 CASE = "FT03"
 TEST = "Regression/FT03/output_mismatch.c"
@@ -29,7 +33,8 @@ SUBMISSION_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 PLAN_ROUTE = re.compile(r"/v1/run-plans/([0-9a-f]{64})/submissions")
 SNAPSHOT_ROUTE = re.compile(r"/v1/run-plans/([0-9a-f]{64})/snapshot")
 JOB_ROUTE = re.compile(r"/v1/jobs/([0-9a-f]{64})(/cancel)?")
-ACTIVE = {"pending", "running", "disconnected", "cancel_requested"}
+ACTIVE = {"pending", "running", "disconnected", "cancel_requested", "collecting"}
+DISK_FULL = {errno.ENOSPC, errno.EDQUOT}
 
 
 def dispatch_boundary(name):
@@ -84,6 +89,7 @@ class DockerJobs:
         self.source = source
         self.approvals = approvals
         self.lock = Lock()
+        self.collection_errors = {}
         self.stop = Event()
         self.wake = Event()
         self.scope = sha256(canonical(str(store.root.resolve())))
@@ -176,7 +182,7 @@ class DockerJobs:
     def records(self):
         try:
             return self.store.records()
-        except (OSError, StoreError) as exc:
+        except (OSError, StoreError, sqlite3.Error) as exc:
             raise unavailable("store_unavailable", "Cannot verify the result store") from exc
 
     @staticmethod
@@ -228,6 +234,8 @@ class DockerJobs:
             return {**job, "state": "disconnected", "error": {
                 "code": "controller_unavailable", "message": "The original dispatch store is unavailable",
             }}
+        if job["state"] in ACTIVE and job["id"] in self.collection_errors:
+            return {**job, "collection": {"state": "pending", "error": self.collection_errors[job["id"]]}}
         return job
 
     def get(self, job_id):
@@ -277,7 +285,8 @@ class DockerJobs:
                 "id": job_id, "plan_id": plan_id, "state": "pending",
                 "run_id": identity("run", [CAMPAIGN, job_id]),
                 "attempt_id": identity("attempt", [CAMPAIGN, job_id, test, "original"]),
-                "result_tag": None, "error": None,
+                "result_tag": None, "error": None, "execution": None,
+                "collection": {"state": "waiting", "error": None},
             }
             run = {
                 "label": f"{plan['case']} · {job_id[:12]}", "state": "pending", "totals": None,
@@ -313,8 +322,8 @@ class DockerJobs:
                 raise not_found()
             run = row["data"]
             job = run["docker_job"]
-            if job["state"] not in ACTIVE:
-                return job
+            if job["state"] not in ACTIVE or job["state"] == "collecting":
+                return self.status(run)
             dispatch = run.get("docker_dispatch")
             if not dispatch or dispatch["scope"] != self.scope:
                 raise unavailable("controller_unavailable", "Cancellation requires the original dispatch store")
@@ -323,9 +332,11 @@ class DockerJobs:
             self.wake.set()
             return job
 
-    def transition(self, row, state, error=None, **changes):
+    def transition(self, row, state, error=None, *, job_fields=None, **changes):
         old = row["data"]
         job = {**old["docker_job"], "state": state, "error": error}
+        if job_fields:
+            job.update(job_fields)
         data = {**old, "docker_job": job, "docker_dispatch": {**old["docker_dispatch"], **changes}}
         if state in ACTIVE:
             data["state"] = state
@@ -353,7 +364,7 @@ class DockerJobs:
                         row for row in self.history(records).values()
                         if row["data"].get("docker_dispatch", {}).get("scope") == self.scope
                         and (row["data"]["docker_job"]["state"] in ACTIVE
-                             or row["data"]["docker_dispatch"]["cleanup_pending"])
+                             or self.cleanup_pending(row["data"]))
                     ]
                     retry = bool(pending)
                     for row in pending:
@@ -364,7 +375,19 @@ class DockerJobs:
                                 dispatch = row["data"]["docker_dispatch"]
                                 state = "cancel_requested" if dispatch["stop_reason"] == "cancelled" else "disconnected"
                                 self.transition(row, state, {"code": exc.code, "message": str(exc)})
-            except (OSError, StoreError, APIError):
+                        except (OSError, StoreError, sqlite3.Error) as exc:
+                            job = row["data"]["docker_job"]
+                            disk_full = ((isinstance(exc, OSError) and exc.errno in DISK_FULL)
+                                         or (isinstance(exc, sqlite3.Error) and str(exc) == "database or disk is full"))
+                            if job["state"] in ACTIVE and disk_full:
+                                self.collection_errors[job["id"]] = {
+                                    "code": "collection_storage_full", "message": "Artifact storage is full. The spool is retained.",
+                                }
+                            elif job["state"] == "collecting":
+                                self.collection_errors[job["id"]] = {
+                                    "code": "collection_store_unavailable", "message": "The artifact store could not install the collection.",
+                                }
+            except (OSError, StoreError, sqlite3.Error, APIError):
                 # Preserve the acknowledged state while its store is unavailable.
                 retry = True
 
@@ -386,6 +409,11 @@ class DockerJobs:
         return root
 
     @staticmethod
+    def cleanup_pending(run):
+        return (run["docker_dispatch"]["cleanup_pending"]
+                and run["docker_job"].get("collection", {}).get("state") == "acknowledged")
+
+    @staticmethod
     def capture(root, worker, container):
         for name, data in zip(("launcher.stdout", "launcher.stderr"), worker.logs(container)):
             target = root / name
@@ -396,6 +424,12 @@ class DockerJobs:
         run = row["data"]
         job = run["docker_job"]
         dispatch = run["docker_dispatch"]
+        if job["state"] == "collecting":
+            self.collect(row, records)
+            return
+        if self.cleanup_pending(run):
+            self.cleanup(row, records)
+            return
         reason, identifier = dispatch["stop_reason"], dispatch["container_id"]
         plan = run["docker_plan"]
         worker = self.worker if self.worker.image == plan["image_id"] else DockerWorker(plan["image_id"])
@@ -403,16 +437,13 @@ class DockerJobs:
         if worker.engine_id() != dispatch["engine"]:
             raise WorkerError("docker_disconnected", "The original Docker engine is unavailable")
         container = worker.inspect(name, job["id"], self.scope, identifier)
-        if job["state"] not in ACTIVE:
-            if container is not None:
-                worker.remove(container)
-            self.transition(row, job["state"], job["error"], cleanup_pending=False)
-            return
         if container is None:
             if identifier is not None:
-                self.finish(row, records, "incomplete", "worker_lost", "The bound Docker container is missing")
+                self.begin_collection(row, "incomplete", error={
+                    "code": "worker_lost", "message": "The bound Docker container is missing",
+                })
             elif reason is not None:
-                self.finish(row, records, reason)
+                self.begin_collection(row, reason)
             else:
                 _, packet, _, mounts = self.retained_plan(plan["id"], records)
                 if mounts != list(MOUNTS) or plan["limits"] != LIMITS:
@@ -440,12 +471,13 @@ class DockerJobs:
             self.capture(root, worker, container)
         if container.state in ("exited", "dead"):
             if container.state == "exited" and container.exit_code == 0:
-                self.finish(row, records, "completed", cleanup=(worker, container))
+                self.begin_collection(row, "completed", container.exit_code)
             elif reason is not None or container.exit_code == 124:
-                self.finish(row, records, reason or "timed_out", cleanup=(worker, container))
+                self.begin_collection(row, reason or "timed_out", container.exit_code)
             else:
-                self.finish(row, records, "incomplete", "worker_failed",
-                            "Docker exited without a verified comparison", cleanup=(worker, container))
+                self.begin_collection(row, "incomplete", container.exit_code, {
+                    "code": "worker_failed", "message": "Docker exited without a verified comparison",
+                })
             return
         deadline = dispatch["deadline"]
         if reason is None and deadline is not None and time.time() >= deadline:
@@ -453,7 +485,7 @@ class DockerJobs:
             return
         if reason is not None:
             if container.state == "created":
-                self.finish(row, records, reason, cleanup=(worker, container))
+                self.begin_collection(row, reason)
             else:
                 worker.stop(container)
             return
@@ -466,9 +498,19 @@ class DockerJobs:
         else:
             self.transition(row, "running")
 
-    def finish(self, row, records, state, code=None, message=None, *, cleanup=None):
+    def begin_collection(self, row, state, exit_code=None, error=None):
+        self.transition(row, "collecting", job_fields={
+            "execution": {"state": state, "exit_code": exit_code, "error": error},
+            "collection": {"state": "pending", "error": None},
+        })
+        dispatch_boundary("before_collection")
+
+    def collect(self, row, records):
         run = row["data"]
-        job = {**run["docker_job"], "state": state, "error": None}
+        job = run["docker_job"].copy()
+        execution = job["execution"]
+        job["state"] = execution["state"]
+        job["error"] = execution["error"]
         plan, _, entries, mounts = self.retained_plan(job["plan_id"], records)
         unit, filename, source, master = test_paths(plan["test"])
         files = {
@@ -478,54 +520,47 @@ class DockerJobs:
         }
         if "source.patch" in entries:
             files["source.patch"] = file_bytes(entries, "source.patch")
-        tag, log = None, b""
+        raw = error = None
         root = self.store.root / "docker-work" / job["id"]
-        if root.exists():
-            root = self.workspace(job["id"])
-            for name in ("launcher.stdout", "launcher.stderr", "partial.stdout", "partial.stderr",
-                         "partial.compiler.stderr"):
-                path = root / "output" / name if name.startswith("partial.") else root / name
-                if path.exists():
-                    try:
-                        files[name] = read_regular(path, 64 * 1024)
-                    except (OSError, ValueError):
-                        # An incomplete or unsafe optional stream cannot supply retained evidence.
-                        continue
-        if state == "completed":
-            try:
-                returned = archive_files(read_regular(root / "output/results.tar"))
-                verdict, captured, log = completed_archive(returned, unit, filename)
-                if verdict in ("SuccessExec", "DiffPgmOut") and returned.get("used-master.out") != files["expected.out"]:
-                    raise WorkerError("baseline_unverified", "Test Manager did not use the approved captured master")
-                tag = verdict
+        try:
+            if root.exists() or root.is_symlink():
+                root = self.workspace(job["id"])
+                diagnostics, error = diagnostic_files(root)
+                files.update(diagnostics)
+            if execution["state"] == "completed" and error is None:
+                job["result_tag"], captured, raw = verified_return(root, unit, filename, files["expected.out"])
                 files.update(captured)
-                files["summary.log"] = log
-            except WorkerError as exc:
-                code, message = exc.code, str(exc)
-            except (OSError, ValueError, tarfile.TarError):
-                code, message = "result_unavailable", "Could not collect the Test Manager result"
-            if tag is None:
-                job["state"] = "incomplete"
-        job["result_tag"] = tag
-        if code:
-            job["error"] = {"code": code, "message": message}
-        self.publish(row, job, files, log, tag, cleanup is not None)
-        if cleanup is not None:
+        except WorkerError as exc:
+            error = {"code": exc.code, "message": str(exc)}
+        if execution["state"] == "incomplete":
+            error = error or execution["error"]
+            launcher_errors = files.get("launcher.stderr", b"")
+            if b"No space left on device" in launcher_errors or b"Disk quota exceeded" in launcher_errors:
+                error = {"code": "collection_storage_full", "message": "The worker could not seal its result because storage is full."}
+        if error:
+            job["state"] = "incomplete"
+            job["error"] = error
+        job["collection"] = {"state": "incomplete" if error else "acknowledged", "error": error}
+        self.publish(row, job, files, raw)
+        self.collection_errors.pop(job["id"], None)
+        if job["collection"]["state"] == "acknowledged":
             dispatch_boundary("after_collection")
-            worker, container = cleanup
             try:
-                worker.remove(container)
-            except WorkerError:
-                # The durable cleanup flag lets the next reconciler retry owned removal.
-                pass
+                latest = self.records()
+                self.cleanup(self.history(latest)[job["id"]], latest)
+            except (WorkerError, OSError, StoreError, sqlite3.Error, APIError):
+                # The acknowledgement remains durable while owned cleanup is retried.
+                return
 
-    def publish(self, row, job, files, log, tag, cleanup):
+    def publish(self, row, job, files, raw):
         run = row["data"]
         batch = Batch()
-        log_digest = batch.data(log or b"\n".join(files.get(name, b"")
-                                                for name in ("launcher.stdout", "launcher.stderr")))
+        log_digest = batch.data(files.get("summary.log") or b"\n".join(files.get(name, b"")
+                                                                     for name in ("launcher.stdout", "launcher.stderr")))
+        tag = job["result_tag"]
         seen = tag is not None
         passed = tag == "SuccessExec"
+        acknowledged = job["collection"]["state"] == "acknowledged"
         status = ("passed" if passed else "failed") if seen else job["state"]
         plan = run["docker_plan"]
         key = [CAMPAIGN, job["id"], plan["test"], "original"]
@@ -533,7 +568,7 @@ class DockerJobs:
             **run, "state": "completed" if seen else "incomplete",
             "totals": [1, int(passed), int(not passed)] if seen else None,
             "log_digest": log_digest, "docker_job": job,
-            "docker_dispatch": {**run["docker_dispatch"], "cleanup_pending": cleanup},
+            "docker_dispatch": {**run["docker_dispatch"], "cleanup_pending": acknowledged},
         }, [log_digest])
         batch.records[-1]["version"] = row["version"] + 1
         batch.add("attempt", key, {
@@ -541,6 +576,41 @@ class DockerJobs:
             "preservation": "inspection_only", "baseline_id": "docker-master:" + plan["baseline_sha256"],
         })
         batch.records[-1]["version"] = 2
-        batch.artifact(key, files, missing=() if seen else ("summary.log",), mounts=MOUNTS,
+        batch.artifact(key, files, missing=() if acknowledged else ("summary.log",), mounts=MOUNTS,
                        requirements=({"name": "Pinned Docker worker", "image_id": plan["image_id"]},))
+        if acknowledged and not seen:
+            batch.records[-1]["data"]["entries"].append({"path": "summary.log", "required": False, "sha256": None})
+        roles = {"inputs.tar": plan["input_sha256"], "expected.out": plan["baseline_sha256"]}
+        roles.update({name: sha256(data) for name, data in files.items() if name.endswith(".sh")})
+        if raw is not None:
+            roles["results.tar"] = batch.data(raw)
+        batch.add("pin", ["docker-retention:" + job["id"]], {"sha256": plan["input_sha256"], "roles": roles}, roles.values())
+        batch.add("collection", key, {**job["collection"], "manifest_version": 1})
         self.store.commit(f"docker-collect:{job['id']}", batch.records, batch.objects)
+
+    def cleanup(self, row, records):
+        run = row["data"]
+        job, dispatch = run["docker_job"], run["docker_dispatch"]
+        key = [*row["key"], run["docker_plan"]["test"], "original"]
+        ack = next((item for item in reversed(records) if item["kind"] == "collection" and item["key"] == key), None)
+        pinned = any(item["kind"] == "pin" and item["key"] == ["docker-retention:" + job["id"]] for item in records)
+        if ack is None or ack["data"]["state"] != "acknowledged" or not pinned:
+            raise StoreError("owned cleanup requires a verified collection acknowledgement")
+        identifier = dispatch["container_id"]
+        if identifier:
+            plan = run["docker_plan"]
+            worker = self.worker if self.worker.image == plan["image_id"] else DockerWorker(plan["image_id"])
+            if worker.engine_id() != dispatch["engine"]:
+                raise WorkerError("docker_disconnected", "The original Docker engine is unavailable")
+            name = f"opencti-run-{self.scope[:16]}-{job['id']}"
+            container = worker.inspect(name, job["id"], self.scope, identifier)
+            if container is not None:
+                worker.remove(container)
+        root = self.store.root / "docker-work" / job["id"]
+        if root.parent.is_symlink() or root.is_symlink():
+            raise StoreError("the owned spool path must be a real directory")
+        if root.exists():
+            shutil.rmtree(root)
+            sync_dir(root.parent)
+        self.transition(row, job["state"], job["error"], cleanup_pending=False)
+        self.collection_errors.pop(job["id"], None)

@@ -14,7 +14,7 @@ from cti.backends.docker import Container, DockerWorker, WorkerError
 from cti.docker_jobs import ACTIVE
 from cti.serve import make_server
 from cti.snapshots import Entry, archive_entries, file_bytes, pack
-from cti.store import Store
+from cti.store import Store, sha256
 from validation.phase1.test_local_service import HTTPHarness
 
 IMAGE = "sha256:" + "a" * 64
@@ -124,12 +124,16 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
 
         def start(container):
             _, output = containers[container.id]
-            (output / "results.tar").write_bytes(pack({
+            packet = pack({
+                "work/Regression/FT03/output_mismatch.compile.sh": Entry(0o755, b"opencc output_mismatch.c\n"),
+                "work/Regression/FT03/output_mismatch.run.sh": Entry(0o755, b"./output_mismatch\n"),
                 "work/Regression/FT03/output_mismatch.result": Entry(0o644, b"DiffPgmOut\n"),
                 "work/Regression/FT03/output_mismatch.out": Entry(0o644, b"actual\n"),
                 "used-master.out": Entry(0o644, used_master),
                 "summary.log": Entry(0o644, b"# TOTAL TESTS=1, PASS=0, FAIL=1, RUNNING=0\n# End Time was now\n"),
-            }))
+            })
+            (output / "results.tar").write_bytes(packet)
+            (output / "results.sha256").write_text(sha256(packet) + "\n")
             containers[container.id] = (Container(container.id, "exited", 0), output)
 
         def finish(job):
@@ -155,6 +159,7 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
             job = response["data"]
             finished = finish(job)
             self.assertEqual((finished["state"], finished["result_tag"]), ("completed", "DiffPgmOut"))
+            self.assertEqual(finished["collection"]["state"], "acknowledged")
             self.assertEqual(self.submit(plan, "local-key")[1]["data"], finished)
             probe.assert_called_once()
             created.assert_called_once()
@@ -162,11 +167,10 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
             used_master = b"some other master\n"
             blocked = finish(self.submit(plan, "different-master")[1]["data"])
             self.assertEqual((blocked["state"], blocked["result_tag"]), ("incomplete", None))
+            self.assertEqual(blocked["execution"]["state"], "completed")
+            self.assertEqual(blocked["collection"]["state"], "incomplete")
             self.assertEqual(blocked["error"]["code"], "baseline_unverified")
-            deadline = time.monotonic() + 3
-            while containers and time.monotonic() < deadline:
-                time.sleep(0.03)
-            self.assertEqual(containers, {})
+            self.assertEqual(set(containers), {blocked["id"]})
         _, _, response = self.call(self.server, "GET", f"/v1/runs/{job['run_id']}")
         self.assertEqual(response["data"]["totals"], [1, 0, 1])
         _, _, response = self.call(self.server, "GET", f"/v1/attempts/{job['attempt_id']}")

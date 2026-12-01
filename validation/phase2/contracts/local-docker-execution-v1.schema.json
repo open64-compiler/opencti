@@ -163,6 +163,7 @@
         "state": {
           "enum": [
             "cancel_requested",
+            "collecting",
             "pending",
             "running",
             "completed",
@@ -198,6 +199,25 @@
               "type": "null"
             }
           ]
+        },
+        "execution": {
+          "type": ["object", "null"],
+          "properties": {
+            "state": {"enum": ["completed", "cancelled", "timed_out", "incomplete"]},
+            "exit_code": {"type": ["integer", "null"]},
+            "error": {"type": ["object", "null"], "if": {"type": "object"}, "then": {"$ref": "#/$defs/problem"}}
+          },
+          "required": ["state", "exit_code", "error"],
+          "additionalProperties": false
+        },
+        "collection": {
+          "type": "object",
+          "properties": {
+            "state": {"enum": ["waiting", "pending", "acknowledged", "incomplete"]},
+            "error": {"type": ["object", "null"], "if": {"type": "object"}, "then": {"$ref": "#/$defs/problem"}}
+          },
+          "required": ["state", "error"],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -32,10 +32,10 @@ The service binds to `127.0.0.1`. Supply `Content-Type: application/json` on POS
 | `POST /v1/run-plans` | `{"case":"FT03"}` returns the resolved image, input and baseline digests, resource limits, and plan ID. Planning captures and retains the source packet before any Docker work. |
 | `POST /v1/run-plans/{id}/submissions` | `{"submission_key":"example-1"}` returns a job with run and attempt IDs. Repeat the same plan and key to retrieve the original job. Reusing the key for another plan returns a conflict. |
 | `GET /v1/run-plans/{id}/snapshot` | Returns the retained input paths, modes, digests, image ID, and mount graph. |
-| `GET /v1/jobs/{id}` | Reads the recorded state, result tag, and any error. The run and attempt IDs also resolve through the existing dashboard API. |
+| `GET /v1/jobs/{id}` | Reads the job state, observed execution outcome, collection state, verified result tag, and any error. The run and attempt IDs also resolve through the existing dashboard API. |
 | `POST /v1/jobs/{id}/cancel` | Records a cancellation request. Send an empty body with the usual authorization and, for browsers, origin and intent. Poll the job to observe the confirmed outcome. |
 
-The controller checks Docker, the image identity and architecture, and the worker prerequisites before recording a job. It runs one active regression case per store on a worker with one CPU, 512 MiB of memory, a 128-process limit, and a 30-second execution deadline. It mounts only the staged fixture and private work directory, gives the worker a read-only container filesystem, and disables container networking. An incomplete run has no pass/fail totals. Restart the controller with the same private store and local Docker engine to reconnect to its active job. The worker keeps running independently of the controller within the execution deadline. Retry-safe collection and cleanup acknowledgements are P2-04 work.
+The controller checks Docker, the image identity and architecture, and the worker prerequisites before recording a job. It runs one active regression case per store on a worker with one CPU, 512 MiB of memory, a 128-process limit, and a 30-second execution deadline. It mounts only the staged fixture and private work directory, gives the worker a read-only container filesystem, and disables container networking. An incomplete run has no pass/fail totals. Restart the controller with the same private store and local Docker engine to reconnect to its active job. The worker keeps running independently of the controller within the execution deadline.
 
 ## P2-02 immutable regression inputs
 
@@ -63,7 +63,7 @@ The check covers the local regression path. General application build and replay
 
 A submission is journaled as `pending` before a test worker can exist. The controller verifies Docker's engine identity and binds the job to the exact container ID and ownership labels before launch. On restart, it checks those identities and resumes polling. A bound worker that disappears produces an incomplete run with a `worker_lost` error. An unreachable engine reports a disconnected job. The controller does not resubmit either case against a different worker.
 
-The recorded deadline and the worker's internal timeout bound its execution. A stock Test Manager phase timeout retains the `LongExec` verdict in a completed run. A worker deadline produces `timed_out` with unavailable totals. A cancellation request remains `cancel_requested` until the controller confirms that the worker stopped or never started. A completed comparison can win a race with cancellation. Test Manager uses the private Linux work directory so the worker can retain available partial stdout and stderr in the inspection bundle. The controller journals terminal evidence before removing the owned container. The private work spool under `state/docker-work/` retains inputs and partial files.
+The recorded deadline and the worker's internal timeout bound its execution. A stock Test Manager phase timeout retains the `LongExec` verdict in a completed run. A worker deadline produces `timed_out` with unavailable totals. A cancellation request remains `cancel_requested` until the controller confirms that the worker stopped or never started. A completed comparison can win a race with cancellation. Test Manager uses the private Linux work directory so the worker can retain available partial stdout and stderr in its spool under `state/docker-work/`.
 
 Reproduce the restart and cancellation controls with a native worker image:
 
@@ -74,3 +74,19 @@ python3 -B validation/phase2/check_p2_03.py --image "$image" --output "$p203/che
 ```
 
 The check exercises FT12, FT14 and FT16 lifecycle controls on native local Docker. It kills and restarts the controller around creation and launch, checks original job and container IDs in the Docker event stream, and exercises authorization denials, cancellation before launch, cancellation during a child process, worker loss, and both timeouts. Each control uses its own private store. The check verifies the original container and volume inventory at the end.
+
+## P2-04 verified artifact collection and retention
+
+After Test Manager exits, the local worker seals the bounded result tar with SHA-256. The controller records the observed exit and enters `collecting`. Collection checks the seal, archive structure, Test Manager summary and required artifacts. An exit code of zero with missing or invalid evidence produces an incomplete run with unavailable totals. Accepted timeouts and confirmed cancellations can acknowledge the collected diagnostics while leaving the test verdict unavailable.
+
+The controller installs the attempt, manifest, retention pins and collection acknowledgement in one journal transaction. Storage write failures leave the job pending, keep the spool and retry collection when writes resume. Once the exit is recorded, collection can resume from the same spool while Docker is unavailable. Cleanup waits for the committed acknowledgement and verified store objects, then removes only that job's spool and owned stopped container. Rejected transfers remain available for inspection in their original spool. Retention pins preserve the input packet with its dependencies, the approved master, the original phase scripts, and the verified result archive. This milestone does not garbage-collect store objects.
+
+For rollback, stop the Docker-enabled controller before switching versions and retain its state directory and any outstanding spools. Bring its committed checkpoint, full journal tail and all referenced objects back together before restarting cleanup. Completed earlier jobs remain browseable. An older in-flight worker that returns an unsealed archive is retained as incomplete.
+
+```sh
+p204=$(mktemp -d)
+image=$(docker image inspect opencti-revision-pilot:open64-amd64 --format '{{.Id}}')
+python3 -B validation/phase2/check_p2_04.py --image "$image" --output "$p204/check"
+```
+
+The native check injects a storage failure after one object installs, then resumes with the engine disconnected. It verifies one Test Manager launch, one installed attempt, retained diagnostics, restored acknowledgements and pins, and cleanup only after verification. It also rejects corrupt or truncated transfers, missing evidence, invalid checkpoint tails and missing or altered objects in restored backups.
