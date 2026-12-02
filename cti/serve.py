@@ -15,6 +15,7 @@ from .catalog import Catalog
 from .docker_jobs import DockerJobs, load_docker_config
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
+from .run_matrix import render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
 
@@ -78,11 +79,11 @@ def store_root(path):
     return root
 
 
-def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False):
+def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
     # One verified snapshot per published journal head. A retry can see later commits.
     head_path = root / "head.json"
     head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions, session_state, enable_annotations)
+    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
     lock = Lock()
 
     def load():
@@ -91,7 +92,7 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
             try:
                 current = read_file(head_path)
                 if current != head:
-                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations)
+                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
                     head = current
             except StoreError as exc:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
@@ -102,8 +103,11 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
-                overview_sources=(), state_label="Current store", enable_annotations=False):
+                overview_sources=(), state_label="Current store", enable_annotations=False,
+                enable_replay=False, open_replay_in_terminal=False):
     static = routes()
+    if open_replay_in_terminal and not enable_replay:
+        raise ValueError("Opening replay in Terminal requires --enable-replay")
     if state_dir is None:
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
@@ -115,6 +119,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Additional overview sources require --state-dir")
         if enable_annotations:
             raise ValueError("Failure annotations require --state-dir")
+        if enable_replay:
+            raise ValueError("Replay sessions require --state-dir")
         return LocalServer(port, static)
     root = store_root(state_dir)
     sessions = None
@@ -139,8 +145,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
     jobs = None
-    session_state = root / "debug-sessions" if docker is not None else None
-    primary = snapshot_loader(root, sessions, session_state, enable_annotations)
+    session_state = root / "debug-sessions" if docker is not None or enable_replay else None
+    primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
     sources = [(state_label, primary)]
     roots = {root}
     for spec in overview_sources:
@@ -151,21 +157,30 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if extra in roots:
             raise ValueError("Each results store can appear once in All tests")
         roots.add(extra)
-        sources.append((label.strip(), snapshot_loader(extra)))
+        extra_sessions = extra / "debug-sessions" if enable_replay else None
+        sources.append((label.strip(), snapshot_loader(extra, session_state=extra_sessions,
+                                                      open_replay_in_terminal=open_replay_in_terminal)))
 
     def resolve(path, query, headers):
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
             return Route(read=lambda: html_page(render_overview(template, sources, options)))
+        if path == "/run-matrix":
+            if query not in ("", "view=times"):
+                raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Choose a date or run time matrix")
+            template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
+            return Route(read=lambda: html_page(render_matrix(template, sources, by_time=query == "view=times")))
         match = re.fullmatch(r"/sources/([1-9][0-9]{0,5})(/.*)", path)
         if match:
             index, subpath = int(match[1]), match[2]
             if index >= len(sources):
                 return None
             if subpath == "/":
-                return Route(read=lambda: dashboard_page(None))
+                return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None))
             route = sources[index][1]().resolve(subpath, query, headers)
+            if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
+                return route
             return Route(read=route.read) if route and route.read else None
         for service in (jobs, adoption):
             route = service.resolve(path) if service is not None else None
@@ -184,7 +199,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if docker is not None:
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
-        if sessions is not None or jobs is not None or adoption is not None or enable_annotations:
+        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                                 client_token or token_urlsafe(32))
@@ -211,13 +226,16 @@ def main():
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
+    parser.add_argument("--enable-replay", action="store_true", help="open verified debugging sessions from configured stores")
+    parser.add_argument("--open-replay-in-terminal", action="store_true", help="attach new replay sessions in macOS Terminal")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
-                             args.adoption_config, args.overview_source, args.state_label, args.enable_annotations)
+                             args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
+                             args.enable_replay, args.open_replay_in_terminal)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

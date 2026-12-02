@@ -6,11 +6,13 @@ from pathlib import Path
 import shlex
 import sqlite3
 import subprocess
+import sys
 from types import SimpleNamespace
 import tarfile
 
 from tools.cti_session.capture import SessionError
 from tools.cti_session.cli import Sessions
+from tools.cti_session.dashboard import TERMINAL_SCRIPT
 from tools.cti_session.portable import bundle_bytes, document
 
 from .adapters import native_dsl
@@ -154,7 +156,7 @@ class Replay:
         return Payload(data, "application/zip",
                        headers=(("Content-Disposition", 'attachment; filename="opencti-session.zip"'),))
 
-    def launch(self, identifier, source):
+    def launch(self, identifier, source, *, open_terminal=False):
         if self.session_state is None:
             raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "Enable local Docker to open a browser session")
         spec, data = self.bundle(identifier, source)
@@ -182,5 +184,15 @@ class Replay:
                                f"Session {session} requires local reconciliation") from recovery
             if not committed:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable", "Could not acknowledge the session reference") from exc
+        command = shlex.join([str(ROOT / "tools/cti-session"), "--state-dir", str(self.session_state), "attach", session])
+        terminal_opened = False
+        if open_terminal and sys.platform == "darwin":
+            try:
+                result = subprocess.run(["/usr/bin/osascript", "-e", TERMINAL_SCRIPT, command],
+                                        capture_output=True, timeout=12)
+                terminal_opened = result.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                # The committed session and the attach command can still be used.
+                pass
         return {**receipt, "attempt_id": identifier, "bundle_sha256": digest,
-                "attach_command": shlex.join([str(ROOT / "tools/cti-session"), "--state-dir", str(self.session_state), "attach", session])}
+                "attach_command": command, "terminal_opened": terminal_opened}

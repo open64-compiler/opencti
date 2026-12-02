@@ -15,6 +15,7 @@ let campaigns = [], comparison = null;
 let runRows = [], offset = 0, nextOffset = null, launchId = "";
 let runRequest = 0, attemptsRequest = 0, detailRequest = 0;
 const sourcePrefix = /^\/sources\/[1-9][0-9]{0,5}\/$/.test(location.pathname) ? location.pathname.slice(0, -1) : "";
+const dashboardQuery = new URLSearchParams(location.search);
 async function api(path, init) {
     const response = await fetch(sourcePrefix + path, init);
     const body = await response.json();
@@ -94,7 +95,8 @@ function renderRuns() {
         ? `Approved baseline ${baseline.revision.slice(0, 12)} · ${baseline.passed} passed · ${baseline.failed} failed`
             + ` · ${countLabel(result.new_regressions, "new regression")} · ${countLabel(result.changed_failures, "changed failure")} · ${result.fixed} fixed`
         : selected?.approved_reference ? "Approved baseline for future builds" : "No approved baseline at the time of this run";
-    const context = [selected?.compiler, ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
+    const context = [selected?.compiler, selected?.worker_image, ...(selected?.test_groups ?? []),
+        ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
     if (selected?.normalization === "unreconciled")
         context.push("Raw legacy counts [" + selected.raw_counts?.join(" / ") + "]");
     get("context").textContent = context.filter(Boolean).join(" · ");
@@ -125,6 +127,10 @@ async function loadAttempts() {
         query.set("run", run.value);
     if (campaign.value)
         query.set("campaign", campaign.value);
+    const group = run.value === dashboardQuery.get("run") ? dashboardQuery.get("test_group") : null;
+    if (group)
+        query.set("test_group", group);
+    get("attempts-heading").textContent = group ? `Attempts · ${group}` : "Attempts";
     for (const filter of ["include", "exclude"]) {
         if (input(filter).value)
             query.set(filter, input(filter).value);
@@ -138,7 +144,13 @@ async function loadAttempts() {
         const line = rows.insertRow();
         cell(line, null).replaceChildren(link(item.label, "#attempt-" + item.id));
         cell(line, statusLabel(item.status) + (item.expected_rejection ? " · expected rejection" : ""));
-        cell(line, item.annotated_known ? "Marked known" : statusLabel(item.category));
+        const classification = cell(line, item.annotated_known ? "Marked known" : statusLabel(item.category));
+        if (item.regression) {
+            const label = document.createElement("span");
+            label.className = "regression-label";
+            label.textContent = "Regression";
+            classification.append(" · ", label);
+        }
         cell(line, item.raw_tag);
     }
     nextOffset = page.next_offset;
@@ -332,7 +344,8 @@ async function launchSession() {
         const result = await api("/v1/attempts/" + launchId + "/session", {
             method: "POST", headers: browserCredentials(),
         });
-        get("launch-result").textContent = result.attach_command || "Requested Terminal session.";
+        get("launch-result").textContent = result.terminal_opened ? "Opened debugging session in Terminal."
+            : result.attach_command || "Requested Terminal session.";
     }
     finally {
         launch.disabled = !launchId;
@@ -368,7 +381,9 @@ next.addEventListener("click", () => action(async () => {
 window.addEventListener("hashchange", () => action(detailFromHash));
 launch.addEventListener("click", () => action(launchSession));
 action(async () => {
-    const runId = new URLSearchParams(location.search).get("run");
+    const runId = dashboardQuery.get("run"), include = dashboardQuery.get("include");
+    if (include && Array.from(input("include").options).some(option => option.value === include))
+        input("include").value = include;
     const [list, totals, selected] = await Promise.all([
         api("/v1/campaigns?limit=100"), api("/v1/reference-comparison"),
         runId && /^[0-9a-f]{64}$/.test(runId) ? api("/v1/runs/" + runId) : undefined,

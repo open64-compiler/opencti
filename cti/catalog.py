@@ -13,7 +13,7 @@ from .api import APIError, Payload, Route, header
 from .ingest import BINARY_LIMIT
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
-from .overview import overview_rows
+from .overview import comparison_snapshot
 from .records import SHA256, StoreError, canonical, identity
 from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
@@ -23,7 +23,8 @@ ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|pr
 PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
-            "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression"),
+            "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression",
+            "test_groups", "worker_image"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
                 "process_returncode", "target", "test_scope"),
@@ -38,7 +39,7 @@ def not_found():
 def filters(query):
     try:
         values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
-        allowed = {"campaign", "run", "include", "exclude", "sort", "offset", "limit"}
+        allowed = {"campaign", "run", "include", "exclude", "sort", "offset", "limit", "test_group"}
         if set(values) - allowed or any(len(items) != 1 or not items[0] for items in values.values()):
             raise ValueError
         return {key: values[key][0] for key in values}
@@ -59,13 +60,20 @@ def bounded(rows, query):
     except ValueError as exc:
         raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Invalid pagination, parent ID, or sort") from exc
     included, excluded = options.get("include"), options.get("exclude")
+    group = options.get("test_group")
+    if group and (len(group) > 256 or any(char in group for char in "\r\n\0")):
+        raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Invalid test group")
     selected = []
     for item in rows:
         if any(item.get(field + "_id") != options[field] for field in parents):
             continue
+        if group and not (item.get("test") == group or item.get("test", "").startswith(group + "/")):
+            continue
         tags = (item.get("status"), item.get("category"), item.get("state"), item.get("group"))
         if item.get("annotated_known"):
             tags += ("known",)
+        if item.get("regression"):
+            tags += ("regression",)
         if (included and included not in tags) or (excluded and excluded in tags):
             continue
         selected.append(item)
@@ -78,10 +86,11 @@ def bounded(rows, query):
 
 
 class Catalog:
-    def __init__(self, store, sessions=None, session_state=None, enable_annotations=False):
+    def __init__(self, store, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
         self.store = store
         self.sessions = sessions
         self.enable_annotations = enable_annotations
+        self.open_replay_in_terminal = open_replay_in_terminal
         self.items = {kind: {} for kind in PUBLIC_FIELDS}
         self.test_labels = {}
         self.original_attempts = set()
@@ -171,8 +180,23 @@ class Catalog:
         }
 
     @cached_property
+    def run_comparisons(self):
+        return comparison_snapshot(self)
+
+    @property
     def test_overview(self):
-        return overview_rows(self)
+        return self.run_comparisons[0]
+
+    @property
+    def run_regressions(self):
+        return self.run_comparisons[1]
+
+    def ordered_attempts(self):
+        for item in self.ordered["attempt"]:
+            if item["id"] in self.run_regressions.get(item["run_id"], ()):
+                yield {**item, "regression": True}
+            else:
+                yield item
 
     def reference_comparison(self):
         campaigns = {key for key, value in self.items["campaign"].items() if value.get("group") == "reference"}
@@ -310,7 +334,7 @@ class Catalog:
     def launch(self, identifier):
         self.lookup("attempt", identifier)
         if identifier in self.portable:
-            return self.replay.launch(identifier, self.portable[identifier])
+            return self.replay.launch(identifier, self.portable[identifier], open_terminal=self.open_replay_in_terminal)
         expected = self.session_keys.get(identifier)
         if self.sessions is None or not expected:
             raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "This attempt has no qualified Terminal binding")
@@ -321,6 +345,8 @@ class Catalog:
             return Route(read=self.reference_comparison)
         key = path.removeprefix("/v1/")
         if path.startswith("/v1/") and key in COLLECTIONS:
+            if key == "attempts":
+                return Route(read=lambda: bounded(self.ordered_attempts(), query))
             return Route(read=lambda: bounded(self.ordered[COLLECTIONS[key]], query))
         match = re.fullmatch(r"/v1/(campaigns|runs)/([0-9a-f]{64})", path)
         if match:

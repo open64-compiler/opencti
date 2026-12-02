@@ -2,16 +2,18 @@
 
 This matrix uses the [dashboard feature ledger](../../doc/guide/dashboard-feature-ledger.md), the [adoption gate](../../doc/guide/modernization-plan.md#adoption-acceptance-gate) and the retained Phase 0–6 evidence. A verified slice describes the specific path exercised. Full Phase 6 requires acceptance or an explicit site disposition for each applicable workflow, a tested rollback, and owner review before changing production defaults or retiring components.
 
+Current scope from Shin on December 2, 2026 includes the CGI results workflow on the laptop and Git-owned testing. SVN integration is outside this release. Multi-machine dTM operation is deferred until multiple H20 nodes are in use. The historical rows remain available as an inventory for future compatibility work.
+
 ## Dashboard and operations
 
 | Acceptance | Verified path | Remaining for full parity |
 | --- | --- | --- |
-| DA01 / DF01, DF03, DF06 | Imported alpha and beta run counts and per-test classes reconcile. All tests groups results by campaign and compares comparable runs. | Full legacy weekday/options matrix and production campaign archives. |
+| DA01 / DF01, DF03, DF06 | Imported alpha and beta run counts and per-test classes reconcile. The native run matrix displays passed/total for recent dates or run times, including individual groups and a combined suite. Purple counts link to failing tests in the selected run and group. | Legacy view/options controls and any missing historical campaign archives. |
 | DA02 / DF02, DF03, DF37 | Unfinished imports retain raw counts and unavailable reconciled totals. Native and H20 partial/cancelled/unknown states keep their last verified observation. | Legacy setup, stale logs, administrative overrides and malformed-cache cases. |
 | DA03 / DF04, DF05, DF36 | Run links retain context and the originating store. Compiler/options and retained logs are accessible. H20 demo retains compile/run wall time. | Full cross-run elapsed/cumulative duration, saved menu behavior and site-specific launch links. |
 | DA04 / DF07–DF09 | Category and known-failure inclusion/exclusion, sorting and bounded pagination are exercised. | Legacy bucket controls, failure priority and large historical overlap fixtures. |
 | DA05 / DF10–DF11 | Latest/previous comparison skips incomplete runs and distinguishes changed result tags. Open64 post-build retains approved reference comparison. | Legacy message matching and comparisons across independent schedules. |
-| DA06 / DF12–DF15 | Logs, sources, baselines, phase scripts, artifacts and portable replay are available for verified evidence. Native CPU mismatch replay passes without the original packet location. | General legacy tail/filter/refresh tools, alternate-master inspection and any historical evidence absent from the archive. |
+| DA06 / DF12–DF15 | Logs, sources, baselines, phase scripts, artifacts and portable replay are available for verified evidence. The matrix failure list can open a verified native debug session. Native CPU mismatch replay passes without the original packet location. | General legacy tail/filter/refresh tools, alternate-master inspection and any historical evidence absent from the archive. |
 | DA07 / DF16–DF17 | Exact-attempt annotations keep reason, editor, timestamp, revision history and raw verdict. | Same-message and pattern expansion with the legacy FX04 controls. |
 | DA08 / DF18–DF20 | Individual withdrawal and grouped text download preserve full test identity and notes. | Scheduled/bulk deletion, normalized matching, legacy annotation import and cross-schedule mapping. |
 | DA09 / DF21 | Reopening or refreshing a verified journal updates the view. Archive restore and guard tests verify that raw evidence is preserved. | Forced legacy old-log reprocessing and site cache parity. |

@@ -15,6 +15,7 @@
     <a class="brand" href="/">OpenCTI</a>
     <a class="skip" href="#runs">Run history</a>
     <a class="nav-link" href="/all-tests">All tests</a>
+    <a class="nav-link" href="/run-matrix">Run matrix</a>
     <a class="nav-link" href="/registries">Reference</a>
   </div>
 </header>
@@ -39,12 +40,13 @@
     </table></div>
     <p id="legacy-availability" class="notice">Legacy dashboard actions are unavailable in this local view. Retained logs open from the run history.</p>
   </section>
-  <section class="panel" aria-labelledby="attempts-heading">
+  <section class="panel" id="attempts" aria-labelledby="attempts-heading">
     <div class="panel-head"><h2 id="attempts-heading">Attempts</h2><span id="found" role="status"></span></div>
     <form id="filters" class="filters">
       <div class="field"><label for="run">Run</label><select id="run"></select></div>
       <div class="field"><label for="include">Include</label><select id="include">
         <option value="">All results</option><option value="known">Known failure</option><option value="new">New failure</option>
+        <option value="failed">Failed tests</option><option value="regression">Regressions</option>
         <option value="unchanged">Unchanged failure</option><option value="passed">Passed</option>
         <option value="changed_failure">Changed failure</option><option value="fixed">Fixed</option>
         <option value="missing">Missing</option><option value="cancelled">Cancelled</option>

@@ -87,3 +87,14 @@ input[type="search"]:focus-visible{outline:3px solid #0d8496;outline-offset:3px}
 #annotation-editor input,#annotation-editor textarea{font:inherit;border:1px solid #9eb1c0;border-radius:.33rem;padding:.35rem .55rem}
 #annotation-editor label{font-weight:650;font-size:.91rem}
 #annotation-history{margin-top:.35rem}
+.run-matrix tbody th{font-size:.93rem}
+.run-matrix small{display:block;color:var(--muted);font-weight:400;margin-top:.1rem}
+.run-matrix td a{font-weight:700}
+.run-matrix td.all-passed{background:#e2f4eb}
+.run-matrix td.with-failures{background:#fff0d8}
+.run-matrix td.pending{background:#f3f7fa}
+@media(max-width:42rem){.masthead-content{flex-wrap:wrap;gap:.2rem .7rem;padding:.45rem 0}.masthead-content .skip{margin-left:0}}
+.matrix-views{display:flex;gap:1rem;margin-top:.75rem}
+.matrix-views a[aria-current="page"]{font-weight:700}
+.run-matrix td.regressed{background:#f1e9fb}
+.run-matrix td.regressed .pass-count,.regression-label{color:#652b94;font-weight:750}

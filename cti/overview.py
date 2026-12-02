@@ -6,6 +6,7 @@ from http import HTTPStatus
 from urllib.parse import parse_qs, urlencode
 
 from .api import APIError
+from .records import canonical
 
 TRENDS = {
     "regression": "Regression", "fixed": "Fixed", "changed": "Changed failure",
@@ -30,7 +31,7 @@ def transition(latest, previous):
     return "changed" if tag and old_tag and tag != old_tag else "failing"
 
 
-def overview_rows(catalog):
+def comparison_snapshot(catalog):
     campaigns, runs, attempts = (catalog.items[kind] for kind in ("campaign", "run", "attempt"))
     by_campaign = defaultdict(list)
     by_test = defaultdict(list)
@@ -55,32 +56,35 @@ def overview_rows(catalog):
             test = remote_case
         key = campaign, test
         tests.setdefault(key, test)
-        comparison = (scope, attempt.get("baseline_id"), attempt.get("target"), attempt.get("test_scope"),
-                      bool(attempt.get("expected_rejection")))
+        comparison = canonical([scope, run.get("test_groups"), attempt.get("baseline_id"), attempt.get("target"),
+                                attempt.get("test_scope"), bool(attempt.get("expected_rejection"))])
         by_test[key].append((run, attempt, comparison))
 
     rows = []
+    regressions = defaultdict(set)
     for key, label in tests.items():
         campaign = campaigns[key[0]]
         group = campaign.get("group")
-        history = sorted(by_test[key], key=lambda observation: run_order[observation[0]["id"]], reverse=True)
+        history = sorted(by_test[key], key=lambda observation: run_order[observation[0]["id"]])
         latest = previous = None
         trend = "unrun"
-        if history:
-            run, latest, scope = history[0]
-            previous = next((result for prior_run, result, comparison in history[1:]
-                             if comparison == scope and completed(result, prior_run, group)), None)
+        earlier = {}
+        for position, (run, latest, scope) in enumerate(history):
+            previous = earlier.get(scope)
             if completed(latest, run, group):
                 if previous:
                     trend = transition(latest, previous)
                 else:
-                    trend = "incomparable" if len(history) > 1 else "first"
+                    trend = "incomparable" if position else "first"
+                if trend == "regression":
+                    regressions[run["id"]].add(latest["id"])
+                earlier[scope] = latest
             elif group in {"controls", "evidence"} or run.get("state") in {"captured", "retained", "characterized"}:
                 trend = "recorded"
             else:
                 trend = "incomplete"
         rows.append((label, campaign["label"], trend, latest, previous))
-    return rows
+    return rows, regressions
 
 
 def query_options(query, source_count):

@@ -1,6 +1,7 @@
 """Dispatch pinned native plans and collect observed phases into the local store."""
 
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import Path
@@ -341,7 +342,9 @@ class NativeHarness:
         else:
             recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":
-            run = update(run, {"state": "running"})
+            started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            run = update(run, {"state": "running", "started_at": started_at, "test_groups": sorted(self.plan.get("units", [])),
+                               "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])
         for test, recipe in recipes:
             self.attempt([*run["key"], test["id"], "original"], recipe)

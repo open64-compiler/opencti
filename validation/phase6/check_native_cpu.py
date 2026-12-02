@@ -18,11 +18,11 @@ from cti.replay import Replay
 from cti.schedule import WEEKDAYS, preview, run_due
 from cti.snapshots import Entry, archive_entries, pack
 from cti.store import Store, atomic_write, canonical, sha256
-from validation.phase2.check_p2_01 import inventory
 from validation.phase2.check_p2_03 import require
 from validation.phase2.check_p2_05 import invoke, phases
 from validation.phase3.acceptance import qualification_packet
 from validation.phase3.check_p3_02 import NORMAL
+from validation.phase6.docker_inventory import inventory
 
 
 def main():
