@@ -21,6 +21,7 @@
 #
 # ====================================================================
 use Getopt::Long;
+use Cwd qw(abs_path);
 
 use Data::Dumper;
 use File::Basename;
@@ -72,6 +73,21 @@ $Opt_dryrun = 'preview' if $Opt_dryrun ;
 usage_verbose() if $Opt_help;
 
 usage_verbose("Specify an absolute path to CTI_GROUPS top directory !") unless $Opt_CTI_GROUPS;
+
+# Git-owned groups use the reviewed Git adoption route. A separate SVN
+# working copy can retain the legacy interface under its own authority.
+my $authority_path = abs_path($Opt_CTI_GROUPS);
+while (defined $authority_path) {
+    last if -d "$authority_path/.svn";
+    if (-e "$authority_path/.git") {
+        print STDERR "Legacy Add_test is disabled for a Git-owned CTI_GROUPS. Use reviewed Git adoption.\n";
+        exit 1;
+    }
+    my $parent = dirname($authority_path);
+    last if $parent eq $authority_path;
+    $authority_path = $parent;
+}
+
 
 chomp(my $Current_dir = qx(/bin/pwd));
 $Opt_config_file = "$Current_dir/$Opt_config_file" if $Opt_config_file && $Opt_config_file !~ /^\//;

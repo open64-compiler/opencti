@@ -13,7 +13,7 @@ GLOBAL = {
     "SELECTIONS", "UNITS", "CTI_TARGET_COMPILER", "CTI_OPT_SIGN", "CTI_TARGET_OS", "CTI_TARGET_ARCH",
     "CTI_TARGET_OS_RELEASE", "CTI_COMPILE_HOST_OS", "CTI_RUN_HOST_OS", "CTI_REPORT_PASSES", "COMPILER_VERSION",
     "DTM_CPUARCH", "DTM_OPSYS", "DTM_USE_REAL_WORKDIR", "DTM_SAVE_MSGS_DIR", "CLEAN", "SEND_LOG", "LC_ALL",
-    "DATA_MODE_CHECK", "DISTRIBUTED_TM", "CHILDREN", "PATH",
+    "DATA_MODE_CHECK", "DISTRIBUTED_TM", "CHILDREN", "PATH", "APP_LANG", "CTI_AR",
 }
 KEY = re.compile(r"[A-Z_a-z][A-Z_a-z0-9]*")
 CONFIG = re.compile(r"\s*(\w+)\s*=\s*(.*?)\s*")
@@ -142,7 +142,7 @@ def validate_option_roles(options, allowed):
             if item["value"] != {"CTI_HOME": CTI_HOME, "CTI_GROUPS": GROUPS}[key]:
                 fail("external_option_path", f"{key} at {item['origin']} must refer to the captured worker layout")
             continue
-        if key in allowed or key in GLOBAL or key.startswith("Regression_"):
+        if key in allowed or key in GLOBAL or key.startswith(("Regression_", "Applications_", "ScriptSuites_")):
             continue
         fail("unsupported_option", f"{key} at {item['origin']} requires the legacy resolver")
 
@@ -173,10 +173,11 @@ def read_file(entries, name):
 
 
 class RegressionCatalog:
-    def __init__(self, entries, base, customizable):
+    def __init__(self, entries, base, customizable, collect_scripts=None):
         self.entries = entries
         self.base = base
         self.allowed = set(customizable) | {"ERROR_OUTPUT_QUALIFIERS", "RUNTIME_OUTPUT_QUALIFIERS"}
+        self.collect_scripts = collect_scripts
         self.directories = {name for name, entry in entries.items() if entry.data is None}
         for name in entries:
             self.directories.update(str(parent) for parent in PurePosixPath(name).parents)
@@ -203,8 +204,6 @@ class RegressionCatalog:
             if path in visited or path in skip:
                 return
             visited.add(path)
-            if path != "Regression" and not path.startswith("Regression/"):
-                fail("unsupported_driver", f"{path} is outside the native regression catalog")
             if f"groups/{path}/Src" in self.directories:
                 units.add(path)
             elif f"groups/{path}" in self.directories:
@@ -225,8 +224,6 @@ class RegressionCatalog:
             path = "/".join(components[:index])
             options.update(configuration(self.entries, f"groups/{path}/tmconfig", self.allowed))
             override_scope(options, self.base, re.sub(r"[^A-Za-z0-9_]", "_", path) + "_", self.allowed)
-        if raw_option(options, "UNIT_DRIVER") != "regression.pl":
-            fail("unsupported_driver", f"{unit} requires {raw_option(options, 'UNIT_DRIVER') or 'a configured unit driver'}")
         return options
 
     def test_definitions(self, unit, options):
@@ -267,7 +264,7 @@ class RegressionCatalog:
         return [(name, *definitions[name]) for name in sorted(definitions.keys() - components)
                 if (not selected or name in selected) and f"{unit}/{name}" not in skipped]
 
-    def test(self, unit, name, sources, origin, unit_options):
+    def test_options(self, unit, name, unit_options):
         stem = stem_of(name)
         if not stem:
             fail("unsupported_path", f"Empty test name in {unit}/{name}")
@@ -277,6 +274,11 @@ class RegressionCatalog:
         override_scope(options, self.base, re.sub(r"[^A-Za-z0-9_]", "_", unit) + "_" + stem + "_", self.allowed)
         if raw_option(options, "MULTIPLE_ITERATIONS") not in ("", "1"):
             fail("unsupported_iterations", f"{unit}/{name} requires iteration-aware resolution")
+        return options
+
+    def test(self, unit, name, sources, origin, unit_options):
+        prefix = f"groups/{unit}/Src/"
+        options = self.test_options(unit, name, unit_options)
         mapping = source_mapping(options)
         source_files = []
         for filename in sources:
@@ -297,8 +299,34 @@ class RegressionCatalog:
         units = self.units()
         for unit in units:
             options = self.unit_options(unit)
-            cases.extend(self.test(unit, name, sources, origin, options)
-                         for name, sources, origin in self.test_definitions(unit, options))
+            driver = raw_option(options, "UNIT_DRIVER")
+            if driver == "regression.pl":
+                cases.extend(self.test(unit, name, sources, origin, options)
+                             for name, sources, origin in self.test_definitions(unit, options))
+            elif driver == "application.pl":
+                if raw_option(options, "MULTIPLE_ITERATIONS"):
+                    fail("unsupported_iterations", f"{unit}: application iterations require the legacy route")
+                cases.append({"id": unit, "unit": unit, "name": unit.rsplit("/", 1)[-1], "driver": "application",
+                              "options": options})
+            elif driver == "script-driver.pl" and self.collect_scripts:
+                if raw_option(options, "MULTIPLE_ITERATIONS"):
+                    fail("unsupported_iterations", f"{unit}: script iterations require the legacy route")
+                collection = self.collect_scripts(unit, options)
+                included = set(raw_option(options, "TESTS").split())
+                excluded = set(raw_option(options, "SKIP_SELECTIONS").split())
+                for name in collection["tests"]:
+                    path = f"groups/{unit}/Src/{path_name(name)}"
+                    if not (path in self.entries or path in self.directories):
+                        fail("missing_test_input", f"The collector selected a missing input at {path}")
+                    identifier = f"{unit}/{name}"
+                    if (not included or name in included) and identifier not in excluded:
+                        effective = self.test_options(unit, name, options)
+                        if raw_option(effective, "MULTIPLE_ITERATIONS"):
+                            fail("unsupported_iterations", f"{identifier}: script iterations require the legacy route")
+                        cases.append({"id": identifier, "unit": unit, "name": name, "driver": "script",
+                                      "options": effective, "collection": collection})
+            else:
+                fail("unsupported_driver", f"{unit} requires {driver or 'a configured unit driver'}")
         if not cases:
-            fail("empty_selection", "No regression tests matched the effective selection")
+            fail("empty_selection", "No tests matched the effective selection")
         return {"units": units, "tests": cases}

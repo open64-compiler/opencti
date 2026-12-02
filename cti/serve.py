@@ -8,6 +8,7 @@ import signal
 from secrets import token_urlsafe
 from threading import Lock
 
+from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .docker_jobs import DockerJobs, load_docker_config
@@ -56,13 +57,15 @@ def dashboard_page(policy):
     ))
 
 
-def make_server(port, state_dir=None, session_config=None, docker_config=None):
+def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None):
     static = routes()
     if state_dir is None:
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
         if docker_config is not None:
             raise ValueError("Docker execution requires a retained results store")
+        if adoption_config is not None:
+            raise ValueError("Adoption requires a retained results store")
         return LocalServer(port, static)
     root = state_dir.resolve()
     if root == ROOT or ROOT in root.parents:
@@ -79,6 +82,15 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
         if path.resolve() == ROOT or ROOT in path.resolve().parents:
             raise ValueError("Docker configuration must be outside the checkout")
         docker, client_token, source, approvals = load_docker_config(path)
+    adoption = None
+    if adoption_config is not None:
+        path = adoption_config.absolute()
+        if ROOT == path.resolve() or ROOT in path.resolve().parents:
+            raise ValueError("Adoption configuration must be outside the checkout")
+        adoption, adoption_token = load_adoption_config(path)
+        if client_token is not None and adoption_token != client_token:
+            raise ValueError("Enabled Docker and adoption routes must use the same local client token")
+        client_token = adoption_token
     jobs = None
     # The journal head is atomically published. Each HTTP request uses one catalog
     # snapshot and rebuilds only after a new commit or checkpoint.
@@ -90,8 +102,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
 
     def resolve(path, query, headers):
         nonlocal head, catalog
-        if jobs is not None:
-            route = jobs.resolve(path)
+        for service in (jobs, adoption):
+            route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
         with catalog_lock:
@@ -114,7 +126,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None):
         if docker is not None:
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
-        if sessions is not None or jobs is not None:
+        if sessions is not None or jobs is not None or adoption is not None:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                                 client_token or token_urlsafe(32))
@@ -136,12 +148,13 @@ def main():
     parser.add_argument("--state-dir", type=Path, help="private store created by cti.ingest")
     parser.add_argument("--session-bindings", type=Path, help="optional external Terminal registration map")
     parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
+    parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
-        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config)
+        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config, args.adoption_config)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

@@ -17,7 +17,7 @@ from .api import APIError, Payload
 from .ingest import BINARY_LIMIT, ROOT, archive_files, row
 from .records import StoreError
 from .snapshots import Entry, INPUT_ROOT, OUTPUT_ROOT, archive_entries, file_bytes, pack, test_paths
-from .store import sha256
+from .store import canonical, sha256
 
 BASELINE = "/tmp/opencti/replay-baseline"
 
@@ -27,12 +27,22 @@ def portable_sources(records):
     runs = {tuple(row["key"]): row["data"] for row in records if row["kind"] == "run"}
     manifests = {tuple(row["key"]): row for row in records if row["kind"] == "manifest"}
     collections = {tuple(row["key"]): row["data"] for row in records if row["kind"] == "collection"}
+    attempts = {tuple(row["key"]): row["data"] for row in records if row["kind"] == "attempt"}
     pins = {row["key"][0]: row["data"].get("roles", {}) for row in records if row["kind"] == "pin"}
     for key, collection in collections.items():
         run = runs.get(key[:2], {})
         plan = run.get("docker_plan", {})
         job = run.get("docker_job", {})
         manifest = manifests.get(key, {})
+        native = attempts.get(key, {}).get("native_replay")
+        if native is not None:
+            attempt_id = sha256(canonical(["attempt", key]))
+            roles = pins.get("native-retention:" + attempt_id, {})
+            if (collection["state"] == "acknowledged" and manifest.get("version") == collection["manifest_version"]
+                    and manifest["data"]["state"] == "verified" and native.get("test") == key[2] and "results.tar" in roles
+                    and roles.get("inputs.tar") == native["inputs_sha256"] and roles.get("expected.out") == native.get("baseline_sha256")):
+                yield key, native, roles
+            continue
         roles = pins.get("docker-retention:" + key[1], {})
         if (collection["state"] == "acknowledged" and manifest.get("version") == collection["manifest_version"]
                 and manifest["data"]["state"] == "verified" and plan.get("test") == key[2]
@@ -41,7 +51,7 @@ def portable_sources(records):
             yield key, plan, roles
 
 
-def work_packet(raw, unit, stem, filename, source):
+def work_packet(raw, unit, stem, sources, *, master=True):
     prefix = f"work/{unit}/"
     entries = {name: data for name, data in archive_files(raw).items() if name.startswith(prefix) or name == "work/TMEnv"}
     saved_env = f"{prefix}{stem}.env"
@@ -49,18 +59,20 @@ def work_packet(raw, unit, stem, filename, source):
         raise SessionError("The original Test Manager environment is unavailable")
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
         modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
-    entries[prefix + filename] = source
+    entries.pop(prefix + stem + ".out.master", None)
+    entries.update({prefix + filename: source for filename, source in sources.items()})
     entries[prefix + "opencti-replay.env"] = (
         f"export OPENCTI_DEPENDENCIES={INPUT_ROOT}/dependencies\n"
         f"export OPENCTI_INITIAL_WORK={INPUT_ROOT}/initial-work\n"
         f". ./{stem}.env\n"
     ).encode()
     work = BytesIO(pack({name: Entry(modes.get(name, 0o644), data) for name, data in entries.items()}))
-    with tarfile.open(fileobj=work, mode="a") as archive:
-        alias = tarfile.TarInfo(prefix + stem + ".out.master")
-        alias.type = tarfile.SYMTYPE
-        alias.linkname = BASELINE + "/expected.out"
-        archive.addfile(alias)
+    if master:
+        with tarfile.open(fileobj=work, mode="a") as archive:
+            alias = tarfile.TarInfo(prefix + stem + ".out.master")
+            alias.type = tarfile.SYMTYPE
+            alias.linkname = BASELINE + "/expected.out"
+            archive.addfile(alias)
     phases = {}
     for phase, suffixes in (("compile", ("compile", "link")), ("run", ("run",)), ("compare", ("compare-out",))):
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
@@ -70,14 +82,22 @@ def work_packet(raw, unit, stem, filename, source):
 
 
 def payload(store, attempt_id, plan, roles):
-    unit, filename, source, master = test_paths(plan["test"])
-    stem = Path(filename).stem
     inputs = archive_entries(store.read_object(roles["inputs.tar"], max_bytes=BINARY_LIMIT))
-    baseline = store.read_object(roles["expected.out"], max_bytes=BINARY_LIMIT)
-    if file_bytes(inputs, master) != baseline:
+    baseline = store.read_object(roles["expected.out"], max_bytes=BINARY_LIMIT) if "expected.out" in roles else None
+    native = "files" in plan
+    if native:
+        unit, stem, master = plan["unit"], plan["stem"], plan.get("baseline_path")
+        sources = {destination: file_bytes(inputs, source) for source, destination in plan["files"]
+                   if inputs[source].data is not None}
+    else:
+        unit, filename, source, master = test_paths(plan["test"])
+        stem = Path(filename).stem
+        sources = {filename: file_bytes(inputs, source)}
+    expected = file_bytes(inputs, master) if master is not None else b""
+    if baseline is not None and expected != baseline:
         raise SessionError("Original replay baseline does not match the retained input packet")
     raw = store.read_object(roles["results.tar"], max_bytes=BINARY_LIMIT)
-    work, phases = work_packet(raw, unit, stem, filename, file_bytes(inputs, source))
+    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None)
     blobs = {}
     trees = []
 
@@ -92,14 +112,16 @@ def payload(store, attempt_id, plan, roles):
     dependencies = {name: entry for name, entry in inputs.items() if name.startswith("dependencies/")}
     if dependencies:
         mount("dependencies", INPUT_ROOT + "/dependencies", pack(dependencies), True)
-    mount("baseline", BASELINE, pack({"baseline/expected.out": Entry(0o444, baseline)}), True)
+    requirements = [{"role": "compiler", "path": "/opt/open64/bin/opencc", "executable": True}]
+    if baseline is not None:
+        mount("baseline", BASELINE, pack({"baseline/expected.out": Entry(0o444, baseline)}), True)
+        requirements.append({"role": "baseline", "path": BASELINE + "/expected.out", "sha256": sha256(baseline)})
     spec = {
         "schema": "cti-session/v1", "attempt_id": attempt_id, "platform": plan["platform"],
         "image": {"id": plan["image_id"]}, "trees": trees, "work_tree": "work",
         "test_directory": unit, "environment": "opencti-replay.env", "phases": phases,
-        "capture_profile": "phase2-local", "capture_files": roles,
-        "requirements": [{"role": "baseline", "path": BASELINE + "/expected.out", "sha256": sha256(baseline)},
-                         {"role": "compiler", "path": "/opt/open64/bin/opencc", "executable": True}],
+        "capture_profile": "phase3-native" if native else "phase2-local", "capture_files": roles,
+        "requirements": requirements,
     }
     return spec, bundle_bytes("opencti.session-bundle/v1", {"attempt_id": attempt_id},
                               {**blobs, "session.json": document(spec)})

@@ -26,7 +26,7 @@ my %known = map { $_ => 1 } (@customizable, @{$request->{global}}, 'CTI_HOME', '
                             'ERROR_OUTPUT_QUALIFIERS', 'RUNTIME_OUTPUT_QUALIFIERS');
 
 sub observed {
-    my @keys = grep { $known{$_} || /^Regression_[A-Za-z_0-9]+$/ ||
+    my @keys = grep { $known{$_} || /^(?:Regression|Applications|ScriptSuites)_[A-Za-z_0-9]+$/ ||
                       (/^(?:EXTRA_PRE_|EXTRA_POST_)([A-Za-z_0-9]+)$/ && $known{$1}) ||
                       (/^([A-Za-z_0-9]+)_(?:X?QUALIFIERS|ITERATION_[0-9]+)$/ && $known{$1}) } keys %ENV;
     return { map { $_ => $ENV{$_} } @keys };

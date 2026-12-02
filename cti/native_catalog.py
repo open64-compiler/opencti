@@ -9,7 +9,9 @@ import tarfile
 from tempfile import TemporaryDirectory
 import uuid
 
+from .adoption import load_config as load_adoption_config
 from .adapters.regression_catalog import GLOBAL, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
+from .adapters.native_regression import Options, helper
 from .backends.docker import DockerWorker, PLATFORM, WorkerError
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch
@@ -18,6 +20,7 @@ from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regul
 from .store import Store, canonical, sha256
 
 PLAN = "opencti.native-regression-plan/v1"
+LOCAL_PLAN = "opencti.native-local-plan/v1"
 CAMPAIGN = "native-regression-plans"
 RUN_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
@@ -26,6 +29,31 @@ mkdir -p {INPUT_ROOT}
 tar --no-same-owner -xf /cti-options/inputs.tar -C {INPUT_ROOT}
 export CTI_HOME=/opt/cti LC_ALL=C
 exec /usr/bin/perl /cti-options/reader.pl
+"""
+COLLECT_SCRIPTS = f"""\
+mkdir -p {INPUT_ROOT}
+tar --no-same-owner -xf /cti-options/inputs.tar -C {INPUT_ROOT}
+exec /usr/bin/python3 - /cti-options/request.json <<'PY'
+import hashlib, json, os, subprocess, sys
+from pathlib import Path
+request = json.loads(Path(sys.argv[1]).read_bytes())
+source = Path(request['source'])
+def snapshot():
+    files = sorted(source.rglob('*'))
+    if len(files) > 512:
+        raise ValueError('catalogue side effects exceed the local limit')
+    return {{str(path.relative_to(source)): hashlib.sha256(path.read_bytes()).hexdigest()
+             for path in files if not path.is_symlink() and path.is_file()}}
+before = snapshot()
+with open('/tmp/collector.stdout','wb') as out, open('/tmp/collector.stderr','wb') as err:
+    result = subprocess.run(request['argv'], stdout=out, stderr=err, cwd=source,
+                             env={{**os.environ, **request['environment']}})
+if Path('/tmp/collector.stdout').stat().st_size > 8192:
+    raise ValueError('collector test list exceeds the local limit')
+tests = Path('/tmp/collector.stdout').read_text().split()
+print('OPENCTI_SCRIPT_CATALOG ' + json.dumps({{'tests': tests, 'code': result.returncode,
+      'changed_private_inputs': before != snapshot()}}))
+PY
 """
 
 
@@ -67,8 +95,44 @@ def stock_layers(result):
     return effective
 
 
-def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False):
+def collect_scripts(worker, packet, unit, options):
+    opts = Options({"id": unit, "options": options})
+    collector = opts.value("SCRIPT_TEST_COLLECTION_HOOK")
+    if not collector:
+        fail("collector_unavailable", f"{unit}: SCRIPT_TEST_COLLECTION_HOOK is missing")
+    timeout = min(8, opts.timeout())
+    source = f"{INPUT_ROOT}/groups/{unit}/Src"
+    request = {"source": source, "environment": opts.environment(), "argv": [
+        "/usr/bin/timeout", "--kill-after=1s", str(timeout), *helper(collector, unit), source,
+    ]}
+    with TemporaryDirectory(prefix="opencti-script-catalog-") as directory:
+        root = Path(directory).resolve()
+        (root / "inputs.tar").write_bytes(packet)
+        (root / "request.json").write_bytes(canonical(request))
+        code, raw, state = worker.run(uuid.uuid4().hex, "script-catalog", ["/bin/bash", "-ec", COLLECT_SCRIPTS],
+                                      [(root, "/cti-options", True)], timeout=timeout + 6)
+    marker = b"OPENCTI_SCRIPT_CATALOG "
+    lines = [line[len(marker):] for line in raw.splitlines() if line.startswith(marker)]
+    if state == "timed_out":
+        fail("collector_timeout", f"{unit}: the collection hook exceeded its deadline")
+    if code or state != "exited" or len(lines) != 1:
+        fail("collector_failed", f"{unit}: the collection worker did not return a verified list")
+    result = json.loads(lines[0])
+    if result["code"] == 124:
+        fail("collector_timeout", f"{unit}: the collection hook exceeded its deadline")
+    if result["code"]:
+        fail("collector_failed", f"{unit}: the collection hook exited {result['code']}")
+    tests = result["tests"]
+    if not isinstance(tests, list) or len(tests) > 256 or len(set(tests)) != len(tests):
+        fail("invalid_collector_list", f"{unit}: duplicate or oversized test catalog")
+    return {**result, "tests": sorted(tests), "hook": collector}
+
+
+def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None):
     entries = archive_entries(raw)
+    if generation is not None:
+        service, plan_id = generation
+        entries = service.overlay(plan_id, entries)
     file_bytes(entries, "run.opt")
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
@@ -88,10 +152,18 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         profile = read_stock_options(worker, packet, {}, {}, "defaults")
         effective = {**stock_layers(profile), **before, **primary, **extra}
     effective.update(after)
-    catalog = RegressionCatalog(entries, effective, profile["customizable"]).resolve()
-    plan = {"schema": PLAN, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
+    catalog = RegressionCatalog(entries, effective, profile["customizable"],
+                                lambda unit, options: collect_scripts(worker, packet, unit, options)).resolve()
+    if any(test.get("driver") == "application" for test in catalog["tests"]):
+        code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/gmake", "--version"], [], timeout=5)
+        if state != "exited" or code != 0:
+            fail("application_make_unavailable", "The pinned application worker must provide GNU Make at /usr/bin/gmake")
+    schema = LOCAL_PLAN if any(test.get("driver") for test in catalog["tests"]) else PLAN
+    plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
+    if generation is not None:
+        plan["adoption_generation"] = generation[1]
     encoded = canonical(plan)
     if len(encoded) > BINARY_LIMIT:
         fail("plan_too_large", "The resolved plan exceeds the local object limit")
@@ -112,7 +184,7 @@ def retained_plan(store, plan_id):
     if pin is None:
         fail("unknown_plan", "No native plan is pinned under that ID")
     plan = json.loads(store.read_object(plan_id, max_bytes=BINARY_LIMIT))
-    if plan.get("schema") != PLAN or plan.get("inputs_sha256") != pin.get("inputs_sha256"):
+    if plan.get("schema") not in (PLAN, LOCAL_PLAN) or plan.get("inputs_sha256") != pin.get("inputs_sha256"):
         raise StoreError("pinned native plan identity does not match")
     return {"id": plan_id, **plan}
 
@@ -158,6 +230,8 @@ def main(argv=None):
     resolve.add_argument("--early", default=[], action="append", metavar="NAME=VALUE")
     resolve.add_argument("--set", dest="late", default=[], action="append", metavar="NAME=VALUE")
     resolve.add_argument("--trusted-legacy-options", action="store_true")
+    resolve.add_argument("--adoption-config", type=Path)
+    resolve.add_argument("--generation", help="explicitly selected ready Git adoption plan ID")
     for name in ("show", "prepare"):
         action = actions.add_parser(name)
         action.add_argument("plan_id")
@@ -168,8 +242,11 @@ def main(argv=None):
     store = Store(args.state_dir)
     try:
         if args.action == "resolve":
+            if bool(args.adoption_config) != bool(args.generation):
+                fail("invalid_generation", "Provide both an adoption configuration and a ready generation ID")
+            generation = (load_adoption_config(args.adoption_config)[0], args.generation) if args.generation else None
             result = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.late,
-                                  trusted_legacy_options=args.trusted_legacy_options)
+                                  trusted_legacy_options=args.trusted_legacy_options, generation=generation)
         elif args.action == "show":
             result = retained_plan(store, args.plan_id)
         else:

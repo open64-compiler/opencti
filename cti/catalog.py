@@ -104,7 +104,7 @@ class Catalog:
                 view["run_id"] = identity("run", key[:2])
             if kind == "attempt":
                 view["test"] = key[2]
-                view["baseline_id"] = value.get("baseline_id")
+                view["baseline_id"] = value.get("baseline_id") or value.get("native_baseline_id")
                 self.session_keys[item_id] = value.get("session_attempt")
             if kind == "phase":
                 view["attempt_id"] = identity("attempt", key[:4])
