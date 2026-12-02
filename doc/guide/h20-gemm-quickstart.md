@@ -24,9 +24,17 @@ cd "$opencti/checkout"
 state="$opencti/state"
 ```
 
-## 1. Set up SSH from your laptop
+## Before submitting live H20 jobs
 
-Ask the site operator for your SSH login, host key fingerprint, Slurm node and partition, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. The site must provision the gateway profile and worker for your account. [Gateway setup](../../tools/cti_reservation/README.md)
+The laptop demo displays saved results. For live jobs, confirm the following with your site operator.
+
+- Your SSH login and the verified host key fingerprint for the Slurm submit host.
+- The Slurm node and partition, an NVIDIA H20 node with the driver installed, and the path to its CUDA toolkit.
+- The deployed OpenCTI reservation gateway and worker, your reservation profile, a writable staging path visible to the submit host and compute node, and an approved test window.
+
+The site operator can follow the deployment and profile checks. [Gateway setup guide](../../tools/cti_reservation/README.md)
+
+## 1. Set up SSH from your laptop
 
 Create a dedicated key with a passphrase. If the key file already exists, reuse it or choose a new filename.
 

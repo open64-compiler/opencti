@@ -97,7 +97,7 @@ def main():
     parser.add_argument("--install-dir", type=Path, default=default_install_dir(), help="laptop installation directory")
     parser.add_argument("--checkout", type=Path, help="use an existing checkout instead of cloning")
     parser.add_argument("--state-dir", type=Path, help="reuse this results store or create it if absent")
-    parser.add_argument("--demo", action="store_true", help="include the bundled examples in a separate store")
+    parser.add_argument("--demo", action="store_true", help="include saved laptop examples in a separate results store")
     parser.add_argument("--start", action="store_true", help="start the dashboard in this terminal after setup")
     parser.add_argument("--port", type=int, default=8765, help="dashboard port, or 0 for an available port")
     args = parser.parse_args()
@@ -144,6 +144,17 @@ def main():
     print(f"Checkout  {checkout}\nResults   {state}\nStart     {shlex.quote(str(launcher))}", flush=True)
     if args.port:
         print(f"Run matrix  http://127.0.0.1:{args.port}/run-matrix?view=times", flush=True)
+    if args.demo:
+        print(
+            "\nThe demo displays saved results on this laptop.\n"
+            "Confirm these prerequisites with your site operator before submitting live H20 jobs.\n"
+            "  - SSH access to the Slurm submit host and access to the H20 partition.\n"
+            "  - An H20 compute node with an NVIDIA driver and CUDA toolkit.\n"
+            "  - The OpenCTI reservation gateway and worker, your reservation profile,\n"
+            "    a writable staging path visible to both hosts, and an approved test window.",
+            flush=True,
+        )
+    print(f"H20 guide  {shlex.quote(str(checkout / 'doc/guide/h20-gemm-quickstart.html'))}", flush=True)
     if args.start:
         os.execv(launcher, [str(launcher)])
     return 0
