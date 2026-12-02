@@ -105,6 +105,18 @@ class Catalog:
                 view["run_id"] = identity("run", key[:2])
             if kind == "attempt":
                 view["test"] = key[2]
+                remote = value.get("remote_status")
+                if remote:
+                    reservation = remote.get("reservation", {})
+                    view["remote"] = {
+                        "connection": remote["connection"], "last_contact": remote.get("last_contact"),
+                        "collection": remote["collection"], "state": reservation.get("state"),
+                        "allocation": reservation.get("allocation"), "cancel_requested": reservation.get("cancel_requested"),
+                        "job_id": (reservation.get("slurm") or {}).get("job_id"),
+                        "observation": reservation.get("observation"),
+                        "last_observed": reservation.get("last_observed_at"),
+                        "missing": remote.get("missing", []),
+                    }
                 view["baseline_id"] = value.get("baseline_id") or value.get("native_baseline_id")
                 self.session_keys[item_id] = value.get("session_attempt")
             if kind == "phase":

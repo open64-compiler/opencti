@@ -178,6 +178,18 @@ async function loadDetail(id) {
     addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
+    if (attempt.remote) {
+        addField(fields, "Remote connection", attempt.remote.connection);
+        addField(fields, "Last remote contact", attempt.remote.last_contact);
+        addField(fields, "Slurm job", attempt.remote.job_id);
+        addField(fields, "Slurm state", attempt.remote.state);
+        addField(fields, "Slurm observation", attempt.remote.observation);
+        addField(fields, "Last Slurm observation", attempt.remote.last_observed);
+        addField(fields, "Allocation", attempt.remote.allocation);
+        addField(fields, "Cancellation", attempt.remote.cancel_requested ? "Requested" : undefined);
+        addField(fields, "Artifact collection", attempt.remote.collection);
+        addField(fields, "Missing remote artifacts", attempt.remote.missing?.join(", ") || undefined);
+    }
     addField(fields, "Test scope", attempt.test_scope);
     addField(fields, "Original baseline", attempt.baseline_id);
     addField(fields, "Baseline digest", baseline.original?.sha256);
