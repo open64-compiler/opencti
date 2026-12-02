@@ -4,6 +4,13 @@ const input = (name) => get(name);
 const campaign = input("campaign"), run = input("run");
 const next = get("next-page"), previous = get("previous-page");
 const launch = get("launch");
+const annotationEditor = get("annotation-editor");
+const markAnnotation = get("mark-annotation");
+const withdrawAnnotation = get("withdraw-annotation");
+const annotationAuthor = get("annotation-author");
+const annotationComment = get("annotation-comment");
+const annotationEnabled = Boolean(document.querySelector('meta[name="cti-failure-annotations"]'));
+let annotationSelection = null;
 let campaigns = [], comparison = null;
 let runRows = [], offset = 0, nextOffset = null, launchId = "";
 let runRequest = 0, attemptsRequest = 0, detailRequest = 0;
@@ -110,6 +117,9 @@ async function loadRuns(selected) {
 }
 async function loadAttempts() {
     const request = ++attemptsRequest;
+    const knownReport = get("known-report");
+    knownReport.hidden = !run.value;
+    knownReport.href = sourcePrefix + "/v1/runs/" + run.value + "/known-failures";
     const query = new URLSearchParams({ limit: input("limit").value, offset: String(offset), sort: input("sort").value });
     if (run.value)
         query.set("run", run.value);
@@ -128,7 +138,7 @@ async function loadAttempts() {
         const line = rows.insertRow();
         cell(line, null).replaceChildren(link(item.label, "#attempt-" + item.id));
         cell(line, statusLabel(item.status) + (item.expected_rejection ? " · expected rejection" : ""));
-        cell(line, statusLabel(item.category));
+        cell(line, item.annotated_known ? "Marked known" : statusLabel(item.category));
         cell(line, item.raw_tag);
     }
     nextOffset = page.next_offset;
@@ -159,16 +169,72 @@ async function previewArtifact(digest) {
     output.hidden = false;
     output.focus();
 }
+function browserCredentials() {
+    const token = document.querySelector('meta[name="cti-browser-token"]')?.content;
+    const intent = document.querySelector('meta[name="cti-browser-intent"]')?.content;
+    if (!token || !intent)
+        throw new Error("This page has no editing credentials");
+    return { Authorization: "Bearer " + token, "X-CTI-Intent": intent };
+}
+function renderAnnotation(attempt, notes) {
+    const current = notes.current;
+    const editable = annotationEnabled && attempt.status === "failed";
+    const imported = attempt.category === "known";
+    get("annotation").hidden = !editable && !current && !imported;
+    annotationEditor.hidden = !editable;
+    annotationSelection = editable ? { id: attempt.id, version: current?.version || 0 } : null;
+    get("annotation-current").textContent = current?.known ? current.comment
+        : imported ? "Imported as a known failure." : "No active known-failure mark.";
+    markAnnotation.textContent = current?.known ? "Update note" : "Mark known";
+    withdrawAnnotation.hidden = !current?.known;
+    get("annotation-history").hidden = !notes.recent_edits.length;
+    get("annotation-edits").replaceChildren();
+    for (const entry of notes.recent_edits) {
+        const date = new Date(entry.recorded_at).toLocaleString();
+        bullet("annotation-edits", `${entry.known ? "Marked" : "Withdrawn"} by ${entry.author} · ${date} · ${entry.comment}`);
+    }
+}
+async function editAnnotation(action) {
+    const selection = annotationSelection;
+    if (!selection || !annotationEditor.reportValidity())
+        return;
+    const feedback = get("annotation-feedback");
+    markAnnotation.disabled = withdrawAnnotation.disabled = true;
+    feedback.textContent = "";
+    try {
+        await api(`/v1/attempts/${selection.id}/annotation`, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ version: selection.version, action, author: annotationAuthor.value,
+                comment: annotationComment.value }),
+        });
+        if (annotationSelection !== selection)
+            return;
+        annotationComment.value = "";
+        await loadDetail(selection.id);
+        await loadAttempts();
+        feedback.textContent = action === "mark" ? "Saved known-failure note." : "Known-failure mark withdrawn.";
+    }
+    catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : "Could not update the annotation.";
+    }
+    finally {
+        markAnnotation.disabled = withdrawAnnotation.disabled = false;
+    }
+}
 async function loadDetail(id) {
     const request = ++detailRequest;
     launch.disabled = true;
     launchId = "";
+    annotationSelection = null;
+    annotationComment.value = "";
+    get("annotation-feedback").textContent = "";
     get("launch-result").textContent = "";
     const base = "/v1/attempts/" + id;
-    const [attempt, artifacts, preservation, phases, baseline] = await Promise.all([
+    const [attempt, artifacts, preservation, phases, baseline, notes] = await Promise.all([
         api(base), api(base + "/artifacts"),
         api(base + "/preservation"), api(base + "/phases"),
         api(base + "/baseline"),
+        api(base + "/annotation"),
     ]);
     if (request !== detailRequest)
         return;
@@ -176,6 +242,7 @@ async function loadDetail(id) {
     get("detail-heading").textContent = attempt.label;
     const fields = get("detail-fields");
     fields.replaceChildren();
+    renderAnnotation(attempt, notes);
     addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
@@ -260,14 +327,10 @@ async function loadDetail(id) {
 async function launchSession() {
     if (!launchId)
         return;
-    const token = document.querySelector('meta[name="cti-browser-token"]')?.content;
-    const intent = document.querySelector('meta[name="cti-browser-intent"]')?.content;
-    if (!token || !intent)
-        throw new Error("Terminal launch is not configured");
     launch.disabled = true;
     try {
         const result = await api("/v1/attempts/" + launchId + "/session", {
-            method: "POST", headers: { Authorization: "Bearer " + token, "X-CTI-Intent": intent },
+            method: "POST", headers: browserCredentials(),
         });
         get("launch-result").textContent = result.attach_command || "Requested Terminal session.";
     }
@@ -275,6 +338,11 @@ async function launchSession() {
         launch.disabled = !launchId;
     }
 }
+annotationEditor.addEventListener("submit", event => {
+    event.preventDefault();
+    void editAnnotation("mark");
+});
+withdrawAnnotation.addEventListener("click", () => void editAnnotation("withdraw"));
 async function detailFromHash() {
     const match = /^#attempt-([0-9a-f]{64})$/.exec(location.hash);
     if (match)

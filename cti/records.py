@@ -1,5 +1,6 @@
 """Versioned record shapes and artifact references used by the Phase 1 store."""
 
+import hashlib
 import json
 import re
 
@@ -17,6 +18,10 @@ class StoreError(ValueError):
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def identity(kind, key):
+    return hashlib.sha256(canonical([kind, key])).hexdigest()
 
 
 def digest_value(value):

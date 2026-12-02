@@ -1,22 +1,25 @@
 """Read-only snapshot and bounded API over the local SQLite projection."""
 
-import hashlib
+from collections import defaultdict
 from functools import cached_property
 from http import HTTPStatus
 from io import BytesIO
+import json
 import re
 from urllib.parse import parse_qs
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from .api import APIError, Payload, Route, header
 from .ingest import BINARY_LIMIT
+from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
+from .known_failures import update as update_known_failure
 from .overview import overview_rows
-from .records import SHA256, StoreError, canonical
+from .records import SHA256, StoreError, canonical, identity
 from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
 
 COLLECTIONS = {"campaigns": "campaign", "runs": "run", "attempts": "attempt"}
-ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session|session-bundle))?")
+ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session|session-bundle|annotation))?")
 PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
@@ -26,10 +29,6 @@ PUBLIC_FIELDS = {
                 "process_returncode", "target", "test_scope"),
     "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
 }
-
-
-def identity(kind, key):
-    return hashlib.sha256(canonical([kind, key])).hexdigest()
 
 
 def not_found():
@@ -65,6 +64,8 @@ def bounded(rows, query):
         if any(item.get(field + "_id") != options[field] for field in parents):
             continue
         tags = (item.get("status"), item.get("category"), item.get("state"), item.get("group"))
+        if item.get("annotated_known"):
+            tags += ("known",)
         if (included and included not in tags) or (excluded and excluded in tags):
             continue
         selected.append(item)
@@ -77,13 +78,15 @@ def bounded(rows, query):
 
 
 class Catalog:
-    def __init__(self, store, sessions=None, session_state=None):
+    def __init__(self, store, sessions=None, session_state=None, enable_annotations=False):
         self.store = store
         self.sessions = sessions
+        self.enable_annotations = enable_annotations
         self.items = {kind: {} for kind in PUBLIC_FIELDS}
         self.test_labels = {}
         self.original_attempts = set()
         self.comparison_scopes = {}
+        self.failure_annotations = defaultdict(list)
         self.manifests = {}
         self.baselines = {}
         self.session_keys = {}
@@ -104,6 +107,8 @@ class Catalog:
                     self.test_labels[identity("campaign", key[:1]), key[1]] = value.get("label") or key[1]
                 elif kind == "annotation" and key[0].startswith("open64-revisions:") and value.get("revision"):
                     approved_runs[key[0]] = identity("run", [key[0], value["revision"]])
+                elif kind == "annotation" and key[0].startswith(KNOWN_FAILURE_PREFIX):
+                    self.failure_annotations[key[0].removeprefix(KNOWN_FAILURE_PREFIX)].append({**value, "version": row["version"]})
                 continue
             item_id = identity(kind, key)
             view = {"id": item_id, **{field: value[field] for field in PUBLIC_FIELDS[kind] if field in value}}
@@ -146,6 +151,10 @@ class Catalog:
         for run_id in approved_runs.values():
             if run_id in self.items["run"]:
                 self.items["run"][run_id]["approved_reference"] = True
+        for attempt_id, history in self.failure_annotations.items():
+            attempt = self.items["attempt"].get(attempt_id)
+            if attempt and attempt.get("status") == "failed" and history[-1].get("known"):
+                attempt["annotated_known"] = True
 
         for manifest in self.manifests.values():
             for entry in manifest["entries"]:
@@ -180,6 +189,29 @@ class Catalog:
             for index, label in enumerate(("latest", "previous"))
         }
 
+    def known_failure_report(self, run_id):
+        run = self.lookup("run", run_id)
+        campaign = self.lookup("campaign", run["campaign_id"])
+        rows = defaultdict(list)
+        for attempt in self.items["attempt"].values():
+            if attempt["run_id"] != run_id or attempt.get("status") != "failed":
+                continue
+            archived = attempt.get("category") == "known"
+            if not attempt.get("annotated_known") and not archived:
+                continue
+            note = self.failure_annotations[attempt["id"]][-1] if attempt.get("annotated_known") else {}
+            rows[attempt.get("raw_tag") or "Unmapped"].append((attempt["test"], note.get("comment", "Imported classification")))
+        lines = ["Known failures", f'Campaign {json.dumps(campaign["label"], ensure_ascii=False)}',
+                 f'Run {json.dumps(run["label"], ensure_ascii=False)}']
+        for tag, tests in sorted(rows.items()):
+            lines.append(f"\n{json.dumps(tag, ensure_ascii=False)} ({len(tests)})")
+            lines.extend("  " + "\t".join(json.dumps(value, ensure_ascii=False) for value in item) for item in sorted(tests))
+        if not rows:
+            lines.append("No known failures in this run.")
+        data = ("\n".join(lines) + "\n").encode("utf-8", errors="backslashreplace")
+        return Payload(data, "text/plain; charset=utf-8",
+                       headers=(("Content-Disposition", 'attachment; filename="known-failures.txt"'),))
+
     def lookup(self, kind, identifier):
         item = self.items[kind].get(identifier)
         if item is None:
@@ -189,6 +221,9 @@ class Catalog:
     def attempt_data(self, identifier, detail, query):
         attempt = self.lookup("attempt", identifier)
         manifest = self.manifests.get(identifier, {"state": "unavailable", "entries": [], "requirements": []})
+        if detail == "annotation":
+            history = self.failure_annotations.get(identifier, ())
+            return {"current": history[-1] if history else None, "recent_edits": list(reversed(history[-10:]))}
         if detail == "phases":
             phases = (row for row in self.ordered["phase"] if row["attempt_id"] == identifier)
             return bounded(phases, query)
@@ -291,11 +326,23 @@ class Catalog:
         if match:
             collection, identifier = match.groups()
             return Route(read=lambda: self.lookup(COLLECTIONS[collection], identifier))
+        match = re.fullmatch(r"/v1/runs/([0-9a-f]{64})/known-failures", path)
+        if match:
+            return Route(read=lambda: self.known_failure_report(match[1]))
         match = ATTEMPT_ROUTE.fullmatch(path)
         if match:
             identifier, detail = match.groups()
             if detail == "session":
                 return Route(write=lambda: self.launch(identifier))
+            if detail == "annotation" and self.enable_annotations:
+                def write(payload):
+                    try:
+                        return update_known_failure(self.store, identifier, payload)
+                    except (OSError, StoreError) as exc:
+                        raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
+                                       "The annotation could not be committed") from exc
+
+                return Route(read=lambda: self.attempt_data(identifier, detail, query), write=write, json_body=True)
             return Route(read=lambda: self.attempt_data(identifier, detail, query))
         match = re.fullmatch(r"/v1/artifacts/([0-9a-f]{64})", path)
         if match:

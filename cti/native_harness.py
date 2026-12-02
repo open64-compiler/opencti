@@ -16,7 +16,7 @@ from .adapters.regression_catalog import fail
 from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, archive_files, row
-from .native_catalog import CAMPAIGN, RUN_KEY, retained_plan
+from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, retained_plan
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
 from .store import Store, atomic_write, canonical, sha256
@@ -273,6 +273,8 @@ class NativeHarness:
                 return
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
+            elif self.plan.get("options_reader") == NATIVE_OPTIONS:
+                self.worker.preflight(identifier[:12], native_only=True)
             else:
                 self.worker.preflight(identifier[:12])
             dispatch = {"engine": self.worker.engine_id(), "scope": self.scope, "container_id": None,
@@ -334,7 +336,10 @@ class NativeHarness:
 
     def run(self, run_key):
         run = get_run(self.store.records(), run_key)
-        recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
+        if self.plan.get("options_reader") == NATIVE_OPTIONS:
+            recipes = [(test, regression_recipe(test, self.entries, native_only=True)) for test in self.plan["tests"]]
+        else:
+            recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":
             run = update(run, {"state": "running"})
             self.store.commit("native-start:" + run_key, [run])

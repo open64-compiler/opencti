@@ -98,11 +98,18 @@ def helper(command, test):
     return ['/usr/bin/perl', command] if command.endswith('.pl') else [command]
 
 
-def output_comparison(test, entries, opts, output, stem, timeout, baseline):
+def output_comparison(test, entries, opts, output, stem, timeout, baseline, *, native_only=False):
     source = master_file(entries, test['unit'], stem, output.rsplit('.', 1)[1], 'RUNTIME_OUTPUT_QUALIFIERS', opts)
     if source is None and not opts.yes('OUTPUT_MASTER_EMPTY'):
         return stage('compare', [], timeout, failure='NoMasterOut')
     baseline[stem + '.out.master'] = source
+    if native_only:
+        comparator_name = opts.value('OUTPUT_COMPARE_SCRIPT', 'outDiff.pl') or 'outDiff.pl'
+        if comparator_name not in ('outDiff.pl', '/opt/cti/Scripts/utils/outDiff.pl') or opts.tokens('OUTPUT_FILTERS'):
+            fail('unsupported_native_compare', f'{test["id"]}: custom comparison or filters require a qualified adapter')
+        command = ['/bin/bash', '-c', 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$1.diff"',
+                   'opencti-diff', output, stem + '.out.master']
+        return stage('compare', [command], timeout, 'exit_compare', suffix='compare-out')
     compare = comparator(opts, 'OUTPUT_COMPARE_SCRIPT', 'outDiff.pl')
     commands = []
     filters = opts.tokens('OUTPUT_FILTERS')
@@ -119,7 +126,7 @@ def output_comparison(test, entries, opts, output, stem, timeout, baseline):
     return stage('compare', commands, timeout, 'compare', suffix='compare-out', difference='DiffPgmOut')
 
 
-def regression_recipe(test, entries):
+def regression_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
     stem = stem_of(name)
@@ -186,5 +193,6 @@ def regression_recipe(test, entries):
                             output=output, stdin=bool(stdin), pad=opts.yes('RUN_TESTS_PAD_OUTPUT', True),
                             echo_exit=opts.yes('RUN_TESTS_ECHO_EXIT'), unexpected='ExecBadPass'))
         if opts.yes('OUTPUT_COMPARE', True) and not opts.yes('RUN_TESTS_NEG'):
-            phases.append(output_comparison(test, entries, opts, output, stem, timeout, baseline))
+            phases.append(output_comparison(test, entries, opts, output, stem, timeout, baseline,
+                                            native_only=native_only))
     return {'unit': unit, 'stem': stem, 'files': files, 'baseline': baseline, 'environment': environment, 'phases': phases}

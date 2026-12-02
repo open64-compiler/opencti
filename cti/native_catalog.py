@@ -11,12 +11,13 @@ import uuid
 
 from .adoption import load_config as load_adoption_config
 from .adapters import native_dsl
-from .adapters.regression_catalog import GLOBAL, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
-from .adapters.native_regression import Options, helper
+from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
+from .adapters.native_regression import Options, helper, regression_recipe
 from .backends.docker import DockerWorker, PLATFORM, WorkerError
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch
 from .records import SHA256, StoreError
+from .registries import registry
 from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regular
 from .store import Store, canonical, sha256
 
@@ -24,6 +25,16 @@ PLAN = "opencti.native-regression-plan/v1"
 LOCAL_PLAN = "opencti.native-local-plan/v1"
 CAMPAIGN = "native-regression-plans"
 RUN_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
+NATIVE_OPTIONS = "native-open64-options-v1"
+OPEN64_DEFAULTS = {
+    "CTI_HOME": CTI_HOME, "CTI_GROUPS": GROUPS, "CTI_TARGET_OS": "Linux", "CTI_TARGET_ARCH": "x86_64",
+    "CTI_COMPILE_HOST_OS": "Linux", "CTI_TARGET_COMPILER": "OPENCC",
+    "PATH": "/opt/open64/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+    "EXT_TO_FE": "c:CC i:CC C:CXX cc:CXX cxx:CXX cpp:CXX f:FC f90:FC F:FC F90:FC i90:FC for:FC FOR:FC s:CC",
+    "LANG_TYPE": "ALL", "TIME_LIMIT": "40", "CT_CHECK_EXIT": "true", "LINK_TESTS": "true", "RUN_TESTS": "true",
+    "OUTPUT_COMPARE": "true", "RUN_TESTS_PAD_OUTPUT": "true", "OUTPUT_MASTER_SUFFIX": "out",
+    "OUTPUT_COMPARE_SCRIPT": "outDiff.pl", "CTI_OPT_SIGN": "-",
+}
 READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
 READ_OPTIONS = f"""\
 mkdir -p {INPUT_ROOT}
@@ -129,10 +140,14 @@ def collect_scripts(worker, packet, unit, options):
     return {**result, "tests": sorted(tests), "hook": collector}
 
 
-def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None):
+def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
+                 native_only=False):
+    if native_only and trusted_legacy_options:
+        fail("mixed_options_readers", "Choose either the native or the trusted legacy option reader")
     entries = archive_entries(raw)
     if native_dsl.MANIFEST in entries:
-        if early or late or trusted_legacy_options or generation is not None or {"run.opt", "extra.opt"} & entries.keys():
+        if (early or late or trusted_legacy_options or native_only or generation is not None
+                or {"run.opt", "extra.opt"} & entries.keys()):
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
         catalog = native_dsl.resolve(entries)
         worker = native_dsl.worker_for(image)
@@ -154,19 +169,36 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if not trusted_legacy_options:
         primary = opt_assignments(entries, "run.opt")
         extra = opt_assignments(entries, "extra.opt")
-    worker.preflight(uuid.uuid4().hex)
-    if trusted_legacy_options:
+    if native_only:
+        reader_mode = NATIVE_OPTIONS
+        customizable = [row["key"] for row in registry("options")["entries"]]
+        defaults = {key: {"value": value, "origin": reader_mode} for key, value in OPEN64_DEFAULTS.items()}
+        effective = {**defaults, **before, **primary, **extra}
+    elif trusted_legacy_options:
+        worker.preflight(uuid.uuid4().hex)
         reader_mode = "legacy_options"
         profile = read_stock_options(worker, packet, {key: item["value"] for key, item in before.items()},
                                      {key: item["value"] for key, item in after.items()}, reader_mode)
         effective = stock_layers(profile)
+        customizable = profile["customizable"]
     else:
+        worker.preflight(uuid.uuid4().hex)
         reader_mode = "literal_options"
         profile = read_stock_options(worker, packet, {}, {}, "defaults")
         effective = {**stock_layers(profile), **before, **primary, **extra}
+        customizable = profile["customizable"]
     effective.update(after)
-    catalog = RegressionCatalog(entries, effective, profile["customizable"],
-                                lambda unit, options: collect_scripts(worker, packet, unit, options)).resolve()
+
+    def collect(unit, options):
+        return collect_scripts(worker, packet, unit, options)
+
+    catalog = RegressionCatalog(entries, effective, customizable, None if native_only else collect).resolve()
+    if native_only:
+        for test in catalog["tests"]:
+            if test.get("driver"):
+                fail("unsupported_native_driver", f"{test['id']}: the native Open64 profile covers C/C++ regression units")
+            regression_recipe(test, entries, native_only=True)
+        worker.preflight(uuid.uuid4().hex, native_only=True)
     if any(test.get("driver") == "application" for test in catalog["tests"]):
         code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/gmake", "--version"], [], timeout=5)
         if state != "exited" or code != 0:
@@ -248,7 +280,9 @@ def main(argv=None):
     resolve.add_argument("--image", required=True)
     resolve.add_argument("--early", default=[], action="append", metavar="NAME=VALUE")
     resolve.add_argument("--set", dest="late", default=[], action="append", metavar="NAME=VALUE")
-    resolve.add_argument("--trusted-legacy-options", action="store_true")
+    reader = resolve.add_mutually_exclusive_group()
+    reader.add_argument("--trusted-legacy-options", action="store_true")
+    reader.add_argument("--native-only", action="store_true", help="use the Perl-free Open64 C/C++ regression profile")
     resolve.add_argument("--adoption-config", type=Path)
     resolve.add_argument("--generation", help="explicitly selected ready Git adoption plan ID")
     for name in ("show", "prepare"):
@@ -265,7 +299,8 @@ def main(argv=None):
                 fail("invalid_generation", "Provide both an adoption configuration and a ready generation ID")
             generation = (load_adoption_config(args.adoption_config)[0], args.generation) if args.generation else None
             result = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.late,
-                                  trusted_legacy_options=args.trusted_legacy_options, generation=generation)
+                                  trusted_legacy_options=args.trusted_legacy_options, generation=generation,
+                                  native_only=args.native_only)
         elif args.action == "show":
             result = retained_plan(store, args.plan_id)
         else:

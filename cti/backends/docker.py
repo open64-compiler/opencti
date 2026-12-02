@@ -23,6 +23,10 @@ PROBE = (
     '&& test -x /usr/bin/timeout && command -v sha256sum >/dev/null && command -v ksh >/dev/null '
     '&& /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
 )
+NATIVE_PROBE = (
+    'test -x /usr/bin/python3 && test -x /bin/bash && test -x /usr/bin/timeout '
+    '&& test -x /usr/bin/diff && command -v tar >/dev/null && /opt/open64/bin/opencc --version'
+)
 
 
 class WorkerError(ValueError):
@@ -96,15 +100,17 @@ class DockerWorker:
         if (image.get("Config") or {}).get("Volumes"):
             raise WorkerError("incompatible_image", "Worker declares an unapproved image volume")
 
-    def preflight(self, owner):
+    def preflight(self, owner, *, native_only=False):
         self.verify_runtime()
         code, raw, state = self.run(
-            f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", PROBE], [], timeout=10,
+            f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", NATIVE_PROBE if native_only else PROBE], [], timeout=10,
         )
         version = next((line for line in raw.decode("utf-8", errors="replace").splitlines()
                         if line.startswith("Open64 Compiler Suite:")), None)
         if code or state != "exited" or not version:
-            raise WorkerError("worker_prerequisite", "Worker cannot run stock Test Manager, Perl and Open64")
+            message = ("Native worker requires Open64, Python 3, Bash, diff, tar and timeout" if native_only else
+                       "Worker cannot run stock Test Manager, Perl and Open64")
+            raise WorkerError("worker_prerequisite", message)
         return version
 
     @staticmethod
@@ -239,7 +245,12 @@ class DockerWorker:
             if process.poll() is None:
                 process.kill()
             process.wait()
-            if not self.cancel(name, owner):
+            for retry in range(3):
+                if self.cancel(name, owner):
+                    break
+                if retry < 2:
+                    time.sleep(0.2 * (retry + 1))
+            else:
                 state = "cleanup_unconfirmed"
             reader.join()
         return process.returncode, bytes(output), state

@@ -177,21 +177,28 @@ def build_shadow_report(store, plan, run_key, native, stock, dispositions=None):
     return report
 
 
-def dispatch(config, store, archive, image, run_key, requested=None):
+def dispatch(config, store, archive, image, run_key, requested=None, *, native_only=False):
     worker = DockerWorker(image)
     packet = pack(archive_entries(read_regular(archive)))
-    worker.preflight("cpu-campaign-route")
     plan = None
-    if requested == "native" or requested is None and config["default"] == "native":
-        try:
-            plan = resolve_plan(store, packet, image)
-        except ResolutionError:
-            if requested == "native":
-                raise
+    if native_only:
+        if requested == "legacy":
+            raise ValueError("Select the native route with the Perl-free profile")
+        plan = resolve_plan(store, packet, image, native_only=True)
+    else:
+        worker.preflight("cpu-campaign-route")
+        if requested == "native" or requested is None and config["default"] == "native":
+            try:
+                plan = resolve_plan(store, packet, image)
+            except ResolutionError:
+                if requested == "native":
+                    raise
     route = decide(config, plan["units"] if plan else [], image, plan["id"] if plan else None, requested)
     if route["runner"] == "native":
         prepare(store, plan["id"], run_key)
         return {**route, "run": execute(store, run_key)}
+    if native_only:
+        raise ValueError("Use --route native for this Perl-free plan until its exact campaign and image are approved")
     files, retained = stock_run(worker, packet)
     return {**route, "legacy_results": {path[:-7]: raw.decode().strip() for path, raw in files.items() if path.endswith(".result")},
             "compatibility_summary": retained["summary.log"].decode(errors="replace")}
@@ -207,6 +214,7 @@ def main(argv=None):
     run.add_argument("--image", required=True)
     run.add_argument("--run-key", required=True)
     run.add_argument("--route", choices=("legacy", "native"))
+    run.add_argument("--native-only", action="store_true", help="dispatch a Perl-free plan without a compatibility fallback")
     probe = commands.add_parser("prerequisite")
     probe.add_argument("capability", choices=sorted(PREREQUISITES))
     change = commands.add_parser("set-default")
@@ -222,7 +230,8 @@ def main(argv=None):
             if args.command == "prerequisite":
                 result = decide(config, [], None, None, capability=args.capability)
             else:
-                result = dispatch(config, Store(args.state_dir), args.archive, args.image, args.run_key, args.route)
+                result = dispatch(config, Store(args.state_dir), args.archive, args.image, args.run_key, args.route,
+                                  native_only=args.native_only)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     print(json.dumps(result, indent=2))

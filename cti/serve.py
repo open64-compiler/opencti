@@ -14,6 +14,7 @@ from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Rout
 from .catalog import Catalog
 from .docker_jobs import DockerJobs, load_docker_config
 from .overview import query_options, render as render_overview
+from .registries import registry, render_registry
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
 
@@ -54,13 +55,20 @@ def html_page(content):
     ))
 
 
-def dashboard_page(policy):
+def dashboard_page(policy, enable_annotations=False):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
                 f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
         content = content.replace("<!-- intent -->", meta)
+    if enable_annotations:
+        content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     return html_page(content)
+
+
+def registries_page():
+    template = (ROOT / "web/registries.html").read_text(encoding="utf-8")
+    return html_page(template.replace("<!-- registries -->", render_registry("options") + render_registry("results")))
 
 
 def store_root(path):
@@ -70,11 +78,11 @@ def store_root(path):
     return root
 
 
-def snapshot_loader(root, sessions=None, session_state=None):
+def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False):
     # One verified snapshot per published journal head. A retry can see later commits.
     head_path = root / "head.json"
     head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions, session_state)
+    catalog = Catalog(Store(root), sessions, session_state, enable_annotations)
     lock = Lock()
 
     def load():
@@ -83,7 +91,7 @@ def snapshot_loader(root, sessions=None, session_state=None):
             try:
                 current = read_file(head_path)
                 if current != head:
-                    catalog = Catalog(Store(root), sessions, session_state)
+                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations)
                     head = current
             except StoreError as exc:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
@@ -94,7 +102,7 @@ def snapshot_loader(root, sessions=None, session_state=None):
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
-                overview_sources=(), state_label="Current store"):
+                overview_sources=(), state_label="Current store", enable_annotations=False):
     static = routes()
     if state_dir is None:
         if session_config is not None:
@@ -105,6 +113,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Adoption requires a retained results store")
         if overview_sources:
             raise ValueError("Additional overview sources require --state-dir")
+        if enable_annotations:
+            raise ValueError("Failure annotations require --state-dir")
         return LocalServer(port, static)
     root = store_root(state_dir)
     sessions = None
@@ -130,7 +140,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         client_token = adoption_token
     jobs = None
     session_state = root / "debug-sessions" if docker is not None else None
-    primary = snapshot_loader(root, sessions, session_state)
+    primary = snapshot_loader(root, sessions, session_state, enable_annotations)
     sources = [(state_label, primary)]
     roots = {root}
     for spec in overview_sources:
@@ -165,20 +175,23 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
+        "/registries": Route(read=registries_page),
+        "/v1/registries/options": Route(read=lambda: registry("options")),
+        "/v1/registries/results": Route(read=lambda: registry("results")),
     })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
-        if sessions is not None or jobs is not None or adoption is not None:
+        if sessions is not None or jobs is not None or adoption is not None or enable_annotations:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                                 client_token or token_urlsafe(32))
     except (OSError, ValueError):
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations))
     return server
 
 
@@ -197,13 +210,14 @@ def main():
     parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
+    parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
-                             args.adoption_config, args.overview_source, args.state_label)
+                             args.adoption_config, args.overview_source, args.state_label, args.enable_annotations)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

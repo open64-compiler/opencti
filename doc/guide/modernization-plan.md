@@ -322,6 +322,8 @@ These phases are ordered by usable deliverables, not estimated calendar dates. D
 
 Schema design in phase 0 must include remote attempt identity and DSL phases so later backends do not force a reporting rewrite. A minimal remote submission experiment can happen early after the contracts stabilize, but dashboard parity and collection durability remain gates. Performance acceptance on real hardware follows successful remote correctness and lease handling.
 
+The [Phase 6 local release candidate](../../validation/phase6/README.md) qualifies the Perl-free Open64 CPU pilot, local scheduling, and specific dashboard workflows. The [parity and retirement matrix](../../validation/phase6/parity.md) tracks the remaining site and implementation gates.
+
 ## Phase 0 working artifacts
 
 The [phase 0 review package](phase0-readiness.md) now consolidates the locally executable reference work, ten proposed contracts, adoption inputs, repository authority and runtime inventory, discrepancy register and one-command audit. The signed scope uses the two measured CPU campaigns as the initial reference. Historical campaign archives are unavailable, live SVN is deferred, and remote recovery and vendor coverage have their own prerequisites and acceptance gates.

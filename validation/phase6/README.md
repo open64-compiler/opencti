@@ -1,0 +1,59 @@
+# Phase 6 local release candidate
+
+Phase 6 in the [modernization plan](../../doc/guide/modernization-plan.md) requires native parity and reversible retirement of legacy modules. This candidate covers a Perl-free Open64 CPU campaign, local scheduling, and specific dashboard operations. The [parity matrix](parity.md) tracks the full release gate, including the site workflows that still need qualification.
+
+## Perl-free Open64 CPU campaign
+
+Use a local `linux/amd64` Docker engine, a pinned Open64 image, and a private OpenCTI store. The native profile accepts literal `run.opt` and `extra.opt` settings, the supported C/C++ regression enrollment and hierarchy, negative compiler and runtime expectations, and the standard whitespace-insensitive output comparison. The standard comparator produces the original difference artifact and distinguishes a mismatch from a comparator error. Resolve selects the native profile explicitly and pins the resolved options with the test packet. Custom filters, unsupported drivers, and dynamic stock option evaluation require a separately qualified route.
+
+```sh
+python3 -B -m cti.native_catalog --state-dir "$state" resolve \
+  --archive "$packet" --image "$image" --native-only
+python3 -B -m cti.native_catalog --state-dir "$state" prepare PLAN_ID --run-key cpu-pilot
+python3 -B -m cti.native_harness --state-dir "$state" run cpu-pilot
+```
+
+The existing campaign router also accepts `--route native --native-only`. Its approval still binds a default switch to the exact campaign scope, image ID, and plan digest. Restoring the compatibility route uses `set-default legacy` and the original stock image. Retained results and replay bundles stay in the OpenCTI store.
+
+The qualification image removes the Perl executable and installed stock harness from the original Open64 worker. Build it using an already available local Open64 worker tag. Use the image ID printed by `docker image inspect` in the acceptance command.
+
+```sh
+docker build --platform linux/amd64 --network none --pull=false \
+  --build-arg OPEN64_IMAGE=opencti-revision-pilot:open64-amd64 \
+  -t opencti-native-phase6:open64-amd64 -f validation/phase6/native-worker.Dockerfile validation/phase6
+image=$(docker image inspect opencti-native-phase6:open64-amd64 --format '{{.Id}}')
+phase6_check=$(mktemp -d)
+python3 -B validation/phase6/check_native_cpu.py --image "$image" --output "$phase6_check/run"
+python3 -B -m unittest discover -s validation/phase6 -p 'test_*.py'
+```
+
+The runner uses four retained regression cases and modifies a disposable positive case to exercise whitespace-only differences. It observes an expected compiler rejection, a corrected unexpected-zero runtime result, and a real output mismatch. It restores the native store, moves the original packet, and reopens the retained mismatch for independent compile, run and compare. It then previews and dispatches one local schedule and verifies that a repeat produces the same run and history.
+
+## Schedule pinned native tests
+
+Create a private configuration file with permissions `0600`. The schedule names map to existing plan IDs in the selected store. Use an IANA timezone and local time in `HH:MM` format.
+
+```json
+{
+  "schema": "opencti.native-schedules/v1",
+  "timezone": "America/Los_Angeles",
+  "schedules": [
+    {"name": "morning-cpu", "plan": "<64-character plan ID>", "weekdays": ["mon", "wed", "fri"], "at": "08:00"}
+  ]
+}
+```
+
+```sh
+python3 -B -m cti.schedule --state-dir "$state" --config "$schedule" preview
+python3 -B -m cti.schedule --state-dir "$state" --config "$schedule" run-due
+```
+
+Preview reports each test and due time without preparing a run. `run-due` runs eligible schedules for the current date in the selected timezone. It resumes an existing planned or running slot and reuses a completed slot. The returned `dashboard_path` opens the original run. Invoke `run-due` from an approved local timer for recurring execution. If the laptop misses an entire local date, the next call evaluates the new date. Pause a schedule by removing its rule from the configuration or stopping the timer. Local schedules cover pinned native CPU and DSL plans.
+
+## Dashboard
+
+Keep using **All tests** for trends across configured result stores. **Reference** shows the checked-in customizable, saved and unsaved options and result tags. It displays the malformed `APP_LANG` row as recorded in the source file.
+
+Add `--enable-annotations` to `cti.serve` to edit known-failure notes in the primary store. Open a failed attempt, enter an editor and reason, and select **Mark known**. The **Known failure** filter includes marked attempts. **Download known failures** exports full identities and notes for the selected run grouped by result tag. **Withdraw mark** disables the local mark and requires a reason. The recent revisions and times remain in the journal. A mark applies to the selected attempt. Imported known-failure classifications remain visible and the original raw verdict and evidence stay attached to the attempt. The read-only archive views also display their retained notes.
+
+The browser check in `browser.cjs` accepts an attempt URL and a fresh output directory. Run it against a disposable store with annotations enabled and a failing result with tag `DiffPgmOut`. Set `CTI_PLAYWRIGHT_MODULE` and `CTI_CHROME_PATH` when using a local Playwright or Chrome installation outside `web/node_modules`.

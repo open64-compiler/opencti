@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- intent -->
+<!-- features -->
 <title>OpenCTI · Results</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script defer src="/dashboard.js"></script>
@@ -14,6 +15,7 @@
     <a class="brand" href="/">OpenCTI</a>
     <a class="skip" href="#runs">Run history</a>
     <a class="nav-link" href="/all-tests">All tests</a>
+    <a class="nav-link" href="/registries">Reference</a>
   </div>
 </header>
 <main class="shell">
@@ -66,6 +68,7 @@
     <div class="pagination">
       <button id="previous-page" type="button" disabled>Previous page</button>
       <button id="next-page" type="button" disabled>Next page</button>
+      <a id="known-report" hidden>Download known failures</a>
     </div>
   </section>
   <section class="panel" id="detail" aria-labelledby="detail-heading" hidden>
@@ -73,6 +76,22 @@
     <a href="#preservation">Preservation</a></div>
     <div class="detail-body">
       <dl id="detail-fields"></dl>
+      <section id="annotation" hidden aria-labelledby="annotation-heading">
+        <h3 id="annotation-heading">Known failure</h3>
+        <p id="annotation-current"></p>
+        <form id="annotation-editor" hidden>
+          <label for="annotation-author">Editor</label>
+          <input id="annotation-author" required maxlength="120" autocomplete="name">
+          <label for="annotation-comment">Reason</label>
+          <textarea id="annotation-comment" required maxlength="1500" rows="3"></textarea>
+          <div class="actions">
+            <button id="mark-annotation" type="submit">Mark known</button>
+            <button id="withdraw-annotation" type="button" hidden>Withdraw mark</button>
+          </div>
+        </form>
+        <p id="annotation-feedback" role="status"></p>
+        <details id="annotation-history" hidden><summary>Recent edits</summary><ul id="annotation-edits"></ul></details>
+      </section>
       <h3 id="preservation">Preservation and replay</h3>
       <p id="preservation-state"></p>
       <ul id="requirements"></ul>
