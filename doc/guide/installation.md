@@ -22,6 +22,8 @@ From a checkout that includes the installer, use the local script to reuse that 
 
 Omit `--start` to finish setup and print the launcher command. Omit `--demo` for a results-only dashboard. The examples live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup with the same options reuses the checkout and results and refreshes the launcher. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
 
+Demo setup also prints the command for the laptop Add_test example. Try it to preview and enroll a sample test in a disposable Git suite. [Add_test walkthrough](adding-tests.md#try-the-add-test-demo-on-your-laptop)
+
 The laptop installer uses a sparse checkout to keep the framework and avoid case collisions in the bundled `cti_groups` tree. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. Demo mode prints a checklist for live H20 jobs. Confirm the SSH, Slurm, hardware and reservation settings with your site operator when you are ready to run on H20. [Live H20 prerequisites](h20-gemm-quickstart.md#before-submitting-live-h20-jobs)
 
 ## Host and tool requirements

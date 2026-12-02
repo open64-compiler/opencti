@@ -1,0 +1,87 @@
+# OpenCTI
+
+OpenCTI runs compiler regression and application tests, stores their results, and keeps the evidence needed to reproduce failures.
+
+## Quickstart
+
+Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI and open the Run matrix with example results. The [H20 quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to run GEMM on H20 and review its results.
+
+| Demo | Script | What it does |
+| --- | --- | --- |
+| Laptop dashboard | [`tools/setup-opencti`](tools/setup-opencti) | Sets up the laptop framework and opens the dashboard with saved results when started with `--demo --start`. |
+| Add_test | [`tools/add-test-demo`](tools/add-test-demo) | Previews and enrolls a sample C test in a disposable Git suite. Uses Git and Python on your laptop. |
+| Live H20 run | [`validation/h20-pilot/run-cti-test.sh`](validation/h20-pilot/run-cti-test.sh) | Stages and submits a test through the configured H20 reservation gateway, then saves its report. |
+
+Run the laptop setup from this checkout.
+
+```sh
+./tools/setup-opencti --checkout "$PWD" --demo --start
+```
+
+Run the Add_test demo in another terminal from the checkout.
+
+```sh
+./tools/add-test-demo
+```
+
+[Full Add_test walkthrough](doc/guide/adding-tests.md#try-the-add-test-demo-on-your-laptop)
+
+## Add_test skill for AI coding tools
+
+Add the [`opencti-add-test` skill folder](skills/opencti-add-test/) to your tool's skills directory if it supports `SKILL.md` skills. For a tool that accepts reusable instructions, give it [`SKILL.md`](skills/opencti-add-test/SKILL.md) and point it at your OpenCTI checkout. The skill explains how to review Git enrollment, preserve expected outputs, and verify discovery before execution.
+
+## Documentation
+
+Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guide/index.html) in a browser. The historical guides reconstruct the original framework from commit `8c3d603`.
+
+- [Architecture and modernization baseline](doc/guide/architecture.md)
+- [Installation and platform requirements](doc/guide/installation.md)
+- [Local runs and failure triage](doc/guide/running-tests.md)
+- [Options and hierarchical customization](doc/guide/configuration.md)
+- [Adding regression and application tests](doc/guide/adding-tests.md)
+- [Distributed testing and schedules](doc/guide/distributed.md)
+- [Development and maintenance](doc/guide/development.md)
+- [Generated options and result catalogs](doc/guide/reference.md)
+
+## Legacy deployment
+
+The original framework includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `perl configure.pl` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
+
+Rebuild the documentation with Python 3 (standard library only):
+
+    python3 doc/tools/build_docs.py
+    python3 doc/tools/build_docs.py --check
+
+The build refreshes the reference catalog from conf/*.conf and renders the
+Markdown guides as static HTML. No CTI server or web server is needed to
+read the guides. The existing HTML and text documentation entry points are rebuilt from
+these guides, with implementation behavior taking precedence over old prose.
+
+On case-insensitive filesystems, some OpenMP C/C++ test filenames collide.
+Use a case-sensitive filesystem for a complete test checkout. The Git object
+database retains the original files, even when the working tree cannot.
+
+Open a captured failure in a private Docker debugging session:
+
+    ./tools/cti-session open --capture validation/phase0/legacy/evidence/ft09-001
+
+The session CLI loads the saved test environment and opens a shell in the
+captured test directory and protects the original evidence. The [debugging sessions guide](doc/guide/debugging-sessions.md) covers image prerequisites, supported captures, reconnecting, private workspaces, and the portable session format.
+
+To open a new macOS Terminal window from a registered dashboard failure, use
+tools/cti-dashboard to install the local URL handler, register captures, and
+generate a local capture page or export dashboard bindings. The same guide
+documents opt-in legacy dashboard setup and original-run identity checks.
+Dashboard URLs, deployed paths and catalog settings are configured by each
+organization for its proprietary server or on-premises cloud; see the
+installation and debugging-session guides for the server and Mac settings.
+
+## H20 GPU reservations
+
+The reservation worker runs on an SSH-accessible Slurm submit host. Manual
+commands and Test Manager's JSON requests use the same API and per-user
+SQLite journal. Slurm queues accepted reservations and enforces exclusive
+node allocation and wall time.
+
+- [Deployment and commands](tools/cti_reservation/README.md)
+- [Reservation API and Test Manager](validation/phase0/contracts/reservation-api.md)

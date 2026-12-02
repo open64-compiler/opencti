@@ -24,6 +24,10 @@ cd "$opencti/checkout"
 state="$opencti/state"
 ```
 
+## Try adding a test on your laptop
+
+Run `./tools/add-test-demo` from the checkout. It previews and enrolls a small C test in a disposable Git suite, then verifies discovery. Add `--preview-only` to review the changes before applying. This demo uses Git and Python on your laptop. [Add_test walkthrough](adding-tests.md#try-the-add-test-demo-on-your-laptop)
+
 ## Before submitting live H20 jobs
 
 The laptop demo displays saved results. For live jobs, confirm the following with your site operator.
