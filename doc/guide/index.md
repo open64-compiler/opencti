@@ -6,6 +6,9 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Set up OpenCTI on your laptop](installation.md#one-command-laptop-setup) to download the framework and open the Run matrix.
+- [H20 quickstart](h20-gemm-quickstart.md) for SSH key setup, GEMM and strict softmax, result review, and refreshing Slurm usage.
+
 - [Phase 1-3 implementation plan](phase1-3-implementation-plan.md): 19 PR-sized milestones, dependencies, owners and acceptance checks grounded in the latest Phase 0 evidence.
 
 - [Phase 0 review package](phase0-readiness.md): consolidated evidence, measured legacy dashboard counts, proposed contracts, suite-adoption fixtures and creator review handoff.

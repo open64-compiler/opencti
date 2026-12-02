@@ -2,6 +2,28 @@
 
 [Documentation home](index.md)
 
+## One-command laptop setup
+
+Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with example results.
+
+```sh
+(opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o "$opencti_setup" &&
+  python3 "$opencti_setup" --demo --start)
+```
+
+Open the Run matrix URL printed by setup. Ctrl-C stops the dashboard. On macOS, the checkout, private result store and `start-dashboard` launcher are under `~/Library/Application Support/OpenCTI/laptop`. On Linux, the default is `$XDG_DATA_HOME/opencti/laptop`, or `~/.local/share/opencti/laptop` when that variable is unset.
+
+From a checkout that includes the installer, use the local script to reuse that checkout.
+
+```sh
+./tools/setup-opencti --checkout "$PWD" --demo --start
+```
+
+Omit `--start` to finish setup and print the launcher command. Omit `--demo` for a results-only dashboard. The examples live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup with the same options reuses the checkout and results and refreshes the launcher. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
+
+The laptop installer uses a sparse checkout to keep the framework and avoid case collisions in the bundled `cti_groups` tree. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. H20 execution uses the SSH and site setup in the [H20 quickstart](h20-gemm-quickstart.md).
+
 ## Host and tool requirements
 
 There is no top-level compile/install target. Most CTI infrastructure runs directly as Perl or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.
@@ -17,7 +39,7 @@ There is no top-level compile/install target. Most CTI infrastructure runs direc
 | Optional dashboard-to-Terminal adapter | Python 3 on the web service; macOS, Python 3.9+, Docker and the native URL handler on each developer's Mac |
 | Documentation build | Python 3 standard library |
 
-The old README names Perl 5.8 and Linux/HP-UX. There is no current compatibility test matrix. The shipped `bin/gmake` explicitly rejects non-Linux hosts, and shell scripts contain `[[ ... ]]`; a generic POSIX `/bin/sh` is not sufficient for every path. macOS can be used to inspect the source and build these docs, but is not a verified test host.
+The historical driver deployment named Perl 5.8 and Linux/HP-UX. The shipped `bin/gmake` requires Linux, and several legacy scripts require shells that support `[[ ... ]]`. The modern laptop workflow runs the dashboard on macOS and uses a pinned Linux worker for local compiler execution.
 
 Evidence: [configuration checks](../../configure.pl), [option loader](../../Scripts/saveOpt2Env), [make wrapper](../../bin/gmake), [application driver](../../Scripts/drivers/lib/applicationDriver.pm).
 

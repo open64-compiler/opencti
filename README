@@ -10,6 +10,13 @@ source distribution; modern platform compatibility needs validation.
 Start with doc/guide/index.md, or open doc/guide/index.html in a browser.
 The documentation is reconstructed from the code at commit 8c3d603.
 
+Run the native laptop setup from an existing checkout.
+
+    ./tools/setup-opencti --checkout "$PWD" --demo --start
+
+For the download command and dashboard options, see doc/guide/installation.md.
+For SSH and the H20 workflow, see doc/guide/h20-gemm-quickstart.md.
+
   Architecture and modernization baseline: doc/guide/architecture.md
   Installation and platform requirements: doc/guide/installation.md
   Local runs, commands, and failure triage: doc/guide/running-tests.md

@@ -23,18 +23,20 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </style></head><body><main>
 <nav><a href="index.html">CTI documentation</a></nav>
 <h1 id="run-gemm-and-review-results-on-h20">Run GEMM and review results on H20</h1>
-<p>This walkthrough runs GEMM from your laptop through the site&#x27;s H20 reservation gateway. Ask the site operator for your SSH login, host key fingerprint, Slurm node and partition, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. The site must provision the gateway profile and worker for your account. <a href="../../tools/cti_reservation/README.md">Gateway setup</a></p>
-<h2 id="download-opencti">Download OpenCTI</h2>
-<p>On your laptop, clone the repository and enter the checkout:</p>
-<pre><code>git clone https://github.com/open64-compiler/opencti.git
-cd opencti</code></pre>
-<p>Run the remaining commands from the OpenCTI checkout that supports your workflow.</p>
-<table><thead><tr><th>Workflow</th><th>Required checkout</th></tr></thead><tbody>
-<tr><td>Run a staged CUDA test and collect its results</td><td>OpenCTI with the reservation gateway and H20 demo from PR #23</td></tr>
-<tr><td>Refresh Slurm and GPU usage alongside saved results</td><td>OpenCTI with the usage report from <a href="https://github.com/open64-compiler/opencti/pull/24">PR #24</a></td></tr>
-<tr><td>Run the fixed GEMM suite from Python source and compare compiler revisions</td><td>OpenCTI with <code>cti.post_build</code> and the local results dashboard</td></tr>
-</tbody></table>
+<p>This walkthrough sets up OpenCTI on your laptop, runs GEMM through the site&#x27;s H20 reservation gateway, and shows where to review results.</p>
+<h2 id="set-up-opencti-in-one-command">Set up OpenCTI in one command</h2>
+<p>Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in your laptop terminal to download the framework and start the dashboard with example results.</p>
+<pre><code>(opencti_setup=$(mktemp) &amp;&amp; trap &#x27;rm -f &quot;$opencti_setup&quot;&#x27; EXIT &amp;&amp;
+  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
+  python3 &quot;$opencti_setup&quot; --demo --start)</code></pre>
+<p>Open the printed <a href="http://127.0.0.1:8765/run-matrix?view=times">Run matrix</a>. The examples are stored separately from your results. Starting the dashboard and viewing examples require only the laptop. Stop the dashboard with Ctrl-C.</p>
+<p>The default macOS install is under <code>~/Library/Application Support/OpenCTI/laptop</code>. Use the generated <code>start-dashboard</code> launcher to open it again. Omit <code>--demo</code> for your regular dashboard, or pass <code>--checkout</code> and <code>--state-dir</code> to reuse existing OpenCTI files and results. <a href="installation.html#one-command-laptop-setup">Setup options</a></p>
+<p>Run the H20 commands below from the checkout printed by setup. With the default macOS install, open a second terminal and run:</p>
+<pre><code>opencti=&quot;$HOME/Library/Application Support/OpenCTI/laptop&quot;
+cd &quot;$opencti/checkout&quot;
+state=&quot;$opencti/state&quot;</code></pre>
 <h2 id="1-set-up-ssh-from-your-laptop">1. Set up SSH from your laptop</h2>
+<p>Ask the site operator for your SSH login, host key fingerprint, Slurm node and partition, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. The site must provision the gateway profile and worker for your account. <a href="../../tools/cti_reservation/README.md">Gateway setup</a></p>
 <p>Create a dedicated key with a passphrase. If the key file already exists, reuse it or choose a new filename.</p>
 <pre><code>mkdir -p ~/.ssh
 chmod 700 ~/.ssh
@@ -80,8 +82,8 @@ ssh -o BatchMode=yes opencti-h20 &#x27;hostname; id -un; command -v cti-gpu&#x27
         ├── run-cti-test.sh
         └── tests/gemm/case.mk</code></pre>
 <p>OpenCTI runs the fixture&#x27;s compile recipe on the laptop in a Linux AMD64 Docker container. The recipe invokes <code>openpy</code> on <code>pilot_gemm.py</code> and <code>whirl2c</code> to emit fresh CUDA. It uses the selected Open64 build, its native Python bridge, PyTorch, and the pinned model and profile inputs. Set the recipe&#x27;s <code>OPEN64_SOURCE_DIR</code>, <code>OPEN64_LINUX_BUILD_DIR</code>, <code>OPEN64_NATIVE_BUILD_DIR</code>, <code>OPEN64_PYTORCH_DIR</code>, and <code>OPEN64_DOCKER_IMAGE</code> to match that build when they differ from the fixture defaults. OpenCTI stages the emitted CUDA with the H20 test driver. H20 compiles and links them with <code>nvcc</code>, then checks all 16,384 FP32 results against the CPU reference.</p>
-<p>Use the actual Git ID of your successful Open64 build and the site&#x27;s H20 values. Reuse the same <code>state</code> directory for the campaign so its approved reference and history stay available. The example directory is the planned private state location for a single laptop.</p>
-<pre><code>state=&quot;$HOME/Library/Application Support/OpenCTI/phase1/state&quot;
+<p>Use the actual Git ID of your successful Open64 build and the site&#x27;s H20 values. Reuse the same <code>state</code> directory for the campaign so its approved reference and history stay available. The Python-to-CUDA workflow uses the compiler recipe&#x27;s Docker image and build inputs.</p>
+<pre><code>state=&quot;$HOME/Library/Application Support/OpenCTI/laptop/state&quot;
 groups=&quot;$HOME/gpu_test&quot;
 open64_source=&quot;${OPEN64_SOURCE_DIR:-$HOME/open64}&quot;
 revision=$(git -C &quot;$open64_source&quot; rev-parse HEAD)
@@ -95,10 +97,10 @@ python3 -B -m cti.post_build --state-dir &quot;$state&quot; --campaign &quot;Ope
   --h20-host &quot;$h20_host&quot; --h20-profile &quot;$h20_profile&quot; \
   --h20-node &quot;$h20_node&quot; --h20-staging &quot;$h20_staging&quot;</code></pre>
 <p>Invoke this command after each successful compiler build. You can also append <code>--build</code> followed by the build executable and its arguments so OpenCTI runs the build first. Use <code>--h20-nvcc /absolute/path/to/nvcc</code> if the site uses a different CUDA installation. Repeating an interrupted run with the same inputs reuses its saved H20 reservation and the exact CUDA bytes already emitted on the laptop.</p>
-<p>After the first run creates the store, start the dashboard in another terminal from the same checkout. Set <code>state</code> to the same directory you used for the test.</p>
-<pre><code>state=&quot;$HOME/Library/Application Support/OpenCTI/phase1/state&quot;
-python3 -B -m cti.serve --state-dir &quot;$state&quot; --port 8765</code></pre>
-<p>The post-build command prints <code>View test results</code> with the exact run URL and saves it as <code>dashboard_url</code> in the JSON report. Use <code>--dashboard-port</code> on the post-build command if you serve this store on another port. In the dashboard, select the GEMM attempt to see laptop compilation and CUDA emission, H20 compilation, and H20 verification, with logs and generated CUDA.</p>
+<p>If needed, start the dashboard in another terminal with the launcher from setup. It opens the results store selected during installation. Set <code>--dashboard-port</code> on the post-build command if you use a different dashboard port.</p>
+<pre><code>&quot;$HOME/Library/Application Support/OpenCTI/laptop/start-dashboard&quot;</code></pre>
+<p>The post-build command prints <code>View test results</code> with the exact run URL and saves it as <code>dashboard_url</code> in the JSON report. Reload after a new run. In **Run matrix**, choose **By run time** for individual builds or **By date** for the latest run per group each date. A purple passed count marks a regression. Click it to see that run&#x27;s failures. **All tests** compares individual tests across comparable runs. Select the GEMM attempt for laptop compilation, emitted CUDA, H20 compilation and numerical verification logs.</p>
+<p>For attempts with a verified local replay bundle, start the dashboard with <code>--enable-replay</code>. Use **Open debugging session** from the attempt when the pinned Docker image is available. H20 post-build attempts retain logs and artifacts for inspection. <a href="../../validation/phase6/README.md#dashboard">Results and replay guide</a></p>
 <p>The first completed run reports <code>awaiting_baseline</code>. After reviewing the expected results, approve that exact revision for future comparisons within the source-to-H20 campaign.</p>
 <pre><code>python3 -B -m cti.post_build --state-dir &quot;$state&quot; --campaign &quot;Open64 GEMM source-to-H20&quot; \
   approve --revision &quot;$revision&quot;</code></pre>
@@ -164,9 +166,9 @@ grep -E &#x27;^(compile|execution)_wall_seconds=&#x27; &quot;$RESULTS/stdout.log
   --groups /absolute/local/path/to/gpu_test --node h20-01 \
   --staging /absolute/remote/staging/root --unit CUDA/h20 --open</code></pre>
 <p>To run more tests, repeat <code>--unit</code> with another path relative to your test root. Each additional unit needs a <code>tmconfig</code> beside <code>Src/</code>, and a <code>Src/run-cti-test.sh</code> launcher. The launcher runs from the staged directory and should exit nonzero on failure and create an empty <code>compare.results</code> on success. Keep build artifacts out of <code>Src/</code>. Units run sequentially and each gets its own whole-node reservation.</p>
-<p>On a checkout with case selection, add <code>--case gemm</code> to run just that case within the unit.</p>
+<p>Add <code>--case gemm</code> to run just that case within the unit.</p>
 <p>Use <code>--nvcc /absolute/path/to/nvcc</code> to override the default CUDA toolkit path. If the command is interrupted before release, use the printed resume command to finish collecting the same attempt.</p>
-<p>The results page lists saved attempts, their verdicts and Slurm states, compile and execution times when reported, and links to the logs. Open it again without contacting the server:</p>
+<p>The staged runner saves a standalone H20 results page with verdicts, Slurm states, timings and log links. Use the post-build workflow above to publish results to the native Run matrix. Reopen the standalone page from the saved results:</p>
 <pre><code>./validation/h20-pilot/run-cti-test.sh --report-only --open</code></pre>
 <p>The page and logs are under <code>~/opencti-h20-results</code>. Use <code>--results DIR</code> for a different local directory.</p>
 <h2 id="view-and-refresh-h20-usage">View and refresh H20 usage</h2>
