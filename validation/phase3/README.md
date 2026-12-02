@@ -138,5 +138,7 @@ The retained native attempt history and session bundles remain available.
 
 The [G3 qualification record](evidence/g3-qualification.json) identifies the
 verified implementation, pinned images, campaign, and acceptance receipts.
-The routing exercise used a disposable configuration. G3 owner approval is
-pending for the named local CPU campaign.
+Shin (`shinmingliu`) closed G3 on December 1, 2026 for `Regression/Normal`
+in the laptop-only `local-open64-cpu` campaign. His approval covers the pinned
+plan and Open64 runtime. The routing exercise used a disposable configuration.
+[View the G3 release decision](evidence/g3-release-decision.json).
