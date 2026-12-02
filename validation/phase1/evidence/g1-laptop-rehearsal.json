@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "scope": "Same laptop, disposable state and export, cleared loopback listeners",
+  "implementation_revision": "a956f2a57a1d276730480ef59d94968235375877",
+  "campaigns": 5,
+  "runs": 18,
+  "recovered_sequence": 4,
+  "records_match": true,
+  "browsing_without_reimport_after_restore": true,
+  "configured_terminal_launch": false,
+  "open64_bundle_sha256": "4bc47bcd10d4517ba2eda1e8d7a59e7fa69dadd32eeaa4ec1c0597d3b33de08f",
+  "capture_seed_unchanged": true
+}

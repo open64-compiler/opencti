@@ -1,0 +1,174 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run GEMM and review results on H20 — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="run-gemm-and-review-results-on-h20">Run GEMM and review results on H20</h1>
+<p>This walkthrough runs GEMM from your laptop through the site&#x27;s H20 reservation gateway. Ask the site operator for your SSH login, host key fingerprint, Slurm node and partition, reservation profile, writable staging root, CUDA toolkit path, and an approved test window. The site must provision the gateway profile and worker for your account. <a href="../../tools/cti_reservation/README.md">Gateway setup</a></p>
+<h2 id="download-opencti">Download OpenCTI</h2>
+<p>On your laptop, clone the repository and enter the checkout:</p>
+<pre><code>git clone https://github.com/open64-compiler/opencti.git
+cd opencti</code></pre>
+<p>Run the remaining commands from the OpenCTI checkout that supports your workflow.</p>
+<table><thead><tr><th>Workflow</th><th>Required checkout</th></tr></thead><tbody>
+<tr><td>Run a staged CUDA test and collect its results</td><td>OpenCTI with the reservation gateway and H20 demo from PR #23</td></tr>
+<tr><td>Refresh Slurm and GPU usage alongside saved results</td><td>OpenCTI with the usage report from <a href="https://github.com/open64-compiler/opencti/pull/24">PR #24</a></td></tr>
+<tr><td>Run the fixed GEMM suite from Python source and compare compiler revisions</td><td>OpenCTI with <code>cti.post_build</code> and the local results dashboard</td></tr>
+</tbody></table>
+<h2 id="1-set-up-ssh-from-your-laptop">1. Set up SSH from your laptop</h2>
+<p>Create a dedicated key with a passphrase. If the key file already exists, reuse it or choose a new filename.</p>
+<pre><code>mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_opencti_h20 -C &quot;opencti-h20&quot;
+ssh-add ~/.ssh/id_ed25519_opencti_h20</code></pre>
+<p>Add this entry to <code>~/.ssh/config</code>, replacing the host, port, and login with the values the site gave you:</p>
+<pre><code>Host opencti-h20
+    HostName submit.example.org
+    Port 22
+    User YOUR_LOGIN
+    IdentityFile ~/.ssh/id_ed25519_opencti_h20
+    IdentitiesOnly yes</code></pre>
+<p>If the site manages SSH keys, give the operator only the <code>id_ed25519_opencti_h20.pub</code> file. If the site permits self-enrollment, use your server password once to install the public key. Verify the host key fingerprint with the operator when you first connect.</p>
+<pre><code>ssh opencti-h20 &#x27;
+  set -e
+  umask 077
+  mkdir -p &quot;$HOME/.ssh&quot;
+  chmod 700 &quot;$HOME/.ssh&quot;
+  touch &quot;$HOME/.ssh/authorized_keys&quot;
+  chmod 600 &quot;$HOME/.ssh/authorized_keys&quot;
+  IFS= read -r key
+  if ! grep -qxF -- &quot;$key&quot; &quot;$HOME/.ssh/authorized_keys&quot;; then
+    printf &quot;\n%s\n&quot; &quot;$key&quot; &gt;&gt; &quot;$HOME/.ssh/authorized_keys&quot;
+  fi
+&#x27; &lt; ~/.ssh/id_ed25519_opencti_h20.pub
+
+ssh -o BatchMode=yes opencti-h20 &#x27;hostname; id -un; command -v cti-gpu&#x27;</code></pre>
+<p>The last command should print the submit host, your login, and the gateway executable path without prompting. Keep the private key on your laptop.</p>
+<h2 id="run-gemm-from-python-after-an-open64-build">Run GEMM from Python after an Open64 build</h2>
+<p>Use the GEMM fixture from the test maintainer. Keep the fixed test list at <code>~/gpu_test/opencti-tests.txt</code> with <code>CUDA/h20/gemm</code> on its own line. The Python case needs these files.</p>
+<pre><code>gpu_test/
+├── opencti-tests.txt
+└── CUDA/h20/
+    ├── tmconfig
+    └── Src/
+        ├── compile_gemm_openpy_docker.sh
+        ├── pilot_gemm.py
+        ├── gemm-openpy/
+        │   ├── model.json
+        │   └── profile.json
+        ├── gemm_driver.cu
+        ├── Makefile.CTI
+        ├── run-cti-test.sh
+        └── tests/gemm/case.mk</code></pre>
+<p>OpenCTI runs the fixture&#x27;s compile recipe on the laptop in a Linux AMD64 Docker container. The recipe invokes <code>openpy</code> on <code>pilot_gemm.py</code> and <code>whirl2c</code> to emit fresh CUDA. It uses the selected Open64 build, its native Python bridge, PyTorch, and the pinned model and profile inputs. Set the recipe&#x27;s <code>OPEN64_SOURCE_DIR</code>, <code>OPEN64_LINUX_BUILD_DIR</code>, <code>OPEN64_NATIVE_BUILD_DIR</code>, <code>OPEN64_PYTORCH_DIR</code>, and <code>OPEN64_DOCKER_IMAGE</code> to match that build when they differ from the fixture defaults. OpenCTI stages the emitted CUDA with the H20 test driver. H20 compiles and links them with <code>nvcc</code>, then checks all 16,384 FP32 results against the CPU reference.</p>
+<p>Use the actual Git ID of your successful Open64 build and the site&#x27;s H20 values. Reuse the same <code>state</code> directory for the campaign so its approved reference and history stay available. The example directory is the planned private state location for a single laptop.</p>
+<pre><code>state=&quot;$HOME/Library/Application Support/OpenCTI/phase1/state&quot;
+groups=&quot;$HOME/gpu_test&quot;
+open64_source=&quot;${OPEN64_SOURCE_DIR:-$HOME/open64}&quot;
+revision=$(git -C &quot;$open64_source&quot; rev-parse HEAD)
+h20_host=opencti-h20
+h20_profile=h20-pilot
+h20_node=h20-01
+h20_staging=/absolute/remote/staging/root
+
+python3 -B -m cti.post_build --state-dir &quot;$state&quot; --campaign &quot;Open64 GEMM source-to-H20&quot; run \
+  --revision &quot;$revision&quot; --groups &quot;$groups&quot; --tests &quot;$groups/opencti-tests.txt&quot; \
+  --h20-host &quot;$h20_host&quot; --h20-profile &quot;$h20_profile&quot; \
+  --h20-node &quot;$h20_node&quot; --h20-staging &quot;$h20_staging&quot;</code></pre>
+<p>Invoke this command after each successful compiler build. You can also append <code>--build</code> followed by the build executable and its arguments so OpenCTI runs the build first. Use <code>--h20-nvcc /absolute/path/to/nvcc</code> if the site uses a different CUDA installation. Repeating an interrupted run with the same inputs reuses its saved H20 reservation and the exact CUDA bytes already emitted on the laptop.</p>
+<p>After the first run creates the store, start the dashboard in another terminal from the same checkout. Set <code>state</code> to the same directory you used for the test.</p>
+<pre><code>state=&quot;$HOME/Library/Application Support/OpenCTI/phase1/state&quot;
+python3 -B -m cti.serve --state-dir &quot;$state&quot; --port 8765</code></pre>
+<p>The post-build command prints <code>View test results</code> with the exact run URL and saves it as <code>dashboard_url</code> in the JSON report. Use <code>--dashboard-port</code> on the post-build command if you serve this store on another port. In the dashboard, select the GEMM attempt to see laptop compilation and CUDA emission, H20 compilation, and H20 verification, with logs and generated CUDA.</p>
+<p>The first completed run reports <code>awaiting_baseline</code>. After reviewing the expected results, approve that exact revision for future comparisons within the source-to-H20 campaign.</p>
+<pre><code>python3 -B -m cti.post_build --state-dir &quot;$state&quot; --campaign &quot;Open64 GEMM source-to-H20&quot; \
+  approve --revision &quot;$revision&quot;</code></pre>
+<p>Future runs report pass and fail totals, newly failing cases, changed failures, and fixes. Exit status 0 covers a completed comparison with no new or changed failures or reuse of the approved reference. Exit status 1 identifies a new or changed failure. Exit status 2 includes a completed first run awaiting baseline approval or a blocked comparison. For an existing CUDA artifact, use the separate staged-CUDA campaign and <code>--gemm-kernel</code>. <a href="../../validation/phase1/README.md#run-a-fixed-list-after-each-open64-build">Fixed-suite and baseline details</a></p>
+<h2 id="2-stage-a-cuda-gemm-unit-manually">2. Stage a CUDA GEMM unit manually</h2>
+<p>Get the CUDA/H20 fixture from the test maintainer. The validated demo uses <code>gemm_driver.cu</code> for the host-side driver and CPU reference, and <code>selected.cu</code> for the generated GPU kernel. Keep both CUDA files and the launcher in the test unit:</p>
+<pre><code>gpu_test/
+└── CUDA/h20/
+    ├── tmconfig
+    └── Src/
+        ├── gemm_driver.cu
+        ├── run_h20_gemm.sh
+        └── selected.cu</code></pre>
+<p>For Test Manager discovery, set <code>CTI_GROUPS</code> to the local <code>gpu_test</code> root and use <code>SELECTIONS=CUDA/h20</code>. This walkthrough submits the executable directly through the reservation CLI. The demo stages the timed <code>Makefile.CTI</code> from this checkout. It builds both sources and creates an empty <code>compare.results</code> after the numerical check passes.</p>
+<p>Run these commands from your OpenCTI checkout. Substitute the profile and paths supplied by your site. These commands assume a staging path without spaces and a pre-existing staging root.</p>
+<pre><code>CLI=./tools/cti-gpu
+PROFILE=h20-pilot
+CTI_GROUPS=/absolute/local/path/to/gpu_test
+STAGING=/absolute/remote/staging/root
+SRC=&quot;$CTI_GROUPS/CUDA/h20/Src&quot;
+
+&quot;$CLI&quot; --host opencti-h20 list --profile &quot;$PROFILE&quot;
+ssh opencti-h20 &#x27;test -x /usr/local/cuda/bin/nvcc &amp;&amp; command -v make&#x27;
+
+ID=$(python3 -c &#x27;import uuid; print(uuid.uuid4())&#x27;)
+WORK=&quot;$STAGING/gemm-$ID&quot;
+ssh opencti-h20 &quot;umask 077; mkdir -- &#x27;$WORK&#x27;&quot;
+scp &quot;$SRC&quot;/gemm_driver.cu &quot;$SRC&quot;/selected.cu &quot;$SRC&quot;/run_h20_gemm.sh \
+  validation/h20-pilot/Makefile.CTI &quot;opencti-h20:$WORK/&quot;
+ssh opencti-h20 &quot;umask 077; cat &gt; &#x27;$WORK/launch.sh&#x27; &amp;&amp; chmod u+x &#x27;$WORK/launch.sh&#x27; &#x27;$WORK/run_h20_gemm.sh&#x27;&quot; &lt;&lt;&#x27;LAUNCH&#x27;
+#!/bin/sh
+export NVCC=/usr/local/cuda/bin/nvcc
+exec ./run_h20_gemm.sh
+LAUNCH
+printf &#x27;Reservation ID %s\n&#x27; &quot;$ID&quot;</code></pre>
+<p>Update the toolkit path in both commands if the site uses a different installation. The demo targets <code>sm_90</code>.</p>
+<h2 id="3-submit-and-verify">3. Submit and verify</h2>
+<p>During the approved window, submit the staged launcher. The pilot profile reserves the whole eight-GPU node, and this demo uses one GPU.</p>
+<pre><code>&quot;$CLI&quot; --host opencti-h20 submit --profile &quot;$PROFILE&quot; \
+  --reservation-id &quot;$ID&quot; --work-dir &quot;$WORK&quot; --time-minutes 5 -- &quot;$WORK/launch.sh&quot;
+
+&quot;$CLI&quot; --host opencti-h20 get --profile &quot;$PROFILE&quot; &quot;$ID&quot;</code></pre>
+<p>Save the ID and repeat <code>get</code> until the state is <code>completed</code>, allocation is <code>released</code>, and the Slurm exit code is <code>0</code>. If SSH drops after submission, query that same ID. If you retry submission, reuse the same ID and identical job arguments.</p>
+<p>Download the stdout and stderr paths returned by <code>get</code>, along with the success marker. Replace the example job ID below with <code>slurm.job_id</code> from the response.</p>
+<pre><code>JOB_ID=12345
+RESULTS=&quot;./gemm-results-$ID&quot;
+mkdir -p &quot;$RESULTS&quot;
+scp &quot;opencti-h20:$WORK/slurm-$JOB_ID.out&quot; &quot;$RESULTS/stdout.log&quot;
+scp &quot;opencti-h20:$WORK/slurm-$JOB_ID.err&quot; &quot;$RESULTS/stderr.log&quot;
+scp &quot;opencti-h20:$WORK/compare.results&quot; &quot;$RESULTS/compare.results&quot;
+grep -F &#x27;PASS: 16384 FP32 results match the CPU reference&#x27; &quot;$RESULTS/stdout.log&quot;
+test -f &quot;$RESULTS/compare.results&quot; &amp;&amp; test ! -s &quot;$RESULTS/compare.results&quot;
+grep -E &#x27;^(compile|execution)_wall_seconds=&#x27; &quot;$RESULTS/stdout.log&quot;</code></pre>
+<p>The compile time measures the <code>nvcc</code> invocation. The execution time covers the full GEMM program, including CUDA setup and CPU validation. One H20 validation run recorded 2.032 seconds for compilation and 3.253 seconds for execution.</p>
+<h2 id="run-tests-and-review-results-in-your-browser">Run tests and review results in your browser</h2>
+<p>If the submit host is also the compute node, you can stage, submit, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.</p>
+<pre><code>./validation/h20-pilot/run-cti-test.sh --host opencti-h20 --profile h20-pilot \
+  --groups /absolute/local/path/to/gpu_test --node h20-01 \
+  --staging /absolute/remote/staging/root --unit CUDA/h20 --open</code></pre>
+<p>To run more tests, repeat <code>--unit</code> with another path relative to your test root. Each additional unit needs a <code>tmconfig</code> beside <code>Src/</code>, and a <code>Src/run-cti-test.sh</code> launcher. The launcher runs from the staged directory and should exit nonzero on failure and create an empty <code>compare.results</code> on success. Keep build artifacts out of <code>Src/</code>. Units run sequentially and each gets its own whole-node reservation.</p>
+<p>On a checkout with case selection, add <code>--case gemm</code> to run just that case within the unit.</p>
+<p>Use <code>--nvcc /absolute/path/to/nvcc</code> to override the default CUDA toolkit path. If the command is interrupted before release, use the printed resume command to finish collecting the same attempt.</p>
+<p>The results page lists saved attempts, their verdicts and Slurm states, compile and execution times when reported, and links to the logs. Open it again without contacting the server:</p>
+<pre><code>./validation/h20-pilot/run-cti-test.sh --report-only --open</code></pre>
+<p>The page and logs are under <code>~/opencti-h20-results</code>. Use <code>--results DIR</code> for a different local directory.</p>
+<h2 id="view-and-refresh-h20-usage">View and refresh H20 usage</h2>
+<p>On a site where the SSH submit host is also the H20 compute node, refresh the usage snapshot and open the results page:</p>
+<pre><code>./validation/h20-pilot/run-cti-test.sh --report-only --usage \
+  --host opencti-h20 --partition h20 --open</code></pre>
+<p>Replace <code>h20</code> with the Slurm partition for your site if it differs. Select **H20 usage** on the page to see running and queued jobs with their submitters, seven-day submission counts by user and state, and current GPU compute processes. The counts reflect the Slurm records visible to your account. The GPU table uses process cgroups to indicate Slurm association. A process with no Slurm job cgroup may be using a GPU outside Slurm.</p>
+<p>The page shows when the snapshot was collected. Rerun the command to refresh it. The command reads scheduler and GPU data without submitting jobs. Use <code>--report-only --open</code> to reopen the saved snapshot without SSH.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

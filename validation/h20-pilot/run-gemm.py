@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import posixpath
+import re
 import shlex
 import subprocess
 import sys
@@ -95,6 +96,12 @@ def prepare(args, groups, unit_name, results_root):
         entry = "run_h20_gemm.sh"
     if not (src / entry).is_file() or (src / entry).is_symlink():
         raise ValueError(f"Expected a regular test launcher: {src / entry}")
+    cases = args.case or []
+    if cases and (entry != "run-cti-test.sh" or any(
+        not re.fullmatch(r"[A-Za-z0-9_-]+", case) or not (src / "tests" / case / "case.mk").is_file()
+        for case in cases
+    )):
+        raise ValueError(f"Unknown selected case in {unit_name}")
 
     # Direct GPU work on the host may be invisible to Slurm.
     remote(host, f'set -eu; test "$(sinfo -h -n {shlex.quote(args.node)} -o %T)" = idle || '
@@ -105,7 +112,7 @@ def prepare(args, groups, unit_name, results_root):
     work = posixpath.join(posixpath.normpath(args.staging), f"cti-{reservation_id}")
     results = results_root / reservation_id
     results.mkdir(parents=True, mode=0o700)
-    save_json(results / "attempt.json", {"unit": unit_name})
+    save_json(results / "attempt.json", {"unit": unit_name, **({"cases": cases} if cases else {})})
     body = {
         "schema": "opencti.reservation-request/v1",
         "operation": "submit",
@@ -114,7 +121,8 @@ def prepare(args, groups, unit_name, results_root):
         "job": {"work_dir": work, "argv": [f"{work}/launch.sh"], "time_minutes": 5},
     }
     stage(host, src, work, entry)
-    launcher = f"#!/bin/sh\nexport NVCC={shlex.quote(args.nvcc)}\nexec ./{entry}\n"
+    command = shlex.join([f"./{entry}", *cases])
+    launcher = f"#!/bin/sh\nexport NVCC={shlex.quote(args.nvcc)}\nexec {command}\n"
     target = shlex.quote(f"{work}/launch.sh")
     remote(host, f"umask 077; cat > {target} && chmod u+x -- {target}", launcher.encode())
     save_json(results / "request.json", body)
@@ -181,11 +189,16 @@ def main():
     parser.add_argument("--node", help="Slurm node name for the preflight check")
     parser.add_argument("--nvcc", default="/usr/local/cuda/bin/nvcc")
     parser.add_argument("--unit", action="append", help="CTI unit relative to CTI_GROUPS (repeatable)")
+    parser.add_argument("--case", action="append", help="Run only a named case in each selected unit")
     parser.add_argument("--results", type=Path, default=Path.home() / "opencti-h20-results")
+    parser.add_argument("--usage", action="store_true", help="Refresh H20 usage over SSH")
+    parser.add_argument("--partition", default="h20", help="Slurm partition for the usage snapshot")
     parser.add_argument("--open", action="store_true", help="Open the results page in a browser")
     args = parser.parse_args()
-    if not args.report_only and not args.host:
-        parser.error("--host is required for submissions and resumes")
+    if args.case and not args.groups:
+        parser.error("--case requires --groups")
+    if (not args.report_only or args.usage) and not args.host:
+        parser.error("--host is required for submissions, resumes, and usage refreshes")
     if args.groups:
         if not args.node or not args.staging or not posixpath.isabs(args.staging):
             parser.error("--node and an absolute --staging path are required for a new attempt")
@@ -212,6 +225,16 @@ def main():
             status = max(status, attempt_status)
             if attempt_status == 2:
                 break
+    if args.usage:
+        try:
+            collector = Path(__file__).with_name("h20_usage.py")
+            snapshot = json.loads(remote(args.host, f"python3 - {shlex.quote(args.partition)}",
+                                         collector.read_bytes()))
+            results_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            save_json(results_root / "h20-usage.json", snapshot)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Could not refresh H20 usage: {exc}", file=sys.stderr)
+            status = max(status, 2)
     path = write_report(results_root)
     print(f"Results page: {path}")
     if args.open:

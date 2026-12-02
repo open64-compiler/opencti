@@ -1,6 +1,6 @@
 # Phase 0 review and closeout
 
-The [readiness report](../../doc/guide/phase0-readiness.md) distinguishes a completed technical reference package from pending creator review and future production cutovers. Historical campaigns are unavailable per the maintainer; remote/GPU and organization deployment qualification remain explicit gaps. Do not infer acceptance from the number of passing fixture audits.
+Shin (`shinmingliu`) approved the evidence at `c6e06a8` on December 1, 2026 for the measured local CPU reference and Git-owned scope. This directory's evidence and catalogs record the status at the time of the pinned audit. Historical campaigns, live SVN and organization deployments are outside the measured local CPU scope. The H20 pilot supplies separate evidence for live Slurm execution. [Phase 0 signoff](../../doc/guide/phase0-readiness.md#current-decision)
 
 Review inputs are `coverage.json`, `adoption-inventory.json`, `adoption-fixtures.json`, the prepared `adoption-fixtures/` inputs, `repository-authority.json`, `runtime-inventory.json`, `maintainer-decisions.json`, `discrepancies.json` and the ten proposed schemas/examples under `contracts/`. The existing framework and `cti-session/v1` format are unchanged. The 266-entry source inventory reconciles original identities and the three previously introduced presentation changes; it is not a full-package deployment audit.
 
@@ -22,7 +22,9 @@ Full audit output stays under ignored `legacy/runs/`. The reviewed compact close
 
 Reference `legacy/runs/phase0-closeout-002` passes 29 commands, including 185 Python tests (134 legacy, 24 contract, 9 reference and 18 session checks), the JavaScript adapter checks and all 43 generated documentation files. The complete original framework comparison was re-executed using the local full `run-002` archives. Development closeout 001 is not an accepted reference; it diagnosed an isolated-venv executable-path issue before running the remaining checks.
 
-Compact [evidence/closeout-001](evidence/closeout-001/summary.json) contains 64 hashes plus its index, totaling 584,790 bytes. The separate measured [reference corpus](reference/evidence/reference-001/summary.json) contains 85 hashes plus its index, totaling 993,367 bytes. Both retain immutable originals and exclude large runtime/compiler archives and private sessions. Verify or pack a new closeout record without rerunning execution:
+Compact [evidence/closeout-001](evidence/closeout-001/summary.json) contains 64 hashes plus its index, totaling 584,790 bytes. The separate measured [reference corpus](reference/evidence/reference-001/summary.json) contains 85 hashes plus its index, totaling 993,367 bytes. Both retain immutable originals and exclude large runtime/compiler archives and private sessions. To verify the pinned receipt, use a disposable copy of `c6e06a80c7ddb75587ec91d2d3c7b971250b9f7f`. Git restores regular files as writable where the original inventory records read-only modes. For each mode difference, first compare the file's SHA-256 with `evidence/closeout-001/original-evidence-before.json`, then restore the recorded mode in the disposable copy. Sixteen byte-identical files need their recorded `0444` mode restored in a standard checkout.
+
+Verify or pack a closeout record without rerunning execution:
 
 ```sh
 python3 -B validation/phase0/verify_closeout.py \

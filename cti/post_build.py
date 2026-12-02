@@ -1,0 +1,594 @@
+"""Run a fixed Open64 suite after a successful build and publish its comparison."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+from .catalog import identity
+from .ingest import BINARY_LIMIT, Batch, ROOT
+from .serve import DEFAULT_PORT
+from .store import Store, atomic_write, canonical, sha256
+from tools.cti_reservation.slurm import state_code
+
+GEMM = "CUDA/h20/gemm"
+GEMM_SOURCE = Path("CUDA/h20/Src/selected.cu")
+GEMM_RECIPE = "compile_gemm_openpy_docker.sh"
+GEMM_HOST_INPUTS = (GEMM_RECIPE, "pilot_gemm.py", "gemm-openpy")
+DEFAULT_CAMPAIGN = "Open64 revisions"
+SOURCE_GEMM_CAMPAIGN = "Open64 GEMM source-to-H20"
+IMAGE_PLATFORM = "linux/amd64"
+RESULT_TYPES = ROOT / "conf/TestResultTypes.conf"
+COUNTS = rb"(?m)^# TOTAL TESTS=(\d+),\s+PASS=(\d+),\s+FAIL=(\d+),\s+RUNNING=(\d+)$"
+UNAVAILABLE = {
+    "Missing", "Cancelled", "UnknownUnitOrGroup", "DebugDriverRun", "NoMasterOut", "NoMasterErr",
+    "PreRunHookError", "PostRunHookError",
+}
+DEFAULT_OPTIONS = """\
+export CTI_TARGET_COMPILER=OPENCC
+export DATA_MODE=+DD64
+export DATA_MODE_MAPPING='+DD64/-m64'
+export CTI_OPT_SIGN=-
+export OPT_LEVEL=0
+export CTI_COMPILE_HOST_OS=Linux
+export CTI_RUN_HOST_OS=Linux
+export DTM_CPUARCH=x86_64
+export DTM_OPSYS=Linux
+export LANG=C LC_ALL=C
+"""
+
+
+def file_hash(path):
+    result = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def fixed_tests(list_path):
+    tests = [line.strip() for line in list_path.read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    if not tests or len(set(tests)) != len(tests):
+        raise ValueError("the fixed test list must contain unique case paths")
+    for test in tests:
+        if (not re.fullmatch(r"[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+){2,}", test)
+                or any(part in (".", "..") for part in test.split("/"))
+                or (test != GEMM and not test.startswith("Regression/"))):
+            raise ValueError(f"unsupported test path: {test}")
+    return tests
+
+
+def inputs(args, tests, work):
+    """Snapshot suite content and exclude the candidate kernel from the reference identity."""
+    groups = work / "groups"
+    compile_gemm = GEMM in tests and args.gemm_kernel is None
+    discard = shutil.ignore_patterns(".DS_Store", ".git", "compare.results", ".h20-build")
+
+    def ignore(directory, names):
+        ignored = set(discard(directory, names))
+        if GEMM in tests:
+            if Path(directory) == args.groups:
+                ignored.add("artifacts")
+            elif Path(directory) == args.groups / GEMM_SOURCE.parent:
+                ignored.add(GEMM_SOURCE.name)
+                if not compile_gemm:
+                    ignored.update(GEMM_HOST_INPUTS)
+        return ignored
+
+    shutil.copytree(args.groups, groups, symlinks=True, ignore=ignore)
+    paths = {}
+    for path in sorted(groups.rglob("*")):
+        relative = path.relative_to(groups)
+        original = args.groups / relative
+        if original == args.tests or original == args.options:
+            continue
+        if path.is_symlink():
+            if groups not in path.resolve().parents:
+                raise ValueError(f"test input link leaves the fixed suite: {relative}")
+            paths[relative.as_posix()] = ["link", str(path.readlink())]
+        elif path.is_file():
+            paths[relative.as_posix()] = [path.stat().st_mode & 0o111, file_hash(path)]
+    options = DEFAULT_OPTIONS.encode() + (b"\n" + args.options.read_bytes() if args.options else b"")
+    (work / "run.opt").write_bytes(options)
+    suite = {"tests": tests, "files": paths, "options": sha256(options)}
+    if compile_gemm:
+        suite["gemm_pipeline"] = "openpy"
+    signature = sha256(canonical(suite))
+    kernel = None
+    if GEMM in tests:
+        source = groups / GEMM_SOURCE
+        if not (source.parent / "tests/gemm/case.mk").is_file():
+            raise ValueError("GEMM is missing from CUDA/h20")
+        if not compile_gemm:
+            if not args.gemm_kernel.is_file() or not args.gemm_kernel.stat().st_size:
+                raise ValueError("GEMM needs a nonempty CUDA file")
+            shutil.copyfile(args.gemm_kernel, source)
+            kernel = file_hash(source)
+    return groups, signature, kernel
+
+
+def mount(source, target, readonly=False):
+    if any(char in str(source) for char in (",", "\n", "\r")):
+        raise ValueError(f"unsupported Docker bind path: {source}")
+    return ["--mount", f"type=bind,src={source},dst={target}" + (",readonly" if readonly else "")]
+
+
+def docker_worker(args):
+    result = subprocess.check_output(["docker", "image", "inspect", args.image], timeout=30)
+    image = json.loads(result)[0]
+    if image["Os"] + "/" + image["Architecture"] != IMAGE_PLATFORM:
+        raise ValueError("select a local linux/amd64 worker image")
+    command = ["docker", "run", "--rm", "--pull=never", "--platform", IMAGE_PLATFORM,
+               "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+    if args.compiler_prefix:
+        command += mount(args.compiler_prefix, "/opt/open64", True)
+    return command, image["Id"]
+
+
+def compiler_prefix_identity(prefix):
+    if prefix is None:
+        return None
+    if not prefix.is_dir():
+        raise ValueError(f"Open64 install directory does not exist: {prefix}")
+    files = {}
+    for path in sorted(prefix.rglob("*")):
+        relative = path.relative_to(prefix).as_posix()
+        if path.is_symlink():
+            files[relative] = ["link", str(path.readlink())]
+        elif path.is_file():
+            files[relative] = [path.stat().st_mode & 0o111, file_hash(path)]
+    return sha256(canonical(files))
+
+
+def collect_artifacts(directory, filenames):
+    files = {}
+    for label, filename in filenames.items():
+        path = directory / filename
+        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 1024 * 1024:
+            files[label] = path.read_bytes()
+    return files
+
+
+def gemm_host_compile(groups, execution, output, signature, timeout):
+    """Run the case's laptop recipe once and preserve exact CUDA bytes for H20 retry."""
+    source = groups / GEMM_SOURCE
+    local_inputs = execution / "gemm-inputs"
+    local_inputs.mkdir()
+    for name in GEMM_HOST_INPUTS:
+        path = source.parent / name
+        if path.is_symlink() or not path.exists():
+            raise ValueError(f"missing regular laptop compilation input: {path}")
+        shutil.move(path, local_inputs / name)
+
+    saved = output / "gemm-host.json"
+    if saved.is_file():
+        receipt = json.loads(saved.read_bytes())
+        compiled = (output / receipt["compile_dir"]).resolve()
+        if receipt["suite"] != signature or output.resolve() not in compiled.parents:
+            raise ValueError("saved laptop compilation belongs to a different suite")
+        produced = compiled / "selected/selected.cu"
+        if file_hash(produced) != receipt["cuda_sha256"]:
+            raise ValueError("saved laptop CUDA digest does not match the H20 handoff")
+        log_path = compiled.parent / "laptop-compile.log"
+    else:
+        if (output / "h20-inputs.json").exists():
+            raise ValueError("saved H20 inputs require the retained laptop compilation")
+        stage = execution / "gemm-compiler"
+        stage.mkdir()
+        log_path = stage / "laptop-compile.log"
+        with log_path.open("wb") as stream:
+            result = subprocess.run(
+                ["/bin/bash", str(local_inputs / GEMM_RECIPE)], cwd=local_inputs,
+                env={**os.environ, "OPEN64_GEMM_OUTPUT_ROOT": str(stage)}, stdout=stream,
+                stderr=subprocess.STDOUT, timeout=timeout,
+            )
+        outputs = sorted(stage.glob("gemm.*"))
+        if len(outputs) != 1 or not (outputs[0] / "selected/openpy.log").is_file():
+            raise ValueError(f"laptop OpenPy did not start; inspect {log_path}")
+        compiled, = outputs
+        produced = compiled / "selected/selected.cu"
+        if result.returncode == 0 and (not produced.is_file() or not produced.stat().st_size
+                                       or not (produced.parent / "whirl2c.log").is_file()):
+            raise ValueError(f"laptop compiler did not retain the CUDA output and emission log; inspect {log_path}")
+        receipt = {"suite": signature, "compile_dir": str(compiled.relative_to(output)),
+                   "cuda_sha256": file_hash(produced) if result.returncode == 0 else None}
+        if receipt["cuda_sha256"]:
+            atomic_write(saved, canonical(receipt))
+
+    artifacts = collect_artifacts(local_inputs, {
+        GEMM_RECIPE: GEMM_RECIPE, "pilot_gemm.py": "pilot_gemm.py",
+        "profile.json": "gemm-openpy/profile.json", "model.json": "gemm-openpy/model.json",
+    })
+    artifacts.update(collect_artifacts(produced.parent, {
+        name: name for name in ("openpy.log", "whirl2c.log", "selected.cu")
+    }))
+    artifacts.update(collect_artifacts(log_path.parent, {log_path.name: log_path.name}))
+    if receipt["cuda_sha256"]:
+        shutil.copyfile(produced, source)
+    return receipt["cuda_sha256"], artifacts, log_path.read_bytes()
+
+
+def cpu_results(args, tests, groups, output):
+    """Delegate one exact test selection per unit to stock Test Manager."""
+    units = {}
+    for test in tests:
+        unit, filename = test.rsplit("/", 1)
+        source = groups / unit / "Src"
+        if not source.is_dir() or filename not in {p.name for p in source.iterdir()}:
+            raise ValueError(f"cannot find the exact test {test}")
+        units.setdefault(unit, []).append(filename)
+    command, image = docker_worker(args)
+    prefix_digest = compiler_prefix_identity(args.compiler_prefix)
+    probe = ("test -f /opt/cti/bin/TM.pl && /opt/open64/bin/opencc --version 2>&1"
+             " && sha256sum /opt/open64/bin/opencc")
+    receipt = subprocess.check_output(
+        command + ["--entrypoint", "/bin/bash", image, "-ec", probe], text=True, timeout=60,
+    )
+    version, driver_digest = receipt.strip().rsplit("\n", 1)
+    if "open64" not in version.lower():
+        raise ValueError("the selected worker must run Open64")
+    known_tags = {line.split("@", 1)[0] for line in RESULT_TYPES.read_text().splitlines()
+                  if line and not line.startswith("#") and "@" in line}
+    results, logs = {}, []
+    for number, (unit, filenames) in enumerate(units.items(), 1):
+        stems = {Path(name).stem: name for name in filenames}
+        if len(stems) != len(filenames):
+            raise ValueError(f"test names in {unit} map to the same CTI result file")
+        result_dir = output / f"cpu-{number}"
+        result_dir.mkdir()
+        argv = command + mount(groups.parent, "/cti-input", True) + mount(result_dir, "/cti-output")
+        name = "opencti-post-build-" + uuid.uuid4().hex
+        argv += ["--name", name, "--entrypoint", "/usr/bin/perl", image, "/opt/cti/bin/TM.pl",
+                 "-nod", "-nomail", "-f", "/cti-input/run.opt", "-w", "/cti-output/work",
+                 "-l", "/cti-output/summary.log"]
+        overrides = {
+            "CTI_GROUPS": "/cti-input/groups", "SELECTIONS": unit, "TESTS": " ".join(filenames),
+            "CC": "/opt/open64/bin/opencc", "CXX": "/opt/open64/bin/openCC", "FC": "/opt/open64/bin/openf90",
+            "CLEAN": "false", "SEND_LOG": "false", "CTI_REPORT_PASSES": "true",
+        }
+        for key, value in overrides.items():
+            argv += ["-x", f"{key}={value}"]
+        with (result_dir / "launcher.log").open("wb") as launcher:
+            try:
+                subprocess.run(argv + ["run"], stdout=launcher, stderr=subprocess.STDOUT,
+                               check=True, timeout=args.timeout)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+                raise
+        log = (result_dir / "summary.log").read_bytes()
+        counts = re.findall(COUNTS, log)
+        if not counts or b"# End Time was" not in log:
+            raise ValueError(f"Test Manager did not finish {unit}")
+        directory = result_dir / "work" / unit
+        observed = {path.stem: path for path in directory.glob("*.result") if not path.is_symlink()}
+        if observed.keys() != stems.keys():
+            raise ValueError(f"Test Manager did not return exactly the requested tests in {unit}")
+        passed = 0
+        for stem, filename in stems.items():
+            tag = observed[stem].read_text().strip()
+            if tag not in known_tags or tag in UNAVAILABLE or tag.endswith("InternalError") or tag.startswith("CopyFail"):
+                raise ValueError(f"{unit}/{filename} is not comparable ({tag or 'missing result'})")
+            passed += tag == "SuccessExec"
+            artifacts = collect_artifacts(directory, {
+                "actual.out": stem + ".out", "comparison.diff": stem + ".out.diff",
+                "compiler.stderr": stem + ".err", "compile.sh": stem + ".compile.sh",
+                "link.sh": stem + ".link.sh", "run.sh": stem + ".run.sh",
+            })
+            results[f"{unit}/{filename}"] = (tag, artifacts)
+        if tuple(map(int, counts[-1])) != (len(filenames), passed, len(filenames) - passed, 0):
+            raise ValueError(f"Test Manager summary disagrees with the case results in {unit}")
+        logs.append(log)
+    worker = {"image": image, "version": version.splitlines()[0], "driver_sha256": driver_digest.split()[0]}
+    if prefix_digest:
+        if compiler_prefix_identity(args.compiler_prefix) != prefix_digest:
+            raise ValueError("the mounted Open64 install changed during the tests")
+        worker["prefix_sha256"] = prefix_digest
+    return results, logs, worker
+
+
+def gemm_result(args, groups, output):
+    """Use the deployed H20 reservation runner and require a collected terminal verdict."""
+    target = output / "h20"
+    log_path = output / "h20-runner.log"
+    saved = list(target.glob("*/request.json"))
+    if len(saved) > 1:
+        raise ValueError(f"multiple saved H20 requests in {target}")
+    if saved:
+        request = json.loads(saved[0].read_text())
+        if request["profile"] != args.h20_profile:
+            raise ValueError("resume the existing H20 reservation using its original profile")
+        mode = ["--resume", str(saved[0].parent)]
+    else:
+        mode = ["--groups", str(groups), "--unit", "CUDA/h20", "--case", "gemm",
+                "--profile", args.h20_profile, "--node", args.h20_node, "--staging", args.h20_staging,
+                "--nvcc", args.h20_nvcc, "--results", str(target)]
+    with log_path.open("wb") as stream:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "validation/h20-pilot/run-gemm.py"), "--host", args.h20_host, *mode],
+            stdout=stream, stderr=subprocess.STDOUT, timeout=max(args.timeout, 1200),
+        )
+    reservations = list(target.glob("*/reservation.json"))
+    if len(reservations) != 1 or result.returncode not in (0, 1):
+        raise ValueError(f"H20 did not return a completed comparison; inspect {log_path}")
+    path = reservations[0]
+    terminal = json.loads(path.read_text())
+    artifacts = collect_artifacts(path.parent, {
+        name: name for name in ("reservation.json", "stdout.log", "stderr.log", "compare.results")
+    })
+    slurm = terminal.get("slurm") or {}
+    completed = terminal["state"] == "completed" and slurm.get("exit_code") == 0
+    if ("stdout.log" not in artifacts or "stderr.log" not in artifacts or terminal["allocation"] != "released"):
+        raise ValueError(f"H20 did not collect GEMM logs after release; inspect {log_path}")
+    if result.returncode == 0 and completed and artifacts.get("compare.results") == b"":
+        return "SuccessExec", artifacts, log_path.read_bytes()
+    if (result.returncode == 1 and terminal["state"] == "failed"
+            and state_code(slurm.get("state")) == "FAILED" and slurm.get("exit_code")
+            and b"[gemm] BUILD" in artifacts["stdout.log"]):
+        tag = "GemmFailed" if b"[gemm] RUN" in artifacts["stdout.log"] else "GemmBuildFailed"
+        return tag, artifacts, log_path.read_bytes()
+    raise ValueError(f"H20 GEMM outcome is unavailable ({terminal['state']}); inspect {log_path}")
+
+
+@contextmanager
+def state_transaction(root, create):
+    """Serialize campaign commands without holding the store writer lock during a build."""
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with (root.parent / f".{root.name}.open64-post-build.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield Store.create(root) if create and not root.exists() else Store(root)
+
+
+def classify(reference, current):
+    categories = {}
+    for test, tag in current.items():
+        passed = tag == "SuccessExec"
+        before = reference.get(test) if reference is not None else None
+        if before is None:
+            category = "passed" if passed else "failed"
+        elif passed:
+            category = "passed" if before == "SuccessExec" else "fixed"
+        elif before == "SuccessExec":
+            category = "new"
+        else:
+            category = "unchanged" if before == tag else "changed_failure"
+        categories[test] = category
+    return categories
+
+
+def campaign_records(store, campaign):
+    runs, approval = {}, None
+    for row in store.records():
+        if row["kind"] == "run" and row["key"][0] == campaign:
+            runs[row["key"][1]] = row["data"]
+        elif row["kind"] == "annotation" and row["key"] == [campaign]:
+            approval = row
+    return runs, approval
+
+
+def result_code(report):
+    if report["status"] == "approved_reference":
+        return 0
+    if report["reference"] is None:
+        return 2
+    return int(bool(report["new_regressions"] or report["changed_failures"]))
+
+
+def run(args, store, campaign, tests, started):
+    runs, approval = campaign_records(store, campaign)
+    root = store.root.parent / "regression-runs"
+    root.mkdir(exist_ok=True, mode=0o700)
+    output = root / (sha256(canonical([store.root.name, campaign]))[:12] + "-" + args.revision)
+    output.mkdir(exist_ok=True, mode=0o700)
+    print(f"OpenCTI run files: {output}", file=sys.stderr, flush=True)
+    execution = Path(tempfile.mkdtemp(dir=output, prefix="attempt-"))
+    groups, signature, kernel = inputs(args, tests, execution)
+    compile_gemm = GEMM in tests and args.gemm_kernel is None
+    reference = runs[approval["data"]["revision"]] if approval else None
+    if reference and reference["suite_sha256"] != signature:
+        raise ValueError("fixed tests, options or test inputs changed; use a new campaign for this suite")
+    prior = runs.get(args.revision)
+    if prior is not None:
+        # A retry of a published revision returns its original, immutable comparison.
+        if (prior["suite_sha256"] != signature
+                or (not compile_gemm and prior["kernel_sha256"] != kernel)):
+            raise ValueError("this revision already has different inputs in this campaign")
+        if any(test != GEMM for test in tests):
+            worker = prior["report"]["worker"]
+            if (worker["image"] != docker_worker(args)[1]
+                    or worker.get("prefix_sha256") != compiler_prefix_identity(args.compiler_prefix)):
+                raise ValueError("this revision already has results for a different compiler or worker")
+        shutil.rmtree(execution)
+        report = prior["report"]
+        if report["reference"] is None and approval and approval["data"]["revision"] == args.revision:
+            return {**report, "status": "approved_reference"}
+        return report
+
+    results, logs, worker = {}, [], {}
+    cpu = [test for test in tests if test != GEMM]
+    if cpu:
+        results, logs, worker = cpu_results(args, cpu, groups, execution)
+    gemm_phases = []
+    if GEMM in tests:
+        artifacts = {}
+        if compile_gemm:
+            kernel, artifacts, log = gemm_host_compile(groups, execution, output, signature, args.timeout)
+            logs.append(log)
+            gemm_phases.append(("Laptop OpenPy and CUDA emission", GEMM_RECIPE, "passed" if kernel else "failed"))
+        if kernel:
+            request_key = {
+                "suite": signature, "kernel": kernel, "host": args.h20_host, "profile": args.h20_profile,
+                "node": args.h20_node, "staging": args.h20_staging, "nvcc": args.h20_nvcc,
+            }
+            metadata = output / "h20-inputs.json"
+            if metadata.exists() and json.loads(metadata.read_text()) != request_key:
+                raise ValueError("this revision has a saved H20 attempt with different inputs or routing")
+            if not metadata.exists():
+                atomic_write(metadata, canonical(request_key))
+            tag, remote_artifacts, log = gemm_result(args, groups, output)
+            artifacts.update(remote_artifacts)
+            logs.append(log)
+        else:
+            tag = "GemmHostCompileFailed"
+        gemm_phases.extend([
+            ("H20 nvcc compile and link", None,
+             "not_run" if not kernel else "failed" if tag == "GemmBuildFailed" else "passed"),
+            ("H20 run and verify", None,
+             "passed" if tag == "SuccessExec" else "failed" if tag == "GemmFailed" else "not_run"),
+        ])
+        results[GEMM] = (tag, artifacts)
+    tags = {test: results[test][0] for test in tests}
+    categories = classify(reference["result_tags"] if reference else None, tags)
+    passed = sum(tag == "SuccessExec" for tag in tags.values())
+    totals = [len(tests), passed, len(tests) - passed]
+    report = {
+        "status": "compared" if reference else "awaiting_baseline",
+        "revision": args.revision, "total": totals[0], "passed": totals[1], "failed": totals[2],
+        "reference": ({"revision": approval["data"]["revision"], "passed": reference["totals"][1],
+                       "failed": reference["totals"][2]} if reference else None),
+        "new_regressions": [test for test in tests if categories[test] == "new"],
+        "changed_failures": [test for test in tests if categories[test] == "changed_failure"],
+        "fixed": [test for test in tests if categories[test] == "fixed"],
+        "worker": worker, "run_files": str(output), "gemm_kernel_sha256": kernel,
+    }
+    if GEMM in tests:
+        report["gemm_pipeline"] = "openpy" if compile_gemm else "staged_cuda"
+    batch = Batch()
+    batch.add("campaign", [campaign], {"label": args.campaign, "group": "open64-revisions"})
+    run_key = [campaign, args.revision]
+    log_digest = batch.data(b"\n".join(logs)[:BINARY_LIMIT])
+    options = {"compiler platform": IMAGE_PLATFORM}
+    if GEMM in tests:
+        options["GEMM"] = "Laptop OpenPy to H20" if compile_gemm else "Staged CUDA on H20"
+    batch.add("run", run_key, {
+        "label": args.revision, "state": "completed", "order": len(runs) + 1, "totals": totals,
+        "started_at": started, "log_digest": log_digest, "compiler": worker.get("version", "Open64"),
+        "options": options, "suite_sha256": signature, "kernel_sha256": kernel,
+        "result_tags": tags, "regression": {"reference": report["reference"], **{
+            key: len(report[key]) for key in ("new_regressions", "changed_failures", "fixed")}},
+        "report": report,
+    }, [log_digest])
+    for test, (tag, files) in results.items():
+        batch.add("test", [campaign, test], {"label": test})
+        key = run_key + [test, "original"]
+        batch.add("attempt", key, {"label": test, "status": "passed" if tag == "SuccessExec" else "failed",
+                                   "category": categories[test], "raw_tag": tag, "preservation": "inspection_only"})
+        if test == GEMM:
+            for order, (phase, recipe, outcome) in enumerate(reversed(gemm_phases), 1):
+                batch.add("phase", key + [phase], {"phase": phase, "recipe": recipe, "outcome": outcome, "order": order})
+        batch.artifact(key, files)
+    store.commit("open64-regression:" + campaign + ":" + args.revision, batch.records, batch.objects)
+    return report
+
+
+def approve(args, store, campaign):
+    runs, previous = campaign_records(store, campaign)
+    if args.revision not in runs:
+        raise ValueError("record a completed run of this suite before approving it")
+    if not previous or previous["data"]["revision"] != args.revision:
+        batch = Batch()
+        version = previous["version"] + 1 if previous else 1
+        batch.add("annotation", [campaign], {"revision": args.revision})
+        batch.records[0]["version"] = version
+        store.commit(f"open64-approval:{campaign}:{version}", batch.records)
+    return {"status": "approved", "revision": args.revision, "totals": runs[args.revision]["totals"]}
+
+
+def kernel_stamp(path):
+    if path and path.is_file():
+        info = path.stat()
+        return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, required=True, help="private Phase 1 results store")
+    parser.add_argument("--campaign", help="results campaign; source-mode GEMM defaults to Open64 GEMM source-to-H20")
+    commands = parser.add_subparsers(dest="action", required=True)
+    execute = commands.add_parser("run", help="run after a successful build")
+    approval = commands.add_parser("approve", help="approve a recorded reference for subsequent builds")
+    for command in (execute, approval):
+        command.add_argument("--revision", required=True, help="full compiler Git object ID")
+    execute.add_argument("--groups", type=Path, required=True, help="CTI_GROUPS root")
+    execute.add_argument("--tests", type=Path, required=True, help="fixed list of exact case paths")
+    execute.add_argument("--options", type=Path, help="trusted Test Manager .opt overrides")
+    execute.add_argument("--image", help="local linux/amd64 image with configured stock Test Manager")
+    execute.add_argument("--compiler-prefix", type=Path, help="optional Open64 install to mount read-only")
+    execute.add_argument("--gemm-kernel", type=Path, help="opt in to testing a pre-generated CUDA file on H20")
+    execute.add_argument("--h20-host")
+    execute.add_argument("--h20-node")
+    execute.add_argument("--h20-staging")
+    execute.add_argument("--h20-profile", default="h20-pilot")
+    execute.add_argument("--h20-nvcc", default="/usr/local/cuda/bin/nvcc")
+    execute.add_argument("--timeout", type=int, default=1800, help="timeout in seconds per laptop compilation or CPU unit")
+    execute.add_argument("--dashboard-port", type=int, default=DEFAULT_PORT,
+                         help="loopback port of the dashboard serving this results store")
+    execute.add_argument("--build", nargs=argparse.REMAINDER, help="optional build command; place last")
+    args = parser.parse_args()
+    try:
+        if not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", args.revision):
+            raise ValueError("supply the full lowercase compiler Git object ID")
+        state = args.state_dir.expanduser().resolve()
+        if state == ROOT or ROOT in state.parents:
+            raise ValueError("store state must be outside the checkout")
+        if args.action == "run":
+            if not 1 <= args.dashboard_port <= 65535:
+                raise ValueError("supply a dashboard port from 1 to 65535")
+            for name in ("groups", "tests", "options", "gemm_kernel", "compiler_prefix"):
+                path = getattr(args, name)
+                if path is not None:
+                    setattr(args, name, path.expanduser().resolve())
+            tests = fixed_tests(args.tests)
+            if (args.groups in (state, state.parent) or args.groups in state.parent.parents
+                    or state in args.groups.parents):
+                raise ValueError("keep run state outside CTI_GROUPS")
+            if any(test != GEMM for test in tests) and not args.image:
+                raise ValueError("CPU regression tests need a configured --image")
+            if GEMM in tests and not all((args.h20_host, args.h20_node, args.h20_staging)):
+                raise ValueError("GEMM needs the configured H20 host, node and staging root")
+            if args.timeout <= 0 or args.build == []:
+                raise ValueError("supply a positive timeout and a command after --build")
+            if args.campaign is None and GEMM in tests and args.gemm_kernel is None:
+                args.campaign = SOURCE_GEMM_CAMPAIGN
+        if args.campaign is None:
+            args.campaign = DEFAULT_CAMPAIGN
+        if not args.campaign.strip() or len(args.campaign) > 100:
+            raise ValueError("supply a campaign label of 1–100 characters")
+        campaign = "open64-revisions:" + args.campaign
+        with state_transaction(state, create=args.action == "run") as store:
+            if args.action == "run":
+                if args.build:
+                    before = kernel_stamp(args.gemm_kernel)
+                    built = subprocess.run(args.build)
+                    if built.returncode:
+                        return built.returncode if built.returncode > 0 else 128 - built.returncode
+                    if GEMM in tests and args.gemm_kernel and before == kernel_stamp(args.gemm_kernel):
+                        raise ValueError("the successful build did not produce a new GEMM kernel artifact")
+                report = run(args, store, campaign, tests, datetime.now(timezone.utc).isoformat())
+            else:
+                report = approve(args, store, campaign)
+        if args.action == "run":
+            identifier = identity("run", [campaign, report["revision"]])
+            url = f"http://127.0.0.1:{args.dashboard_port}/?run={identifier}"
+            report = {**report, "dashboard_url": url}
+            print(f"View test results at {url}", file=sys.stderr)
+        print(json.dumps(report, indent=2))
+        return result_code(report) if args.action == "run" else 0
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"OpenCTI post-build: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

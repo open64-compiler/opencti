@@ -1,0 +1,135 @@
+"""Start the local OpenCTI service."""
+
+import argparse
+from http import HTTPStatus
+import json
+from pathlib import Path
+import signal
+from secrets import token_urlsafe
+from threading import Lock
+
+from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
+from .catalog import Catalog
+from .session_bindings import SessionBindings
+from .store import Store, StoreError, read_file
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PORT = 8765
+
+
+def load_port(path):
+    if path is None:
+        return DEFAULT_PORT
+    path = path.resolve(strict=True)
+    # Do not use repository-relative state or store deployment settings in the checkout.
+    if path == ROOT or ROOT in path.parents:
+        raise ValueError("configuration must be outside the source checkout")
+    values = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(values, dict) or values.keys() - {"port"}:
+        raise ValueError("configuration must be an object with an optional port")
+    return valid_port(values.get("port", DEFAULT_PORT))
+
+
+def valid_port(value):
+    if type(value) is not int or not 0 <= value <= 65535:
+        raise ValueError("port must be an integer from 0 to 65535")
+    return value
+
+
+def routes():
+    return {
+        "/v1/health": Route(read=lambda: {"status": "ok"}),
+        "/v1/version": Route(read=lambda: {"service": "opencti", "api_version": API_VERSION}),
+    }
+
+
+def dashboard_page(policy):
+    content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
+    if policy:
+        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+        content = content.replace("<!-- intent -->", meta)
+    return Payload(content.encode(), "text/html; charset=utf-8", headers=(
+        ("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+        ("Referrer-Policy", "no-referrer"),
+    ))
+
+
+def make_server(port, state_dir=None, session_config=None):
+    static = routes()
+    if state_dir is None:
+        if session_config is not None:
+            raise ValueError("session bindings require a retained results store")
+        return LocalServer(port, static)
+    root = state_dir.resolve()
+    if root == ROOT or ROOT in root.parents:
+        raise ValueError("store state must be outside the checkout")
+    sessions = None
+    if session_config is not None:
+        config = session_config.resolve(strict=True)
+        if ROOT in config.parents:
+            raise ValueError("session configuration must be outside the checkout")
+        sessions = SessionBindings(config)
+    # The journal head is atomically published. Each HTTP request uses one catalog
+    # snapshot and rebuilds only after a new commit or checkpoint.
+    head_path = root / "head.json"
+    head = read_file(head_path)
+    catalog = Catalog(Store(root), sessions)
+    catalog_lock = Lock()
+
+    def resolve(path, query, headers):
+        nonlocal head, catalog
+        with catalog_lock:
+            try:
+                current = read_file(head_path)
+                if current != head:
+                    catalog = Catalog(Store(root), sessions)
+                    head = current
+            except StoreError as exc:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
+                               "The committed results could not be verified") from exc
+            snapshot = catalog
+        return snapshot.resolve(path, query, headers)
+    static.update({
+        "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
+        "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
+    })
+    server = LocalServer(port, static, resolver=resolve)
+    if sessions is not None:
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32), token_urlsafe(32))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy))
+    return server
+
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, help="external JSON configuration file")
+    parser.add_argument("--port", type=int, help="local loopback port (0 assigns a free port)")
+    parser.add_argument("--state-dir", type=Path, help="private store created by cti.ingest")
+    parser.add_argument("--session-bindings", type=Path, help="optional external Terminal registration map")
+    args = parser.parse_args()
+    try:
+        port = load_port(args.config)
+        if args.port is not None:
+            port = valid_port(args.port)
+        server = make_server(port, args.state_dir, args.session_bindings)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    signal.signal(signal.SIGTERM, interrupt)
+    with server:
+        print(f"OpenCTI listening on http://127.0.0.1:{server.server_address[1]}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

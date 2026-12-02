@@ -1,0 +1,256 @@
+"""Read-only snapshot and bounded API over the local SQLite projection."""
+
+import hashlib
+from http import HTTPStatus
+from io import BytesIO
+import re
+from urllib.parse import parse_qs
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+from .api import APIError, Payload, Route, header
+from .ingest import BINARY_LIMIT
+from .records import SHA256, StoreError, canonical
+from .store import ArtifactTooLarge
+
+COLLECTIONS = {"campaigns": "campaign", "runs": "run", "attempts": "attempt"}
+ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session))?")
+PUBLIC_FIELDS = {
+    "campaign": ("label", "group", "provenance"),
+    "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
+            "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression"),
+    "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
+                "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance"),
+    "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
+}
+
+
+def identity(kind, key):
+    return hashlib.sha256(canonical([kind, key])).hexdigest()
+
+
+def not_found():
+    return APIError(HTTPStatus.NOT_FOUND, "not_found", "The requested record is not available")
+
+
+def filters(query):
+    try:
+        values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
+        allowed = {"campaign", "run", "include", "exclude", "sort", "offset", "limit"}
+        if set(values) - allowed or any(len(items) != 1 or not items[0] for items in values.values()):
+            raise ValueError
+        return {key: values[key][0] for key in values}
+    except ValueError as exc:
+        raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Invalid or repeated query parameter") from exc
+
+
+def bounded(rows, query):
+    options = filters(query)
+    try:
+        offset, limit = int(options.get("offset", "0")), int(options.get("limit", "25"))
+        sort = options.get("sort", "default")
+        if not 0 <= offset or not 1 <= limit <= 100 or sort not in ("default", "label", "label-desc"):
+            raise ValueError
+        parents = [field for field in ("campaign", "run") if field in options]
+        if any(not SHA256.fullmatch(options[field]) for field in parents):
+            raise ValueError
+    except ValueError as exc:
+        raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Invalid pagination, parent ID, or sort") from exc
+    included, excluded = options.get("include"), options.get("exclude")
+    selected = []
+    for item in rows:
+        if any(item.get(field + "_id") != options[field] for field in parents):
+            continue
+        tags = (item.get("status"), item.get("category"), item.get("state"), item.get("group"))
+        if (included and included not in tags) or (excluded and excluded in tags):
+            continue
+        selected.append(item)
+    if sort != "default":
+        selected.sort(key=lambda item: ((item.get("label") or item.get("phase") or "").casefold(), item["id"]),
+                      reverse=sort == "label-desc")
+    end = min(offset + limit, len(selected))
+    return {"items": selected[offset:end], "total": len(selected), "offset": offset, "limit": limit,
+            "next_offset": end if end < len(selected) else None}
+
+
+class Catalog:
+    def __init__(self, store, sessions=None):
+        self.store = store
+        self.sessions = sessions
+        self.items = {kind: {} for kind in PUBLIC_FIELDS}
+        self.manifests = {}
+        self.baselines = {}
+        self.session_keys = {}
+        self.objects = {}
+        approved_runs = {}
+        for row in store.records():
+            kind, key, value = (row[field] for field in ("kind", "key", "data"))
+            if kind not in PUBLIC_FIELDS:
+                if kind == "manifest":
+                    self.manifests[identity("attempt", key)] = value
+                elif kind == "baseline":
+                    self.baselines[key[0]] = value
+                elif kind == "annotation" and key[0].startswith("open64-revisions:") and value.get("revision"):
+                    approved_runs[key[0]] = identity("run", [key[0], value["revision"]])
+                continue
+            item_id = identity(kind, key)
+            view = {"id": item_id, **{field: value[field] for field in PUBLIC_FIELDS[kind] if field in value}}
+            if kind != "campaign":
+                view["campaign_id"] = identity("campaign", key[:1])
+            if kind in ("attempt", "phase"):
+                view["run_id"] = identity("run", key[:2])
+            if kind == "attempt":
+                view["test"] = key[2]
+                view["baseline_id"] = value.get("baseline_id")
+                self.session_keys[item_id] = value.get("session_attempt")
+            if kind == "phase":
+                view["attempt_id"] = identity("attempt", key[:4])
+            self.items[kind][item_id] = view
+
+        for run_id in approved_runs.values():
+            if run_id in self.items["run"]:
+                self.items["run"][run_id]["approved_reference"] = True
+
+        for manifest in self.manifests.values():
+            for entry in manifest["entries"]:
+                if entry["sha256"]:
+                    self.objects.setdefault(entry["sha256"], entry["path"])
+        for item in self.items["run"].values():
+            if item.get("log_digest"):
+                self.objects[item["log_digest"]] = "summary.log"
+        self.ordered = {
+            kind: sorted(items.values(), key=lambda item: (
+                -item.get("order", 0), (item.get("label") or item.get("phase") or "").casefold(), item["id"],
+            ))
+            for kind, items in self.items.items()
+        }
+
+    def reference_comparison(self):
+        campaigns = {key for key, value in self.items["campaign"].items() if value.get("group") == "reference"}
+        runs = {key: [] for key in campaigns}
+        for item in self.ordered["run"]:
+            key = item["campaign_id"]
+            if key in runs and item.get("state") == "completed" and item.get("totals"):
+                if len(runs[key]) < 2:
+                    runs[key].append(item["totals"])
+        if not runs or any(len(history) != 2 for history in runs.values()):
+            return {"latest": None, "previous": None}
+        return {
+            label: [sum(history[index][column] for history in runs.values()) for column in range(3)]
+            for index, label in enumerate(("latest", "previous"))
+        }
+
+    def lookup(self, kind, identifier):
+        item = self.items[kind].get(identifier)
+        if item is None:
+            raise not_found()
+        return item
+
+    def attempt_data(self, identifier, detail, query):
+        attempt = self.lookup("attempt", identifier)
+        manifest = self.manifests.get(identifier, {"state": "unavailable", "entries": [], "requirements": []})
+        if detail == "phases":
+            phases = (row for row in self.ordered["phase"] if row["attempt_id"] == identifier)
+            return bounded(phases, query)
+        if detail == "artifacts":
+            return {"entries": manifest["entries"]}
+        if detail == "preservation":
+            return {
+                "manifest_state": manifest["state"], "replay_state": attempt.get("preservation", "unavailable"),
+                "requirements": manifest.get("requirements", []),
+                "mounts": manifest.get("mounts", []),
+                "missing": [entry["path"] for entry in manifest["entries"] if entry["sha256"] is None],
+                "session_available": bool(self.sessions and identifier in self.sessions.bindings
+                                          and self.session_keys[identifier]),
+            }
+        if detail == "baseline":
+            return {"id": attempt.get("baseline_id"), "original": self.baselines.get(attempt.get("baseline_id"))}
+        if detail == "bundle":
+            return self.bundle(identifier, manifest)
+        return attempt
+
+    def artifact(self, digest, headers):
+        if digest not in self.objects:
+            raise not_found()
+        data = self.read_verified(digest)
+        common = (("Accept-Ranges", "bytes"),)
+        status = HTTPStatus.OK
+        requested_range = header(headers, "Range")
+        if requested_range is not None:
+            start, end = byte_range(requested_range, len(data))
+            common += (("Content-Range", f"bytes {start}-{end}/{len(data)}"),)
+            data = data[start:end + 1]
+            status = HTTPStatus.PARTIAL_CONTENT
+        if self.objects[digest].endswith(".tar.gz"):
+            return Payload(data, "application/octet-stream", status,
+                           common + (("Content-Disposition", 'attachment; filename="captured-artifact.tar.gz"'),))
+        return Payload(data, "text/plain; charset=utf-8", status, common)
+
+    def read_verified(self, digest):
+        try:
+            return self.store.read_object(digest, max_bytes=BINARY_LIMIT)
+        except ArtifactTooLarge as exc:
+            raise APIError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "artifact_too_large",
+                           "The object exceeds the local limit") from exc
+        except StoreError as exc:
+            raise APIError(HTTPStatus.CONFLICT, "artifact_unavailable", "The retained object could not be verified") from exc
+
+    def bundle(self, identifier, manifest):
+        if not manifest["entries"]:
+            raise not_found()
+        stream = BytesIO()
+        size = 0
+        with ZipFile(stream, "w", compression=ZIP_DEFLATED) as result:
+            result.writestr(ZipInfo("manifest.json"), canonical({"attempt_id": identifier, **manifest}))
+            for entry in manifest["entries"]:
+                if entry["sha256"] is not None:
+                    name = entry["path"]
+                    if "\\" in name or any(part in ("", ".", "..") for part in name.split("/")):
+                        raise APIError(HTTPStatus.CONFLICT, "invalid_manifest", "The bundle contains an invalid name")
+                    data = self.read_verified(entry["sha256"])
+                    size += len(data)
+                    if size > BINARY_LIMIT:
+                        raise APIError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "bundle_too_large", "The bundle exceeds the local limit")
+                    result.writestr(ZipInfo("files/" + name), data)
+        return Payload(stream.getvalue(), "application/zip",
+                       headers=(("Content-Disposition", 'attachment; filename="opencti-evidence.zip"'),))
+
+    def launch(self, identifier):
+        self.lookup("attempt", identifier)
+        expected = self.session_keys.get(identifier)
+        if self.sessions is None or not expected:
+            raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "This attempt has no qualified Terminal binding")
+        return self.sessions.launch(identifier, expected)
+
+    def resolve(self, path, query, headers):
+        if path == "/v1/reference-comparison":
+            return Route(read=self.reference_comparison)
+        key = path.removeprefix("/v1/")
+        if path.startswith("/v1/") and key in COLLECTIONS:
+            return Route(read=lambda: bounded(self.ordered[COLLECTIONS[key]], query))
+        match = re.fullmatch(r"/v1/(campaigns|runs)/([0-9a-f]{64})", path)
+        if match:
+            collection, identifier = match.groups()
+            return Route(read=lambda: self.lookup(COLLECTIONS[collection], identifier))
+        match = ATTEMPT_ROUTE.fullmatch(path)
+        if match:
+            identifier, detail = match.groups()
+            if detail == "session":
+                return Route(write=lambda: self.launch(identifier))
+            return Route(read=lambda: self.attempt_data(identifier, detail, query))
+        match = re.fullmatch(r"/v1/artifacts/([0-9a-f]{64})", path)
+        if match:
+            return Route(read=lambda: self.artifact(match[1], headers))
+        return None
+
+
+def byte_range(value, length):
+    match = re.fullmatch(r"bytes=(\d{0,10})-(\d{0,10})", value)
+    if match and length and (match[1] or match[2]):
+        if match[1]:
+            start = int(match[1])
+            end = min(length - 1, int(match[2])) if match[2] else length - 1
+        else:
+            start, end = max(0, length - int(match[2])), length - 1
+        if start <= end:
+            return start, end
+    raise APIError(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "invalid_range", "The byte range is not available")

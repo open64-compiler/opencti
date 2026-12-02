@@ -1,0 +1,49 @@
+{
+  "schema": "opencti.phase1-coverage/v1",
+  "scope": "Measured local CPU results, retained failure inspection, and the local API",
+  "technical_checks": {
+    "DA01": {"scope": "Alpha/beta run selection and per-run and aggregate counts", "evidence": ["phase-checks.stderr", "results-dashboard.png"]},
+    "DA02": {"scope": "Completed, partial, cancelled, incomplete, and unmapped controls", "evidence": ["phase-checks.stderr", "browser-observations.json"]},
+    "DA03": {"scope": "Retained timestamp, compiler, options, original log and stable attempt URL", "evidence": ["results-dashboard.png", "browser-observations.json"]},
+    "DA04": {"scope": "Include/exclude filters, bounded ordering, empty result and paging", "evidence": ["phase-checks.stderr", "browser-observations.json"]},
+    "DA05": {"scope": "Previous completed comparison skipping the partial history, distinct attempt IDs, and known/new/unchanged tags", "evidence": ["phase-checks.stderr", "results-dashboard.png"]},
+    "DA06": {"scope": "Retained FT01–03 and FT18–19 artifacts, baseline and preservation details, and inspected bundle download", "evidence": ["phase-checks.stderr", "ft19-preservation.png", "ft18-inspected-bundle.zip"]},
+    "API-01": {"scope": "Loopback and Host policy, browser and native intent controls, and real session-route rejection tests", "evidence": ["phase-checks.stderr"]},
+    "API-02": {"scope": "Manifest-bound digest lookup, byte ranges, archive containment, and symlink and hardlink rejection", "evidence": ["phase-checks.stderr"]},
+    "API-03": {"scope": "Read and navigation have no launch effects; an authorized browser POST reaches the validated FT18 registry through the recording Terminal seam", "evidence": ["phase-checks.stderr", "browser-observations.json"]},
+    "RCV-01": {"scope": "Exact checkpoint and tail recovery after SQLite loss and projection-version rebuild", "evidence": ["phase-checks.stderr", "summary.json"]},
+    "RCV-02": {"scope": "Block recovery from missing, truncated, reordered or corrupt journal inputs and missing objects", "evidence": ["phase-checks.stderr"]},
+    "FT11": {"scope": "Raw tags, incomplete and cancelled controls, expected rejection and disagreeing exit/result states", "evidence": ["phase-checks.stderr"]},
+    "FT18": {"scope": "Browser inspection, mount visibility, verified bundle download, and registered handoff validation with a recording Terminal adapter", "evidence": ["browser-observations.json", "ft18-inspected-bundle.zip"]},
+    "P0-D03": {"scope": "Previous and current histories preserve distinct original attempt identities", "evidence": ["phase-checks.stderr", "browser-observations.json"]},
+    "P0-D06": {"scope": "Preservation fragment navigation induces zero launch requests", "evidence": ["browser-observations.json"]},
+    "P0-D08": {"scope": "Preserve the raw negative partial count and display explicit unreconciled state", "evidence": ["phase-checks.stderr", "browser-observations.json"]}
+  },
+  "supplemental_checks": {
+    "FT18-Open64-AMD64": {
+      "scope": "Native linux/amd64 Open64 compile/link/run, controlled output mismatch, Chrome inspection and download, and identical standalone replay after dashboard shutdown using the retained runtime archive",
+      "status": "passed",
+      "evidence": [
+        "evidence/ft18-open64-amd64-001/summary.json",
+        "evidence/ft18-open64-amd64-001/dashboard.json",
+        "evidence/ft18-open64-amd64-001/dashboard-failure.png",
+        "evidence/ft18-open64-amd64-001/ft18-open64-inspected-bundle.zip",
+        "evidence/ft18-open64-amd64-001/capture.txt",
+        "evidence/ft18-open64-amd64-001/standalone-replay.txt",
+        "evidence/ft18-open64-amd64-001/SHA256SUMS.json"
+      ]
+    },
+    "G1-laptop-rehearsal": {
+      "scope": "Individual-contributor laptop rehearsal with the AMD64 capture and measured CPU history, verified export, SQLite rebuild, and identical loopback browsing and bundle before and after recovery",
+      "status": "passed",
+      "evidence": ["evidence/g1-laptop-rehearsal.json"]
+    }
+  },
+  "open_scope": [
+    "Permanent laptop state and first verified backup, G00 record confirmation, and formal maintainer and designated peer approval of the individual-contributor view scope",
+    "Organization dashboard endpoints and operational actions",
+    "Additional historical archives and broad dashboard mutation parity",
+    "Live macOS Terminal launch from the Phase 1 browser on a configured capture, if included in the release scope",
+    "Native execution, remote SSH/GPU, and campaign cutover"
+  ]
+}
