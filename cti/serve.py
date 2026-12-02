@@ -4,12 +4,18 @@ import argparse
 from http import HTTPStatus
 import json
 from pathlib import Path
+import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
 
+from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
+from .docker_jobs import DockerJobs, load_docker_config
+from .overview import query_options, render as render_overview
+from .registries import registry, render_registry
+from .run_matrix import render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
 
@@ -43,62 +49,164 @@ def routes():
     }
 
 
-def dashboard_page(policy):
-    content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
-    if policy:
-        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
-                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
-        content = content.replace("<!-- intent -->", meta)
+def html_page(content):
     return Payload(content.encode(), "text/html; charset=utf-8", headers=(
         ("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
         ("Referrer-Policy", "no-referrer"),
     ))
 
 
-def make_server(port, state_dir=None, session_config=None):
+def dashboard_page(policy, enable_annotations=False):
+    content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
+    if policy:
+        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+        content = content.replace("<!-- intent -->", meta)
+    if enable_annotations:
+        content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
+    return html_page(content)
+
+
+def registries_page():
+    template = (ROOT / "web/registries.html").read_text(encoding="utf-8")
+    return html_page(template.replace("<!-- registries -->", render_registry("options") + render_registry("results")))
+
+
+def store_root(path):
+    root = path.resolve()
+    if root == ROOT or ROOT in root.parents:
+        raise ValueError("store state must be outside the checkout")
+    return root
+
+
+def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
+    # One verified snapshot per published journal head. A retry can see later commits.
+    head_path = root / "head.json"
+    head = read_file(head_path)
+    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+    lock = Lock()
+
+    def load():
+        nonlocal head, catalog
+        with lock:
+            try:
+                current = read_file(head_path)
+                if current != head:
+                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+                    head = current
+            except StoreError as exc:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
+                               "The committed results could not be verified") from exc
+            return catalog
+
+    return load
+
+
+def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
+                overview_sources=(), state_label="Current store", enable_annotations=False,
+                enable_replay=False, open_replay_in_terminal=False):
     static = routes()
+    if open_replay_in_terminal and not enable_replay:
+        raise ValueError("Opening replay in Terminal requires --enable-replay")
     if state_dir is None:
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
+        if docker_config is not None:
+            raise ValueError("Docker execution requires a retained results store")
+        if adoption_config is not None:
+            raise ValueError("Adoption requires a retained results store")
+        if overview_sources:
+            raise ValueError("Additional overview sources require --state-dir")
+        if enable_annotations:
+            raise ValueError("Failure annotations require --state-dir")
+        if enable_replay:
+            raise ValueError("Replay sessions require --state-dir")
         return LocalServer(port, static)
-    root = state_dir.resolve()
-    if root == ROOT or ROOT in root.parents:
-        raise ValueError("store state must be outside the checkout")
+    root = store_root(state_dir)
     sessions = None
     if session_config is not None:
         config = session_config.resolve(strict=True)
         if ROOT in config.parents:
             raise ValueError("session configuration must be outside the checkout")
         sessions = SessionBindings(config)
-    # The journal head is atomically published. Each HTTP request uses one catalog
-    # snapshot and rebuilds only after a new commit or checkpoint.
-    head_path = root / "head.json"
-    head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions)
-    catalog_lock = Lock()
+    docker = client_token = source = approvals = None
+    if docker_config is not None:
+        path = docker_config.absolute()
+        if path.resolve() == ROOT or ROOT in path.resolve().parents:
+            raise ValueError("Docker configuration must be outside the checkout")
+        docker, client_token, source, approvals = load_docker_config(path)
+    adoption = None
+    if adoption_config is not None:
+        path = adoption_config.absolute()
+        if ROOT == path.resolve() or ROOT in path.resolve().parents:
+            raise ValueError("Adoption configuration must be outside the checkout")
+        adoption, adoption_token = load_adoption_config(path)
+        if client_token is not None and adoption_token != client_token:
+            raise ValueError("Enabled Docker and adoption routes must use the same local client token")
+        client_token = adoption_token
+    jobs = None
+    session_state = root / "debug-sessions" if docker is not None or enable_replay else None
+    primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
+    sources = [(state_label, primary)]
+    roots = {root}
+    for spec in overview_sources:
+        label, separator, path = spec.partition("=")
+        if not label.strip() or not separator or not path or len(label) > 100:
+            raise ValueError("Use --overview-source 'LABEL=/absolute/path/to/store'")
+        extra = store_root(Path(path))
+        if extra in roots:
+            raise ValueError("Each results store can appear once in All tests")
+        roots.add(extra)
+        extra_sessions = extra / "debug-sessions" if enable_replay else None
+        sources.append((label.strip(), snapshot_loader(extra, session_state=extra_sessions,
+                                                      open_replay_in_terminal=open_replay_in_terminal)))
 
     def resolve(path, query, headers):
-        nonlocal head, catalog
-        with catalog_lock:
-            try:
-                current = read_file(head_path)
-                if current != head:
-                    catalog = Catalog(Store(root), sessions)
-                    head = current
-            except StoreError as exc:
-                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
-                               "The committed results could not be verified") from exc
-            snapshot = catalog
-        return snapshot.resolve(path, query, headers)
+        if path == "/all-tests":
+            options = query_options(query, len(sources))
+            template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
+            return Route(read=lambda: html_page(render_overview(template, sources, options)))
+        if path == "/run-matrix":
+            if query not in ("", "view=times"):
+                raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Choose a date or run time matrix")
+            template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
+            return Route(read=lambda: html_page(render_matrix(template, sources, by_time=query == "view=times")))
+        match = re.fullmatch(r"/sources/([1-9][0-9]{0,5})(/.*)", path)
+        if match:
+            index, subpath = int(match[1]), match[2]
+            if index >= len(sources):
+                return None
+            if subpath == "/":
+                return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None))
+            route = sources[index][1]().resolve(subpath, query, headers)
+            if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
+                return route
+            return Route(read=route.read) if route and route.read else None
+        for service in (jobs, adoption):
+            route = service.resolve(path) if service is not None else None
+            if route is not None:
+                return route
+        return primary().resolve(path, query, headers)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
+        "/registries": Route(read=registries_page),
+        "/v1/registries/options": Route(read=lambda: registry("options")),
+        "/v1/registries/results": Route(read=lambda: registry("results")),
     })
     server = LocalServer(port, static, resolver=resolve)
-    if sessions is not None:
-        origin = f"http://127.0.0.1:{server.server_address[1]}"
-        server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32), token_urlsafe(32))
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy))
+    try:
+        if docker is not None:
+            jobs = DockerJobs(Store(root), docker, source, approvals)
+            server.on_close = jobs.close
+        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay:
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
+                                                client_token or token_urlsafe(32))
+    except (OSError, ValueError):
+        server.server_close()
+        raise
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations))
     return server
 
 
@@ -112,12 +220,22 @@ def main():
     parser.add_argument("--port", type=int, help="local loopback port (0 assigns a free port)")
     parser.add_argument("--state-dir", type=Path, help="private store created by cti.ingest")
     parser.add_argument("--session-bindings", type=Path, help="optional external Terminal registration map")
+    parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
+    parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
+    parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
+    parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
+                        help="additional retained store for All tests, repeatable")
+    parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
+    parser.add_argument("--enable-replay", action="store_true", help="open verified debugging sessions from configured stores")
+    parser.add_argument("--open-replay-in-terminal", action="store_true", help="attach new replay sessions in macOS Terminal")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
-        server = make_server(port, args.state_dir, args.session_bindings)
+        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
+                             args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
+                             args.enable_replay, args.open_replay_in_terminal)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

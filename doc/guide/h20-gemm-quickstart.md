@@ -123,6 +123,26 @@ python3 -B -m cti.post_build --state-dir "$state" --campaign "Open64 GEMM source
 
 Future runs report pass and fail totals, newly failing cases, changed failures, and fixes. Exit status 0 covers a completed comparison with no new or changed failures or reuse of the approved reference. Exit status 1 identifies a new or changed failure. Exit status 2 includes a completed first run awaiting baseline approval or a blocked comparison. For an existing CUDA artifact, use the separate staged-CUDA campaign and `--gemm-kernel`. [Fixed-suite and baseline details](../../validation/phase1/README.md#run-a-fixed-list-after-each-open64-build)
 
+### Run GEMM and strict softmax as one campaign
+
+Register strict softmax under `CUDA/h20/Src/tests/softmax_strict/` with its own
+`case.mk`, driver, and numerical reference. Keep `pilot_softmax.py` and
+`compile_softmax_openpy_docker.sh` in `CUDA/h20/Src/`. Use these fixed list
+entries for the two correctness cases:
+
+```text
+CUDA/h20/gemm
+CUDA/h20/softmax_strict
+```
+
+Use `--campaign "ai optimization"` on the post-build command above. Set
+`OPEN64_LINUX_BUILD_DIR` to one Linux AMD64 build that supports both cases. If
+`OPEN64_SOFTMAX_LINUX_BUILD_DIR` is set, point it at the same build. OpenCTI
+generates each kernel from Python on the laptop and records a separate H20
+compile and numerical verdict for each case. Select **ai optimization** in
+the dashboard's **Campaign** menu or open the exact run link printed by the
+command. Review the first result before approving it as the campaign baseline.
+
 ## 2. Stage a CUDA GEMM unit manually
 
 Get the CUDA/H20 fixture from the test maintainer. The validated demo uses `gemm_driver.cu` for the host-side driver and CPU reference, and `selected.cu` for the generated GPU kernel. Keep both CUDA files and the launcher in the test unit:

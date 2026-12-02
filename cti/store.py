@@ -39,10 +39,12 @@ def boundary(name):
     """Hook for the fault-injection tests that kill the current writer."""
 
 
-def atomic_write(path, data, before_rename=None):
+def atomic_write(path, data, before_rename=None, *, mode=None):
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".pending-", delete=False) as temporary:
         try:
             temporary.write(data)
+            if mode is not None:
+                os.fchmod(temporary.fileno(), mode)
             temporary.flush()
             os.fsync(temporary.fileno())
             temporary.close()

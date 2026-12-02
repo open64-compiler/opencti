@@ -1,0 +1,184 @@
+"""Compare retained Test Manager results across the selected local stores."""
+
+from collections import defaultdict
+from html import escape
+from http import HTTPStatus
+from urllib.parse import parse_qs, urlencode
+
+from .api import APIError
+from .records import canonical
+
+TRENDS = {
+    "regression": "Regression", "fixed": "Fixed", "changed": "Changed failure",
+    "failing": "Still failing", "passing": "Still passing", "first": "First result",
+    "incomparable": "No comparable run",
+    "incomplete": "Incomplete", "recorded": "Recorded only", "unrun": "No result",
+}
+PAGE_SIZE = 50
+
+
+def completed(result, run, group):
+    return (result["status"] in {"passed", "failed"} and run.get("state") == "completed"
+            and run.get("normalization") != "unreconciled" and group not in {"controls", "evidence"})
+
+
+def transition(latest, previous):
+    if latest["status"] != previous["status"]:
+        return "regression" if latest["status"] == "failed" else "fixed"
+    if latest["status"] == "passed":
+        return "passing"
+    tag, old_tag = latest.get("raw_tag"), previous.get("raw_tag")
+    return "changed" if tag and old_tag and tag != old_tag else "failing"
+
+
+def comparison_snapshot(catalog):
+    campaigns, runs, attempts = (catalog.items[kind] for kind in ("campaign", "run", "attempt"))
+    by_campaign = defaultdict(list)
+    by_test = defaultdict(list)
+    for run in runs.values():
+        by_campaign[run["campaign_id"]].append(run)
+    run_order = {}
+    for group in by_campaign.values():
+        # Legacy imports supply display order. Local stores otherwise record run creation order.
+        if all(isinstance(run.get("order"), int) for run in group):
+            group.sort(key=lambda run: run["order"])
+        run_order.update((run["id"], index) for index, run in enumerate(group))
+
+    tests = dict(catalog.test_labels)
+    for attempt_id in catalog.original_attempts:
+        attempt = attempts[attempt_id]
+        run = runs[attempt["run_id"]]
+        campaign = attempt["campaign_id"]
+        test = attempt["test"]
+        scope, remote_case = catalog.comparison_scopes.get(run["id"], ((), None))
+        if remote_case:
+            tests.pop((campaign, test), None)
+            test = remote_case
+        key = campaign, test
+        tests.setdefault(key, test)
+        comparison = canonical([scope, run.get("test_groups"), attempt.get("baseline_id"), attempt.get("target"),
+                                attempt.get("test_scope"), bool(attempt.get("expected_rejection"))])
+        by_test[key].append((run, attempt, comparison))
+
+    rows = []
+    regressions = defaultdict(set)
+    for key, label in tests.items():
+        campaign = campaigns[key[0]]
+        group = campaign.get("group")
+        history = sorted(by_test[key], key=lambda observation: run_order[observation[0]["id"]])
+        latest = previous = None
+        trend = "unrun"
+        earlier = {}
+        for position, (run, latest, scope) in enumerate(history):
+            previous = earlier.get(scope)
+            if completed(latest, run, group):
+                if previous:
+                    trend = transition(latest, previous)
+                else:
+                    trend = "incomparable" if position else "first"
+                if trend == "regression":
+                    regressions[run["id"]].add(latest["id"])
+                earlier[scope] = latest
+            elif group in {"controls", "evidence"} or run.get("state") in {"captured", "retained", "characterized"}:
+                trend = "recorded"
+            else:
+                trend = "incomplete"
+        rows.append((label, campaign["label"], trend, latest, previous))
+    return rows, regressions
+
+
+def query_options(query, source_count):
+    try:
+        fields = parse_qs(query, keep_blank_values=True, max_num_fields=4)
+        if set(fields) - {"q", "source", "trend", "page"} or any(len(values) != 1 for values in fields.values()):
+            raise ValueError
+        values = {name: items[0] for name, items in fields.items()}
+        search = values.get("q", "").strip()
+        source, trend = values.get("source", ""), values.get("trend", "")
+        page = int(values.get("page", "1"))
+        if (len(search) > 200 or (source and source not in map(str, range(source_count)))
+                or (trend and trend not in TRENDS) or page < 1):
+            raise ValueError
+        return search, source, trend, page
+    except ValueError as error:
+        raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Invalid all-tests filter") from error
+
+
+def attempt_cell(attempt, catalog, prefix):
+    if attempt is None:
+        return '<td class="muted">—</td>'
+    run = catalog.items["run"][attempt["run_id"]]
+    link = f'{prefix}/?run={run["id"]}#attempt-{attempt["id"]}'
+    status = escape(attempt["status"].replace("_", " ").capitalize())
+    tag = attempt.get("raw_tag")
+    verdict = status + (" · " + escape(tag) if tag else "")
+    title = escape(run["label"])
+    if run.get("started_at"):
+        title += " · " + escape(run["started_at"])
+    return f'<td><a href="{link}" title="{title}">{verdict}</a><small>{escape(run["label"])}</small></td>'
+
+
+def render(template, sources, options):
+    search, source, trend, page = options
+
+    def href(**changes):
+        fields = {"q": search, "source": source, "trend": trend, **changes}
+        return "/all-tests?" + escape(urlencode({key: val for key, val in fields.items() if val}))
+
+    def option(value, label, selected):
+        selection = " selected" if value == selected else ""
+        return f'<option value="{value}"{selection}>{escape(label)}</option>'
+
+    rows = []
+    totals = dict.fromkeys(TRENDS, 0)
+    priority = {key: index for index, key in enumerate(TRENDS)}
+    for index, (label, load) in enumerate(sources):
+        if source and source != str(index):
+            continue
+        catalog = load()
+        for test, campaign, change, latest, prior in catalog.test_overview:
+            if search.casefold() not in f"{test} {campaign} {label}".casefold():
+                continue
+            totals[change] += 1
+            if not trend or trend == change:
+                rows.append((test, campaign, change, latest, prior, label, index, catalog))
+    rows.sort(key=lambda row: (priority[row[2]], row[0].casefold(), row[1].casefold(), row[6]))
+    pages = max(1, (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(page, pages)
+    start = (page - 1) * PAGE_SIZE
+    table = []
+    for test, campaign, change, latest, prior, label, index, catalog in rows[start:start + PAGE_SIZE]:
+        prefix = f"/sources/{index}" if index else ""
+        table.append(f'<tr><th scope="row">{escape(test)}<small>{escape(campaign)} · {escape(label)}</small></th>'
+                     + attempt_cell(latest, catalog, prefix) + attempt_cell(prior, catalog, prefix)
+                     + f'<td><span class="trend {change}">{TRENDS[change]}</span></td></tr>')
+    if not table:
+        table.append('<tr><td colspan="4">No test results match these filters.</td></tr>')
+    links = []
+    if page > 1:
+        links.append(f'<a href="{href(page=page - 1)}">Previous page</a>')
+    if page < pages:
+        links.append(f'<a href="{href(page=page + 1)}">Next page</a>')
+    summary = [("", "Tests", sum(totals.values())), ("regression", "Regressions", totals["regression"]),
+               ("fixed", "Fixed", totals["fixed"]), ("changed", "Changed failures", totals["changed"])]
+    return template.replace("<!-- overview -->", "".join((
+        '<div class="overview-stats" aria-label="Test totals">',
+        *(f'<a class="overview-stat {key}" href="{href(trend=key)}"><strong>{count:,}</strong>{title}</a>'
+          for key, title, count in summary),
+        '</div><section class="panel" aria-labelledby="overview-heading">',
+        f'<div class="panel-head"><h2 id="overview-heading">Tests</h2><span>{len(rows):,} matching</span></div>',
+        '<form class="filters" action="/all-tests" method="get">',
+        '<div class="field search"><label for="test-search">Search tests or campaigns</label>',
+        f'<input id="test-search" name="q" type="search" maxlength="200" value="{escape(search)}"></div>',
+        '<div class="field"><label for="test-source">Results store</label><select id="test-source" name="source">',
+        option("", "All stores", source),
+        *(option(str(index), label, source) for index, (label, _) in enumerate(sources)),
+        '</select></div><div class="field"><label for="test-trend">Change</label><select id="test-trend" name="trend">',
+        option("", "All changes", trend),
+        *(option(key, label, trend) for key, label in TRENDS.items()),
+        '</select></div><button type="submit">Apply filters</button></form>',
+        '<div class="table-scroll"><table class="overview-table"><thead><tr><th scope="col">Test</th>',
+        '<th scope="col">Latest result</th><th scope="col">Previous comparable result</th>',
+        '<th scope="col">Change</th></tr></thead><tbody>', *table, '</tbody></table></div>',
+        f'<nav class="pagination" aria-label="Test pages">Page {page:,} of {pages:,}', *links, '</nav></section>',
+    )))

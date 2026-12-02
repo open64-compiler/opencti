@@ -154,6 +154,20 @@ def entry(plan, args):
     if args[0] == 'shell':
         os.execv('/bin/bash', ['bash', '--noprofile', '--rcfile', '/cti-launch/interactive.bash', '-i'])
     command = args[1:]
+    if args[0] == 'phase':
+        phase = args[1]
+        recipes = plan['phases'][phase]
+        command = ['/bin/bash', '-e', '-c', '''
+phase=$1
+shift
+stem=${1%.*.sh}
+rm -f -- "${stem}.result"
+case "$phase" in
+    compile) rm -f -- "$stem" "${stem}.o" ;;
+    run) rm -f -- "${stem}.out" "${stem}.out.1" "${stem}.out.2" ;;
+esac
+for recipe; do /bin/bash -- "./$recipe"; done
+''', 'phase', phase, *recipes]
     if not command:
         raise ValueError('exec requires a command after --')
     script = '''if [ "$CTI_SESSION_BARE" != 1 ]; then
@@ -163,6 +177,41 @@ cd -- "$CTI_SESSION_CWD" || exit 70
 exec "$@"
 '''
     os.execv('/bin/bash', ['bash', '--noprofile', '--norc', '-c', script, 'cti-session', *command])
+
+
+def export_tree(plan, name, limit):
+    tree = next(tree for tree in plan['trees'] if tree['id'] == name)
+    root = tree['destination']
+    if tree['read_only'] or limit <= 0:
+        raise ValueError('The private tree cannot fit in an edited session bundle')
+    read_only = {tree['destination'] for tree in plan['trees'] if tree['read_only']}
+
+    class LimitedOutput:
+        remaining = limit
+
+        def write(self, data):
+            self.remaining -= len(data)
+            if self.remaining < 0:
+                raise ValueError('Edited session export exceeds its size limit')
+            return sys.stdout.buffer.write(data)
+
+    count = 0
+    with tarfile.open(fileobj=LimitedOutput(), mode='w|') as output:
+        for directory, dirs, files in os.walk(root):
+            dirs[:] = sorted(name for name in dirs if os.path.join(directory, name) not in read_only)
+            for entry in dirs + sorted(files):
+                count += 1
+                if count > 4096:
+                    raise ValueError('Edited session export exceeds its entry limit')
+                path = os.path.join(directory, entry)
+                info = output.gettarinfo(path, arcname=name + '/' + os.path.relpath(path, root))
+                if info is None or not (info.isfile() or info.isdir() or info.issym()):
+                    raise ValueError('The edited workspace contains an unsupported entry')
+                if info.isfile():
+                    with open(path, 'rb') as stream:
+                        output.addfile(info, stream)
+                else:
+                    output.addfile(info)
 
 
 def main():
@@ -180,6 +229,8 @@ def main():
         return 0 if status['accepted'] else 2
     elif action == 'entry':
         entry(plan, sys.argv[2:])
+    elif action == 'export':
+        export_tree(plan, sys.argv[2], int(sys.argv[3]))
     else:
         raise ValueError('Unsupported runtime operation')
     return 0

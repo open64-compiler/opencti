@@ -103,6 +103,11 @@ python3 -B -m cti.serve --state-dir &quot;$state&quot; --port 8765</code></pre>
 <pre><code>python3 -B -m cti.post_build --state-dir &quot;$state&quot; --campaign &quot;Open64 GEMM source-to-H20&quot; \
   approve --revision &quot;$revision&quot;</code></pre>
 <p>Future runs report pass and fail totals, newly failing cases, changed failures, and fixes. Exit status 0 covers a completed comparison with no new or changed failures or reuse of the approved reference. Exit status 1 identifies a new or changed failure. Exit status 2 includes a completed first run awaiting baseline approval or a blocked comparison. For an existing CUDA artifact, use the separate staged-CUDA campaign and <code>--gemm-kernel</code>. <a href="../../validation/phase1/README.md#run-a-fixed-list-after-each-open64-build">Fixed-suite and baseline details</a></p>
+<h3 id="run-gemm-and-strict-softmax-as-one-campaign">Run GEMM and strict softmax as one campaign</h3>
+<p>Register strict softmax under <code>CUDA/h20/Src/tests/softmax_strict/</code> with its own <code>case.mk</code>, driver, and numerical reference. Keep <code>pilot_softmax.py</code> and <code>compile_softmax_openpy_docker.sh</code> in <code>CUDA/h20/Src/</code>. Use these fixed list entries for the two correctness cases:</p>
+<pre><code>CUDA/h20/gemm
+CUDA/h20/softmax_strict</code></pre>
+<p>Use <code>--campaign &quot;ai optimization&quot;</code> on the post-build command above. Set <code>OPEN64_LINUX_BUILD_DIR</code> to one Linux AMD64 build that supports both cases. If <code>OPEN64_SOFTMAX_LINUX_BUILD_DIR</code> is set, point it at the same build. OpenCTI generates each kernel from Python on the laptop and records a separate H20 compile and numerical verdict for each case. Select **ai optimization** in the dashboard&#x27;s **Campaign** menu or open the exact run link printed by the command. Review the first result before approving it as the campaign baseline.</p>
 <h2 id="2-stage-a-cuda-gemm-unit-manually">2. Stage a CUDA GEMM unit manually</h2>
 <p>Get the CUDA/H20 fixture from the test maintainer. The validated demo uses <code>gemm_driver.cu</code> for the host-side driver and CPU reference, and <code>selected.cu</code> for the generated GPU kernel. Keep both CUDA files and the launcher in the test unit:</p>
 <pre><code>gpu_test/

@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-01",
+  "status": "verified_local_laptop_handoff",
+  "implementation_revision": "bb6a991706d43767040c0c8a02dd35e6af067dcf",
+  "owner": "shinmingliu",
+  "checkout": "checkout",
+  "live_store": "state",
+  "first_export": "exports/first",
+  "runtime_archive": "runtimes/ft18-open64-amd64/runtime-image.tar",
+  "runtime_bytes": 1746094080,
+  "runtime_sha256": "7fb1a9e00820b605c70f7abbbb6abccbee8f64603c4ef69429806cfde9b1d128",
+  "ft18_attempt": "62e9f0b5880474fc44512cd3213648517b1e7e6c95e1a05e3028015028a2999a",
+  "ft18_bundle_sha256": "4bc47bcd10d4517ba2eda1e8d7a59e7fa69dadd32eeaa4ec1c0597d3b33de08f",
+  "recovered_sequence": 4,
+  "campaigns": 5,
+  "runs": 18,
+  "restore_without_reimport": true,
+  "restored_metadata_matches_live": true,
+  "browser": "158.0.8127.88",
+  "browser_download_verified": true,
+  "browser_navigation_made_no_writes": true,
+  "configured_terminal_launch": false,
+  "installed_dashboard_verified": true,
+  "phase1_acceptance": {
+    "status": "pass_for_local_phase1_technical_subset",
+    "browser": "158.0.8127.88",
+    "phase0_contract_tests": 24,
+    "phase1_tests": 25,
+    "documentation_check": true,
+    "sqlite_projection_rebuilt": true
+  },
+  "deployed_ft18_replay": {
+    "status": "passed",
+    "engine": "linux/amd64",
+    "runtime_source": "runtimes/ft18-open64-amd64/runtime-image.tar",
+    "transcript_matches_recorded_ft18": true,
+    "ft18_dashboard_stopped_before_replay": true,
+    "private_session_removed": true,
+    "phase_statuses": {
+      "compile": 0,
+      "link": 0,
+      "run": 0,
+      "compare": 1
+    }
+  },
+  "phase0_reference_revision": "c6e06a80c7ddb75587ec91d2d3c7b971250b9f7f",
+  "off_device_backup": "pending_destination",
+  "g1_release_approval": "pending_maintainer_and_peer"
+}

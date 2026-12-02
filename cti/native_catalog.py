@@ -1,0 +1,317 @@
+"""Resolve and retain native regression plans without launching tests."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import uuid
+
+from .adoption import load_config as load_adoption_config
+from .adapters import native_dsl
+from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
+from .adapters.native_regression import Options, helper, regression_recipe
+from .backends.docker import DockerWorker, PLATFORM, WorkerError
+from .catalog import identity
+from .ingest import BINARY_LIMIT, Batch
+from .records import SHA256, StoreError
+from .registries import registry
+from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regular
+from .store import Store, canonical, sha256
+
+PLAN = "opencti.native-regression-plan/v1"
+LOCAL_PLAN = "opencti.native-local-plan/v1"
+CAMPAIGN = "native-regression-plans"
+RUN_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
+NATIVE_OPTIONS = "native-open64-options-v1"
+OPEN64_DEFAULTS = {
+    "CTI_HOME": CTI_HOME, "CTI_GROUPS": GROUPS, "CTI_TARGET_OS": "Linux", "CTI_TARGET_ARCH": "x86_64",
+    "CTI_COMPILE_HOST_OS": "Linux", "CTI_TARGET_COMPILER": "OPENCC",
+    "PATH": "/opt/open64/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+    "EXT_TO_FE": "c:CC i:CC C:CXX cc:CXX cxx:CXX cpp:CXX f:FC f90:FC F:FC F90:FC i90:FC for:FC FOR:FC s:CC",
+    "LANG_TYPE": "ALL", "TIME_LIMIT": "40", "CT_CHECK_EXIT": "true", "LINK_TESTS": "true", "RUN_TESTS": "true",
+    "OUTPUT_COMPARE": "true", "RUN_TESTS_PAD_OUTPUT": "true", "OUTPUT_MASTER_SUFFIX": "out",
+    "OUTPUT_COMPARE_SCRIPT": "outDiff.pl", "CTI_OPT_SIGN": "-",
+}
+READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
+READ_OPTIONS = f"""\
+mkdir -p {INPUT_ROOT}
+tar --no-same-owner -xf /cti-options/inputs.tar -C {INPUT_ROOT}
+export CTI_HOME=/opt/cti LC_ALL=C
+exec /usr/bin/perl /cti-options/reader.pl
+"""
+COLLECT_SCRIPTS = f"""\
+mkdir -p {INPUT_ROOT}
+tar --no-same-owner -xf /cti-options/inputs.tar -C {INPUT_ROOT}
+exec /usr/bin/python3 - /cti-options/request.json <<'PY'
+import hashlib, json, os, subprocess, sys
+from pathlib import Path
+request = json.loads(Path(sys.argv[1]).read_bytes())
+source = Path(request['source'])
+def snapshot():
+    files = sorted(source.rglob('*'))
+    if len(files) > 512:
+        raise ValueError('catalogue side effects exceed the local limit')
+    return {{str(path.relative_to(source)): hashlib.sha256(path.read_bytes()).hexdigest()
+             for path in files if not path.is_symlink() and path.is_file()}}
+before = snapshot()
+with open('/tmp/collector.stdout','wb') as out, open('/tmp/collector.stderr','wb') as err:
+    result = subprocess.run(request['argv'], stdout=out, stderr=err, cwd=source,
+                             env={{**os.environ, **request['environment']}})
+if Path('/tmp/collector.stdout').stat().st_size > 8192:
+    raise ValueError('collector test list exceeds the local limit')
+tests = Path('/tmp/collector.stdout').read_text().split()
+print('OPENCTI_SCRIPT_CATALOG ' + json.dumps({{'tests': tests, 'code': result.returncode,
+      'changed_private_inputs': before != snapshot()}}))
+PY
+"""
+
+
+def read_stock_options(worker, packet, early, late, mode):
+    """Evaluate stock configuration in a disposable local container with a read-only input mount."""
+    owner = uuid.uuid4().hex
+    with TemporaryDirectory(prefix="opencti-options-") as directory:
+        root = Path(directory).resolve()
+        (root / "inputs.tar").write_bytes(packet)
+        (root / "reader.pl").write_bytes(READER.read_bytes())
+        (root / "request.json").write_bytes(canonical({"mode": mode, "global": sorted(GLOBAL),
+                                                       "early": early, "late": late}))
+        code, output, state = worker.run(owner, "options", ["/bin/bash", "-ec", READ_OPTIONS],
+                                         [(root, "/cti-options", True)], timeout=15)
+    marker = b"OPENCTI_CATALOG "
+    rows = [line[len(marker):] for line in output.splitlines() if line.startswith(marker)]
+    if code != 0 or state != "exited" or len(rows) != 1 or not output.endswith(b"\n"):
+        if state == "timed_out":
+            fail("stock_options_timeout", "The isolated stock option reader timed out")
+        fail("stock_options_unavailable", "The isolated stock option reader could not return a complete response")
+    try:
+        result = json.loads(rows[0])
+        if (set(result) != {"customizable", "layers", "catalog"} or not result["layers"]
+                or any(not isinstance(name, str) for name in result["customizable"])):
+            raise ValueError
+        for origin, options in result["layers"]:
+            if not isinstance(origin, str) or any(not isinstance(value, str) for value in options.values()):
+                raise ValueError
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise ResolutionError("stock_options_unavailable", "The stock option reader response is invalid") from exc
+    return result
+
+
+def stock_layers(result):
+    effective = {}
+    for origin, values in result["layers"]:
+        effective = {key: effective[key] if key in effective and effective[key]["value"] == value
+                     else {"value": value, "origin": origin} for key, value in values.items()}
+    return effective
+
+
+def collect_scripts(worker, packet, unit, options):
+    opts = Options({"id": unit, "options": options})
+    collector = opts.value("SCRIPT_TEST_COLLECTION_HOOK")
+    if not collector:
+        fail("collector_unavailable", f"{unit}: SCRIPT_TEST_COLLECTION_HOOK is missing")
+    timeout = min(8, opts.timeout())
+    source = f"{INPUT_ROOT}/groups/{unit}/Src"
+    request = {"source": source, "environment": opts.environment(), "argv": [
+        "/usr/bin/timeout", "--kill-after=1s", str(timeout), *helper(collector, unit), source,
+    ]}
+    with TemporaryDirectory(prefix="opencti-script-catalog-") as directory:
+        root = Path(directory).resolve()
+        (root / "inputs.tar").write_bytes(packet)
+        (root / "request.json").write_bytes(canonical(request))
+        code, raw, state = worker.run(uuid.uuid4().hex, "script-catalog", ["/bin/bash", "-ec", COLLECT_SCRIPTS],
+                                      [(root, "/cti-options", True)], timeout=timeout + 6)
+    marker = b"OPENCTI_SCRIPT_CATALOG "
+    lines = [line[len(marker):] for line in raw.splitlines() if line.startswith(marker)]
+    if state == "timed_out":
+        fail("collector_timeout", f"{unit}: the collection hook exceeded its deadline")
+    if code or state != "exited" or len(lines) != 1:
+        fail("collector_failed", f"{unit}: the collection worker did not return a verified list")
+    result = json.loads(lines[0])
+    if result["code"] == 124:
+        fail("collector_timeout", f"{unit}: the collection hook exceeded its deadline")
+    if result["code"]:
+        fail("collector_failed", f"{unit}: the collection hook exited {result['code']}")
+    tests = result["tests"]
+    if not isinstance(tests, list) or len(tests) > 256 or len(set(tests)) != len(tests):
+        fail("invalid_collector_list", f"{unit}: duplicate or oversized test catalog")
+    return {**result, "tests": sorted(tests), "hook": collector}
+
+
+def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
+                 native_only=False):
+    if native_only and trusted_legacy_options:
+        fail("mixed_options_readers", "Choose either the native or the trusted legacy option reader")
+    entries = archive_entries(raw)
+    if native_dsl.MANIFEST in entries:
+        if (early or late or trusted_legacy_options or native_only or generation is not None
+                or {"run.opt", "extra.opt"} & entries.keys()):
+            fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
+        catalog = native_dsl.resolve(entries)
+        worker = native_dsl.worker_for(image)
+        tools = sorted({path for test in catalog["tests"] for path in test["recipe"]["dsl"]["tools"]})
+        native_dsl.check_worker(worker, tools)
+        packet = pack(entries)
+        plan = {"schema": native_dsl.PLAN, "image_id": image, "platform": PLATFORM,
+                "inputs_sha256": sha256(packet), "manifest_sha256": sha256(file_bytes(entries, native_dsl.MANIFEST)),
+                **catalog}
+        return pin_plan(store, packet, plan)
+    if generation is not None:
+        service, plan_id = generation
+        entries = service.overlay(plan_id, entries)
+    file_bytes(entries, "run.opt")
+    packet = pack(entries)
+    before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
+    after = dict(setting(value, f"-x #{number}") for number, value in enumerate(late, 1))
+    worker = DockerWorker(image)
+    if not trusted_legacy_options:
+        primary = opt_assignments(entries, "run.opt")
+        extra = opt_assignments(entries, "extra.opt")
+    if native_only:
+        reader_mode = NATIVE_OPTIONS
+        customizable = [row["key"] for row in registry("options")["entries"]]
+        defaults = {key: {"value": value, "origin": reader_mode} for key, value in OPEN64_DEFAULTS.items()}
+        effective = {**defaults, **before, **primary, **extra}
+    elif trusted_legacy_options:
+        worker.preflight(uuid.uuid4().hex)
+        reader_mode = "legacy_options"
+        profile = read_stock_options(worker, packet, {key: item["value"] for key, item in before.items()},
+                                     {key: item["value"] for key, item in after.items()}, reader_mode)
+        effective = stock_layers(profile)
+        customizable = profile["customizable"]
+    else:
+        worker.preflight(uuid.uuid4().hex)
+        reader_mode = "literal_options"
+        profile = read_stock_options(worker, packet, {}, {}, "defaults")
+        effective = {**stock_layers(profile), **before, **primary, **extra}
+        customizable = profile["customizable"]
+    effective.update(after)
+
+    def collect(unit, options):
+        return collect_scripts(worker, packet, unit, options)
+
+    catalog = RegressionCatalog(entries, effective, customizable, None if native_only else collect).resolve()
+    if native_only:
+        for test in catalog["tests"]:
+            if test.get("driver"):
+                fail("unsupported_native_driver", f"{test['id']}: the native Open64 profile covers C/C++ regression units")
+            regression_recipe(test, entries, native_only=True)
+        worker.preflight(uuid.uuid4().hex, native_only=True)
+    if any(test.get("driver") == "application" for test in catalog["tests"]):
+        code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/gmake", "--version"], [], timeout=5)
+        if state != "exited" or code != 0:
+            fail("application_make_unavailable", "The pinned application worker must provide GNU Make at /usr/bin/gmake")
+    schema = LOCAL_PLAN if any(test.get("driver") for test in catalog["tests"]) else PLAN
+    plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
+            "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
+                "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
+    if generation is not None:
+        plan["adoption_generation"] = generation[1]
+    return pin_plan(store, packet, plan)
+
+
+def pin_plan(store, packet, plan):
+    encoded = canonical(plan)
+    if len(encoded) > BINARY_LIMIT:
+        fail("plan_too_large", "The resolved plan exceeds the local object limit")
+    plan_id = sha256(encoded)
+    batch = Batch()
+    batch.data(encoded)
+    packet_id = batch.data(packet)
+    batch.add("pin", ["native-plan:" + plan_id], {"sha256": plan_id, "inputs_sha256": packet_id}, [packet_id])
+    store.commit("native-plan:" + plan_id, batch.records, batch.objects)
+    return {"id": plan_id, **plan}
+
+
+def retained_plan(store, plan_id):
+    if not isinstance(plan_id, str) or not SHA256.fullmatch(plan_id):
+        fail("invalid_plan_id", "Use the full SHA-256 plan ID returned by resolve")
+    pin = next((row["data"] for row in store.records()
+                if row["kind"] == "pin" and row["key"] == ["native-plan:" + plan_id]), None)
+    if pin is None:
+        fail("unknown_plan", "No native plan is pinned under that ID")
+    plan = json.loads(store.read_object(plan_id, max_bytes=BINARY_LIMIT))
+    if plan.get("schema") not in (PLAN, LOCAL_PLAN, native_dsl.PLAN) or plan.get("inputs_sha256") != pin.get("inputs_sha256"):
+        raise StoreError("pinned native plan identity does not match")
+    return {"id": plan_id, **plan}
+
+
+def prepare(store, plan_id, run_key=None, rerun_of=None):
+    plan = retained_plan(store, plan_id)
+    run_key = uuid.uuid4().hex if run_key is None else run_key
+    if not RUN_KEY.fullmatch(run_key) or (rerun_of is not None and not RUN_KEY.fullmatch(rerun_of)):
+        fail("invalid_run_key", "Use 1–64 letters, digits, underscores or hyphens for run keys")
+    campaign = native_dsl.CAMPAIGN if plan["schema"] == native_dsl.PLAN else CAMPAIGN
+    run_key_path = [campaign, run_key]
+    run_id = identity("run", run_key_path)
+    parent = None
+    if rerun_of is not None:
+        parent_path = [campaign, rerun_of]
+        original = next((row["data"] for row in store.records()
+                         if row["kind"] == "run" and row["key"] == parent_path), None)
+        if run_key == rerun_of or original is None or original.get("native_plan_id") != plan_id:
+            fail("rerun_plan_mismatch", "Rerun a different run key using its original pinned plan")
+        parent = identity("run", parent_path)
+    batch = Batch()
+    label = "Native Open64 DSL" if campaign == native_dsl.CAMPAIGN else "Native regression plans"
+    batch.add("campaign", [campaign], {"label": label, "group": "local-execution"})
+    batch.add("run", run_key_path, {"label": run_key, "state": "planned", "totals": None,
+                                   "native_plan_id": plan_id, "rerun_of": parent}, [plan_id])
+    attempts = []
+    for test in plan["tests"]:
+        key = [*run_key_path, test["id"], "original"]
+        batch.add("test", [campaign, test["id"]], {"label": test["id"]})
+        batch.add("attempt", key, {"label": test["id"], "status": "planned", "category": "planned",
+                                   "preservation": "unavailable", "native_plan_id": plan_id,
+                                   "resolved_options": test["options"]}, [plan_id])
+        attempts.append({"id": identity("attempt", key), "test": test["id"]})
+    store.commit("native-prepare:" + run_key, batch.records)
+    return {"run_key": run_key, "run_id": run_id, "plan_id": plan_id, "rerun_of": parent, "attempts": attempts}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", required=True, type=Path)
+    actions = parser.add_subparsers(dest="action", required=True)
+    resolve = actions.add_parser("resolve", help="resolve and pin a stock or Open64 DSL packet")
+    resolve.add_argument("--archive", type=Path, required=True)
+    resolve.add_argument("--image", required=True)
+    resolve.add_argument("--early", default=[], action="append", metavar="NAME=VALUE")
+    resolve.add_argument("--set", dest="late", default=[], action="append", metavar="NAME=VALUE")
+    reader = resolve.add_mutually_exclusive_group()
+    reader.add_argument("--trusted-legacy-options", action="store_true")
+    reader.add_argument("--native-only", action="store_true", help="use the Perl-free Open64 C/C++ regression profile")
+    resolve.add_argument("--adoption-config", type=Path)
+    resolve.add_argument("--generation", help="explicitly selected ready Git adoption plan ID")
+    for name in ("show", "prepare"):
+        action = actions.add_parser(name)
+        action.add_argument("plan_id")
+        if name == "prepare":
+            action.add_argument("--run-key")
+            action.add_argument("--rerun-of", metavar="RUN_KEY")
+    args = parser.parse_args(argv)
+    store = Store(args.state_dir)
+    try:
+        if args.action == "resolve":
+            if bool(args.adoption_config) != bool(args.generation):
+                fail("invalid_generation", "Provide both an adoption configuration and a ready generation ID")
+            generation = (load_adoption_config(args.adoption_config)[0], args.generation) if args.generation else None
+            result = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.late,
+                                  trusted_legacy_options=args.trusted_legacy_options, generation=generation,
+                                  native_only=args.native_only)
+        elif args.action == "show":
+            result = retained_plan(store, args.plan_id)
+        else:
+            result = prepare(store, args.plan_id, args.run_key, args.rerun_of)
+    except (ResolutionError, WorkerError, StoreError, OSError, ValueError, tarfile.TarError) as exc:
+        print(json.dumps({"error": {"code": getattr(exc, "code", "native_catalog_unavailable"),
+                                    "message": str(exc)}}), file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

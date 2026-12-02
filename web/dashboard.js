@@ -4,11 +4,20 @@ const input = (name) => get(name);
 const campaign = input("campaign"), run = input("run");
 const next = get("next-page"), previous = get("previous-page");
 const launch = get("launch");
+const annotationEditor = get("annotation-editor");
+const markAnnotation = get("mark-annotation");
+const withdrawAnnotation = get("withdraw-annotation");
+const annotationAuthor = get("annotation-author");
+const annotationComment = get("annotation-comment");
+const annotationEnabled = Boolean(document.querySelector('meta[name="cti-failure-annotations"]'));
+let annotationSelection = null;
 let campaigns = [], comparison = null;
 let runRows = [], offset = 0, nextOffset = null, launchId = "";
 let runRequest = 0, attemptsRequest = 0, detailRequest = 0;
+const sourcePrefix = /^\/sources\/[1-9][0-9]{0,5}\/$/.test(location.pathname) ? location.pathname.slice(0, -1) : "";
+const dashboardQuery = new URLSearchParams(location.search);
 async function api(path, init) {
-    const response = await fetch(path, init);
+    const response = await fetch(sourcePrefix + path, init);
     const body = await response.json();
     if (!response.ok)
         throw new Error(body.error?.message || "OpenCTI request failed");
@@ -34,7 +43,7 @@ function option(value, label) {
 function link(text, path) {
     const anchor = document.createElement("a");
     anchor.textContent = text;
-    anchor.href = path;
+    anchor.href = path.startsWith("/") ? sourcePrefix + path : path;
     return anchor;
 }
 function statusLabel(value) {
@@ -86,7 +95,8 @@ function renderRuns() {
         ? `Approved baseline ${baseline.revision.slice(0, 12)} · ${baseline.passed} passed · ${baseline.failed} failed`
             + ` · ${countLabel(result.new_regressions, "new regression")} · ${countLabel(result.changed_failures, "changed failure")} · ${result.fixed} fixed`
         : selected?.approved_reference ? "Approved baseline for future builds" : "No approved baseline at the time of this run";
-    const context = [selected?.compiler, ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
+    const context = [selected?.compiler, selected?.worker_image, ...(selected?.test_groups ?? []),
+        ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
     if (selected?.normalization === "unreconciled")
         context.push("Raw legacy counts [" + selected.raw_counts?.join(" / ") + "]");
     get("context").textContent = context.filter(Boolean).join(" · ");
@@ -109,11 +119,18 @@ async function loadRuns(selected) {
 }
 async function loadAttempts() {
     const request = ++attemptsRequest;
+    const knownReport = get("known-report");
+    knownReport.hidden = !run.value;
+    knownReport.href = sourcePrefix + "/v1/runs/" + run.value + "/known-failures";
     const query = new URLSearchParams({ limit: input("limit").value, offset: String(offset), sort: input("sort").value });
     if (run.value)
         query.set("run", run.value);
     if (campaign.value)
         query.set("campaign", campaign.value);
+    const group = run.value === dashboardQuery.get("run") ? dashboardQuery.get("test_group") : null;
+    if (group)
+        query.set("test_group", group);
+    get("attempts-heading").textContent = group ? `Attempts · ${group}` : "Attempts";
     for (const filter of ["include", "exclude"]) {
         if (input(filter).value)
             query.set(filter, input(filter).value);
@@ -127,7 +144,13 @@ async function loadAttempts() {
         const line = rows.insertRow();
         cell(line, null).replaceChildren(link(item.label, "#attempt-" + item.id));
         cell(line, statusLabel(item.status) + (item.expected_rejection ? " · expected rejection" : ""));
-        cell(line, statusLabel(item.category));
+        const classification = cell(line, item.annotated_known ? "Marked known" : statusLabel(item.category));
+        if (item.regression) {
+            const label = document.createElement("span");
+            label.className = "regression-label";
+            label.textContent = "Regression";
+            classification.append(" · ", label);
+        }
         cell(line, item.raw_tag);
     }
     nextOffset = page.next_offset;
@@ -150,7 +173,7 @@ function bullet(list, value) {
     get(list).append(row);
 }
 async function previewArtifact(digest) {
-    const response = await fetch("/v1/artifacts/" + digest, { headers: { Range: "bytes=0-65535" } });
+    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, { headers: { Range: "bytes=0-65535" } });
     if (!response.ok && response.status !== 416)
         throw new Error("Artifact preview is unavailable");
     const output = get("preview");
@@ -158,16 +181,72 @@ async function previewArtifact(digest) {
     output.hidden = false;
     output.focus();
 }
+function browserCredentials() {
+    const token = document.querySelector('meta[name="cti-browser-token"]')?.content;
+    const intent = document.querySelector('meta[name="cti-browser-intent"]')?.content;
+    if (!token || !intent)
+        throw new Error("This page has no editing credentials");
+    return { Authorization: "Bearer " + token, "X-CTI-Intent": intent };
+}
+function renderAnnotation(attempt, notes) {
+    const current = notes.current;
+    const editable = annotationEnabled && attempt.status === "failed";
+    const imported = attempt.category === "known";
+    get("annotation").hidden = !editable && !current && !imported;
+    annotationEditor.hidden = !editable;
+    annotationSelection = editable ? { id: attempt.id, version: current?.version || 0 } : null;
+    get("annotation-current").textContent = current?.known ? current.comment
+        : imported ? "Imported as a known failure." : "No active known-failure mark.";
+    markAnnotation.textContent = current?.known ? "Update note" : "Mark known";
+    withdrawAnnotation.hidden = !current?.known;
+    get("annotation-history").hidden = !notes.recent_edits.length;
+    get("annotation-edits").replaceChildren();
+    for (const entry of notes.recent_edits) {
+        const date = new Date(entry.recorded_at).toLocaleString();
+        bullet("annotation-edits", `${entry.known ? "Marked" : "Withdrawn"} by ${entry.author} · ${date} · ${entry.comment}`);
+    }
+}
+async function editAnnotation(action) {
+    const selection = annotationSelection;
+    if (!selection || !annotationEditor.reportValidity())
+        return;
+    const feedback = get("annotation-feedback");
+    markAnnotation.disabled = withdrawAnnotation.disabled = true;
+    feedback.textContent = "";
+    try {
+        await api(`/v1/attempts/${selection.id}/annotation`, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ version: selection.version, action, author: annotationAuthor.value,
+                comment: annotationComment.value }),
+        });
+        if (annotationSelection !== selection)
+            return;
+        annotationComment.value = "";
+        await loadDetail(selection.id);
+        await loadAttempts();
+        feedback.textContent = action === "mark" ? "Saved known-failure note." : "Known-failure mark withdrawn.";
+    }
+    catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : "Could not update the annotation.";
+    }
+    finally {
+        markAnnotation.disabled = withdrawAnnotation.disabled = false;
+    }
+}
 async function loadDetail(id) {
     const request = ++detailRequest;
     launch.disabled = true;
     launchId = "";
+    annotationSelection = null;
+    annotationComment.value = "";
+    get("annotation-feedback").textContent = "";
     get("launch-result").textContent = "";
     const base = "/v1/attempts/" + id;
-    const [attempt, artifacts, preservation, phases, baseline] = await Promise.all([
+    const [attempt, artifacts, preservation, phases, baseline, notes] = await Promise.all([
         api(base), api(base + "/artifacts"),
         api(base + "/preservation"), api(base + "/phases"),
         api(base + "/baseline"),
+        api(base + "/annotation"),
     ]);
     if (request !== detailRequest)
         return;
@@ -175,13 +254,29 @@ async function loadDetail(id) {
     get("detail-heading").textContent = attempt.label;
     const fields = get("detail-fields");
     fields.replaceChildren();
-    addField(fields, "Legacy result", attempt.raw_tag);
+    renderAnnotation(attempt, notes);
+    addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
+    addField(fields, "Target", attempt.target);
+    if (attempt.remote) {
+        addField(fields, "Remote connection", attempt.remote.connection);
+        addField(fields, "Last remote contact", attempt.remote.last_contact);
+        addField(fields, "Slurm job", attempt.remote.job_id);
+        addField(fields, "Slurm state", attempt.remote.state);
+        addField(fields, "Slurm observation", attempt.remote.observation);
+        addField(fields, "Last Slurm observation", attempt.remote.last_observed);
+        addField(fields, "Allocation", attempt.remote.allocation);
+        addField(fields, "Cancellation", attempt.remote.cancel_requested ? "Requested" : undefined);
+        addField(fields, "Artifact collection", attempt.remote.collection);
+        addField(fields, "Missing remote artifacts", attempt.remote.missing?.join(", ") || undefined);
+    }
+    addField(fields, "Test scope", attempt.test_scope);
     addField(fields, "Original baseline", attempt.baseline_id);
     addField(fields, "Baseline digest", baseline.original?.sha256);
     addField(fields, "Compiler diagnostic signal", attempt.diagnostic_signal);
     addField(fields, "Process termination signal", attempt.process_signal);
     addField(fields, "Compiler return code", attempt.failure_returncode);
+    addField(fields, "Process return code", attempt.process_returncode);
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;
@@ -196,7 +291,13 @@ async function loadDetail(id) {
         bullet("requirements", "Mount " + mount.id + " · " + mount.destination + " · "
             + (mount.read_only ? "read-only" : "private writable"));
     }
-    if (!preservation.session_available)
+    if (preservation.replay_problem)
+        bullet("requirements", preservation.replay_problem);
+    if (preservation.replay_phases?.length)
+        bullet("requirements", "Replay phases · " + preservation.replay_phases.join(", "));
+    if (preservation.portable_bundle && !preservation.session_available)
+        bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
+    else if (!preservation.session_available)
         bullet("requirements", "Terminal binding unavailable for this attempt.");
     for (const phase of phases.items) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
@@ -224,30 +325,37 @@ async function loadDetail(id) {
     }
     const bundle = get("bundle");
     bundle.hidden = !artifacts.entries.length;
-    bundle.href = base + "/bundle";
+    bundle.href = sourcePrefix + base + "/bundle";
+    const portable = get("session-bundle");
+    portable.hidden = !preservation.portable_bundle;
+    portable.href = sourcePrefix + base + "/session-bundle";
     launchId = preservation.session_available ? id : "";
+    launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
+    get("launch-result").textContent = "";
     get("preview").hidden = true;
     get("detail").scrollIntoView();
 }
 async function launchSession() {
     if (!launchId)
         return;
-    const token = document.querySelector('meta[name="cti-browser-token"]')?.content;
-    const intent = document.querySelector('meta[name="cti-browser-intent"]')?.content;
-    if (!token || !intent)
-        throw new Error("Terminal launch is not configured");
     launch.disabled = true;
     try {
-        await api("/v1/attempts/" + launchId + "/session", {
-            method: "POST", headers: { Authorization: "Bearer " + token, "X-CTI-Intent": intent },
+        const result = await api("/v1/attempts/" + launchId + "/session", {
+            method: "POST", headers: browserCredentials(),
         });
-        get("launch-result").textContent = "Requested Terminal session.";
+        get("launch-result").textContent = result.terminal_opened ? "Opened debugging session in Terminal."
+            : result.attach_command || "Requested Terminal session.";
     }
     finally {
         launch.disabled = !launchId;
     }
 }
+annotationEditor.addEventListener("submit", event => {
+    event.preventDefault();
+    void editAnnotation("mark");
+});
+withdrawAnnotation.addEventListener("click", () => void editAnnotation("withdraw"));
 async function detailFromHash() {
     const match = /^#attempt-([0-9a-f]{64})$/.exec(location.hash);
     if (match)
@@ -273,7 +381,9 @@ next.addEventListener("click", () => action(async () => {
 window.addEventListener("hashchange", () => action(detailFromHash));
 launch.addEventListener("click", () => action(launchSession));
 action(async () => {
-    const runId = new URLSearchParams(location.search).get("run");
+    const runId = dashboardQuery.get("run"), include = dashboardQuery.get("include");
+    if (include && Array.from(input("include").options).some(option => option.value === include))
+        input("include").value = include;
     const [list, totals, selected] = await Promise.all([
         api("/v1/campaigns?limit=100"), api("/v1/reference-comparison"),
         runId && /^[0-9a-f]{64}$/.test(runId) ? api("/v1/runs/" + runId) : undefined,

@@ -1,0 +1,407 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open64-compiler.github.io/opencti/contracts/local-docker-execution-v1.schema.json",
+  "title": "OpenCTI local Docker execution v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/plan_request"
+    },
+    {
+      "$ref": "#/$defs/submission_request"
+    },
+    {
+      "$ref": "#/$defs/plan_response"
+    },
+    {
+      "$ref": "#/$defs/job_response"
+    },
+    {
+      "$ref": "#/$defs/error_response"
+    },
+    {
+      "$ref": "#/$defs/snapshot_response"
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "plan_request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "case": {
+              "const": "FT03"
+            }
+          },
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "test": {
+              "type": "string",
+              "pattern": "^Regression(?:/[A-Za-z0-9_+.-]+){2,}$",
+              "maxLength": 160
+            }
+          },
+          "required": [
+            "test"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "submission_request": {
+      "type": "object",
+      "properties": {
+        "submission_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "submission_key"
+      ],
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "schema": {
+          "const": "opencti.local-docker-plan/v1"
+        },
+        "case": {
+          "enum": [
+            "FT03",
+            "regression"
+          ]
+        },
+        "test": {
+          "type": "string",
+          "pattern": "^Regression(?:/[A-Za-z0-9_+.-]+){2,}$",
+          "maxLength": 160
+        },
+        "image_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "minLength": 71,
+          "maxLength": 71
+        },
+        "platform": {
+          "const": "linux/amd64"
+        },
+        "execution_mode": {
+          "const": "native"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "cpus": {
+              "const": 1
+            },
+            "memory_mib": {
+              "const": 512
+            },
+            "pids": {
+              "const": 128
+            },
+            "timeout_seconds": {
+              "const": 30
+            }
+          },
+          "required": [
+            "cpus",
+            "memory_mib",
+            "pids",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "input_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "baseline_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "id",
+        "schema",
+        "case",
+        "test",
+        "image_id",
+        "platform",
+        "execution_mode",
+        "limits",
+        "input_sha256",
+        "baseline_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "job": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "state": {
+          "enum": [
+            "cancel_requested",
+            "collecting",
+            "pending",
+            "running",
+            "completed",
+            "cancelled",
+            "timed_out",
+            "incomplete",
+            "disconnected"
+          ]
+        },
+        "run_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "result_tag": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/problem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution": {
+          "type": ["object", "null"],
+          "properties": {
+            "state": {"enum": ["completed", "cancelled", "timed_out", "incomplete"]},
+            "exit_code": {"type": ["integer", "null"]},
+            "error": {"type": ["object", "null"], "if": {"type": "object"}, "then": {"$ref": "#/$defs/problem"}}
+          },
+          "required": ["state", "exit_code", "error"],
+          "additionalProperties": false
+        },
+        "collection": {
+          "type": "object",
+          "properties": {
+            "state": {"enum": ["waiting", "pending", "acknowledged", "incomplete"]},
+            "error": {"type": ["object", "null"], "if": {"type": "object"}, "then": {"$ref": "#/$defs/problem"}}
+          },
+          "required": ["state", "error"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "plan_id",
+        "state",
+        "run_id",
+        "attempt_id",
+        "result_tag",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "problem": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "plan_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/plan"
+        }
+      },
+      "required": [
+        "version",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "job_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/job"
+        }
+      },
+      "required": [
+        "version",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "error_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "error": {
+          "$ref": "#/$defs/problem"
+        }
+      },
+      "required": [
+        "version",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "opencti.local-docker-snapshot/v1"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "input_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "baseline_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "image_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "minLength": 71,
+          "maxLength": 71
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "read_only": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "destination",
+              "read_only"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mode": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 511
+              },
+              "sha256": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/sha256"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "mode",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "plan_id",
+        "input_sha256",
+        "baseline_sha256",
+        "image_id",
+        "mounts",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot_response": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "data": {
+          "$ref": "#/$defs/snapshot"
+        }
+      },
+      "required": [
+        "version",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

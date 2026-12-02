@@ -44,7 +44,7 @@ class PostBuildTests(unittest.TestCase):
                 h20_staging="/staging", h20_nvcc="/usr/bin/nvcc",
             )
 
-            def h20(_, staged, __):
+            def h20(_, staged, __, ___):
                 self.assertEqual((staged / post_build.GEMM_SOURCE).read_bytes(), b"fresh CUDA\n")
                 for name in post_build.GEMM_HOST_INPUTS:
                     self.assertFalse((staged / post_build.GEMM_SOURCE.parent / name).exists())
@@ -53,7 +53,7 @@ class PostBuildTests(unittest.TestCase):
                     raise ValueError("interrupted H20 attempt")
                 return "SuccessExec", {"compare.results": b""}, b"H20 verified"
 
-            with patch.object(post_build, "gemm_result", side_effect=h20) as h20_driver:
+            with patch.object(post_build, "h20_result", side_effect=h20) as h20_driver:
                 with self.assertRaisesRegex(ValueError, "interrupted H20"):
                     post_build.run(args, store, campaign, [post_build.GEMM], "first")
                 generated.write_text("a newer artifact\n")
@@ -81,7 +81,7 @@ class PostBuildTests(unittest.TestCase):
                 'printf "openpy failed\\n" > "$target/openpy.log"\n'
                 'exit 1\n'
             )
-            with patch.object(post_build, "gemm_result") as h20_driver:
+            with patch.object(post_build, "h20_result") as h20_driver:
                 report = post_build.run(args, store, campaign, [post_build.GEMM], "failed compile")
                 self.assertEqual(report["failed"], 1)
                 h20_driver.assert_not_called()
@@ -89,6 +89,77 @@ class PostBuildTests(unittest.TestCase):
             attempt = identity("attempt", [campaign, args.revision, post_build.GEMM, "original"])
             phases = catalog.attempt_data(attempt, "phases", "")["items"]
             self.assertEqual([item["outcome"] for item in phases], ["failed", "not_run", "not_run"])
+
+    def test_two_h20_cases_keep_separate_results_and_resume_generated_kernels(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            groups = root / "groups"
+            source = groups / post_build.H20_SRC
+            for case in ("gemm", "softmax_strict", "softmax_compare"):
+                spec = source / "tests" / case / "case.mk"
+                spec.parent.mkdir(parents=True)
+                spec.write_text(f"{case}_SOURCES := selected.cu\n")
+            (source.parent / "tmconfig").write_text("UNIT_DRIVER=application.pl\n")
+            for name in ("Makefile.CTI", "run-cti-test.sh", "run_h20_softmax.sh"):
+                (source / name).touch()
+            (source / "gemm-openpy").mkdir()
+            for name, recipe, generated in (
+                ("gemm", post_build.GEMM_RECIPE, "selected/selected.cu"),
+                ("softmax", post_build.SOFTMAX_RECIPE, "strict_softmax.cu"),
+            ):
+                (source / f"pilot_{name}.py").write_text(f"model = {name!r}\n")
+                (source / recipe).write_text(
+                    f'target="$OPEN64_{name.upper()}_OUTPUT_ROOT/{name}.test/{generated}"\n'
+                    'mkdir -p "$(dirname "$target")"\n'
+                    f'printf "%s" "{name} CUDA" > "$target"\n'
+                    'touch "$(dirname "$target")/openpy.log" "$(dirname "$target")/whirl2c.log"\n'
+                )
+            for kernel in (post_build.GEMM_SOURCE, post_build.SOFTMAX_SOURCE):
+                (groups / kernel).write_text("previous staged CUDA")
+            fixed_list = groups / "opencti-tests.txt"
+            fixed_list.write_text(f"{post_build.GEMM}\n{post_build.SOFTMAX}\n")
+            cases = post_build.fixed_tests(fixed_list)
+            store = Store.create(root / "state")
+            args = SimpleNamespace(
+                groups=groups, options=None, tests=fixed_list, gemm_kernel=None, timeout=60,
+                revision="a" * 40, campaign="ai optimization", h20_host="site", h20_profile="h20", h20_node="node",
+                h20_staging="/staging", h20_nvcc="/usr/bin/nvcc",
+            )
+            campaign = "open64-revisions:" + args.campaign
+            calls = []
+
+            def h20(_, packet, __, case):
+                staged = packet / post_build.H20_SRC
+                self.assertEqual(set(item.name for item in (staged / "tests").iterdir()), {case})
+                self.assertFalse((staged / "pilot_gemm.py").exists())
+                self.assertFalse((staged / "pilot_softmax.py").exists())
+                if case == "gemm":
+                    self.assertEqual((packet / post_build.GEMM_SOURCE).read_text(), "gemm CUDA")
+                else:
+                    self.assertEqual((packet / post_build.SOFTMAX_SOURCE).read_text(), "softmax CUDA")
+                calls.append(case)
+                if calls == ["gemm", "softmax_strict"]:
+                    raise ValueError("interrupted while collecting softmax")
+                return "SuccessExec", {"compare.results": b""}, b"H20 verified"
+
+            with patch.object(post_build, "h20_result", side_effect=h20):
+                with self.assertRaisesRegex(ValueError, "collecting softmax"):
+                    post_build.run(args, store, campaign, cases, "first")
+                report = post_build.run(args, store, campaign, cases, "retry")
+                self.assertEqual(post_build.run(args, store, campaign, cases, "reuse"), report)
+            self.assertEqual(calls, ["gemm", "softmax_strict"] * 2)
+            self.assertEqual((report["total"], report["passed"], report["failed"]), (2, 2, 0))
+            self.assertEqual(set(report["h20_kernel_sha256"]), set(cases))
+            outputs = Path(report["run_files"])
+            self.assertEqual(len(list(outputs.glob("attempt-*/gemm-compiler/gemm.*"))), 1)
+            self.assertEqual(len(list(outputs.glob("softmax_strict/attempt-*/softmax-compiler/softmax.*"))), 1)
+            self.assertEqual((groups / post_build.SOFTMAX_SOURCE).read_text(), "previous staged CUDA")
+            catalog = Catalog(store)
+            for case in cases:
+                attempt = identity("attempt", [campaign, args.revision, case, "original"])
+                self.assertEqual(catalog.attempt_data(attempt, None, "")["raw_tag"], "SuccessExec")
+                phases = catalog.attempt_data(attempt, "phases", "")["items"]
+                self.assertEqual([phase["outcome"] for phase in phases], ["passed"] * 3)
 
     def test_reference_change_and_page_refresh(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -106,7 +177,7 @@ class PostBuildTests(unittest.TestCase):
                                    h20_node="node", h20_staging="/staging", h20_nvcc="/usr/bin/nvcc")
             outcomes = [("SuccessExec", {"compare.results": b""}, b"pass"),
                         ("GemmFailed", {"stderr.log": b"mismatch"}, b"failed")]
-            with service(store) as url, patch.object(post_build, "gemm_result", side_effect=outcomes) as driver:
+            with service(store) as url, patch.object(post_build, "h20_result", side_effect=outcomes) as driver:
                 first = post_build.run(args, store, campaign, [post_build.GEMM], "first")
                 self.assertEqual(post_build.result_code(first), 2)
                 post_build.approve(args, store, campaign)
@@ -147,7 +218,7 @@ class PostBuildTests(unittest.TestCase):
             (attempt / "compare.results").write_bytes(b"")
             args = SimpleNamespace(h20_host="site", h20_profile="h20", timeout=60)
             with patch.object(post_build.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
-                tag, artifacts, _ = post_build.gemm_result(args, root / "groups", root)
+                tag, artifacts, _ = post_build.h20_result(args, root / "groups", root)
                 self.assertEqual(tag, "SuccessExec")
                 self.assertEqual(artifacts["compare.results"], b"")
                 self.assertEqual(run.call_args.args[0][-2:], ["--resume", str(attempt)])
@@ -156,7 +227,7 @@ class PostBuildTests(unittest.TestCase):
             ))
             with patch.object(post_build.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
                 with self.assertRaisesRegex(ValueError, "outcome is unavailable"):
-                    post_build.gemm_result(args, root / "groups", root)
+                    post_build.h20_result(args, root / "groups", root)
 
 
 if __name__ == "__main__":

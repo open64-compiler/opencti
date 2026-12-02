@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- intent -->
+<!-- features -->
 <title>OpenCTI · Results</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script defer src="/dashboard.js"></script>
@@ -13,6 +14,9 @@
   <div class="shell masthead-content">
     <a class="brand" href="/">OpenCTI</a>
     <a class="skip" href="#runs">Run history</a>
+    <a class="nav-link" href="/all-tests">All tests</a>
+    <a class="nav-link" href="/run-matrix">Run matrix</a>
+    <a class="nav-link" href="/registries">Reference</a>
   </div>
 </header>
 <main class="shell">
@@ -36,12 +40,13 @@
     </table></div>
     <p id="legacy-availability" class="notice">Legacy dashboard actions are unavailable in this local view. Retained logs open from the run history.</p>
   </section>
-  <section class="panel" aria-labelledby="attempts-heading">
+  <section class="panel" id="attempts" aria-labelledby="attempts-heading">
     <div class="panel-head"><h2 id="attempts-heading">Attempts</h2><span id="found" role="status"></span></div>
     <form id="filters" class="filters">
       <div class="field"><label for="run">Run</label><select id="run"></select></div>
       <div class="field"><label for="include">Include</label><select id="include">
         <option value="">All results</option><option value="known">Known failure</option><option value="new">New failure</option>
+        <option value="failed">Failed tests</option><option value="regression">Regressions</option>
         <option value="unchanged">Unchanged failure</option><option value="passed">Passed</option>
         <option value="changed_failure">Changed failure</option><option value="fixed">Fixed</option>
         <option value="missing">Missing</option><option value="cancelled">Cancelled</option>
@@ -58,13 +63,14 @@
       </select></div>
     </form>
     <div class="table-scroll"><table>
-      <thead><tr><th>Test</th><th>Verdict</th><th>Classification</th><th>Legacy result</th></tr></thead>
+      <thead><tr><th>Test</th><th>Verdict</th><th>Classification</th><th>Result tag</th></tr></thead>
       <tbody id="attempt-rows"></tbody>
     </table></div>
     <p id="empty" class="notice" hidden>No attempts match this selection.</p>
     <div class="pagination">
       <button id="previous-page" type="button" disabled>Previous page</button>
       <button id="next-page" type="button" disabled>Next page</button>
+      <a id="known-report" hidden>Download known failures</a>
     </div>
   </section>
   <section class="panel" id="detail" aria-labelledby="detail-heading" hidden>
@@ -72,11 +78,28 @@
     <a href="#preservation">Preservation</a></div>
     <div class="detail-body">
       <dl id="detail-fields"></dl>
+      <section id="annotation" hidden aria-labelledby="annotation-heading">
+        <h3 id="annotation-heading">Known failure</h3>
+        <p id="annotation-current"></p>
+        <form id="annotation-editor" hidden>
+          <label for="annotation-author">Editor</label>
+          <input id="annotation-author" required maxlength="120" autocomplete="name">
+          <label for="annotation-comment">Reason</label>
+          <textarea id="annotation-comment" required maxlength="1500" rows="3"></textarea>
+          <div class="actions">
+            <button id="mark-annotation" type="submit">Mark known</button>
+            <button id="withdraw-annotation" type="button" hidden>Withdraw mark</button>
+          </div>
+        </form>
+        <p id="annotation-feedback" role="status"></p>
+        <details id="annotation-history" hidden><summary>Recent edits</summary><ul id="annotation-edits"></ul></details>
+      </section>
       <h3 id="preservation">Preservation and replay</h3>
       <p id="preservation-state"></p>
       <ul id="requirements"></ul>
       <div class="actions">
         <a id="bundle">Download inspected bundle</a>
+        <a id="session-bundle" hidden>Download replay bundle</a>
         <button id="launch" type="button" disabled>Open in Terminal</button>
         <span id="launch-result" role="status"></span>
       </div>

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open64-compiler.github.io/opencti/contracts/portable-session-v1.schema.json",
+  "title": "Successful portable session creation response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "data"],
+  "properties": {
+    "version": {"const": "v1"},
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt_id", "session_id", "container", "cwd", "environment", "readiness", "bundle_sha256", "attach_command"],
+      "properties": {
+        "attempt_id": {"$ref": "#/$defs/digest"},
+        "bundle_sha256": {"$ref": "#/$defs/digest"},
+        "session_id": {"$ref": "#/$defs/session_id"},
+        "container": {"type": "string", "pattern": "^cti-session-[0-9a-f]{32}$"},
+        "cwd": {"type": "string", "pattern": "^/"},
+        "environment": {"type": "string", "pattern": "^/"},
+        "attach_command": {"type": "string", "minLength": 1},
+        "readiness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["session_id", "accepted", "replay_ready", "mode", "problems", "cwd", "saved_environment"],
+          "properties": {
+            "session_id": {"$ref": "#/$defs/session_id"},
+            "accepted": {"const": true},
+            "replay_ready": {"const": true},
+            "mode": {"const": "debugging"},
+            "problems": {"const": []},
+            "cwd": {"type": "string", "pattern": "^/"},
+            "saved_environment": {"type": "string", "pattern": "^/"}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "session_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+  }
+}

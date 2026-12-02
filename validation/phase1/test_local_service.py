@@ -20,7 +20,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "phase0/reference/evidence/refer
 
 class HTTPHarness:
     def open_server(self, routes, policy=None):
-        server = LocalServer(0, routes, policy)
+        return self.start_server(LocalServer(0, routes, policy))
+
+    def start_server(self, server):
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         self.addCleanup(server.server_close)
@@ -28,10 +30,10 @@ class HTTPHarness:
         self.addCleanup(server.shutdown)
         return server
 
-    def call(self, server, method, path, headers=None):
+    def call(self, server, method, path, headers=None, body=None):
         client = HTTPConnection(*server.server_address, timeout=3)
         try:
-            client.request(method, path, headers=headers or {})
+            client.request(method, path, body=body, headers=headers or {})
             response = client.getresponse()
             data = response.read()
             return response.status, dict(response.getheaders()), json.loads(data) if data else None

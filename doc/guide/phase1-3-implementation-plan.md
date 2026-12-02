@@ -261,6 +261,12 @@ Proposed acceptance entry points are `validation/phase1/acceptance.py`, `validat
 | G2 - local Docker backend | G1 plus P2-01 through P2-06 pass; end-to-end submission, fault/retry/cleanup evidence, RCV-03 exact metadata recovery, API safeguards on all enabled routes and independent archive-only replay after deletion/relocation; M/P record target/prerequisite scope |
 | G3 - selected native campaign | G2 plus P3-01 through P3-07 pass; adapter/adoption/shadow comparisons, ADP-01/ADP-02/ADP-03 interrupted-apply recovery, adoption API safeguards, reviewed discrepancy dispositions, one-writer transactions and tested routing rollback; M/P approve only the named campaigns |
 
+On December 1, 2026, Shin (`shinmingliu`) approved `bb6a991` and closed G1 for his laptop-only release as the local release owner. The approved recovery basis is the verified local export and retained replay runtime. The off-device copy is deferred for this installation. [G1 release decision](../../validation/phase1/evidence/g1-release-decision.json)
+
+On December 1, 2026, Shin (`shinmingliu`) approved `3bf2473` and closed G2 as the local release owner. The approved scope is his laptop-only OpenCTI service with native `linux/amd64` Docker and a pinned Open64 runtime. [G2 release decision](../../validation/phase2/evidence/g2-release-decision.json)
+
+On December 1, 2026, Shin (`shinmingliu`) approved `15151cd` and closed G3 as the local release owner. The release covers the pinned `Regression/Normal` plan for the laptop-only `local-open64-cpu` campaign on Open64 `linux/amd64`. [G3 release decision](../../validation/phase3/evidence/g3-release-decision.json)
+
 An unavailable historical campaign archive limits historical comparison; use the measured corpus and record that limitation. A missing runtime or required dependency limits replay, not inspection of retained bytes. Unavailable GPU/remote/vendor/organization infrastructure blocks the affected qualification rather than the independent local CPU implementation. P signs review only through a recorded human decision; automated test counts never set approval fields.
 
 Phase 1 read-only views intentionally precede production mutations. Phase 2 dispatch introduces resource/state effects only after preflight and the established native store. Phase 3 changes verdict/discovery/enrollment behavior only after preserved failure replay is proven. This ordering avoids a new dashboard becoming an unverified replacement for the very debugging and adoption workflows the modernization must retain.

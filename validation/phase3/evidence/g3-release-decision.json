@@ -1,0 +1,34 @@
+{
+  "gate": "G3",
+  "status": "closed",
+  "scope": "Shin’s laptop-only native Open64 linux/amd64 CPU release",
+  "approved_by": "shinmingliu",
+  "approval_role": "local release and operations owner",
+  "approval_date": "2026-12-01",
+  "approved_revision": "15151cdb90f529a3eead417f2c5a48a940ec98bb",
+  "verified_implementation_revision": "bf13ba8dd48f5c595d6f72b4e0bdb460cc4ca9ce",
+  "g2_release_decision_revision": "2f2404b3a2d73a2b0584816c6859c1691a6f458a",
+  "approval_basis": "Explicit G3 signoff from the laptop release owner after review of the named local CPU qualification",
+  "campaign": "local-open64-cpu",
+  "approved_units": [
+    "Regression/Normal"
+  ],
+  "approved_plan_sha256": "ae7536d32537f5ba451b41883cb28121b35d5674826fcd96ce56353b32122e6b",
+  "runtime": {
+    "platform": "linux/amd64",
+    "image": "sha256:5068a063373f2f2438b487ac7d5efcbf6a9c4c778d39cc2c2c257c098ca873ad"
+  },
+  "technical_evidence": {
+    "path": "g3-qualification.json",
+    "sha256": "6fedffb301453bd9c6f2190e6b28ecfeb8fdbd261d55aed89e5114fd3101d01a"
+  },
+  "acceptance": {
+    "path_on_laptop": "output/phase3-local-gate.fZqMTt/gate/summary.json",
+    "sha256": "025baa6b5a34a02a23809eb8739729a0a91f080528c81b6f87372debce8ac8e9"
+  },
+  "campaign_receipt": {
+    "path_on_laptop": "output/phase3-local-gate.fZqMTt/gate/p307/qualification.json",
+    "sha256": "fed01feb0951386079ff6a78e799a527fcff954cd615ba7d72bb7b136259b8da"
+  },
+  "production_cutover_performed": false
+}

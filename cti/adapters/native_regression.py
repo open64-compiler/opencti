@@ -1,0 +1,198 @@
+"""Translate pinned regression options into independent native phase recipes."""
+
+from pathlib import PurePosixPath
+import posixpath
+import re
+import shlex
+
+from .regression_catalog import fail, path_name, raw_option, stem_of
+from ..snapshots import INPUT_ROOT
+
+FAILURES = {'compile': ('CompileErr', 'LongCompilation'), 'link': ('LinkErr', 'LongLinking'),
+            'run': ('ExecErr', 'LongExec'), 'compare': ('CompareInternalError', 'LongExec'),
+            'setup': ('PreRunHookError', 'LongExec'), 'collect': ('CollectionError', 'LongExec')}
+
+
+def stage(name, commands, seconds, mode='checked', **fields):
+    failure, timeout_tag = FAILURES[name]
+    return {'name': name, 'argv': commands, 'timeout': seconds, 'mode': mode,
+            'failure': failure, 'timeout_tag': timeout_tag, **fields}
+
+
+class Options:
+    def __init__(self, test):
+        self.values = test['options']
+        self.identity = test['id']
+
+    def value(self, name, default=''):
+        return raw_option(self.values, name, default)
+
+    def tokens(self, name):
+        try:
+            return shlex.split(self.value(name))
+        except ValueError as exc:
+            fail('invalid_flag', f"{self.identity}: invalid {name} ({exc})")
+
+    def yes(self, name, default=False):
+        return self.value(name, 'true' if default else 'false').lower() == 'true'
+
+    def timeout(self):
+        limit = self.value('LIMIT_OPTIONS')
+        if limit:
+            match = re.fullmatch(r'-s\s*(\d+)', limit)
+            if not match or int(match[1]) <= 0:
+                fail('unsupported_timeout', f'{self.identity}: unsupported LIMIT_OPTIONS')
+            return min(25, int(match[1]))
+        minutes = self.value('TIME_LIMIT', '1')
+        if not minutes.isdigit() or not int(minutes):
+            fail('invalid_timeout', f'{self.identity}: expected a positive integer TIME_LIMIT')
+        return min(25, int(minutes) * 60)
+
+    def flags(self):
+        data = self.value('DATA_MODE')
+        mapped = dict(item.split('/', 1) for item in self.tokens('DATA_MODE_MAPPING') if '/' in item)
+        if data.startswith('+DD') and data not in mapped:
+            fail('unmapped_data_mode', f'{self.identity}: provide a native DATA_MODE_MAPPING for {data}')
+        level = self.value('OPT_LEVEL')
+        flags = shlex.split(mapped.get(data, data))
+        if level:
+            flags.append(f"{self.value('CTI_OPT_SIGN', '-')}O{level}")
+        return flags
+
+    def environment(self):
+        keys = ('PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'OMP_NUM_THREADS', 'CC', 'CXX', 'FC', 'CTI_HOME',
+                'CTI_GROUPS', 'CTI_TARGET_OS', 'CTI_TARGET_ARCH', 'CTI_TARGET_COMPILER', 'CTI_TOOLDIR')
+        return {**{key: self.value(key) for key in keys if key in self.values},
+                'OPENCTI_DEPENDENCIES': INPUT_ROOT + '/dependencies', 'OPENCTI_INITIAL_WORK': INPUT_ROOT + '/initial-work'}
+
+
+def master_file(entries, unit, stem, suffix, qualifiers, opts):
+    basename = '.'.join([stem, *(opts.value(key) for key in opts.tokens(qualifiers) if opts.value(key)), suffix])
+    if '/' in basename:
+        fail('unsupported_master', f'{opts.identity}: invalid qualified master name')
+    path_name(basename)
+    for folder in opts.tokens('MASTER_FILE_PATH'):
+        if folder.startswith(INPUT_ROOT + '/'):
+            path = posixpath.normpath(folder.removeprefix(INPUT_ROOT + '/') + '/' + basename)
+        elif folder.startswith('/'):
+            fail('unsupported_master', f'{opts.identity}: master directory is outside the pinned packet')
+        else:
+            path = posixpath.normpath(f'groups/{unit}/Src/{folder}/{basename}')
+        path_name(path)
+        if path in entries and entries[path].data is not None:
+            return path
+    return None
+
+
+def comparator(opts, key, fallback):
+    return helper(opts.value(key, fallback) or fallback, opts.identity)
+
+
+def helper(command, test):
+    if not command or '/' not in command:
+        command = '/opt/cti/Scripts/utils/' + command
+    elif not command.startswith('/'):
+        command = posixpath.normpath('/opt/cti/Scripts/utils/' + command)
+    if not command.startswith(('/opt/cti/Scripts/utils/', INPUT_ROOT + '/')):
+        fail('unsupported_helper', f'{test}: helper is outside the pinned image or packet')
+    return ['/usr/bin/perl', command] if command.endswith('.pl') else [command]
+
+
+def output_comparison(test, entries, opts, output, stem, timeout, baseline, *, native_only=False):
+    source = master_file(entries, test['unit'], stem, output.rsplit('.', 1)[1], 'RUNTIME_OUTPUT_QUALIFIERS', opts)
+    if source is None and not opts.yes('OUTPUT_MASTER_EMPTY'):
+        return stage('compare', [], timeout, failure='NoMasterOut')
+    baseline[stem + '.out.master'] = source
+    if native_only:
+        comparator_name = opts.value('OUTPUT_COMPARE_SCRIPT', 'outDiff.pl') or 'outDiff.pl'
+        if comparator_name not in ('outDiff.pl', '/opt/cti/Scripts/utils/outDiff.pl') or opts.tokens('OUTPUT_FILTERS'):
+            fail('unsupported_native_compare', f'{test["id"]}: custom comparison or filters require a qualified adapter')
+        command = ['/bin/bash', '-c', 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$1.diff"',
+                   'opencti-diff', output, stem + '.out.master']
+        return stage('compare', [command], timeout, 'exit_compare', suffix='compare-out')
+    compare = comparator(opts, 'OUTPUT_COMPARE_SCRIPT', 'outDiff.pl')
+    commands = []
+    filters = opts.tokens('OUTPUT_FILTERS')
+    previous = stem + '.raw.' + output.rsplit('.', 1)[1]
+    if filters:
+        commands.append(['/bin/cp', '--', output, previous])
+        for index, name in enumerate(filters, 1):
+            filtered = f'{output}.filt.{index}'
+            command = shlex.join([*helper(name, test['id']), previous]) + ' > ' + shlex.quote(filtered)
+            commands.append(['/bin/bash', '-ec', command])
+            previous = filtered
+        commands.append(['/bin/cp', '--', previous, output])
+    commands.append([*compare, test['name'], output, stem + '.out.master'])
+    return stage('compare', commands, timeout, 'compare', suffix='compare-out', difference='DiffPgmOut')
+
+
+def regression_recipe(test, entries, *, native_only=False):
+    opts = Options(test)
+    unit, name = test['unit'], test['name']
+    stem = stem_of(name)
+    files = [[item['path'], PurePosixPath(item['path']).name] for item in test['sources'] + test['auxiliary']]
+    if len({dest for _, dest in files}) != len(files):
+        fail('source_collision', f'{test["id"]}: duplicate work file basename')
+    if opts.value('SIMULATOR') or opts.value('TEST_AUXMODDIR') or any(opts.value(key) for key in (
+            'PRE_RUN_HOOKS', 'POST_RUN_HOOKS', 'PRE_COMPILE_HOOKS', 'RUN_TESTS_HOOKS',
+            'PRE_ITERATION_HOOKS', 'POST_ITERATION_HOOKS')):
+        fail('unsupported_regression', f'{test["id"]}: simulator, auxiliary module, or hook needs the legacy route')
+    timeout = opts.timeout()
+    flags = opts.flags()
+    unit_source = f'{INPUT_ROOT}/groups/{unit}/Src'
+    include = ['-I' + (path if path.startswith('/') else f'{unit_source}/{path}') for path in opts.tokens('INCLUDE_PATH')]
+    objects = []
+    compile_commands = []
+    for source in test['sources']:
+        filename = PurePosixPath(source['path']).name
+        frontend = source['frontend']
+        compiler = opts.value(frontend)
+        if not compiler or compiler == '/bin/false':
+            fail('compiler_unavailable', f'{test["id"]}: specify a pinned {frontend} compiler')
+        target = stem_of(filename) + '.o'
+        objects.append(target)
+        compile_commands.append([compiler, *opts.tokens(frontend + '_OPTIONS'), *flags, '-c', *include, filename])
+    if len(set(objects)) != len(objects):
+        fail('object_collision', f'{test["id"]}: multiple sources map to one object file')
+
+    mode = 'negative' if opts.yes('CT_NEG') else 'checked'
+    if not opts.yes('CT_CHECK_EXIT', True):
+        fail('unsupported_regression', f'{test["id"]}: disabled compile exit checks require the legacy route')
+    phases = [stage('compile', compile_commands, timeout, mode, unexpected='CompileBadPass')]
+    if mode == 'negative':
+        return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases}
+    baseline = {}
+    run = opts.yes('RUN_TESTS', True)
+    extension = opts.value('RUN_TESTS_EXEC_EXTENSION')
+    binary = path_name(stem + ('.' + extension if extension else ''))
+    if opts.yes('LINK_TESTS', True):
+        frontend = test['sources'][0]['frontend']
+        override = opts.value('ALT_LINK_COMPILER')
+        if not run and not opts.yes('LINK_TESTS_EXE'):
+            fail('unsupported_link_target', f'{test["id"]}: shared-library link requires the legacy route')
+        libpaths = [path if path.startswith('-L') else '-L' + (path if path.startswith('/') else f'{unit_source}/{path}')
+                    for path in opts.tokens('LIBS_PATH')]
+        phases.append(stage('link', [[override or opts.value(frontend), *opts.tokens('ALT_LINK_COMP_OPTIONS' if override else frontend + '_OPTIONS'),
+                                      *flags, '-o', './' + binary, *objects, *libpaths, *opts.tokens('LIBS')]], timeout,
+                            'negative' if opts.yes('LT_NEG') else 'checked', unexpected='LinkBadPass'))
+    elif run:
+        fail('unsupported_link_target', f'{test["id"]}: run requires its linked executable')
+    if opts.yes('CT_DIFF'):
+        fail('unsupported_regression', f'{test["id"]}: compiler diagnostic comparison needs the legacy route')
+
+    environment = opts.environment()
+    if run:
+        mode = 'checked' if opts.yes('RUN_TESTS_CHECK_EXIT') else 'unchecked'
+        if opts.yes('RUN_TESTS_NEG') and mode == 'checked':
+            mode = 'negative'
+        stdin = opts.value('RUN_STDIN_INPUT')
+        if stdin:
+            environment['OPENCTI_STDIN'] = PurePosixPath(stdin).name
+        output = stem + '.' + path_name(opts.value('OUTPUT_MASTER_SUFFIX', 'out'))
+        phases.append(stage('run', [['./' + binary, *opts.tokens('RUN_OPTIONS')]], timeout, mode,
+                            output=output, stdin=bool(stdin), pad=opts.yes('RUN_TESTS_PAD_OUTPUT', True),
+                            echo_exit=opts.yes('RUN_TESTS_ECHO_EXIT'), unexpected='ExecBadPass'))
+        if opts.yes('OUTPUT_COMPARE', True) and not opts.yes('RUN_TESTS_NEG'):
+            phases.append(output_comparison(test, entries, opts, output, stem, timeout, baseline,
+                                            native_only=native_only))
+    return {'unit': unit, 'stem': stem, 'files': files, 'baseline': baseline, 'environment': environment, 'phases': phases}

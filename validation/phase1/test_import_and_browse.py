@@ -31,8 +31,8 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(import_phase0(self.store), [1, 2, 3])
         self.catalog = Catalog(self.store)
 
-    def server(self, bindings=None):
-        server = make_server(0, self.store.root, bindings)
+    def server(self, bindings=None, **kwargs):
+        server = make_server(0, self.store.root, bindings, **kwargs)
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
         self.addCleanup(server.server_close)
@@ -86,6 +86,61 @@ class BrowseTests(unittest.TestCase):
             self.assertEqual(self.data(server, query + "&include=known&exclude=known")["total"], 0)
             self.assertEqual(self.call(server, "GET", query + "&limit=101")[0], 400)
         self.assertEqual([sum(r[i][2] for r in runs) for i in (0, 1)], [6, 4])
+
+    def test_all_tests_tracks_comparable_runs_and_links_to_each_store(self):
+        other = Store.create(self.root / "other")
+        import_phase0(other)
+        server = self.server(overview_sources=(f"& Other={other.root}",))
+        key = ["alpha", "current", "Regression/Reference/D.c", "original"]
+        attempt_id = identity("attempt", key)
+        run_id = identity("run", key[:2])
+        url = f"/sources/1/?run={run_id}#attempt-{attempt_id}"
+
+        status, _, before = self.call(server, "GET", "/all-tests?source=1&q=alpha&trend=regression")
+        self.assertEqual(status, 200)
+        self.assertIn(url.encode(), before)
+        self.assertIn(b"&amp; Other", before)
+        self.assertIn(b"Passed", before)
+        self.assertNotIn(b"beta", before)
+        self.assertEqual(self.data(server, f"/sources/1/v1/attempts/{attempt_id}")["status"], "failed")
+        self.assertEqual(self.call(server, "POST", f"/sources/1/v1/attempts/{attempt_id}/session")[0], 404)
+
+        other.commit("later", [
+            row("run", ["alpha", "later"], {"label": "later", "order": 4, "state": "completed"}),
+            row("attempt", ["alpha", "later", key[2], "original"], {
+                "label": "D.c", "status": "passed", "category": "passed", "raw_tag": "SuccessExec",
+            }),
+        ])
+        status, _, after = self.call(server, "GET", "/all-tests?source=1&q=alpha&trend=fixed")
+        self.assertEqual(status, 200)
+        self.assertIn(url.encode(), after)
+        self.assertIn(b"Failed", after)
+        self.assertIn(b"Passed", after)
+        self.assertEqual(self.call(server, "GET", "/all-tests?source=0&q=alpha&trend=regression")[0], 200)
+
+    def test_all_tests_leaves_incomplete_and_changed_input_runs_unclassified(self):
+        campaign = "regression"
+        test = "suite/compile.c"
+        records = [row("campaign", [campaign], {"label": "Regression"}),
+                   row("test", [campaign, test], {"label": test}),
+                   row("test", [campaign, "suite/unrun.c"], {"label": "unrun.c"})]
+        for name, suite, state, status, tag in (
+                ("baseline", "old", "completed", "passed", "SuccessExec"),
+                ("new-input", "new", "completed", "failed", "DiffPgmOut"),
+                ("interrupted", "new", "incomplete", "passed", "SuccessExec")):
+            key = [campaign, name]
+            records.extend((row("run", key, {"label": name, "state": state, "suite_sha256": suite}),
+                            row("attempt", key + [test, "original"], {"label": test, "status": status, "raw_tag": tag})))
+        self.store.commit("setup-overview", records[:-2])
+        rows = {item[0]: item[2:] for item in Catalog(self.store).test_overview}
+        self.assertEqual(rows[test][0], "incomparable")
+        self.assertIsNone(rows[test][2])
+        self.assertEqual(rows["unrun.c"], ("unrun", None, None))
+
+        self.store.commit("interrupted-overview", records[-2:])
+        rows = {item[0]: item[2:] for item in Catalog(self.store).test_overview}
+        self.assertEqual(rows[test][0], "incomplete")
+        self.assertEqual(rows[test][2]["raw_tag"], "DiffPgmOut")
 
     def test_rerun_has_a_separate_identity_in_the_same_run(self):
         original = ["alpha", "current", "Regression/Reference/B.c", "original"]
