@@ -4,6 +4,7 @@ import argparse
 from http import HTTPStatus
 import json
 from pathlib import Path
+import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
@@ -12,6 +13,7 @@ from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .docker_jobs import DockerJobs, load_docker_config
+from .overview import query_options, render as render_overview
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
 
@@ -45,19 +47,54 @@ def routes():
     }
 
 
-def dashboard_page(policy):
-    content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
-    if policy:
-        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
-                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
-        content = content.replace("<!-- intent -->", meta)
+def html_page(content):
     return Payload(content.encode(), "text/html; charset=utf-8", headers=(
         ("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
         ("Referrer-Policy", "no-referrer"),
     ))
 
 
-def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None):
+def dashboard_page(policy):
+    content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
+    if policy:
+        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+        content = content.replace("<!-- intent -->", meta)
+    return html_page(content)
+
+
+def store_root(path):
+    root = path.resolve()
+    if root == ROOT or ROOT in root.parents:
+        raise ValueError("store state must be outside the checkout")
+    return root
+
+
+def snapshot_loader(root, sessions=None, session_state=None):
+    # One verified snapshot per published journal head. A retry can see later commits.
+    head_path = root / "head.json"
+    head = read_file(head_path)
+    catalog = Catalog(Store(root), sessions, session_state)
+    lock = Lock()
+
+    def load():
+        nonlocal head, catalog
+        with lock:
+            try:
+                current = read_file(head_path)
+                if current != head:
+                    catalog = Catalog(Store(root), sessions, session_state)
+                    head = current
+            except StoreError as exc:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
+                               "The committed results could not be verified") from exc
+            return catalog
+
+    return load
+
+
+def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
+                overview_sources=(), state_label="Current store"):
     static = routes()
     if state_dir is None:
         if session_config is not None:
@@ -66,10 +103,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Docker execution requires a retained results store")
         if adoption_config is not None:
             raise ValueError("Adoption requires a retained results store")
+        if overview_sources:
+            raise ValueError("Additional overview sources require --state-dir")
         return LocalServer(port, static)
-    root = state_dir.resolve()
-    if root == ROOT or ROOT in root.parents:
-        raise ValueError("store state must be outside the checkout")
+    root = store_root(state_dir)
     sessions = None
     if session_config is not None:
         config = session_config.resolve(strict=True)
@@ -92,31 +129,39 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
     jobs = None
-    # The journal head is atomically published. Each HTTP request uses one catalog
-    # snapshot and rebuilds only after a new commit or checkpoint.
-    head_path = root / "head.json"
-    head = read_file(head_path)
     session_state = root / "debug-sessions" if docker is not None else None
-    catalog = Catalog(Store(root), sessions, session_state)
-    catalog_lock = Lock()
+    primary = snapshot_loader(root, sessions, session_state)
+    sources = [(state_label, primary)]
+    roots = {root}
+    for spec in overview_sources:
+        label, separator, path = spec.partition("=")
+        if not label.strip() or not separator or not path or len(label) > 100:
+            raise ValueError("Use --overview-source 'LABEL=/absolute/path/to/store'")
+        extra = store_root(Path(path))
+        if extra in roots:
+            raise ValueError("Each results store can appear once in All tests")
+        roots.add(extra)
+        sources.append((label.strip(), snapshot_loader(extra)))
 
     def resolve(path, query, headers):
-        nonlocal head, catalog
+        if path == "/all-tests":
+            options = query_options(query, len(sources))
+            template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
+            return Route(read=lambda: html_page(render_overview(template, sources, options)))
+        match = re.fullmatch(r"/sources/([1-9][0-9]{0,5})(/.*)", path)
+        if match:
+            index, subpath = int(match[1]), match[2]
+            if index >= len(sources):
+                return None
+            if subpath == "/":
+                return Route(read=lambda: dashboard_page(None))
+            route = sources[index][1]().resolve(subpath, query, headers)
+            return Route(read=route.read) if route and route.read else None
         for service in (jobs, adoption):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
-        with catalog_lock:
-            try:
-                current = read_file(head_path)
-                if current != head:
-                    catalog = Catalog(Store(root), sessions, session_state)
-                    head = current
-            except StoreError as exc:
-                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
-                               "The committed results could not be verified") from exc
-            snapshot = catalog
-        return snapshot.resolve(path, query, headers)
+        return primary().resolve(path, query, headers)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
@@ -149,12 +194,16 @@ def main():
     parser.add_argument("--session-bindings", type=Path, help="optional external Terminal registration map")
     parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
     parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
+    parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
+    parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
+                        help="additional retained store for All tests, repeatable")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
         if args.port is not None:
             port = valid_port(args.port)
-        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config, args.adoption_config)
+        server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
+                             args.adoption_config, args.overview_source, args.state_label)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

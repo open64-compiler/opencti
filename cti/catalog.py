@@ -1,6 +1,7 @@
 """Read-only snapshot and bounded API over the local SQLite projection."""
 
 import hashlib
+from functools import cached_property
 from http import HTTPStatus
 from io import BytesIO
 import re
@@ -9,6 +10,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from .api import APIError, Payload, Route, header
 from .ingest import BINARY_LIMIT
+from .overview import overview_rows
 from .records import SHA256, StoreError, canonical
 from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
@@ -79,6 +81,9 @@ class Catalog:
         self.store = store
         self.sessions = sessions
         self.items = {kind: {} for kind in PUBLIC_FIELDS}
+        self.test_labels = {}
+        self.original_attempts = set()
+        self.comparison_scopes = {}
         self.manifests = {}
         self.baselines = {}
         self.session_keys = {}
@@ -87,6 +92,7 @@ class Catalog:
         records = store.records()
         self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
         approved_runs = {}
+        remote_cases = {}
         for row in records:
             kind, key, value = (row[field] for field in ("kind", "key", "data"))
             if kind not in PUBLIC_FIELDS:
@@ -94,6 +100,8 @@ class Catalog:
                     self.manifests[identity("attempt", key)] = value
                 elif kind == "baseline":
                     self.baselines[key[0]] = value
+                elif kind == "test":
+                    self.test_labels[identity("campaign", key[:1]), key[1]] = value.get("label") or key[1]
                 elif kind == "annotation" and key[0].startswith("open64-revisions:") and value.get("revision"):
                     approved_runs[key[0]] = identity("run", [key[0], value["revision"]])
                 continue
@@ -101,10 +109,22 @@ class Catalog:
             view = {"id": item_id, **{field: value[field] for field in PUBLIC_FIELDS[kind] if field in value}}
             if kind != "campaign":
                 view["campaign_id"] = identity("campaign", key[:1])
+            if kind == "run":
+                plan = value.get("remote_plan")
+                if plan:
+                    parent = plan.get("replay_of")
+                    case = remote_cases.get((key[0], parent), parent) or key[1]
+                    remote_cases[key[0], key[1]] = case
+                    scope = tuple(plan.get(field) for field in ("packet_sha256", "launcher_sha256", "host", "profile"))
+                    self.comparison_scopes[item_id] = scope, case
+                elif value.get("suite_sha256"):
+                    self.comparison_scopes[item_id] = (value["suite_sha256"], (value.get("options") or {}).get("GEMM")), None
             if kind in ("attempt", "phase"):
                 view["run_id"] = identity("run", key[:2])
             if kind == "attempt":
                 view["test"] = key[2]
+                if key[3] == "original":
+                    self.original_attempts.add(item_id)
                 remote = value.get("remote_status")
                 if remote:
                     reservation = remote.get("reservation", {})
@@ -140,6 +160,10 @@ class Catalog:
             ))
             for kind, items in self.items.items()
         }
+
+    @cached_property
+    def test_overview(self):
+        return overview_rows(self)
 
     def reference_comparison(self):
         campaigns = {key for key, value in self.items["campaign"].items() if value.get("group") == "reference"}

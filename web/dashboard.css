@@ -54,3 +54,26 @@ pre{max-height:18rem;overflow:auto;background:#edf3f6;border:1px solid var(--lin
 @media(max-width:42rem){.shell{width:calc(100% - 1.5rem)}main{padding-top:1.2rem}.stats{gap:.55rem}.stats section{padding:.55rem}.stats p{font-size:1rem}}
 .comparison-note{color:var(--muted);font-size:.92rem}
 .detail-body{overflow-wrap:anywhere}
+.nav-link{color:#d4edf3}
+.nav-link[aria-current="page"]{color:#fff;font-weight:700}
+.overview h1{margin-bottom:.35rem}
+.overview-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;margin:1.25rem 0}
+.overview-stat{background:var(--panel);border:1px solid var(--line);border-top:3px solid #428f9a;border-radius:.5rem;padding:.8rem 1rem;color:var(--ink);text-decoration:none;font-size:.91rem}
+.overview-stat:hover{box-shadow:0 2px 6px #13253822}
+.overview-stat strong{display:block;font-size:1.55rem;line-height:1.25;font-variant-numeric:tabular-nums}
+.overview-stat.regression{border-top-color:#a33f4e}
+.overview-stat.fixed{border-top-color:#1b725d}
+.overview-stat.changed{border-top-color:#a76c2a}
+.overview-table tbody th{font-size:.93rem;background:transparent}
+.overview-table th,.overview-table td{white-space:normal;overflow-wrap:anywhere}
+.overview-table td:last-child{min-width:7rem}
+.overview-table small{display:block;color:var(--muted);font-weight:400;margin-top:.1rem}
+.field.search{min-width:min(100%,15rem)}
+input[type="search"]{font:inherit;font-size:.92rem;color:var(--ink);background:#fff;border:1px solid #9eb1c0;border-radius:.33rem;padding:.48rem .62rem}
+input[type="search"]:focus-visible{outline:3px solid #0d8496;outline-offset:3px}
+.trend{display:inline-block;background:#eaf1f5;border-radius:1rem;padding:.12rem .56rem;font-weight:650;font-size:.84rem}
+.trend.regression{background:#fdebf0;color:#8b2332}
+.trend.fixed,.trend.passing{background:#e2f4eb;color:#17553f}
+.trend.changed{background:#fff0d8;color:#794718}
+.muted{color:var(--muted)}
+@media(max-width:42rem){.overview-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}.overview-table th,.overview-table td{padding:.6rem}}

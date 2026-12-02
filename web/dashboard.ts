@@ -16,6 +16,7 @@ type Page<T> = {items: T[]; total: number; next_offset: number | null};
 type Artifact = {path: string; required: boolean; sha256: string | null};
 type Preservation = {manifest_state: string; replay_state: string; missing: string[];
                      requirements: {name: string; sha256?: string; image_id?: string}[]; session_available: boolean;
+                     replay_problem?: string; replay_phases?: string[]; portable_bundle?: boolean; session_kind?: string;
                      mounts: {id: string; destination: string; read_only: boolean}[]};
 type Phase = {phase: string; recipe?: string; outcome?: string};
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -26,9 +27,10 @@ const launch = get<HTMLButtonElement>("launch");
 let campaigns: Campaign[] = [], comparison: Comparison | null = null;
 let runRows: Run[] = [], offset = 0, nextOffset: number | null = null, launchId = "";
 let runRequest = 0, attemptsRequest = 0, detailRequest = 0;
+const sourcePrefix = /^\/sources\/[1-9][0-9]{0,5}\/$/.test(location.pathname) ? location.pathname.slice(0, -1) : "";
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(path, init);
+    const response = await fetch(sourcePrefix + path, init);
     const body = await response.json();
     if (!response.ok) throw new Error(body.error?.message || "OpenCTI request failed");
     return body.data;
@@ -58,7 +60,7 @@ function option(value: string, label: string) {
 function link(text: string, path: string) {
     const anchor = document.createElement("a");
     anchor.textContent = text;
-    anchor.href = path;
+    anchor.href = path.startsWith("/") ? sourcePrefix + path : path;
     return anchor;
 }
 
@@ -170,7 +172,7 @@ function bullet(list: string, value: string) {
 }
 
 async function previewArtifact(digest: string) {
-    const response = await fetch("/v1/artifacts/" + digest, {headers: {Range: "bytes=0-65535"}});
+    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, {headers: {Range: "bytes=0-65535"}});
     if (!response.ok && response.status !== 416) throw new Error("Artifact preview is unavailable");
     const output = get("preview");
     output.textContent = response.status === 416 ? "(Empty artifact)" : await response.text();
@@ -228,7 +230,11 @@ async function loadDetail(id: string) {
         bullet("requirements", "Mount " + mount.id + " · " + mount.destination + " · "
                + (mount.read_only ? "read-only" : "private writable"));
     }
-    if (!preservation.session_available) bullet("requirements", "Terminal binding unavailable for this attempt.");
+    if (preservation.replay_problem) bullet("requirements", preservation.replay_problem);
+    if (preservation.replay_phases?.length) bullet("requirements", "Replay phases · " + preservation.replay_phases.join(", "));
+    if (preservation.portable_bundle && !preservation.session_available)
+        bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
+    else if (!preservation.session_available) bullet("requirements", "Terminal binding unavailable for this attempt.");
     for (const phase of phases.items) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
@@ -254,9 +260,14 @@ async function loadDetail(id: string) {
     }
     const bundle = get<HTMLAnchorElement>("bundle");
     bundle.hidden = !artifacts.entries.length;
-    bundle.href = base + "/bundle";
+    bundle.href = sourcePrefix + base + "/bundle";
+    const portable = get<HTMLAnchorElement>("session-bundle");
+    portable.hidden = !preservation.portable_bundle;
+    portable.href = sourcePrefix + base + "/session-bundle";
     launchId = preservation.session_available ? id : "";
+    launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
+    get("launch-result").textContent = "";
     get("preview").hidden = true;
     get("detail").scrollIntoView();
 }
@@ -268,10 +279,10 @@ async function launchSession() {
     if (!token || !intent) throw new Error("Terminal launch is not configured");
     launch.disabled = true;
     try {
-        await api("/v1/attempts/" + launchId + "/session", {
+        const result = await api<{attach_command?: string}>("/v1/attempts/" + launchId + "/session", {
             method: "POST", headers: {Authorization: "Bearer " + token, "X-CTI-Intent": intent},
         });
-        get("launch-result").textContent = "Requested Terminal session.";
+        get("launch-result").textContent = result.attach_command || "Requested Terminal session.";
     } finally {
         launch.disabled = !launchId;
     }

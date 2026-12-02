@@ -102,6 +102,20 @@ Run `npm ci --prefix web` and `npm run --prefix web build` if editing the TypeSc
 
 The artifact endpoint accepts only digests declared by the imported manifest or the original log record. It supplies safe text or an attachment and supports a single byte range. The browser caps inline previews at 64 KiB. An inspected bundle includes a manifest and verified regular entries, with missing files, mount details, and excluded runtime requirements recorded. Objects and bundle content are bounded to 8 MiB apiece. Native archive creation, bulk collection, and production-scale authorization are later milestones.
 
+### Review progress across campaigns
+
+Open **All tests** in the dashboard header. Search by test or campaign, filter by results store or change, and open either result for its logs and artifacts. **Regression** means the latest completed result failed after a comparable pass. **Fixed** means it passed after a comparable failure. A different failure tag appears as **Changed failure**. First results, incomplete runs, and incompatible histories have their own labels. The comparison stays within the same campaign and store. The run page still shows the approved reference when one exists.
+
+To include additional retained results, pass one `--overview-source` per store when starting the dashboard. Supply the directory that contains the store's `head.json`.
+
+~~~sh
+python3 -B -m cti.serve --port 8765 \
+  --state-dir /absolute/path/to/cpu-state --state-label 'Compiler tests' \
+  --overview-source 'H20 tests=/absolute/path/to/h20-state'
+~~~
+
+Open `http://127.0.0.1:8765/all-tests`. Reload after your next Test Manager run writes to a configured store. Include the authoritative copy of each store. Older logs appear once their results are recorded in a configured OpenCTI store.
+
 ### Run a fixed list after each Open64 build
 
 Use one case per line in the fixed list. A CPU entry is an exact regression-unit path such as `Regression/fe/example.c`. The laptop's `~/gpu_test/opencti-tests.txt` starts with `CUDA/h20/gemm`. Keep the list, case settings and approved output masters together under the test root. The command snapshots them and checks that candidate and reference use the same suite. Use a new `--campaign` when changing that suite.

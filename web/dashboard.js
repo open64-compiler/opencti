@@ -7,8 +7,9 @@ const launch = get("launch");
 let campaigns = [], comparison = null;
 let runRows = [], offset = 0, nextOffset = null, launchId = "";
 let runRequest = 0, attemptsRequest = 0, detailRequest = 0;
+const sourcePrefix = /^\/sources\/[1-9][0-9]{0,5}\/$/.test(location.pathname) ? location.pathname.slice(0, -1) : "";
 async function api(path, init) {
-    const response = await fetch(path, init);
+    const response = await fetch(sourcePrefix + path, init);
     const body = await response.json();
     if (!response.ok)
         throw new Error(body.error?.message || "OpenCTI request failed");
@@ -34,7 +35,7 @@ function option(value, label) {
 function link(text, path) {
     const anchor = document.createElement("a");
     anchor.textContent = text;
-    anchor.href = path;
+    anchor.href = path.startsWith("/") ? sourcePrefix + path : path;
     return anchor;
 }
 function statusLabel(value) {
@@ -150,7 +151,7 @@ function bullet(list, value) {
     get(list).append(row);
 }
 async function previewArtifact(digest) {
-    const response = await fetch("/v1/artifacts/" + digest, { headers: { Range: "bytes=0-65535" } });
+    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, { headers: { Range: "bytes=0-65535" } });
     if (!response.ok && response.status !== 416)
         throw new Error("Artifact preview is unavailable");
     const output = get("preview");
@@ -245,10 +246,10 @@ async function loadDetail(id) {
     }
     const bundle = get("bundle");
     bundle.hidden = !artifacts.entries.length;
-    bundle.href = base + "/bundle";
+    bundle.href = sourcePrefix + base + "/bundle";
     const portable = get("session-bundle");
     portable.hidden = !preservation.portable_bundle;
-    portable.href = base + "/session-bundle";
+    portable.href = sourcePrefix + base + "/session-bundle";
     launchId = preservation.session_available ? id : "";
     launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
