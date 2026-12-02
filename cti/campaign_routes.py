@@ -181,12 +181,13 @@ def dispatch(config, store, archive, image, run_key, requested=None):
     worker = DockerWorker(image)
     packet = pack(archive_entries(read_regular(archive)))
     worker.preflight("cpu-campaign-route")
-    try:
-        plan = resolve_plan(store, packet, image)
-    except ResolutionError:
-        if requested == "native":
-            raise
-        plan = None
+    plan = None
+    if requested == "native" or requested is None and config["default"] == "native":
+        try:
+            plan = resolve_plan(store, packet, image)
+        except ResolutionError:
+            if requested == "native":
+                raise
     route = decide(config, plan["units"] if plan else [], image, plan["id"] if plan else None, requested)
     if route["runner"] == "native":
         prepare(store, plan["id"], run_key)

@@ -90,14 +90,13 @@ def run_routing(output, image):
     primary = Store.create(output / "primary")
     compatibility = routes.dispatch(routes.load_routes(config), primary, archive, image, "compatibility")
     require(compatibility["runner"] == "legacy", "initial route replaced legacy without approval")
-    require(not any(row["kind"] in {"attempt", "annotation", "baseline"} for row in primary.records()),
-            "the compatibility route wrote native attempt or promotion state")
+    require(not primary.records(), "the compatibility route wrote native plan or promotion state")
     require(routes.decide(initial, plan["units"], image, plan["id"], "native")["runner"] == "native",
             "explicit local native test route is unavailable")
     unavailable = {name: routes.decide(initial, [], None, None, capability=name) for name in routes.PREREQUISITES}
     require(all(r["state"] == "unavailable" and r["totals"] is None for r in unavailable.values()),
             "an unavailable external capability returned a result")
-    receipt = output / "qualification.json"
+    receipt = output / "disposable-routing-approval-control.json"
     qualified = {"schema": routes.RELEASE, "campaign": routes.NAME, "units": sorted(plan["units"]), "plan": plan["id"],
                  "image": image, "qualified": True, "authority": routes.WRITER}
     write(receipt, qualified)
@@ -138,6 +137,8 @@ def run_routing(output, image):
     finally:
         invoke(registry, "remove", session)
     require(before == inventory(), "routing and rollback leaked Docker resources")
+    receipt = output / "qualification.json"
+    write(receipt, qualified)
     return {"comparison": report, "stock_summary": sha256(artifacts["summary.log"]), "native_run": native,
             "legacy_history_retained": True, "replay_after_rollback": True, "final_default": reverted["default"],
             "qualified": qualified, "qualification_receipt": str(receipt), "prerequisites": unavailable}

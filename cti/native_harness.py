@@ -130,6 +130,17 @@ class NativeHarness:
         if not dispatch.get("engine") or self.worker.engine_id() != dispatch["engine"]:
             raise WorkerError("original_engine_unavailable", "Reconnect to the original native Docker engine")
 
+    def inspect(self, name, identifier, container_id=None):
+        # Docker can miss a single read while a worker is independently running.
+        # Retry the same identity without creating or restarting a container.
+        for retry in range(3):
+            try:
+                return self.worker.inspect(name, identifier, self.scope, container_id)
+            except WorkerError as exc:
+                if exc.code != "docker_disconnected" or retry == 2:
+                    raise
+                time.sleep(0.2 * (retry + 1))
+
     def install(self, attempt, report, files, raw, recipe):
         key = attempt["key"]
         plan_id = self.plan["id"]
@@ -188,7 +199,7 @@ class NativeHarness:
             return
         self.engine(dispatch)
         name = f"opencti-native-{self.scope[:16]}-{identifier}"
-        container = self.worker.inspect(name, identifier, self.scope, dispatch["container_id"])
+        container = self.inspect(name, identifier, dispatch["container_id"])
         if container is not None:
             self.worker.remove(container)
         if root.is_symlink() or root.parent.is_symlink():
@@ -224,7 +235,7 @@ class NativeHarness:
                     ("recipe.json", encoded), ("worker.py", program), ("inputs.tar", self.packet)))):
             raise StoreError("native staged inputs or controller scope differ from the committed dispatch")
         self.engine(dispatch)
-        container = self.worker.inspect(name, identifier, self.scope, dispatch["container_id"])
+        container = self.inspect(name, identifier, dispatch["container_id"])
         stopped_reason = None
         if container is None and dispatch["container_id"]:
             stopped_reason = "WorkerLost"
@@ -232,7 +243,7 @@ class NativeHarness:
             self.worker.create(name, identifier, self.scope, ["/bin/bash", "-ec", EXECUTE],
                                [(root / "input", "/cti-input", True), (root / "output", "/cti-output", False)],
                                LIMITS["timeout_seconds"])
-            container = self.worker.inspect(name, identifier, self.scope)
+            container = self.inspect(name, identifier)
             if container is None:
                 raise WorkerError("worker_unavailable", "The native worker was not observed after creation")
         if container is not None:
@@ -244,7 +255,7 @@ class NativeHarness:
                 self.store.commit("native-bound:" + identifier, [attempt])
             if container.state == "created" and not cancelled(self.store.records(), key[1]):
                 self.worker.start(container)
-                container = self.worker.inspect(name, identifier, self.scope, dispatch["container_id"])
+                container = self.inspect(name, identifier, dispatch["container_id"])
             while container is not None and container.state not in ("exited", "dead"):
                 if cancelled(self.store.records(), key[1]):
                     stopped_reason = "cancelled"
@@ -252,7 +263,7 @@ class NativeHarness:
                         break
                     self.worker.stop(container)
                 time.sleep(0.2)
-                container = self.worker.inspect(name, identifier, self.scope, dispatch["container_id"])
+                container = self.inspect(name, identifier, dispatch["container_id"])
             if container is None:
                 stopped_reason = "WorkerLost"
             elif container.exit_code == 124 and stopped_reason is None:

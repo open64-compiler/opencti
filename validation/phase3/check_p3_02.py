@@ -7,11 +7,12 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from cti.backends.docker import DockerWorker
+from cti.backends.docker import DockerWorker, WorkerError
 from cti.ingest import Evidence, PHASE0, archive_files, import_phase0
 from cti.native_catalog import prepare, resolve_plan
 from cti.native_harness import execute, get_run, latest, request_cancel
@@ -206,7 +207,19 @@ def run_interruption(output, store, worker):
     rows = store.records()
     require(not any(row["kind"] == "collection" and row["key"][1] == "interrupted-install" for row in rows),
             "interruption happened after acknowledgement")
-    recovered = execute(store, "interrupted-install")
+    inspect = DockerWorker.inspect
+    reads = []
+    def single_disconnect(self, name, owner, scope, identifier=None):
+        if identifier is not None and not reads:
+            reads.append(identifier)
+            raise WorkerError("docker_disconnected", "Injected transient Docker inspection failure")
+        if identifier is not None:
+            reads.append(identifier)
+        return inspect(self, name, owner, scope, identifier)
+
+    with patch.object(DockerWorker, "inspect", single_disconnect):
+        recovered = execute(store, "interrupted-install")
+    require(len(reads) >= 2 and len(set(reads)) == 1, "the controller did not retry the previously bound worker")
     require(recovered["totals"] == [1, 1, 0] and execute(store, "interrupted-install") == recovered,
             "recovery did not install the result exactly once")
     missing = prepare(store, short["id"], "missing-return")
