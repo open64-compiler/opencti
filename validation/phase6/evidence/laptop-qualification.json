@@ -1,0 +1,92 @@
+{
+  "status": "qualified_current_laptop_workflows",
+  "review_date_local": "2026-12-02",
+  "implementation": "2d4c057be61820d6d9842f9e1ad7b9630a36cd7f",
+  "upstream_base": "a957c8e421a754092421c8892b0e598a3c23d70a",
+  "site_scope": {
+    "required": [
+      "Git-owned adoption",
+      "laptop CGI-style results, regression and debugging workflow"
+    ],
+    "out_of_scope": [
+      "SVN"
+    ],
+    "deferred": [
+      "multi-machine dTM"
+    ],
+    "production_cutover_performed": false
+  },
+  "worker_image": "sha256:29521275e9255467e82ba3d78b13460c5022903b274de98aa9c24fc1c129e5bf",
+  "checks": {
+    "combined": {
+      "reference_run": "d3e9c140fd715946b59b155f52859f4be6a2304f842bc9ae852728af26941496",
+      "candidate_run": "9b018fe99c021a0f3d94f6f24df4cded960a1c3a3629f7ffcd98f97c38a3930f",
+      "reference_passed_total": [
+        2,
+        2
+      ],
+      "candidate_passed_total": [
+        1,
+        2
+      ],
+      "regressed_test": "Regression/ProjectB/contract.c",
+      "controlled_change": "A shared compiler flag changed between combined runs. Both groups used the same Open64 worker.",
+      "browser_regression_and_filtered_failures": true,
+      "browser_created_retained_workspace": true,
+      "replay_exit_status": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1
+      },
+      "bundle_sha256": "68608e6ab9553af153067e403d17d5fb2db5f1f015b254a9b5a503b1d4b2341a"
+    },
+    "cpu": {
+      "perl_available": false,
+      "test_manager_available": false,
+      "cases": 4,
+      "archive_replay": "compile=0 run=0 compare=1",
+      "same_schedule_id_and_journal": true,
+      "route_switch_and_rollback": {
+        "approved_profile_selected": true,
+        "changed_plan_kept_legacy": true,
+        "rollback_preserved_history": true,
+        "final_default": "legacy"
+      }
+    },
+    "annotations": {
+      "mark_and_withdraw": true,
+      "raw_result": "DiffPgmOut",
+      "immutable_edit_history": 2,
+      "filtered_and_exported_known_failure": true,
+      "registry_result_tags": 48,
+      "javascript_errors": 0
+    },
+    "registry": {
+      "result_tags": 48,
+      "valid_options": 112,
+      "empty_property_label_discrepancies": 38,
+      "malformed_source_rows": 1
+    },
+    "git_adoption": {
+      "passed": [
+        "authority",
+        "API-01/API-03",
+        "ADP-01",
+        "ADP-02",
+        "ADP-03",
+        "regression",
+        "application",
+        "script"
+      ]
+    },
+    "history_dashboard": "pass_for_local_phase1_technical_subset"
+  },
+  "receipt_sha256": {
+    "combined": "c1b002b8905ba6b87e960bd1c6967d754c71400f094063c8027a995ac6996972",
+    "cpu": "6d39c1b2d32b747c44ac765f3ec1b8f9ac9db2cac64d2f7e6a974611d84f2b77",
+    "annotations": "853644fd7456b550f9142c03f896d4a71d726f1b10a48c0b9b3115fa401aa737",
+    "registry": "30e8349355111118e1c754e9ee5d6216b7f0cedc043effec83f3cbfac4c174e6",
+    "git_adoption": "db5a9db971cb6ebfa7c342294dccbeecd169b4b15d6dc838974e8a61fb4e0717",
+    "history_dashboard": "2f79a0e580c1fe443d1a5ed3b478ccd8fc86412c142480f577ad1ac891d93ddf"
+  }
+}

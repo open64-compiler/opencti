@@ -2,6 +2,8 @@
 
 Phase 6 in the [modernization plan](../../doc/guide/modernization-plan.md) requires native parity and reversible retirement of legacy modules. This candidate covers a Perl-free Open64 CPU campaign, local scheduling, and specific dashboard operations. The [parity matrix](parity.md) tracks the full release gate, including the site workflows that still need qualification.
 
+The [December 2 laptop qualification](evidence/laptop-qualification.json) records the agreed Git and CGI-style results scope. It includes the two-project browser drill-down, archived replay, Perl-free CPU run, scheduling, Git adoption and reversible routing. The two-project run used a deliberately changed shared compiler flag to exercise a regression. SVN is outside this release and multi-machine dTM is deferred.
+
 ## Perl-free Open64 CPU campaign
 
 Use a local `linux/amd64` Docker engine, a pinned Open64 image, and a private OpenCTI store. The native profile accepts literal `run.opt` and `extra.opt` settings, the supported C/C++ regression enrollment and hierarchy, negative compiler and runtime expectations, and the standard whitespace-insensitive output comparison. The standard comparator produces the original difference artifact and distinguishes a mismatch from a comparator error. Resolve selects the native profile explicitly and pins the resolved options with the test packet. Custom filters, unsupported drivers, and dynamic stock option evaluation require a separately qualified route.
