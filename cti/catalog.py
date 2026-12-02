@@ -20,7 +20,8 @@ PUBLIC_FIELDS = {
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
             "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
-                "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance"),
+                "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
+                "process_returncode", "target", "test_scope"),
     "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
 }
 

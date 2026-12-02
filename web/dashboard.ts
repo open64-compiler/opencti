@@ -7,7 +7,8 @@ type Run = {id: string; campaign_id: string; label: string; state: string; total
             log_digest?: string; regression?: Regression; approved_reference?: boolean};
 type Attempt = {id: string; label: string; status: string; category: string; raw_tag?: string; expected_rejection?: boolean;
                 baseline_id?: string; diagnostic_signal?: string; process_signal?: string;
-                failure_returncode?: number; launcher_returncode?: number; provenance?: {source: string; sha256: string}};
+                failure_returncode?: number; launcher_returncode?: number; process_returncode?: number;
+                target?: string; test_scope?: string; provenance?: {source: string; sha256: string}};
 type Page<T> = {items: T[]; total: number; next_offset: number | null};
 type Artifact = {path: string; required: boolean; sha256: string | null};
 type Preservation = {manifest_state: string; replay_state: string; missing: string[];
@@ -192,11 +193,14 @@ async function loadDetail(id: string) {
     fields.replaceChildren();
     addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
+    addField(fields, "Target", attempt.target);
+    addField(fields, "Test scope", attempt.test_scope);
     addField(fields, "Original baseline", attempt.baseline_id);
     addField(fields, "Baseline digest", baseline.original?.sha256);
     addField(fields, "Compiler diagnostic signal", attempt.diagnostic_signal);
     addField(fields, "Process termination signal", attempt.process_signal);
     addField(fields, "Compiler return code", attempt.failure_returncode);
+    addField(fields, "Process return code", attempt.process_returncode);
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;

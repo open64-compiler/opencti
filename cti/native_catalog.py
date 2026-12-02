@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import uuid
 
 from .adoption import load_config as load_adoption_config
+from .adapters import native_dsl
 from .adapters.regression_catalog import GLOBAL, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
 from .adapters.native_regression import Options, helper
 from .backends.docker import DockerWorker, PLATFORM, WorkerError
@@ -130,6 +131,18 @@ def collect_scripts(worker, packet, unit, options):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None):
     entries = archive_entries(raw)
+    if native_dsl.MANIFEST in entries:
+        if early or late or trusted_legacy_options or generation is not None or {"run.opt", "extra.opt"} & entries.keys():
+            fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
+        catalog = native_dsl.resolve(entries)
+        worker = native_dsl.worker_for(image)
+        tools = sorted({path for test in catalog["tests"] for path in test["recipe"]["dsl"]["tools"]})
+        native_dsl.check_worker(worker, tools)
+        packet = pack(entries)
+        plan = {"schema": native_dsl.PLAN, "image_id": image, "platform": PLATFORM,
+                "inputs_sha256": sha256(packet), "manifest_sha256": sha256(file_bytes(entries, native_dsl.MANIFEST)),
+                **catalog}
+        return pin_plan(store, packet, plan)
     if generation is not None:
         service, plan_id = generation
         entries = service.overlay(plan_id, entries)
@@ -164,6 +177,10 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
     if generation is not None:
         plan["adoption_generation"] = generation[1]
+    return pin_plan(store, packet, plan)
+
+
+def pin_plan(store, packet, plan):
     encoded = canonical(plan)
     if len(encoded) > BINARY_LIMIT:
         fail("plan_too_large", "The resolved plan exceeds the local object limit")
@@ -184,7 +201,7 @@ def retained_plan(store, plan_id):
     if pin is None:
         fail("unknown_plan", "No native plan is pinned under that ID")
     plan = json.loads(store.read_object(plan_id, max_bytes=BINARY_LIMIT))
-    if plan.get("schema") not in (PLAN, LOCAL_PLAN) or plan.get("inputs_sha256") != pin.get("inputs_sha256"):
+    if plan.get("schema") not in (PLAN, LOCAL_PLAN, native_dsl.PLAN) or plan.get("inputs_sha256") != pin.get("inputs_sha256"):
         raise StoreError("pinned native plan identity does not match")
     return {"id": plan_id, **plan}
 
@@ -194,24 +211,26 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
     run_key = uuid.uuid4().hex if run_key is None else run_key
     if not RUN_KEY.fullmatch(run_key) or (rerun_of is not None and not RUN_KEY.fullmatch(rerun_of)):
         fail("invalid_run_key", "Use 1–64 letters, digits, underscores or hyphens for run keys")
-    run_key_path = [CAMPAIGN, run_key]
+    campaign = native_dsl.CAMPAIGN if plan["schema"] == native_dsl.PLAN else CAMPAIGN
+    run_key_path = [campaign, run_key]
     run_id = identity("run", run_key_path)
     parent = None
     if rerun_of is not None:
-        parent_path = [CAMPAIGN, rerun_of]
+        parent_path = [campaign, rerun_of]
         original = next((row["data"] for row in store.records()
                          if row["kind"] == "run" and row["key"] == parent_path), None)
         if run_key == rerun_of or original is None or original.get("native_plan_id") != plan_id:
             fail("rerun_plan_mismatch", "Rerun a different run key using its original pinned plan")
         parent = identity("run", parent_path)
     batch = Batch()
-    batch.add("campaign", [CAMPAIGN], {"label": "Native regression plans", "group": "local-execution"})
+    label = "Native Open64 DSL" if campaign == native_dsl.CAMPAIGN else "Native regression plans"
+    batch.add("campaign", [campaign], {"label": label, "group": "local-execution"})
     batch.add("run", run_key_path, {"label": run_key, "state": "planned", "totals": None,
                                    "native_plan_id": plan_id, "rerun_of": parent}, [plan_id])
     attempts = []
     for test in plan["tests"]:
         key = [*run_key_path, test["id"], "original"]
-        batch.add("test", [CAMPAIGN, test["id"]], {"label": test["id"]})
+        batch.add("test", [campaign, test["id"]], {"label": test["id"]})
         batch.add("attempt", key, {"label": test["id"], "status": "planned", "category": "planned",
                                    "preservation": "unavailable", "native_plan_id": plan_id,
                                    "resolved_options": test["options"]}, [plan_id])
@@ -224,7 +243,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
-    resolve = actions.add_parser("resolve", help="resolve and pin a regression packet")
+    resolve = actions.add_parser("resolve", help="resolve and pin a stock or Open64 DSL packet")
     resolve.add_argument("--archive", type=Path, required=True)
     resolve.add_argument("--image", required=True)
     resolve.add_argument("--early", default=[], action="append", metavar="NAME=VALUE")

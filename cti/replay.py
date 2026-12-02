@@ -13,6 +13,7 @@ from tools.cti_session.capture import SessionError
 from tools.cti_session.cli import Sessions
 from tools.cti_session.portable import bundle_bytes, document
 
+from .adapters import native_dsl
 from .api import APIError, Payload
 from .ingest import BINARY_LIMIT, ROOT, archive_files, row
 from .records import StoreError
@@ -51,7 +52,7 @@ def portable_sources(records):
             yield key, plan, roles
 
 
-def work_packet(raw, unit, stem, sources, *, master=True):
+def work_packet(raw, unit, stem, sources, *, master=True, dsl=False):
     prefix = f"work/{unit}/"
     entries = {name: data for name, data in archive_files(raw).items() if name.startswith(prefix) or name == "work/TMEnv"}
     saved_env = f"{prefix}{stem}.env"
@@ -74,7 +75,9 @@ def work_packet(raw, unit, stem, sources, *, master=True):
             alias.linkname = BASELINE + "/expected.out"
             archive.addfile(alias)
     phases = {}
-    for phase, suffixes in (("compile", ("compile", "link")), ("run", ("run",)), ("compare", ("compare-out",))):
+    candidates = ((name, (name,)) for name in native_dsl.PHASES) if dsl else (
+        ("compile", ("compile", "link")), ("run", ("run",)), ("compare", ("compare-out",)))
+    for phase, suffixes in candidates:
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
         if scripts:
             phases[phase] = scripts
@@ -97,7 +100,8 @@ def payload(store, attempt_id, plan, roles):
     if baseline is not None and expected != baseline:
         raise SessionError("Original replay baseline does not match the retained input packet")
     raw = store.read_object(roles["results.tar"], max_bytes=BINARY_LIMIT)
-    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None)
+    dsl = plan.get("dsl")
+    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None, dsl=dsl is not None)
     blobs = {}
     trees = []
 
@@ -111,8 +115,15 @@ def payload(store, attempt_id, plan, roles):
     mount("inputs", INPUT_ROOT, pack({"inputs/" + name: entry for name, entry in inputs.items()}), False)
     dependencies = {name: entry for name, entry in inputs.items() if name.startswith("dependencies/")}
     if dependencies:
-        mount("dependencies", INPUT_ROOT + "/dependencies", pack(dependencies), True)
-    requirements = [{"role": "compiler", "path": "/opt/open64/bin/opencc", "executable": True}]
+        mount("dependencies", native_dsl.DEPENDENCIES if dsl else INPUT_ROOT + "/dependencies", pack(dependencies), True)
+    tools = dsl["tools"] if dsl else ["/opt/open64/bin/opencc"]
+    requirements = [{"role": "compiler" if not dsl else "toolchain", "path": path, "executable": True} for path in tools]
+    if dsl:
+        for item in dsl["oracle"]:
+            path = item["path"]
+            if sha256(file_bytes(inputs, path)) != item["sha256"]:
+                raise SessionError("The replay oracle differs from the original DSL plan")
+            requirements.append({"role": "oracle", "path": native_dsl.DEPENDENCIES + "/" + path.removeprefix("dependencies/"), "sha256": item["sha256"]})
     if baseline is not None:
         mount("baseline", BASELINE, pack({"baseline/expected.out": Entry(0o444, baseline)}), True)
         requirements.append({"role": "baseline", "path": BASELINE + "/expected.out", "sha256": sha256(baseline)})
@@ -120,7 +131,7 @@ def payload(store, attempt_id, plan, roles):
         "schema": "cti-session/v1", "attempt_id": attempt_id, "platform": plan["platform"],
         "image": {"id": plan["image_id"]}, "trees": trees, "work_tree": "work",
         "test_directory": unit, "environment": "opencti-replay.env", "phases": phases,
-        "capture_profile": "phase3-native" if native else "phase2-local", "capture_files": roles,
+        "capture_profile": "phase4-open64-dsl" if dsl else "phase3-native" if native else "phase2-local", "capture_files": roles,
         "requirements": requirements,
     }
     return spec, bundle_bytes("opencti.session-bundle/v1", {"attempt_id": attempt_id},

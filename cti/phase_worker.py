@@ -68,7 +68,13 @@ def tail(path):
         return stream.read(STREAM_LIMIT)
 
 
-def decide(phase, steps, actual, work):
+def valid_output(work, name):
+    path = work / name
+    return (path.resolve().is_relative_to(work) and not path.is_symlink() and path.is_file()
+            and path.stat().st_nlink == 1 and path.stat().st_size > 0)
+
+
+def decide(phase, steps, actual, work, stderr=b""):
     last = steps[-1]
     mode = phase['mode']
     if last['timed_out']:
@@ -78,6 +84,20 @@ def decide(phase, steps, actual, work):
             return 'failed', 'CompareInternalError'
         return 'incomplete', 'PhaseUnavailable'
     rejected = last['returncode'] != 0
+    if phase.get('compiler_phase') and rejected and (last['signal'] is not None
+            or b'### Assertion failure' in stderr or b'Segmentation fault in ' in stderr
+            or b'Signal: Illegal instruction in ' in stderr):
+        return 'failed', 'CompilerCrash'
+    if mode == 'diagnostic':
+        expected = phase['diagnostic']
+        if not rejected:
+            return 'failed', 'CompileBadPass'
+        if expected['stderr_contains'].encode() in stderr and last['returncode'] == expected.get('exit_code', last['returncode']):
+            return 'expected_rejection', 'SuccessExec'
+        return 'failed', 'DiagnosticMismatch'
+    if mode == 'exit_compare' and rejected:
+        mismatch = len(steps) == len(phase['argv']) and last['returncode'] == 1
+        return 'failed', 'DiffPgmOut' if mismatch else 'CompareInternalError'
     if mode == 'negative':
         if rejected and last['signal'] is None:
             return 'expected_rejection', 'SuccessExec'
@@ -100,6 +120,8 @@ def decide(phase, steps, actual, work):
             return 'failed', 'ExecErr'
         if marker.stat().st_size:
             return 'failed', 'DiffPgmOut'
+    if any(not valid_output(work, name) for name in phase.get('outputs', ())):
+        return 'failed', 'MissingPhaseOutput'
     return 'continue', None
 
 
@@ -107,6 +129,9 @@ def recipe(work, stem, phase):
     name = phase['name']
     script = work / f'{stem}.{phase.get("suffix", name)}.sh'
     lines = ['#!/bin/bash', 'set -e']
+    outputs = phase.get('outputs', [])
+    if outputs:
+        lines.append('rm -f -- ' + shlex.join(outputs))
     if phase.get('marker'):
         lines.append('rm -f -- ' + shlex.quote(phase['marker']))
     if phase.get('output'):
@@ -130,6 +155,9 @@ def recipe(work, stem, phase):
         if phase.get('echo_exit'):
             redirect += f'; printf "%s exit status: %s\\n" {shlex.quote(stem)} "$status"'
         lines += [f'{{ {redirect}; }} > {out}', f'rm -f {out}.1 {out}.2', 'exit "$status"']
+    for output in outputs:
+        artifact = shlex.quote(output)
+        lines.append(f'test -f {artifact} && ! test -L {artifact} && test -s {artifact} || exit 1')
     script.write_text('\n'.join(lines) + '\n')
     script.chmod(0o755)
 
@@ -181,6 +209,9 @@ def main():
             break
         if phase.get('marker'):
             (work / phase['marker']).unlink(missing_ok=True)
+        for output in phase.get('outputs', ()):
+            (work / output).parent.mkdir(parents=True, exist_ok=True)
+            (work / output).unlink(missing_ok=True)
         steps = []
         for index, argv in enumerate(phase['argv']):
             steps.append(run_command(argv, name, work, env, phase['timeout'], index))
@@ -199,11 +230,21 @@ def main():
         if name in ('compile', 'link'):
             with (work / f'{stem}.err').open('ab') as diagnostics:
                 diagnostics.write(out + err)
-        disposition, tag = decide(phase, steps, out, work)
-        if not full_output and (phase.get('output') or phase['mode'] == 'compare') and not steps[-1]['timed_out']:
+        disposition, tag = decide(phase, steps, out, work, err)
+        if not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic'}) and not steps[-1]['timed_out']:
             disposition, tag = 'incomplete', 'OutputLimit'
         observed = {'phase': name, 'steps': steps, 'disposition': disposition, 'tag': tag,
                     'exit_check': phase['mode'] != 'unchecked'}
+        if phase.get('compiler_phase'):
+            if steps[-1]['signal'] is not None:
+                observed['process_signal_name'] = signal.Signals(steps[-1]['signal']).name
+            if b'Segmentation fault in ' in err:
+                observed['diagnostic_signal'] = 'SIGSEGV'
+            elif b'Signal: Illegal instruction in ' in err:
+                observed['diagnostic_signal'] = 'SIGILL'
+        if 'outputs' in phase:
+            observed['outputs'] = {name: (work / name).stat().st_size if valid_output(work, name) else None
+                                   for name in phase['outputs']}
         if phase.get('marker'):
             marker = work / phase['marker']
             observed['marker_bytes'] = marker.stat().st_size if marker.is_file() and not marker.is_symlink() else None

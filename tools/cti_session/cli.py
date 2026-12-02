@@ -13,7 +13,7 @@ import subprocess
 import sys
 import uuid
 
-from .capture import SessionError, digest, import_capture, load, normalize, snapshot_archives
+from .capture import PHASES, SessionError, digest, import_capture, load, normalize, snapshot_archives
 from .portable import BUNDLE_LIMIT, bundle_bytes, unpack_bundle
 
 HERE = Path(__file__).resolve().parent
@@ -363,7 +363,7 @@ def main(argv=None):
     listing.add_argument('--json', action='store_true')
     phase = sub.add_parser('phase', help='Run a captured phase in the private session')
     phase.add_argument('session_id')
-    phase.add_argument('phase', choices=('compile', 'run', 'compare'))
+    phase.add_argument('phase', choices=PHASES)
     export = sub.add_parser('export', help='Export private edits as a derived workspace bundle')
     export.add_argument('session_id')
     export.add_argument('--output', type=Path, required=True)

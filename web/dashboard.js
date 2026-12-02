@@ -177,11 +177,14 @@ async function loadDetail(id) {
     fields.replaceChildren();
     addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
+    addField(fields, "Target", attempt.target);
+    addField(fields, "Test scope", attempt.test_scope);
     addField(fields, "Original baseline", attempt.baseline_id);
     addField(fields, "Baseline digest", baseline.original?.sha256);
     addField(fields, "Compiler diagnostic signal", attempt.diagnostic_signal);
     addField(fields, "Process termination signal", attempt.process_signal);
     addField(fields, "Compiler return code", attempt.failure_returncode);
+    addField(fields, "Process return code", attempt.process_returncode);
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;

@@ -7,6 +7,8 @@ import re
 import shutil
 import tarfile
 
+PHASES = ("frontend", "lower", "inspect-ir", "codegen", "compile", "run", "compare")
+
 
 class SessionError(Exception):
     pass
@@ -125,7 +127,7 @@ def normalize(spec):
     spec['environment_path'] = spec['cwd'] + '/' + environment
     if 'phases' in spec:
         phases = spec['phases']
-        if (not isinstance(phases, dict) or set(phases) - {'compile', 'run', 'compare'}
+        if (not isinstance(phases, dict) or set(phases) - set(PHASES)
                 or any(not isinstance(recipes, list) or not 1 <= len(recipes) <= 2
                        or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_+.-]+\.sh', name)
                               for name in recipes) for recipes in phases.values())):

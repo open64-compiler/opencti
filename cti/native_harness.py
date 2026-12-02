@@ -9,10 +9,11 @@ import sys
 import tarfile
 import time
 
+from .adapters import native_dsl
 from .adapters.native_regression import regression_recipe
 from .adapters.native_wrappers import application_recipe, script_recipe
 from .adapters.regression_catalog import fail
-from .backends.docker import DockerWorker, LIMITS, WorkerError
+from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, archive_files, row
 from .native_catalog import CAMPAIGN, RUN_KEY, retained_plan
@@ -25,7 +26,7 @@ EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
            f'tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}\n'
            'exec /usr/bin/python3 /cti-input/worker.py')
 VERDICTS = {"passed", "failed", "incomplete", "cancelled"}
-ADAPTERS = {"regression": regression_recipe, "application": application_recipe, "script": script_recipe}
+ADAPTERS = {"regression": regression_recipe, "application": application_recipe, "script": script_recipe, "dsl": native_dsl.dsl_recipe}
 
 
 def dispatch_boundary(name):
@@ -39,7 +40,11 @@ def latest(records, kind, key):
 def get_run(records, run_key):
     if not RUN_KEY.fullmatch(run_key):
         fail("invalid_run_key", "Use the key of a prepared native run")
-    record = latest(records, "run", [CAMPAIGN, run_key])
+    matches = [record for campaign in (CAMPAIGN, native_dsl.CAMPAIGN)
+               if (record := latest(records, "run", [campaign, run_key])) is not None]
+    if len(matches) > 1:
+        raise StoreError("native run key is ambiguous")
+    record = matches[0] if matches else None
     if record is None:
         fail("unknown_run", "The native run has not been prepared")
     return record
@@ -112,7 +117,8 @@ class NativeHarness:
     def __init__(self, store, plan):
         self.store = store
         self.plan = plan
-        self.worker = DockerWorker(plan["image_id"])
+        self.dsl = plan["schema"] == native_dsl.PLAN
+        self.worker = native_dsl.worker_for(plan["image_id"]) if self.dsl else DockerWorker(plan["image_id"])
         self.packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
         self.entries = archive_entries(self.packet)
         self.scope = sha256(canonical(str(store.root.resolve())))
@@ -169,12 +175,32 @@ class NativeHarness:
             batch.add("baseline", [baseline_id], {"label": "Original native comparison master", "sha256": digest}, [digest])
             details = {"native_baseline_id": baseline_id,
                        "native_replay": {**replay, "baseline_path": source, "baseline_sha256": digest}}
+        if recipe.get("dsl"):
+            metadata = recipe["dsl"]
+            details.update(target=metadata["target"], test_scope=metadata["scope"])
+            if acknowledge:
+                details["native_replay"] = {**replay, "dsl": metadata}
+            oracle = metadata["oracle"]
+            if oracle:
+                manifest = canonical({"files": oracle})
+                digest = batch.data(manifest)
+                files["oracle-manifest.json"] = manifest
+                baseline_id = "native-dsl-oracle:" + digest
+                batch.add("baseline", [baseline_id], {"label": "Original DSL oracle", "sha256": digest}, [digest])
+                details["native_baseline_id"] = baseline_id
+            failed = next((phase for phase in report["phases"] if phase["disposition"] == "failed"), None)
+            if failed:
+                step = failed["steps"][-1]
+                details.update(process_signal=failed.get("process_signal_name"), diagnostic_signal=failed.get("diagnostic_signal"),
+                               process_returncode=step["returncode"])
         for index, observation in enumerate(report["phases"], 1):
             name = observation["phase"]
             step = observation["steps"][-1]
             batch.add("phase", [*key, name], {"phase": name, "order": index,
                                             "outcome": observation["disposition"], "recipe": name,
-                                            "process_signal": step["signal"], "failure_returncode": step["returncode"]})
+                                            "process_signal": observation.get("process_signal_name", step["signal"]),
+                                            "diagnostic_signal": observation.get("diagnostic_signal"),
+                                            "failure_returncode": step["returncode"]})
             batch.add("event", [*key, f"phase.{name}"], {"sequence": index, **observation})
         batch.records.append(update(attempt, {**details, "status": state, "category": state, "raw_tag": report["tag"],
                                                "preservation": "inspection_only", "native_result": report,
@@ -206,6 +232,28 @@ class NativeHarness:
             raise StoreError("the native work spool is not a private directory")
         shutil.rmtree(root)
 
+    def dependencies(self):
+        return {name.removeprefix("dependencies/"): entry for name, entry in self.entries.items()
+                if name.startswith("dependencies/") and entry.data is not None}
+
+    def stage_dependencies(self, directory):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        for name, entry in self.dependencies().items():
+            path = directory / name
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not path.resolve().is_relative_to(directory.resolve()):
+                raise StoreError("the native dependency spool is outside its workspace")
+            atomic_write(path, entry.data, mode=0o500 if entry.mode & 0o111 else 0o400)
+
+    def verify_dependencies(self, directory):
+        expected = self.dependencies()
+        if (directory.is_symlink() or not directory.is_dir()
+                or any(path.is_symlink() for path in directory.rglob("*"))
+                or {item.relative_to(directory).as_posix() for item in directory.rglob("*") if item.is_file()}
+                   != set(expected)
+                or any(read_regular(directory / name) != entry.data for name, entry in expected.items())):
+            raise StoreError("the mounted DSL dependencies do not match the pinned packet")
+
     def attempt(self, key, recipe):
         identifier = identity("attempt", key)
         name = f"opencti-native-{self.scope[:16]}-{identifier}"
@@ -223,26 +271,35 @@ class NativeHarness:
             if cancelled(records, key[1]):
                 self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "cancelled"}, {}, None, recipe)
                 return
-            self.worker.preflight(identifier[:12])
+            if self.dsl:
+                native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
+            else:
+                self.worker.preflight(identifier[:12])
             dispatch = {"engine": self.worker.engine_id(), "scope": self.scope, "container_id": None,
                         "recipe_sha256": digest, "program_sha256": sha256(program)}
             for filename, data in (("recipe.json", encoded), ("worker.py", program), ("inputs.tar", self.packet)):
                 atomic_write(root / "input" / filename, data)
+            if self.dsl:
+                self.stage_dependencies(root / "input" / "dependencies")
             attempt = update(attempt, {"status": "running", "native_dispatch": dispatch})
             self.store.commit("native-dispatch:" + identifier, [attempt])
         if (dispatch["scope"] != self.scope or dispatch["recipe_sha256"] != digest or dispatch["program_sha256"] != sha256(program)
                 or any(read_regular(root / "input" / filename) != data for filename, data in (
                     ("recipe.json", encoded), ("worker.py", program), ("inputs.tar", self.packet)))):
             raise StoreError("native staged inputs or controller scope differ from the committed dispatch")
+        if self.dsl:
+            self.verify_dependencies(root / "input" / "dependencies")
         self.engine(dispatch)
         container = self.inspect(name, identifier, dispatch["container_id"])
         stopped_reason = None
         if container is None and dispatch["container_id"]:
             stopped_reason = "WorkerLost"
         elif container is None and not cancelled(self.store.records(), key[1]):
-            self.worker.create(name, identifier, self.scope, ["/bin/bash", "-ec", EXECUTE],
-                               [(root / "input", "/cti-input", True), (root / "output", "/cti-output", False)],
-                               LIMITS["timeout_seconds"])
+            mounts = [(root / "input", "/cti-input", True), (root / "output", "/cti-output", False)]
+            if self.dsl:
+                mounts.append((root / "input" / "dependencies", native_dsl.DEPENDENCIES, True))
+            self.worker.create(name, identifier, self.scope, ["/bin/bash", "-ec", EXECUTE], mounts,
+                               self.worker.limits["timeout_seconds"])
             container = self.inspect(name, identifier)
             if container is None:
                 raise WorkerError("worker_unavailable", "The native worker was not observed after creation")

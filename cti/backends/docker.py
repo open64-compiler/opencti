@@ -39,19 +39,20 @@ class Container:
 
 
 class DockerWorker:
-    def __init__(self, image):
+    def __init__(self, image, *, limits=None):
         if not isinstance(image, str) or not IMAGE_ID.fullmatch(image):
             raise ValueError("Docker worker image must be a full sha256 image ID")
         self.image = image
+        self.limits = LIMITS if limits is None else limits
 
     def options(self, name, owner):
         return [
             "--pull=never", "--platform", PLATFORM,
             "--name", name, "--label", f"{OWNER_LABEL}={owner}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m", "--shm-size", "16m",
-            "--cpus", str(LIMITS["cpus"]), "--memory", f'{LIMITS["memory_mib"]}m',
-            "--pids-limit", str(LIMITS["pids"]), "--ulimit", "fsize=8388608:8388608",
+            "--read-only", "--tmpfs", f'/tmp:rw,exec,nosuid,nodev,size={self.limits.get("tmpfs_mib", 64)}m', "--shm-size", "16m",
+            "--cpus", str(self.limits["cpus"]), "--memory", f'{self.limits["memory_mib"]}m',
+            "--pids-limit", str(self.limits["pids"]), "--ulimit", "fsize=8388608:8388608", "--ulimit", "core=0:0",
         ]
 
     @staticmethod
@@ -68,7 +69,7 @@ class DockerWorker:
         if not endpoint.startswith("unix://"):
             raise WorkerError("docker_not_local", "Select a local Unix-socket Docker context")
 
-    def preflight(self, owner):
+    def verify_runtime(self):
         self.require_local()
         try:
             engine = subprocess.check_output(
@@ -94,6 +95,9 @@ class DockerWorker:
             raise WorkerError("incompatible_image", "The pinned worker must be a linux/amd64 image")
         if (image.get("Config") or {}).get("Volumes"):
             raise WorkerError("incompatible_image", "Worker declares an unapproved image volume")
+
+    def preflight(self, owner):
+        self.verify_runtime()
         code, raw, state = self.run(
             f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", PROBE], [], timeout=10,
         )
