@@ -133,3 +133,10 @@ Changing the default to native requires a named owner approval and the
 qualification receipt for the exact plan, units, and runtime. Restore the
 stock route with `cti.campaign_routes --config "$routes" set-default legacy`.
 The retained native attempt history and session bundles remain available.
+
+## Local qualification
+
+The [G3 qualification record](evidence/g3-qualification.json) identifies the
+verified implementation, pinned images, campaign, and acceptance receipts.
+The routing exercise used a disposable configuration. G3 owner approval is
+pending for the named local CPU campaign.

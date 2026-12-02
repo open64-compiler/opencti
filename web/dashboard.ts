@@ -190,7 +190,7 @@ async function loadDetail(id: string) {
     get("detail-heading").textContent = attempt.label;
     const fields = get("detail-fields");
     fields.replaceChildren();
-    addField(fields, "Legacy result", attempt.raw_tag);
+    addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Original baseline", attempt.baseline_id);
     addField(fields, "Baseline digest", baseline.original?.sha256);

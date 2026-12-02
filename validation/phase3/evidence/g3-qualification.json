@@ -1,0 +1,123 @@
+{
+  "schema": "opencti.phase3-qualification-record/v1",
+  "gate": "G3",
+  "status": "technical_checks_passed_owner_approval_pending",
+  "verified_implementation_revision": "bf13ba8dd48f5c595d6f72b4e0bdb460cc4ca9ce",
+  "check_time": "2026-12-02T02:40:37.606323+00:00",
+  "campaign": "local-open64-cpu",
+  "qualified_units": [
+    "Regression/Normal"
+  ],
+  "qualified_plan": "ae7536d32537f5ba451b41883cb28121b35d5674826fcd96ce56353b32122e6b",
+  "runtime": {
+    "image": "sha256:5068a063373f2f2438b487ac7d5efcbf6a9c4c778d39cc2c2c257c098ca873ad",
+    "application_image": "sha256:04d3dfb105f9cd27ab6691f1bbe69bca551bf64fcb807d58c00f28c3fa91b37d",
+    "platform": "linux/amd64"
+  },
+  "acceptance": {
+    "path_on_laptop": "output/phase3-local-gate.fZqMTt/gate/summary.json",
+    "sha256": "025baa6b5a34a02a23809eb8739729a0a91f080528c81b6f87372debce8ac8e9"
+  },
+  "campaign_receipt": {
+    "path_on_laptop": "output/phase3-local-gate.fZqMTt/gate/p307/qualification.json",
+    "sha256": "fed01feb0951386079ff6a78e799a527fcff954cd615ba7d72bb7b136259b8da"
+  },
+  "results": {
+    "P3-01": "stock option and discovery parity, pinned preparation and restore",
+    "P3-02": {
+      "native": [
+        9,
+        3,
+        6
+      ],
+      "stock": [
+        9,
+        4,
+        5
+      ],
+      "totals_order": [
+        "total",
+        "passed",
+        "failed"
+      ],
+      "interruption_controls": [
+        "cancel_before",
+        "cancel_running",
+        "missing",
+        "recovered",
+        "timeout"
+      ],
+      "unmapped_tag_preserved": true
+    },
+    "P3-03": "C and C++ direct and group stock controls, distinct test IDs and archive replay",
+    "P3-04": {
+      "native": [
+        7,
+        1,
+        6
+      ],
+      "generated_state_replayed": true
+    },
+    "P3-05": {
+      "native": [
+        4,
+        1,
+        3
+      ],
+      "collector_controls": [
+        "collector_failed",
+        "collector_timeout",
+        "empty_selection",
+        "missing_test_input",
+        "unsupported_iterations"
+      ]
+    },
+    "P3-06": {
+      "recovery_boundaries": [
+        "before_first_write",
+        "after_source",
+        "after_master",
+        "after_settings",
+        "after_parent_enrollment",
+        "before_ready",
+        "after_ready",
+        "before_ack"
+      ],
+      "ready_generation_verified": true
+    },
+    "P3-07": {
+      "shadow_cases": 4,
+      "tested_final_default": "legacy",
+      "replay_after_rollback": true
+    }
+  },
+  "intentional_corrections": {
+    "P0-D02": "A negative-runtime test that exits zero receives ExecBadPass.",
+    "P0-D04": "Failed application validation receives ExecErr even when a stale empty marker was supplied."
+  },
+  "supplemental_receipts": {
+    "SA01_historical_framework_identity": {
+      "path_on_laptop": "output/phase3-sa01.LCVYET/audit.json",
+      "sha256": "ae504abe1f3a67db15b8061ba207d29d7c26ecc091ec4dff5b39b2e56c5416c3"
+    },
+    "dashboard": {
+      "path_on_laptop": "output/phase3-dashboard.EMrMPh/receipt.json",
+      "sha256": "cfdc3e56fed79464d45ca7abf2408b63e0082f3fa0812e3af9664abbfdbd16e7"
+    },
+    "adoption_apply_and_rollback_http": {
+      "path_on_laptop": "output/phase3-adoption-http.I084FF/receipt.json",
+      "sha256": "38b0389ec9e197a5042530f5796127158e0defc67a6c7fe22f07848c4cc85769"
+    },
+    "live_docker_inspection_recovery": {
+      "path_on_laptop": "output/phase3-local-gate.qv4LTE/gate/p307/connection-recovery.json",
+      "sha256": "f9a9cc5e810ea50ed1d19462a07a61ad154f67e17f6c446f71b2b109fbdd1eaa"
+    }
+  },
+  "unqualified_integrations": [
+    "live SVN",
+    "vendor SDK suites",
+    "UTM performance",
+    "remote GPU production"
+  ],
+  "production_cutover_performed": false
+}

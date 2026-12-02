@@ -128,7 +128,8 @@ def check_http(output, service):
         client = {"Authorization": "Bearer " + TOKEN}
         preview = "/v1/adoption-plans"
         before = snapshots(service.root)
-        paths = [(preview, {"draft": "http"}), (preview + "/" + "0" * 64 + "/apply", None)]
+        unreviewed = preview + "/" + "0" * 64
+        paths = [(preview, {"draft": "http"}), (unreviewed + "/apply", None), (unreviewed + "/rollback", None)]
         for path, body in paths:
             for method, headers, expected in (("POST", {}, 401), ("POST", {**browser, "Origin": "https://foreign.invalid"}, 403),
                                                 ("POST", {**browser, "X-CTI-Intent": "forged"}, 403),
@@ -148,6 +149,14 @@ def check_http(output, service):
         status, payload = request(url, "POST", path, headers=browser)
         require(status == 200 and payload["data"]["state"] == "ready", str(payload))
         require(service.select(plan_id).exists(), "deliberate browser apply failed")
+        rollback = preview + "/" + plan_id + "/rollback"
+        before = snapshots(service.root)
+        for method in ("GET", "HEAD"):
+            require(request(url, method, rollback, headers=browser)[0] == 405, "navigation withdrew a ready generation")
+        require(before == snapshots(service.root), "navigation changed the ready generation")
+        status, payload = request(url, "POST", rollback, headers=client)
+        require(status == 200 and payload["data"]["state"] == "aborted", str(payload))
+        exception("generation_unavailable", service.select, plan_id)
     return observation
 
 
