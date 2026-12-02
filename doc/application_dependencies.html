@@ -24,6 +24,17 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <nav><a href="guide/index.html">CTI documentation</a></nav>
 <h1 id="installation">Installation</h1>
 <p><a href="guide/index.html">Documentation home</a></p>
+<h2 id="one-command-laptop-setup">One-command laptop setup</h2>
+<p>Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with example results.</p>
+<pre><code>(opencti_setup=$(mktemp) &amp;&amp; trap &#x27;rm -f &quot;$opencti_setup&quot;&#x27; EXIT &amp;&amp;
+  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
+  python3 &quot;$opencti_setup&quot; --demo --start)</code></pre>
+<p>Open the Run matrix URL printed by setup. Ctrl-C stops the dashboard. On macOS, the checkout, private result store and <code>start-dashboard</code> launcher are under <code>~/Library/Application Support/OpenCTI/laptop</code>. On Linux, the default is <code>$XDG_DATA_HOME/opencti/laptop</code>, or <code>~/.local/share/opencti/laptop</code> when that variable is unset.</p>
+<p>From a checkout that includes the installer, use the local script to reuse that checkout.</p>
+<pre><code>./tools/setup-opencti --checkout &quot;$PWD&quot; --demo --start</code></pre>
+<p>Omit <code>--start</code> to finish setup and print the launcher command. Omit <code>--demo</code> for a results-only dashboard. The examples live in a separate store. Pass <code>--state-dir /absolute/path/to/state</code> to reuse your results or <code>--install-dir /absolute/path/to/opencti-laptop</code> to choose a different installation directory. Repeating setup with the same options reuses the checkout and results and refreshes the launcher. Use <code>--port 0</code> if you want the dashboard to choose an available port. The service prints the assigned address when it starts.</p>
+<p>Demo setup also prints the command for the laptop Add_test example. Try it to preview and enroll a sample test in a disposable Git suite. <a href="guide/adding-tests.html#try-the-add-test-demo-on-your-laptop">Add_test walkthrough</a></p>
+<p>The laptop installer uses a sparse checkout to keep the framework and avoid case collisions in the bundled <code>cti_groups</code> tree. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. Demo mode prints a checklist for live H20 jobs. Confirm the SSH, Slurm, hardware and reservation settings with your site operator when you are ready to run on H20. <a href="guide/h20-gemm-quickstart.html#before-submitting-live-h20-jobs">Live H20 prerequisites</a></p>
 <h2 id="host-and-tool-requirements">Host and tool requirements</h2>
 <p>There is no top-level compile/install target. Most CTI infrastructure runs directly as Perl or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.</p>
 <table><thead><tr><th>Component</th><th>Requirements visible in the code</th></tr></thead><tbody>
@@ -36,7 +47,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td>Optional dashboard-to-Terminal adapter</td><td>Python 3 on the web service; macOS, Python 3.9+, Docker and the native URL handler on each developer&#x27;s Mac</td></tr>
 <tr><td>Documentation build</td><td>Python 3 standard library</td></tr>
 </tbody></table>
-<p>The old README names Perl 5.8 and Linux/HP-UX. There is no current compatibility test matrix. The shipped <code>bin/gmake</code> explicitly rejects non-Linux hosts, and shell scripts contain <code>[[ ... ]]</code>; a generic POSIX <code>/bin/sh</code> is not sufficient for every path. macOS can be used to inspect the source and build these docs, but is not a verified test host.</p>
+<p>The historical driver deployment named Perl 5.8 and Linux/HP-UX. The shipped <code>bin/gmake</code> requires Linux, and several legacy scripts require shells that support <code>[[ ... ]]</code>. The modern laptop workflow runs the dashboard on macOS and uses a pinned Linux worker for local compiler execution.</p>
 <p>Evidence: <a href="../configure.pl">configuration checks</a>, <a href="../Scripts/saveOpt2Env">option loader</a>, <a href="../bin/gmake">make wrapper</a>, <a href="../Scripts/drivers/lib/applicationDriver.pm">application driver</a>.</p>
 <h2 id="obtain-a-complete-checkout">Obtain a complete checkout</h2>
 <pre><code>git clone https://github.com/open64-compiler/opencti.git
@@ -66,6 +77,11 @@ cd opencti</code></pre>
 <p>For dTM worker definitions, native load monitors, Java rebuilding, and the web document root, continue with <a href="guide/distributed.html">distributed testing</a>. For application dependencies, inspect the selected unit&#x27;s <code>tmconfig</code>, <code>Src/Makefile.CTI</code>, and upstream installation notes.</p>
 <h1 id="adding-regression-and-application-tests">Adding regression and application tests</h1>
 <p><a href="guide/index.html">Documentation home</a></p>
+<h2 id="try-the-add-test-demo-on-your-laptop">Try the add-test demo on your laptop</h2>
+<p>With Git and Python 3.9 or later, run this from your OpenCTI checkout.</p>
+<pre><code>./tools/add-test-demo</code></pre>
+<p>The demo creates a disposable Git suite and previews the source, expected output, unit settings, and parent <code>CHILDREN</code> change for <code>Regression/Hello/hello.c</code>. It applies the review to an isolated generation and checks that selecting <code>Regression</code> discovers both the existing test and the newly enrolled one. The command prints the staged <code>CTI_GROUPS</code> path so you can inspect the files. Enrollment and discovery run on the laptop.</p>
+<p>Run <code>./tools/add-test-demo --preview-only</code> to inspect the diff first. Then run the command it prints to apply the same reviewed plan. Repeating that command reuses the generation. The fixture uses the native Git enrollment API described in the <a href="../validation/phase3/README.md#reviewed-git-enrollment">reviewed enrollment guide</a>.</p>
 <h2 id="layout-and-enrollment">Layout and enrollment</h2>
 <pre><code>cti_groups/
   Regression/

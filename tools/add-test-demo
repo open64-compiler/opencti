@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Preview and apply a sample OpenCTI test in a disposable local Git repository."""
+
+import argparse
+import base64
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from cti import adoption
+from cti.adapters.regression_catalog import RegressionCatalog, setting
+from cti.native_catalog import OPEN64_DEFAULTS
+from cti.registries import registry
+from cti.snapshots import Entry
+from cti.store import atomic_write, canonical, sha256
+
+SCHEMA = "opencti.add-test-demo/v1"
+PARENT = "cti_groups/Regression/tmconfig"
+UNIT = "Regression/Hello"
+EXISTING_TEST = "Regression/Existing/existing.c"
+ENROLLED_TEST = f"{UNIT}/hello.c"
+EXISTING_MASTER = "cti_groups/Regression/Existing/Masters/existing.out"
+BASE_FILES = {
+    PARENT: b"CHILDREN=Existing\nUNIT_DRIVER=regression.pl\nMASTER_FILE_PATH=../Masters\n",
+    "cti_groups/Regression/Existing/Src/existing.c": (
+        b'#include <stdio.h>\nint main(void) { puts("existing"); return 0; }\n'
+    ),
+    EXISTING_MASTER: b"existing\n",
+}
+
+
+def change(role, path, data, before=None):
+    return {"role": role, "path": path, "before_sha256": before, "mode": 0o644,
+            "content_base64": base64.b64encode(data).decode("ascii")}
+
+
+def create_demo(workspace):
+    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if any(workspace.iterdir()):
+        raise ValueError(f"Choose an empty directory for a new demo. {workspace} already contains files.")
+    checkout, drafts = workspace / "demo-suites", workspace / "drafts"
+    checkout.mkdir(mode=0o700)
+    drafts.mkdir(mode=0o700)
+    adoption.git(checkout, "init", "-q")
+    for name, data in BASE_FILES.items():
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    adoption.git(checkout, "add", "--", "cti_groups")
+    adoption.git(checkout, "-c", "user.name=OpenCTI Demo", "-c", "user.email=demo@example.invalid",
+                 "commit", "-qm", "Sample suite before enrollment")
+
+    service = adoption.Adoption(checkout, workspace / "adoption", drafts)
+    unit_path = "cti_groups/" + UNIT
+    draft = {"backend": "git", "family": "regression", "unit": UNIT, "base_revision": service.head(),
+             "changes": [
+                 change("source", unit_path + "/Src/hello.c",
+                        b'#include <stdio.h>\nint main(void) { puts("Hello, OpenCTI!"); return 0; }\n'),
+                 change("master", unit_path + "/Masters/hello.out", b"Hello, OpenCTI!\n"),
+                 change("settings", unit_path + "/tmconfig",
+                        b"RUN_TESTS_PAD_OUTPUT=false\nRUN_TESTS_CHECK_EXIT=true\n"),
+                 change("parent_enrollment", PARENT, BASE_FILES[PARENT].replace(b"CHILDREN=Existing\n", b"CHILDREN=Existing Hello\n"),
+                        before=sha256(BASE_FILES[PARENT])),
+             ]}
+    atomic_write(drafts / "hello.json", canonical(draft), mode=0o600)
+    review = service.preview({"draft": "hello"})
+    atomic_write(workspace / "demo-review.json", canonical({"schema": SCHEMA, "plan_id": review["id"]}), mode=0o600)
+    return service, review["id"], review["changes"]
+
+
+def open_demo(workspace):
+    review = adoption.private_json(workspace / "demo-review.json", 1024)
+    if not isinstance(review, dict) or review.get("schema") != SCHEMA or "plan_id" not in review:
+        raise ValueError(f"{workspace} is not an Add_test demo workspace.")
+    service = adoption.Adoption(workspace / "demo-suites", workspace / "adoption", workspace / "drafts")
+    plan_id = review["plan_id"]
+    path, _, _, _ = service.paths(plan_id)
+    plan = adoption.stored(path, plan_id)
+    return service, plan_id, plan["changes"]
+
+
+def discover(entries):
+    options = {**OPEN64_DEFAULTS, "SELECTIONS": "Regression"}
+    effective = dict(setting(f"{key}={value}", "add-test-demo") for key, value in options.items())
+    customizable = [row["key"] for row in registry("options")["entries"]]
+    return [test["id"] for test in RegressionCatalog(entries, effective, customizable).resolve()["tests"]]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, help="use an empty directory or reopen a demo workspace")
+    parser.add_argument("--preview-only", action="store_true", help="show the reviewed changes before applying")
+    args = parser.parse_args()
+    if sys.version_info < (3, 9):
+        parser.error("Python 3.9 or later is required")
+    try:
+        workspace = args.workspace.expanduser() if args.workspace else Path(tempfile.mkdtemp(prefix="opencti-add-test-"))
+        workspace = workspace.resolve()
+        if (workspace / "demo-review.json").exists():
+            service, plan_id, changes = open_demo(workspace)
+        else:
+            service, plan_id, changes = create_demo(workspace)
+        base = {"groups/" + name.removeprefix("cti_groups/"): Entry(0o644, data) for name, data in BASE_FILES.items()}
+        print(f"Workspace {workspace}\nReviewed plan {plan_id}\n")
+        print("Discovered before enrollment")
+        print("\n".join(f"  {test}" for test in discover(base)))
+        print("\nReviewed changes")
+        for item in changes:
+            print(f"\n{item['role'].replace('_', ' ').capitalize()}")
+            print("".join(item["diff"] or ()), end="")
+        if args.preview_only:
+            print("\nApply this review in the same workspace")
+            print(shlex.join([str(ROOT / "tools/add-test-demo"), "--workspace", str(workspace)]))
+            return 0
+
+        service.apply(plan_id)
+        stage = service.select(plan_id)
+        discovered = discover(service.overlay(plan_id, base))
+        if set(discovered) != {EXISTING_TEST, ENROLLED_TEST} or len(discovered) != 2:
+            raise ValueError("The reviewed test did not appear in parent-group discovery")
+        if (stage / EXISTING_MASTER).read_bytes() != BASE_FILES[EXISTING_MASTER] or adoption.git(service.checkout, "status", "--porcelain"):
+            raise ValueError("The demo changed the existing master or base checkout")
+        print("\nDiscovered after enrollment")
+        print("\n".join(f"  {test}" for test in discovered))
+        print(f"\nReady generation {stage}\nCTI_GROUPS {stage / 'cti_groups'}")
+        print("Enrollment and discovery verified. Compilation and execution are separate steps.")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Add_test demo: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
