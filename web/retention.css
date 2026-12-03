@@ -1,0 +1,12 @@
+.retention-page { max-width: 59rem; }
+.retention-body { display: grid; gap: .85rem; padding: .8rem 1rem 1rem; border-top: 1px solid var(--line); }
+.retention-body dl { margin: 0; grid-template-columns: minmax(7rem, auto) minmax(0, 1fr); }
+.retention-controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; }
+#before { font: inherit; color: inherit; background: white; border: 1px solid #9eb1c0; border-radius: .33rem; padding: .43rem .62rem; }
+#before:focus-visible, .retention-confirm input:focus-visible { outline: 3px solid #0d8496; outline-offset: 2px; }
+.retention-confirm { display: flex; align-items: flex-start; gap: .45rem; }
+#apply { justify-self: start; }
+#apply:not(:disabled) { background: #902d40; border-color: #902d40; color: white; }
+#apply:not(:disabled):hover { background: #762535; }
+.retention-page td { white-space: normal; overflow-wrap: anywhere; }
+.retention-message { color: var(--teal); font-weight: 650; }

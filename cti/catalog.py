@@ -86,7 +86,8 @@ def bounded(rows, query):
 
 
 class Catalog:
-    def __init__(self, store, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
+    def __init__(self, store, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False,
+                 *, records=None):
         self.store = store
         self.sessions = sessions
         self.enable_annotations = enable_annotations
@@ -101,7 +102,8 @@ class Catalog:
         self.session_keys = {}
         self.objects = {}
         self.replay = Replay(store, session_state)
-        records = store.records()
+        if records is None:
+            records = store.records()
         self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
         approved_runs = {}
         remote_cases = {}
@@ -194,6 +196,10 @@ class Catalog:
     @property
     def run_regressions(self):
         return self.run_comparisons[1]
+
+    @property
+    def regression_predecessors(self):
+        return self.run_comparisons[2]
 
     def ordered_attempts(self):
         for item in self.ordered["attempt"]:

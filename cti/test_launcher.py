@@ -394,6 +394,8 @@ class TestLauncher:
         data = self.ticket(ticket, records)
         if data is None:
             raise APIError(404, "launch_not_found", "This submission is unavailable.")
+        if data.get("pruned"):
+            raise APIError(410, "launch_pruned", "This submission was removed by results retention.")
         index = self.index(records)
         return {"id": ticket, "compiler": data.get("compiler_label", data["selection"]["compiler"]),
                 "jobs": [self.job_status(job, index, self.result_prefix) for job in data["jobs"]]}

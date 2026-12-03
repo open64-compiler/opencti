@@ -45,6 +45,14 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>The demo simulates results using Python on your laptop. Sample submissions and saved groups are stored separately from your regular results.</p>
 <h2 id="submit-live-tests-from-the-dashboard">Submit live tests from the dashboard</h2>
 <p>Enable live browser submission to choose a configured target machine, compiler version, options and tests. Open **Run matrix** to follow the jobs and review results. <a href="../validation/test-launch/README.md">Web submission setup</a></p>
+<h2 id="review-and-prune-saved-results">Review and prune saved results</h2>
+<p>The **Run matrix** shows the newest results on the left in both **By date** and **By run time**.</p>
+<ol>
+<li>Open **Results retention** from the Run matrix and check the displayed results store path.</li>
+<li>Choose a cutoff date and select **Preview pruning**. The dashboard uses the date each run started in the dashboard host&#x27;s local time. The cutoff date itself is kept.</li>
+<li>Review the run count and estimated artifact space. Check the confirmation box and select **Prune runs** when you are ready to permanently remove those results. If the store changes after the preview, preview again.</li>
+</ol>
+<p>This manual operation applies to the primary store set by <code>--state-dir</code>. Active, incomplete, and undated runs are kept, along with approved baselines and evidence needed by retained regressions and debugging sessions. Files shared with retained records are kept. Additional stores opened with <code>--overview-source</code>, remote H20 staging, and standalone result directories are outside the scope of this page. The legacy <code>CLEAN</code> setting still controls temporary test work directories.</p>
 <h2 id="host-and-tool-requirements">Host and tool requirements</h2>
 <p>There is no top-level compile/install target. Most CTI infrastructure runs directly as Perl or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.</p>
 <table><thead><tr><th>Component</th><th>Requirements visible in the code</th></tr></thead><tbody>
