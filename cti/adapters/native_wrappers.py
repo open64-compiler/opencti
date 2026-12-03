@@ -12,7 +12,7 @@ def tree_files(entries, unit, subdir=None):
     return [[name, name.removeprefix(root)] for name in sorted(entries) if name.startswith(root)]
 
 
-def application_recipe(test, entries):
+def application_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, stem = test['unit'], test['name']
     files = tree_files(entries, unit)
@@ -37,7 +37,7 @@ def application_recipe(test, entries):
                        EXTRA_CXXFLAGS=opts.value('CXX_OPTIONS'), EXTRA_FFLAGS=opts.value('FC_OPTIONS'),
                        EXTRA_LIBS=' '.join(libs), SIMULATOR='', GMAKEROOT='/opt/cti/Scripts/gmake', LOCAL_OPT='', OPT='')
     make_values.update({name: opts.value(name) for name in opts.tokens('UNIT_MAKEVARS') if opts.value(name)})
-    command = ['/usr/bin/gmake']
+    command = ['/usr/bin/make' if native_only else '/usr/bin/gmake']
     if wrapper:
         command += ['-f', wrapper]
     jobs = opts.value('TEST_PARALLEL_FACTOR')
@@ -49,13 +49,13 @@ def application_recipe(test, entries):
     phases = []
     hooks = opts.tokens('APPLICATION_SETUP_HOOKS')
     if hooks:
-        phases.append(stage('setup', [[*helper(hook, unit), unit, f'{OUTPUT_ROOT}/work/{unit}'] for hook in hooks], opts.timeout()))
+        phases.append(stage('setup', [[*helper(hook, unit, native_only=native_only), unit, f'{OUTPUT_ROOT}/work/{unit}'] for hook in hooks], opts.timeout()))
     phases.append(stage('compile', [[*command, 'compile', *args]], opts.timeout()))
     if opts.yes('RUN_TESTS', True):
         generator = opts.value('APPLICATION_RUN_HOOK')
         if generator:
             script = stem + '.runhook.sh'
-            run = [[*helper(generator, unit), unit, script], ['/bin/bash', './' + script]]
+            run = [[*helper(generator, unit, native_only=native_only), unit, script], ['/bin/bash', './' + script]]
         else:
             run = [[*command, 'validate', *args]]
         phases.append(stage('run', run, opts.timeout(), 'marker', marker='compare.results'))
@@ -63,7 +63,7 @@ def application_recipe(test, entries):
             'application': True}
 
 
-def script_recipe(test, entries):
+def script_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
     stem = stem_of(PurePosixPath(name).name)
@@ -88,7 +88,7 @@ def script_recipe(test, entries):
     else:
         if not invoker:
             fail('invoker_unavailable', f'{test["id"]}: script invoker is missing')
-        command = helper(invoker, test['id'])
+        command = helper(invoker, test['id'], native_only=native_only)
     for path, _ in files:
         if path not in entries:
             fail('missing_test_input', f'The retained script input is missing: {path}')
@@ -97,6 +97,6 @@ def script_recipe(test, entries):
     phases = [stage('run', [[*command, name]], opts.timeout(), mode, output=output, failure='ScriptTestFailure')]
     baseline = {}
     if opts.yes('OUTPUT_COMPARE', True):
-        phases.append(output_comparison(test, entries, opts, output, stem, opts.timeout(), baseline))
+        phases.append(output_comparison(test, entries, opts, output, stem, opts.timeout(), baseline, native_only=native_only))
     return {'unit': work_unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases,
             'baseline': baseline}

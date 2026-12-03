@@ -4,14 +4,17 @@ from collections import defaultdict
 from http import HTTPStatus
 from pathlib import PurePosixPath
 import re
+import json
 import subprocess
 from threading import Event, Lock, Thread
 
 from .adapters import native_dsl
+from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
 from .catalog import identity
+from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
-from .native_catalog import CAMPAIGN, pin_plan, prepare, retained_plan
+from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
 from .native_harness import execute
 from .records import StoreError
 from .store import sha256
@@ -23,6 +26,8 @@ SUFFIXES = {".c", ".cpp", ".cxx", ".cc", ".C", ".f", ".F", ".f90", ".F90", ".f95
 
 def repository_tests(root):
     """List tracked candidates using Git path casing, including legacy units."""
+    if CATALOG.is_file():
+        return json.loads(CATALOG.read_bytes())
     command = ["git", "-C", str(root)]
     raw = subprocess.check_output([*command, "ls-tree", "-r", "-z", "--name-only", "HEAD", "cti_groups"], timeout=10)
     files = {item.decode(errors="surrogateescape").removeprefix("cti_groups/")
@@ -91,11 +96,16 @@ class TestLauncher:
                 if plan.get("launch_parent_plan"):
                     continue
                 plans.add(plan_id)
+                for test in plan["tests"]:
+                    tests[test["id"]] = test["unit"]
+                try:
+                    require_runnable(plan)
+                except ResolutionError:
+                    continue
                 image = plan["image_id"]
                 compilers[image] = self.labels.get(image, "Open64 · " + image[7:19])
                 for test in plan["tests"]:
                     test_id = test["id"]
-                    tests[test_id] = test["unit"]
                     # Prefer the first reviewed plan containing the test for this image.
                     bindings.setdefault((test_id, image), (store, plan))
             for entry in records:

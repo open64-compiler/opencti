@@ -284,7 +284,7 @@ class RegressionCatalog:
         for filename in sources:
             extension = filename.rsplit(".", 1)[1] if "." in filename else ""
             frontend = mapping.get(extension, raw_option(options, "TEST_LANG"))
-            if frontend not in ("CC", "CXX"):
+            if frontend not in ("CC", "CXX", "FC"):
                 fail("unsupported_frontend", f"{unit}/{name} requires an unavailable frontend for {filename}")
             source_files.append({**read_file(self.entries, prefix + path_name(filename)), "frontend": frontend})
         auxiliary = raw_option(options, "TEST_AUXFILES").split()

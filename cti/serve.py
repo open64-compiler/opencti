@@ -12,7 +12,7 @@ from threading import Lock
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
-from .docker_jobs import DockerJobs, load_docker_config
+from .distribution import NATIVE_RELEASE
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
 from .run_matrix import render_matrix
@@ -143,6 +143,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         sessions = SessionBindings(config)
     docker = client_token = source = approvals = None
     if docker_config is not None:
+        if NATIVE_RELEASE:
+            raise ValueError("Stock Docker jobs are unavailable in the native release")
+        from .docker_jobs import DockerJobs, load_docker_config
         path = docker_config.absolute()
         if path.resolve() == ROOT or ROOT in path.resolve().parents:
             raise ValueError("Docker configuration must be outside the checkout")

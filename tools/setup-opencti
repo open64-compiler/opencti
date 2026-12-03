@@ -82,6 +82,8 @@ def verify_launcher(launcher):
 
 def write_launcher(launcher, checkout, state, port, demo):
     command = [sys.executable, "-B", "-m", "cti.serve", "--state-dir", str(state), "--port", str(port)]
+    if (checkout / "cti/release-tests.json").is_file():
+        command += ["--enable-launcher", "--enable-replay"]
     if demo is not None:
         command += ["--overview-source", f"Example results={demo}"]
     with tempfile.TemporaryDirectory(prefix=".launcher-", dir=launcher.parent) as staging:
@@ -110,11 +112,16 @@ def main():
         import sqlite3  # The local results store uses Python's SQLite extension.
 
         install_dir = args.install_dir.expanduser().resolve()
-        checkout_path = args.checkout.expanduser() if args.checkout else install_dir / "checkout"
+        package = Path(__file__).resolve().parents[1]
+        bundled = (package / "cti/release-tests.json").is_file()
+        checkout_path = args.checkout.expanduser() if args.checkout else package if bundled else install_dir / "checkout"
         if checkout_path.is_symlink():
             verify_checkout(checkout_path)
         checkout = checkout_path.resolve()
         state = args.state_dir.expanduser().resolve() if args.state_dir else install_dir / "state"
+        packaged = (checkout / "cti/release-tests.json").is_file()
+        if packaged and args.demo:
+            raise ValueError("The native release uses a new or existing results store. Demo captures are in the source repository.")
         demo = install_dir / "demo-state" if args.demo else None
         launcher = install_dir / "start-dashboard"
         stores = (state, demo) if demo is not None else (state,)
@@ -126,7 +133,7 @@ def main():
         with (install_dir / ".setup.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             verify_launcher(launcher)
-            if args.checkout:
+            if args.checkout or bundled:
                 verify_checkout(checkout)
             else:
                 install_checkout(install_dir, checkout)
