@@ -21,8 +21,8 @@ FILES = (
     "tools/native-worker.Dockerfile", "tools/cti_reservation/README.md",
     "conf/TestLevelCustomizableOptions.conf", "conf/TestResultTypes.conf",
     "conf/SavedOptions.conf", "conf/UnsavedOptions.conf",
-    "doc/guide/h20-gemm-quickstart.html",
-    "validation/perl-free/README.md",
+    "doc/guide/h20-gemm-quickstart.html", "doc/guide/installation.html",
+    "validation/perl-free/README.md", "validation/test-launch/README.md",
 )
 LEGACY = {"cti/test_manager.py", "cti/docker_jobs.py", "cti/docker_collection.py", "cti/campaign_routes.py"}
 

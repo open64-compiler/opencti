@@ -3,7 +3,10 @@
 from collections import defaultdict
 from datetime import datetime
 from html import escape
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
+
+from .api import APIError
+from .test_launcher import ACTIVE, REQUEST
 
 DATE_COLUMNS = 7
 
@@ -41,14 +44,15 @@ def matrix_rows(sources, by_time=False):
             else:
                 dates.add(day)
             groups = tuple(run.get("test_groups") or ())
+            target = run.get("target_id"), run.get("target_machine")
             order = (when or datetime.min, run.get("order", 0), sequence)
             regressed = catalog.run_regressions.get(run["id"], ())
-            cells = campaigns[run["campaign_id"], groups, None]
+            cells = campaigns[run["campaign_id"], groups, target, None]
             if day not in cells or cells[day][0] < order:
                 cells[day] = (order, run, len(regressed))
             if len(groups) > 1:
                 for group in groups:
-                    cells = campaigns[run["campaign_id"], groups, group]
+                    cells = campaigns[run["campaign_id"], groups, target, group]
                     if day in cells and cells[day][0] >= order:
                         continue
                     members = [attempt for attempt in attempts[run["id"]]
@@ -60,10 +64,11 @@ def matrix_rows(sources, by_time=False):
                     cells[day] = (order, {**run, "totals": totals, "test_group": group},
                                   sum(attempt["id"] in regressed for attempt in members))
         prefix = f"/sources/{index}" if index else ""
-        for (key, groups, group), cells in campaigns.items():
+        for (key, groups, target, group), cells in campaigns.items():
             if cells:
                 label = " + ".join(groups) if groups else catalog.items["campaign"][key]["label"]
-                rows.append((group or label, f"{source} · {label}" if group else source, prefix, cells))
+                context = " · ".join(part for part in (source, target[1], label if group else None) if part)
+                rows.append((group or label, context, prefix, cells))
     columns = sorted(dates)[-DATE_COLUMNS:]
     if undated:
         columns.append(None)
@@ -98,17 +103,86 @@ def run_cell(cell, prefix):
     return f'<td class="{style}"><a href="{url}"{attributes} title="{escape(run["label"])}">{result}</a><small>{escape(detail)}</small></td>'
 
 
-def render_matrix(template, sources, by_time=False):
+def matrix_query(query):
+    try:
+        fields = parse_qs(query, keep_blank_values=True, max_num_fields=2, strict_parsing=True)
+        if fields.keys() - {"view", "submission"} or any(len(values) != 1 for values in fields.values()):
+            raise ValueError
+        view = fields.get("view", [""])[0]
+        submission = fields.get("submission", [""])[0]
+        if view not in ("", "times") or ("submission" in fields and not REQUEST.fullmatch(submission)):
+            raise ValueError
+        return view == "times", submission
+    except ValueError as exc:
+        raise APIError(400, "invalid_query", "Choose a date or run time matrix and an optional submission.") from exc
+
+
+def activity_row(job):
+    state = job["state"]
+    if state == "unknown":
+        status = "Connection unknown"
+        if job["observed"]:
+            status += " · last seen " + job["observed"]
+    elif job["totals"] and state == "completed":
+        total, passed, _ = job["totals"]
+        status = f"{passed:,} / {total:,} passed"
+    else:
+        status = {"planned": "Queued", "error": "Needs attention"}.get(state, state.capitalize())
+    target = job["machine"]
+    if job["slurm_job"]:
+        target += " · Slurm " + job["slurm_job"]
+    text = ", ".join(job["tests"])
+    results = f'<a href="{escape(job["results"], quote=True)}">Results</a>' if job["results"] else "—"
+    error = f'<small>{escape(job["error"])}</small>' if job["error"] else ""
+    return (f'<tr><th scope="row">{escape(job["compiler"])}<small>{escape(text)}</small></th>'
+            f'<td>{escape(target)}</td><td>{escape(status)}{error}</td><td>{results}</td></tr>')
+
+
+def render_activity(jobs, submission):
+    if submission:
+        selected = [job for job in jobs if job["id"] == submission]
+    else:
+        active = [job for job in jobs if job["state"] in ACTIVE]
+        selected = active + [job for job in jobs if job["state"] not in ACTIVE][:max(0, 8 - len(active))]
+    if not selected:
+        return ""
+    heading = "Submitted run" if submission else "Recent submissions"
+    if submission and len(selected) > 1:
+        heading = "Submitted runs"
+    refresh = ' data-refresh="true"' if any(job["state"] in ACTIVE for job in selected) else ""
+    rows = "".join(activity_row(job) for job in selected)
+    return (f'<section class="panel matrix-activity"{refresh}><div class="panel-head"><h2>{heading}</h2></div>'
+            '<div class="table-scroll"><table class="run-matrix"><thead><tr>'
+            '<th scope="col">Compiler and tests</th><th scope="col">Worker</th><th scope="col">Status</th>'
+            f'<th scope="col">Run</th></tr></thead><tbody>{rows}</tbody></table></div></section>')
+
+
+def render_matrix(template, sources, by_time=False, submission=""):
     columns, rows = matrix_rows(sources, by_time)
     dates = "" if by_time else ' aria-current="page"'
     times = ' aria-current="page"' if by_time else ""
-    choices = (f'<nav class="matrix-views" aria-label="Time columns"><a href="/run-matrix"{dates}>By date</a>'
-               f'<a href="/run-matrix?view=times"{times}>By run time</a></nav>')
+    date_url = f"/run-matrix?submission={submission}" if submission else "/run-matrix"
+    time_url = f"/run-matrix?view=times&amp;submission={submission}" if submission else "/run-matrix?view=times"
+    choices = (f'<nav class="matrix-views" aria-label="Time columns"><a href="{date_url}"{dates}>By date</a>'
+               f'<a href="{time_url}"{times}>By run time</a></nav>')
     template = template.replace("<!-- matrix-views -->", choices)
     if not rows:
         return template.replace("<!-- matrix -->", '<p class="notice">No runs are recorded in the configured stores.</p>')
-    headings = "".join(f'<th scope="col">{day.isoformat(sep=" ", timespec="seconds") if by_time else day.isoformat()}</th>'
-                       if day else '<th scope="col">Undated</th>' for day in columns)
+    seconds = defaultdict(int)
+    if by_time:
+        for day in columns:
+            if day:
+                seconds[day.replace(microsecond=0)] += 1
+
+    def heading(day):
+        if day is None:
+            return "Undated"
+        if not by_time:
+            return day.isoformat()
+        precision = "microseconds" if seconds[day.replace(microsecond=0)] > 1 else "seconds"
+        return day.isoformat(sep=" ", timespec=precision)
+
+    headings = "".join(f'<th scope="col">{heading(day)}</th>' for day in columns)
     body = []
     for campaign, source, prefix, cells in rows:
         body.append(f'<tr><th scope="row">{escape(campaign)}<small>{escape(source)}</small></th>'

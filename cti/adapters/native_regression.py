@@ -23,6 +23,7 @@ class Options:
     def __init__(self, test):
         self.values = test['options']
         self.identity = test['id']
+        self.compiler_flags = test.get('launch_flags', ())
 
     def value(self, name, default=''):
         return raw_option(self.values, name, default)
@@ -57,7 +58,7 @@ class Options:
         flags = shlex.split(mapped.get(data, data))
         if level:
             flags.append(f"{self.value('CTI_OPT_SIGN', '-')}O{level}")
-        return flags
+        return [*flags, *self.compiler_flags]
 
     def environment(self):
         keys = ('PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'OMP_NUM_THREADS', 'CC', 'CXX', 'FC', 'CTI_HOME',

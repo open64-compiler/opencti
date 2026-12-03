@@ -24,7 +24,7 @@ PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
             "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression",
-            "test_groups", "worker_image"),
+            "test_groups", "worker_image", "target_machine", "target_id"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
                 "process_returncode", "target", "test_scope"),
@@ -130,6 +130,8 @@ class Catalog:
                     case = remote_cases.get((key[0], parent), parent) or key[1]
                     remote_cases[key[0], key[1]] = case
                     scope = tuple(plan.get(field) for field in ("packet_sha256", "launcher_sha256", "host", "profile"))
+                    if plan.get("comparison"):
+                        scope, case = (plan["comparison"], plan["launcher_sha256"]), plan["test"]
                     self.comparison_scopes[item_id] = scope, case
                 elif value.get("suite_sha256"):
                     self.comparison_scopes[item_id] = (value["suite_sha256"], (value.get("options") or {}).get("GEMM")), None
@@ -152,6 +154,8 @@ class Catalog:
                         "missing": remote.get("missing", []),
                     }
                 view["baseline_id"] = value.get("baseline_id") or value.get("native_baseline_id")
+                if value.get("launch_comparison"):
+                    view["launch_comparison"] = value["launch_comparison"]
                 self.session_keys[item_id] = value.get("session_attempt")
             if kind == "phase":
                 view["attempt_id"] = identity("attempt", key[:4])

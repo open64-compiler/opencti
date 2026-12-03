@@ -13,15 +13,17 @@ from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .distribution import NATIVE_RELEASE
+from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
-from .run_matrix import render_matrix
+from .run_matrix import matrix_query, render_activity, render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
-from .test_launcher import TestLauncher
+from .test_launcher import DEFAULT_PRESET, TestLauncher
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 8765
+LAUNCH_LINK = '<a class="nav-link" href="/launch">Submit tests</a>'
 
 
 def load_port(path):
@@ -66,7 +68,7 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
     if enable_annotations:
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     if enable_launcher:
-        content = content.replace("<!-- launcher -->", '<a class="nav-link" href="/launch">Run tests</a>')
+        content = content.replace("<!-- launcher -->", LAUNCH_LINK)
     return html_page(content)
 
 
@@ -114,10 +116,16 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
-                enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=()):
+                enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
+                launch_presets=(), h20_launch_config=None, demo_launch_state=None):
     static = routes()
+    launch_enabled = enable_launcher or demo_launch_state is not None
+    if enable_launcher and demo_launch_state is not None:
+        raise ValueError("Choose live submission or demo submission for this dashboard.")
     if open_replay_in_terminal and not enable_replay:
         raise ValueError("Opening replay in Terminal requires --enable-replay")
+    if (launch_presets or h20_launch_config) and not enable_launcher:
+        raise ValueError("Launch configuration requires --enable-launcher")
     if state_dir is None:
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
@@ -131,7 +139,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Failure annotations require --state-dir")
         if enable_replay:
             raise ValueError("Replay sessions require --state-dir")
-        if enable_launcher:
+        if launch_enabled:
             raise ValueError("Test launching requires --state-dir")
         return LocalServer(port, static)
     root = store_root(state_dir)
@@ -175,6 +183,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         extra_sessions = extra / "debug-sessions" if enable_replay else None
         sources.append((label.strip(), snapshot_loader(extra, session_state=extra_sessions,
                                                       open_replay_in_terminal=open_replay_in_terminal)))
+    if demo_launch_state is not None:
+        demo_root = store_root(demo_launch_state)
+        if demo_root in roots:
+            raise ValueError("Choose a separate demo results store.")
+        demo_prefix = f"/sources/{len(sources)}"
+        sources.append(("Example results", snapshot_loader(demo_root)))
 
     def resolve(path, query, headers):
         if path == "/all-tests":
@@ -182,17 +196,26 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
             return Route(read=lambda: html_page(render_overview(template, sources, options)))
         if path == "/run-matrix":
-            if query not in ("", "view=times"):
-                raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query", "Choose a date or run time matrix")
+            by_time, submission = matrix_query(query)
             template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
-            return Route(read=lambda: html_page(render_matrix(template, sources, by_time=query == "view=times")))
+
+            def matrix_page():
+                content = template
+                if launcher is not None:
+                    content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+                    content = content.replace("<!-- activity -->", render_activity(launcher.recent(), submission))
+                    content = content.replace("<!-- refresh -->", '<script src="/matrix-refresh.js" defer></script>')
+                return html_page(render_matrix(content, sources, by_time=by_time, submission=submission))
+
+            return Route(read=matrix_page)
         match = re.fullmatch(r"/sources/([1-9][0-9]{0,5})(/.*)", path)
         if match:
             index, subpath = int(match[1]), match[2]
             if index >= len(sources):
                 return None
             if subpath == "/":
-                return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None))
+                return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
+                                                         enable_launcher=launch_enabled))
             route = sources[index][1]().resolve(subpath, query, headers)
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
@@ -214,14 +237,30 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if docker is not None:
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
-        if enable_launcher:
+        if launch_enabled:
             labels = {}
             for option in compiler_labels:
                 image, equals, label = option.partition("=")
                 if not equals or not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not label.strip() or len(label) > 100:
                     raise ValueError("Use --compiler-label 'sha256:IMAGE_ID=VERSION'")
                 labels[image] = label.strip()
-            launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels)
+            presets = {}
+            for option in launch_presets:
+                preset, equals, plan = option.partition("=")
+                preset = preset.strip()
+                if not equals or not re.fullmatch(r"[a-f0-9]{64}", plan) or not preset or preset == DEFAULT_PRESET or len(preset) > 64:
+                    raise ValueError("Use --launch-preset 'NAME=PLAN_ID'")
+                presets.setdefault(plan, set()).add(preset)
+            h20 = None
+            if h20_launch_config is not None:
+                config = h20_launch_config.absolute()
+                if ROOT in config.resolve().parents:
+                    raise ValueError("H20 launch configuration must be outside the checkout")
+                h20 = H20Launch(config)
+            if demo_launch_state is not None:
+                launcher = TestLauncher(ROOT, Store(demo_root), (), {}, demo=True, result_prefix=demo_prefix)
+            else:
+                launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels, presets, h20)
             previous_close = server.on_close
 
             def close():
@@ -234,15 +273,16 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 "/launch": Route(read=lambda: launch_page(server.intent_policy)),
                 "/launch.css": Route(read=lambda: Payload((ROOT / "web/launch.css").read_bytes(), "text/css")),
                 "/launch.js": Route(read=lambda: Payload((ROOT / "web/launch.js").read_bytes(), "text/javascript")),
+                "/matrix-refresh.js": Route(read=lambda: Payload((ROOT / "web/matrix-refresh.js").read_bytes(), "text/javascript")),
             })
-        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay or enable_launcher:
+        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay or launch_enabled:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                                 client_token or token_urlsafe(32))
     except (OSError, ValueError):
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, enable_launcher))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled))
     return server
 
 
@@ -264,9 +304,13 @@ def main():
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
     parser.add_argument("--enable-replay", action="store_true", help="open verified debugging sessions from configured stores")
     parser.add_argument("--open-replay-in-terminal", action="store_true", help="attach new replay sessions in macOS Terminal")
-    parser.add_argument("--enable-launcher", action="store_true", help="browse repository tests and submit retained native plans")
+    parser.add_argument("--enable-launcher", action="store_true", help="enable local browser test submission")
+    parser.add_argument("--demo-launch-state", type=Path, help="enable sample submissions in a separate demo results store")
     parser.add_argument("--compiler-label", action="append", default=[], metavar="IMAGE=VERSION",
-                        help="display name for a pinned compiler image in Run tests")
+                        help="display name for a pinned compiler image in Submit tests")
+    parser.add_argument("--launch-preset", action="append", default=[], metavar="NAME=PLAN_ID",
+                        help="add a named options preset using a retained native plan, repeatable")
+    parser.add_argument("--h20-launch-config", type=Path, help="private configuration for approved H20 test submissions")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
@@ -274,13 +318,19 @@ def main():
             port = valid_port(args.port)
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
-                             args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label)
+                             args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
+                             args.launch_preset, args.h20_launch_config, args.demo_launch_state)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
     signal.signal(signal.SIGTERM, interrupt)
     with server:
-        print(f"OpenCTI listening on http://127.0.0.1:{server.server_address[1]}", flush=True)
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        print(f"OpenCTI listening on {base_url}", flush=True)
+        if args.demo_launch_state is not None:
+            print(f"Submit tests demo  {base_url}/launch", flush=True)
+            if port == 0:
+                print(f"Run matrix  {base_url}/run-matrix?view=times", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

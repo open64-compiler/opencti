@@ -29,12 +29,18 @@ Extract `opencti-native.tar.gz`, enter the `opencti` directory, and run
 `./tools/setup-opencti`. For a running dashboard in the current terminal,
 add `--start`. Use `--state-dir` to reuse an existing private results store.
 
-The packaged dashboard enables **Run tests** and replay. Resolve an approved
+Run `./tools/setup-opencti --demo --start` to try **Submit tests** with sample plans and
+simulated results. Check **AI Optimization**, select **Submit demo run**, then
+open the **Run matrix**. The demo uses a separate store and runs with Python
+and SQLite on the laptop.
+
+The regular packaged dashboard enables **Submit tests** and replay. Resolve an approved
 input packet with `python3 -B -m cti.native_catalog ... resolve` for each
 compiler image you want to offer in the launcher. The release uses literal
 native options by default. The launcher also shows registered tests in the
-bundled Git catalog and accepted local result stores. H20 jobs use
-`tools/cti-gpu` and the packaged H20 walkthrough.
+bundled Git catalog and accepted local result stores. Enable browser H20
+submission with an approved machine configuration, or use `tools/cti-gpu`
+from the terminal. The web setup guide is in `validation/test-launch/README.md`.
 
 The native worker recipe takes a locally cached Linux/amd64 Open64 image
 with Python, GNU build utilities and the compiler already installed. The

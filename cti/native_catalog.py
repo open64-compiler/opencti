@@ -240,10 +240,11 @@ def pin_plan(store, packet, plan):
     return {"id": plan_id, **plan}
 
 
-def retained_plan(store, plan_id):
+def retained_plan(store, plan_id, records=None):
     if not isinstance(plan_id, str) or not SHA256.fullmatch(plan_id):
         fail("invalid_plan_id", "Use the full SHA-256 plan ID returned by resolve")
-    pin = next((row["data"] for row in store.records()
+    records = store.records() if records is None else records
+    pin = next((row["data"] for row in records
                 if row["kind"] == "pin" and row["key"] == ["native-plan:" + plan_id]), None)
     if pin is None:
         fail("unknown_plan", "No native plan is pinned under that ID")
@@ -279,15 +280,18 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
     batch = Batch()
     label = "Native Open64 DSL" if campaign == native_dsl.CAMPAIGN else "Native regression plans"
     batch.add("campaign", [campaign], {"label": label, "group": "local-execution"})
+    settings = plan.get("launch_settings", {})
     batch.add("run", run_key_path, {"label": run_key, "state": "planned", "totals": None,
-                                   "native_plan_id": plan_id, "rerun_of": parent}, [plan_id])
+                                   "native_plan_id": plan_id, "rerun_of": parent, **settings}, [plan_id])
     attempts = []
     for test in plan["tests"]:
         key = [*run_key_path, test["id"], "original"]
         batch.add("test", [campaign, test["id"]], {"label": test["id"]})
         batch.add("attempt", key, {"label": test["id"], "status": "planned", "category": "planned",
                                    "preservation": "unavailable", "native_plan_id": plan_id,
-                                   "resolved_options": test["options"]}, [plan_id])
+                                   "resolved_options": test["options"],
+                                   **({"launch_comparison": test["launch_comparison"]} if "launch_comparison" in test else {})},
+                  [plan_id])
         attempts.append({"id": identity("attempt", key), "test": test["id"]})
     store.commit("native-prepare:" + run_key, batch.records)
     return {"run_key": run_key, "run_id": run_id, "plan_id": plan_id, "rerun_of": parent, "attempts": attempts}

@@ -157,16 +157,18 @@ int main(void) {
         else:
             raise RuntimeError("Native dashboard failed to start")
         code, html = request(url, "GET", "/launch")
-        assert code == 200 and b"Run tests" in html
+        assert code == 200 and b"Submit tests" in html
         catalog = json.loads(request(url, "GET", "/v1/test-launch/catalog")[1])["data"]
         available = next(row for row in catalog["tests"] if row["id"] == "Applications/Demo")
-        assert available["compilers"] == [args.image]
+        assert available["choices"] == [{"compiler": args.image, "machine": "local",
+                                         "preset": "Suite defaults", "editable": True}], available
         credentials = dict(re.findall(rb'<meta name="cti-browser-(token|intent)" content="([^"]+)">', html))
         headers = {"Authorization": "Bearer " + credentials[b"token"].decode(),
                    "X-CTI-Intent": credentials[b"intent"].decode(), "Origin": url,
                    "Content-Type": "application/json"}
         ticket = uuid4().hex
-        payload = json.dumps({"request_id": ticket, "compiler": args.image, "tests": [available["id"]]})
+        payload = json.dumps({"request_id": ticket, "machine": "local", "compiler": args.image,
+                              "tests": [available["id"]]})
         route = "/v1/test-launch/submissions"
         assert request(url, "POST", route, payload, {"Content-Type": "application/json"})[0] == 401
         status, body = request(url, "POST", route, payload, headers)
@@ -181,6 +183,7 @@ int main(void) {
             raise RuntimeError(f"Launcher job did not complete: {job}")
         launch_run = json.loads(request(url, "GET", "/v1/runs/" + job["run_id"])[1])["data"]
         assert launch_run["totals"] == [1, 1, 0], launch_run
+        assert job["results"] == "/?run=" + job["run_id"]
         run = urlsplit(newer["dashboard_url"]).query
         attempts = json.loads(request(url, "GET", "/v1/attempts?" + run)[1])["data"]
         failed = next(row for row in attempts["items"] if row["label"] == test)
