@@ -146,17 +146,15 @@ python3 -B -m cti.serve --state-dir "$state" --port 8765
 
 In the selected campaign, open a build to see the pass/fail totals, the exact approved reference used for that build, and the new, changed and fixed failures. A new regression is a previously passing case that now fails. A changed failure is a case that fails with a different result tag. Both cause exit status 1. A complete comparison with neither exits 0. An initial run awaiting approval, missing or incomplete data, or a mismatched suite exits 2. Approval affects subsequent comparisons and preserves previously recorded runs and masters.
 
-For CPU cases, add `--image` with a local Linux AMD64 image containing configured Test Manager and Open64. If the compiler build exports an install directory, use `--compiler-prefix` to mount it at `/opt/open64` read-only. To build the reusable Test Manager image from this checkout:
+For CPU cases, pass `--image` with a local Linux/amd64 image containing Open64, Python, and the native build tools. Build a Perl-free image from a locally cached compiler image:
 
 ~~~sh
-worker_context=$(mktemp -d)
-git archive HEAD bin Scripts conf lib dtm | gzip > "$worker_context/framework.tar.gz"
-cp validation/phase0/legacy/configure_deployment.py "$worker_context/"
-docker build --platform linux/amd64 -f tools/open64-worker.Dockerfile \
-  -t opencti-open64-worker:amd64 "$worker_context"
+docker build --network none --pull=false --platform linux/amd64 \
+  --build-arg OPEN64_IMAGE=opencti-revision-pilot:open64-amd64 \
+  -t opencti-perl-free:amd64 -f tools/native-worker.Dockerfile tools
 ~~~
 
-The image uses Ubuntu 20.04 by default. Set `--build-arg BASE_IMAGE=...` to match the compiler's Linux runtime if needed. Pass a trusted `--options` file for suite-specific flags and runtime controls. Select regression cases from the supplied `--groups` tree. Each unit runs with stock Test Manager in a private Docker workspace. Preserve the `regression-runs/` directory beside the state store for full run logs and staged inputs.
+Use `--compiler-prefix` to snapshot a compiler install directory into a derived worker image for execution and replay. Pass `--options` with literal native options for suite flags and runtime controls. Select regression cases from the supplied `--groups` tree. Each unit runs through the native harness in a private Docker workspace, and the dashboard can export a standalone session bundle for acknowledged results. Preserve the `regression-runs/` directory beside the results store for logs and staged inputs.
 
 ### Local Terminal binding
 

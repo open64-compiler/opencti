@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /opt/open64/bin/opencc-5.0 -DOPENCTI_TEST_FAIL "$@"

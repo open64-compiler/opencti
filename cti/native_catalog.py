@@ -13,8 +13,10 @@ from .adoption import load_config as load_adoption_config
 from .adapters import native_dsl
 from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
 from .adapters.native_regression import Options, helper, regression_recipe
+from .adapters.native_wrappers import application_recipe, script_recipe
 from .backends.docker import DockerWorker, PLATFORM, WorkerError
 from .catalog import identity
+from .distribution import NATIVE_RELEASE
 from .ingest import BINARY_LIMIT, Batch
 from .records import SHA256, StoreError
 from .registries import registry
@@ -33,7 +35,7 @@ OPEN64_DEFAULTS = {
     "EXT_TO_FE": "c:CC i:CC C:CXX cc:CXX cxx:CXX cpp:CXX f:FC f90:FC F:FC F90:FC i90:FC for:FC FOR:FC s:CC",
     "LANG_TYPE": "ALL", "TIME_LIMIT": "40", "CT_CHECK_EXIT": "true", "LINK_TESTS": "true", "RUN_TESTS": "true",
     "OUTPUT_COMPARE": "true", "RUN_TESTS_PAD_OUTPUT": "true", "OUTPUT_MASTER_SUFFIX": "out",
-    "OUTPUT_COMPARE_SCRIPT": "outDiff.pl", "CTI_OPT_SIGN": "-",
+    "OUTPUT_COMPARE_SCRIPT": "outDiff.pl", "CTI_OPT_SIGN": "-", "MASTER_FILE_PATH": "../Masters",
 }
 READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
 READ_OPTIONS = f"""\
@@ -107,7 +109,7 @@ def stock_layers(result):
     return effective
 
 
-def collect_scripts(worker, packet, unit, options):
+def collect_scripts(worker, packet, unit, options, *, native_only=False):
     opts = Options({"id": unit, "options": options})
     collector = opts.value("SCRIPT_TEST_COLLECTION_HOOK")
     if not collector:
@@ -115,7 +117,7 @@ def collect_scripts(worker, packet, unit, options):
     timeout = min(8, opts.timeout())
     source = f"{INPUT_ROOT}/groups/{unit}/Src"
     request = {"source": source, "environment": opts.environment(), "argv": [
-        "/usr/bin/timeout", "--kill-after=1s", str(timeout), *helper(collector, unit), source,
+        "/usr/bin/timeout", "--kill-after=1s", str(timeout), *helper(collector, unit, native_only=native_only), source,
     ]}
     with TemporaryDirectory(prefix="opencti-script-catalog-") as directory:
         root = Path(directory).resolve()
@@ -140,8 +142,17 @@ def collect_scripts(worker, packet, unit, options):
     return {**result, "tests": sorted(tests), "hook": collector}
 
 
+def reject_perl_inputs(entries):
+    for name, entry in entries.items():
+        header = (entry.data or b"").partition(b"\n")[0]
+        if name.lower().endswith((".pl", ".pm")) or (header.startswith(b"#!") and b"perl" in header.lower()):
+            fail("perl_input_unavailable", f"Use a non-Perl suite helper in place of {name}")
+
+
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False):
+    if NATIVE_RELEASE and trusted_legacy_options:
+        fail("legacy_options_unavailable", "This release requires literal native OpenCTI options")
     if native_only and trusted_legacy_options:
         fail("mixed_options_readers", "Choose either the native or the trusted legacy option reader")
     entries = archive_entries(raw)
@@ -149,6 +160,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         if (early or late or trusted_legacy_options or native_only or generation is not None
                 or {"run.opt", "extra.opt"} & entries.keys()):
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
+        if NATIVE_RELEASE:
+            reject_perl_inputs(entries)
         catalog = native_dsl.resolve(entries)
         worker = native_dsl.worker_for(image)
         tools = sorted({path for test in catalog["tests"] for path in test["recipe"]["dsl"]["tools"]})
@@ -161,6 +174,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if generation is not None:
         service, plan_id = generation
         entries = service.overlay(plan_id, entries)
+    native_only = native_only or NATIVE_RELEASE
+    if native_only:
+        reject_perl_inputs(entries)
     file_bytes(entries, "run.opt")
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
@@ -190,19 +206,18 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     effective.update(after)
 
     def collect(unit, options):
-        return collect_scripts(worker, packet, unit, options)
+        return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
-    catalog = RegressionCatalog(entries, effective, customizable, None if native_only else collect).resolve()
+    catalog = RegressionCatalog(entries, effective, customizable, collect).resolve()
     if native_only:
+        adapters = {"regression": regression_recipe, "application": application_recipe, "script": script_recipe}
         for test in catalog["tests"]:
-            if test.get("driver"):
-                fail("unsupported_native_driver", f"{test['id']}: the native Open64 profile covers C/C++ regression units")
-            regression_recipe(test, entries, native_only=True)
+            adapters[test.get("driver", "regression")](test, entries, native_only=True)
         worker.preflight(uuid.uuid4().hex, native_only=True)
     if any(test.get("driver") == "application" for test in catalog["tests"]):
-        code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/gmake", "--version"], [], timeout=5)
+        code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/make" if native_only else "/usr/bin/gmake", "--version"], [], timeout=5)
         if state != "exited" or code != 0:
-            fail("application_make_unavailable", "The pinned application worker must provide GNU Make at /usr/bin/gmake")
+            fail("application_make_unavailable", "The pinned application worker must provide GNU Make")
     schema = LOCAL_PLAN if any(test.get("driver") for test in catalog["tests"]) else PLAN
     plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
@@ -238,8 +253,15 @@ def retained_plan(store, plan_id):
     return {"id": plan_id, **plan}
 
 
+def require_runnable(plan):
+    if (NATIVE_RELEASE and plan["schema"] != native_dsl.PLAN
+            and plan.get("options_reader") != NATIVE_OPTIONS):
+        fail("legacy_plan_unavailable", "Resolve this test packet again with native OpenCTI options")
+
+
 def prepare(store, plan_id, run_key=None, rerun_of=None):
     plan = retained_plan(store, plan_id)
+    require_runnable(plan)
     run_key = uuid.uuid4().hex if run_key is None else run_key
     if not RUN_KEY.fullmatch(run_key) or (rerun_of is not None and not RUN_KEY.fullmatch(rerun_of)):
         fail("invalid_run_key", "Use 1–64 letters, digits, underscores or hyphens for run keys")

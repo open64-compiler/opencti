@@ -17,7 +17,7 @@ from .adapters.regression_catalog import fail
 from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, archive_files, row
-from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, retained_plan
+from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable, retained_plan
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
 from .store import Store, atomic_write, canonical, sha256
@@ -116,6 +116,7 @@ def observation(root, recipe, recipe_digest, stopped_reason):
 
 class NativeHarness:
     def __init__(self, store, plan):
+        require_runnable(plan)
         self.store = store
         self.plan = plan
         self.dsl = plan["schema"] == native_dsl.PLAN
@@ -164,8 +165,8 @@ class NativeHarness:
         master = recipe["stem"] + ".out.master"
         replay = {"test": key[2], "unit": recipe["unit"], "stem": recipe["stem"], "image_id": self.worker.image,
                   "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"], "files": recipe["files"]}
-        if acknowledge and recipe.get("application"):
-            details["native_replay"] = {**replay, "application": True}
+        if acknowledge:
+            details["native_replay"] = {**replay, "application": True} if recipe.get("application") else replay
         if acknowledge and master in recipe.get("baseline", {}):
             source = recipe["baseline"][master]
             expected = self.entries[source].data if source is not None else b""
@@ -338,7 +339,8 @@ class NativeHarness:
     def run(self, run_key):
         run = get_run(self.store.records(), run_key)
         if self.plan.get("options_reader") == NATIVE_OPTIONS:
-            recipes = [(test, regression_recipe(test, self.entries, native_only=True)) for test in self.plan["tests"]]
+            recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries, native_only=True))
+                       for test in self.plan["tests"]]
         else:
             recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":

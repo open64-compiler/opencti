@@ -88,13 +88,17 @@ def comparator(opts, key, fallback):
     return helper(opts.value(key, fallback) or fallback, opts.identity)
 
 
-def helper(command, test):
+def helper(command, test, *, native_only=False):
     if not command or '/' not in command:
         command = '/opt/cti/Scripts/utils/' + command
     elif not command.startswith('/'):
         command = posixpath.normpath('/opt/cti/Scripts/utils/' + command)
     if not command.startswith(('/opt/cti/Scripts/utils/', INPUT_ROOT + '/')):
         fail('unsupported_helper', f'{test}: helper is outside the pinned image or packet')
+    if native_only:
+        if command.endswith('.pl') or not command.startswith(INPUT_ROOT + '/'):
+            fail('unsupported_native_helper', f'{test}: capture a non-Perl helper in the native input packet')
+        return [command]
     return ['/usr/bin/perl', command] if command.endswith('.pl') else [command]
 
 

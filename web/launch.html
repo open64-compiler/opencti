@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- intent -->
+<title>Run tests · OpenCTI</title>
+<link rel="stylesheet" href="/launch.css">
+<script defer src="/launch.js"></script>
+</head>
+<body>
+<header class="top">
+  <nav class="container" aria-label="OpenCTI">
+    <a class="brand" href="/">Open<span>CTI</span></a>
+    <a href="/launch" aria-current="page">Run tests</a>
+    <a href="/">Dashboard</a>
+    <a href="/run-matrix">Run matrix</a>
+  </nav>
+</header>
+<main class="container">
+  <h1>Run tests</h1>
+  <p class="intro">Select a compiler build and the tests you want to run.</p>
+  <form id="launch">
+    <div class="layout">
+      <section class="panel catalog" aria-labelledby="catalog-title">
+        <div class="catalog-head">
+          <div class="heading"><h2 id="catalog-title">Test catalog</h2><span id="count" role="status"></span></div>
+          <div class="filters">
+            <label>Search tests<input type="search" id="search" placeholder="Test name or group"></label>
+            <label>Group<select id="group"><option value="">All groups</option></select></label>
+          </div>
+          <label class="check option"><input type="checkbox" id="compatible"> Show only tests runnable with this compiler</label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th class="pick"><input type="checkbox" id="select-page" aria-label="Select runnable tests on this page"></th><th scope="col">Test</th><th scope="col">Availability</th></tr></thead>
+            <tbody id="tests"></tbody>
+          </table>
+          <p id="empty" class="empty" hidden></p>
+        </div>
+        <div class="pager"><button id="previous" type="button">Previous</button><span id="page"></span><button id="next" type="button">Next</button></div>
+      </section>
+      <aside class="panel settings" aria-labelledby="settings-title">
+        <h2 id="settings-title">Run configuration</h2>
+        <label for="compiler">Compiler version</label>
+        <select id="compiler" required></select>
+        <p class="digest" id="digest"></p>
+        <div class="selection">
+          <div class="heading"><h3 id="selection-title">0 tests selected</h3><button class="text-button" id="clear" type="button" disabled>Clear</button></div>
+          <ul id="selected" aria-label="Selected tests"></ul>
+        </div>
+        <button class="primary" id="submit" type="submit" disabled>Submit tests</button>
+        <p id="notice" class="muted" role="status"></p>
+        <p id="error" role="alert" hidden></p>
+        <ul id="runs" aria-label="Submitted runs"></ul>
+      </aside>
+    </div>
+  </form>
+</main>
+</body>
+</html>

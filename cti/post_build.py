@@ -17,9 +17,12 @@ import uuid
 
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, ROOT
+from .native_catalog import prepare, resolve_plan
+from .native_harness import execute as execute_native
 from .serve import DEFAULT_PORT
+from .snapshots import Entry, pack
 from .store import Store, atomic_write, canonical, sha256
-from .test_manager import DEFAULT_OPTIONS, collect_artifacts, completed_unit, run_arguments
+from .worker_inputs import DEFAULT_OPTIONS, collect_artifacts
 from tools.cti_reservation.slurm import state_code
 
 H20_UNIT = "CUDA/h20"
@@ -127,8 +130,6 @@ def docker_worker(args):
         raise ValueError("select a local linux/amd64 worker image")
     command = ["docker", "run", "--rm", "--pull=never", "--platform", IMAGE_PLATFORM,
                "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
-    if args.compiler_prefix:
-        command += mount(args.compiler_prefix, "/opt/open64", True)
     return command, image["Id"]
 
 
@@ -145,8 +146,6 @@ def compiler_prefix_identity(prefix):
         elif path.is_file():
             files[relative] = [path.stat().st_mode & 0o111, file_hash(path)]
     return sha256(canonical(files))
-
-
 
 
 def softmax_inputs(groups, execution):
@@ -249,51 +248,89 @@ def h20_case_groups(groups, execution, case):
     return destination
 
 
+def native_cpu_packet(groups, unit, options):
+    entries = {"run.opt": Entry(0o644, options)}
+    parts = unit.split("/")
+    configs = [Path("tmconfig"), *(Path(*parts[:i]) / "tmconfig" for i in range(1, len(parts) + 1))]
+    paths = [groups / name for name in configs]
+    paths.extend((groups / unit).rglob("*"))
+    for path in sorted(set(paths)):
+        if not path.is_file():
+            continue
+        if groups.resolve() not in path.resolve().parents:
+            raise ValueError(f"CPU test input leaves the snapshot: {path.relative_to(groups)}")
+        entries["groups/" + path.relative_to(groups).as_posix()] = Entry(path.stat().st_mode & 0o777, path.read_bytes())
+    return pack(entries)
+
+
 def cpu_results(args, tests, groups, output):
-    """Delegate one exact test selection per unit to stock Test Manager."""
+    """Run the same immutable selections using the Perl-free native harness."""
     units = {}
     for test in tests:
         unit, filename = test.rsplit("/", 1)
         source = groups / unit / "Src"
-        if not source.is_dir() or filename not in {p.name for p in source.iterdir()}:
+        if not source.is_dir() or filename not in {path.name for path in source.iterdir()}:
             raise ValueError(f"cannot find the exact test {test}")
         units.setdefault(unit, []).append(filename)
     command, image = docker_worker(args)
-    prefix_digest = compiler_prefix_identity(args.compiler_prefix)
-    probe = ("test -f /opt/cti/bin/TM.pl && /opt/open64/bin/opencc --version 2>&1"
-             " && sha256sum /opt/open64/bin/opencc")
-    receipt = subprocess.check_output(
-        command + ["--entrypoint", "/bin/bash", image, "-ec", probe], text=True, timeout=60,
-    )
-    version, driver_digest = receipt.strip().rsplit("\n", 1)
+    prefix = compiler_prefix_identity(args.compiler_prefix)
+    worker = {"image": image, "prefix_sha256": prefix}
+    if prefix:
+        image = prefix_image(args, image, prefix, output)
+        worker["execution_image"] = image
+    probe = ("/opt/open64/bin/opencc --version 2>&1 && sha256sum /opt/open64/bin/opencc")
+    facts = subprocess.check_output(command + ["--entrypoint", "/bin/bash", image, "-ec", probe],
+                                    text=True, timeout=60)
+    version, driver = facts.strip().rsplit("\n", 1)
     if "open64" not in version.lower():
         raise ValueError("the selected worker must run Open64")
+    worker.update(version=version, driver_sha256=driver.split()[0], harness="native")
+    state = Store.create(output / "cpu-state")
+    options = (groups.parent / "run.opt").read_bytes()
     results, logs = {}, []
     for number, (unit, filenames) in enumerate(units.items(), 1):
-        stems = {Path(name).stem: name for name in filenames}
-        if len(stems) != len(filenames):
-            raise ValueError(f"test names in {unit} map to the same CTI result file")
-        result_dir = output / f"cpu-{number}"
-        result_dir.mkdir()
-        argv = command + mount(groups.parent, "/cti-input", True) + mount(result_dir, "/cti-output")
-        name = "opencti-post-build-" + uuid.uuid4().hex
-        argv += ["--name", name, "--entrypoint", "/usr/bin/perl", image, *run_arguments(unit, filenames)]
-        with (result_dir / "launcher.log").open("wb") as launcher:
-            try:
-                subprocess.run(argv, stdout=launcher, stderr=subprocess.STDOUT,
-                               check=True, timeout=args.timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
-                raise
-        unit_results, log = completed_unit(result_dir, unit, stems)
-        results.update(unit_results)
-        logs.append(log)
-    worker = {"image": image, "version": version.splitlines()[0], "driver_sha256": driver_digest.split()[0]}
-    if prefix_digest:
-        if compiler_prefix_identity(args.compiler_prefix) != prefix_digest:
-            raise ValueError("the mounted Open64 install changed during the tests")
-        worker["prefix_sha256"] = prefix_digest
+        packet = native_cpu_packet(groups, unit, options)
+        overrides = [f"SELECTIONS={unit}", "TESTS=" + " ".join(filenames), "SKIP_SELECTIONS=",
+                     "CC=/opt/open64/bin/opencc", "CXX=/opt/open64/bin/openCC",
+                     "FC=/opt/open64/bin/openf90"]
+        plan = resolve_plan(state, packet, image, late=overrides, native_only=True)
+        expected = {unit + "/" + name for name in filenames}
+        if {test["id"] for test in plan["tests"]} != expected:
+            raise ValueError(f"{unit}: native discovery did not resolve all requested test identities")
+        key = f"cpu-{number}"
+        prepare(state, plan["id"], key)
+        result = execute_native(state, key)
+        if result["state"] != "completed" or result["totals"] is None:
+            raise ValueError(f"{unit}: native results are incomplete. See {state.root}")
+        logs.append(canonical(result))
+        manifests = {identity("attempt", item["key"]): item["data"] for item in state.records()
+                     if item["kind"] == "manifest" and item["key"][1] == key}
+        for attempt in result["attempts"]:
+            files = {file["path"]: state.read_object(file["sha256"]) for file in manifests[attempt["id"]]["entries"]
+                     if file["sha256"]}
+            results[attempt["test"]] = (attempt["tag"], files)
     return results, logs, worker
+
+
+def prefix_image(args, base, digest, output):
+    """Bake a supplied compiler into an immutable image for execution and replay."""
+    context = output / "compiler-context"
+    context.mkdir()
+    shutil.copytree(args.compiler_prefix, context / "open64", symlinks=True)
+    if compiler_prefix_identity(context / "open64") != digest:
+        raise ValueError("the compiler install changed during snapshotting")
+    base_tag = "opencti-post-build-base:" + base.removeprefix("sha256:")
+    tag = "opencti-post-build-prefix:" + sha256(canonical([base, digest]))
+    (context / "Dockerfile").write_text(
+        f"FROM {base_tag}\nRUN rm -rf /opt/open64\nCOPY open64 /opt/open64\n"
+    )
+    subprocess.run(["docker", "image", "tag", base, base_tag], check=True, timeout=30)
+    subprocess.run(["docker", "build", "--network", "none", "--pull=false", "--platform", IMAGE_PLATFORM,
+                    "--tag", tag, str(context)], stdout=sys.stderr, check=True, timeout=args.timeout)
+    image = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", tag],
+                                    text=True, timeout=30).strip()
+    shutil.rmtree(context)
+    return image
 
 
 def h20_result(args, groups, output, case="gemm"):
@@ -499,16 +536,51 @@ def run(args, store, campaign, tests, started):
             key: len(report[key]) for key in ("new_regressions", "changed_failures", "fixed")}},
         "report": report,
     }, [log_digest])
+    native_state = Store(execution / "cpu-state") if (execution / "cpu-state" / "head.json").is_file() else None
+    native_records = native_state.records() if native_state else ()
+    native_attempts = {item["key"][2]: item for item in native_records
+                       if item["kind"] == "attempt" and "native_result" in item["data"]}
+    native_records = {(item["kind"], tuple(item["key"])): item for item in native_records}
     for test, (tag, files) in results.items():
         batch.add("test", [campaign, test], {"label": test})
         key = run_key + [test, "original"]
-        batch.add("attempt", key, {"label": test, "status": "passed" if tag == "SuccessExec" else "failed",
-                                   "category": categories[test], "raw_tag": tag, "preservation": "inspection_only"})
+        attempt = {"label": test, "status": "passed" if tag == "SuccessExec" else "failed",
+                   "category": categories[test], "raw_tag": tag, "preservation": "inspection_only"}
+        if test in native_attempts:
+            original = native_attempts[test]
+            original_key = tuple(original["key"])
+            data = original["data"]
+            for field in ("native_replay", "native_baseline_id", "expected_rejection"):
+                if field in data:
+                    attempt[field] = data[field]
+        batch.add("attempt", key, attempt)
+        if test in native_attempts:
+            for index, info in enumerate(data["native_result"]["phases"], 1):
+                phase = info["phase"]
+                facts = native_records["phase", (*original_key, phase)]["data"]
+                batch.add("phase", [*key, phase], facts)
+                batch.add("event", [*key, f"phase.{phase}"], {"sequence": index, **info})
+            if "native_replay" in data:
+                retain_cpu_replay(batch, native_state, native_records, original_key, key, data)
         for order, (phase, recipe, outcome) in enumerate(reversed(phases.get(test, ())), 1):
             batch.add("phase", key + [phase], {"phase": phase, "recipe": recipe, "outcome": outcome, "order": order})
         batch.artifact(key, files)
+        if test in native_attempts and "native_replay" in data:
+            batch.add("collection", key, {"state": "acknowledged", "manifest_version": 1})
     store.commit("open64-regression:" + campaign + ":" + args.revision, batch.records, batch.objects)
     return report
+
+
+def retain_cpu_replay(batch, state, records, original, key, data):
+    original_pin = ("native-retention:" + identity("attempt", list(original)),)
+    pin = records["pin", original_pin]["data"]
+    roles = {name: batch.data(state.read_object(digest)) for name, digest in pin["roles"].items()}
+    batch.add("pin", ["native-retention:" + identity("attempt", key)], {**pin, "roles": roles}, roles.values())
+    if "native_baseline_id" in data:
+        baseline_id = data["native_baseline_id"]
+        baseline = records["baseline", (baseline_id,)]["data"]
+        if not any(item["kind"] == "baseline" and item["key"] == [baseline_id] for item in batch.records):
+            batch.add("baseline", [baseline_id], baseline, [baseline["sha256"]])
 
 
 def approve(args, store, campaign):
@@ -542,9 +614,9 @@ def main():
         command.add_argument("--revision", required=True, help="full compiler Git object ID")
     execute.add_argument("--groups", type=Path, required=True, help="CTI_GROUPS root")
     execute.add_argument("--tests", type=Path, required=True, help="fixed list of exact case paths")
-    execute.add_argument("--options", type=Path, help="trusted Test Manager .opt overrides")
-    execute.add_argument("--image", help="local linux/amd64 image with configured stock Test Manager")
-    execute.add_argument("--compiler-prefix", type=Path, help="optional Open64 install to mount read-only")
+    execute.add_argument("--options", type=Path, help="literal OpenCTI .opt overrides")
+    execute.add_argument("--image", help="local linux/amd64 image with Open64 and native worker tools")
+    execute.add_argument("--compiler-prefix", type=Path, help="optional Open64 install to snapshot into the worker image")
     execute.add_argument("--gemm-kernel", type=Path, help="opt in to testing a pre-generated CUDA file on H20")
     execute.add_argument("--h20-host")
     execute.add_argument("--h20-node")
