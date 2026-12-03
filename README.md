@@ -4,11 +4,13 @@ OpenCTI runs compiler regression and application tests, stores their results, an
 
 ## Quickstart
 
-Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI and open the Run matrix with example results. The [H20 quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to run GEMM on H20 and review its results.
+Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [H20 quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to run GEMM on H20 and review its results.
+
+Use the dashboard to choose a target machine, compiler, and tests, then track submissions in the Run matrix. [Web submission setup](validation/test-launch/README.md)
 
 | Demo | Script | What it does |
 | --- | --- | --- |
-| Laptop dashboard | [`tools/setup-opencti`](tools/setup-opencti) | Sets up the laptop framework and opens the dashboard with saved results when started with `--demo --start`. |
+| Laptop dashboard | [`tools/setup-opencti`](tools/setup-opencti) | With `--demo --start`, opens **Submit tests** and the Run matrix. Practice with simulated runs using Git and Python on your laptop. |
 | Add_test | [`tools/add-test-demo`](tools/add-test-demo) | Previews and enrolls a sample C test in a disposable Git suite. Uses Git and Python on your laptop. |
 | Live H20 run | [`validation/h20-pilot/run-cti-test.sh`](validation/h20-pilot/run-cti-test.sh) | Stages and submits a test through the configured H20 reservation gateway, then saves its report. |
 
@@ -17,6 +19,8 @@ Run the laptop setup from this checkout.
 ```sh
 ./tools/setup-opencti --checkout "$PWD" --demo --start
 ```
+
+Open the printed **Submit tests demo** link to check sample tests, save a named group, and submit a simulated run. [Demo walkthrough](doc/guide/installation.md#practice-submitting-tests)
 
 Run the Add_test demo in another terminal from the checkout.
 

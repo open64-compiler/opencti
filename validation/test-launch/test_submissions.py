@@ -1,0 +1,259 @@
+"""Check durable browser routing and H20 collection without a physical GPU."""
+
+import json
+from pathlib import Path
+import tempfile
+from threading import Thread
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from cti.backends import h20_worker
+from cti.catalog import Catalog
+from cti.remote_gpu import RemoteGpu
+from cti.serve import make_server
+from cti.store import Store, atomic_write, canonical
+from cti.test_launcher import ACTIVE
+from validation.phase5.test_remote_gpu import Backend
+
+TEST = "CUDA/h20/gemm"
+SECOND_TEST = "CUDA/smoke/softmax"
+COMPILER = "cuda-12.8"
+
+
+class FixtureGateway(Backend):
+    def __init__(self, store):
+        super().__init__(store)
+        self.drop = self.lose_ack = False
+        self.bad_fetch = None
+        self.packet = None
+
+    def request(self, request):
+        if (request["operation"] == "get" and self.snapshot is not None
+                and self.snapshot["reservation_id"] != request["reservation_id"]):
+            return {"ok": False, "error": {"code": "not_found", "message": "missing"}}
+        reply = super().request(request)
+        if request["operation"] == "submit":
+            self.snapshot.update(state="queued", allocation="unconfirmed")
+            reply["reservation"] = self.snapshot.copy()
+        return reply
+
+    def transfer(self, plan, action, *args, data=b""):
+        result = super().transfer(plan, action, *args, data=data)
+        if action == "stage":
+            self.packet = json.loads(data)
+            self.files["gpu.json"] = canonical({**json.loads(self.files["gpu.json"]),
+                                                "node": self.packet["settings"]["expected_node"]})
+        return result
+
+
+class WebSubmissionTests(unittest.TestCase):
+    def setUp(self):
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        self.root = Path(base.name)
+        self.store = Store.create(self.root / "state")
+        entry = self.root / "run.sh"
+        entry.write_text("#!/bin/sh\n: > compare.results\n")
+        entry.chmod(0o700)
+        self.configuration = self.root / "h20.json"
+        self.spec = {
+            "schema": "opencti.h20-launch/v1",
+            "default_machine": "west",
+            "machines": {
+                name: {"label": "H20 " + name.title(), "host": "ssh-" + name,
+                       "node": "node-" + name, "profile": "profile-" + name, "staging": "/staging/" + name,
+                       "minutes": 2, "toolchains": {COMPILER: {"label": "CUDA 12.8", "nvcc": "/cuda/bin/nvcc"}}}
+                for name in ("east", "west")
+            },
+            "tests": {test: {"source": str(self.root), "entry": entry.name, "inputs": [entry.name],
+                             "targets": {name: [COMPILER] for name in ("east", "west")}}
+                      for test in (TEST, SECOND_TEST)},
+        }
+        atomic_write(self.configuration, canonical(self.spec), mode=0o600)
+        self.backends = {spec["host"]: FixtureGateway(self.store) for spec in self.spec["machines"].values()}
+        self.close_server = self.use_server()
+
+    def use_server(self, *, demo_state=None):
+        if demo_state is None:
+            with patch("cti.test_launcher.RemoteGpu", return_value=RemoteGpu(self.store, self.backends.__getitem__)):
+                self.server = make_server(0, self.store.root, enable_launcher=True, h20_launch_config=self.configuration)
+        else:
+            with patch("cti.test_launcher.RemoteGpu", side_effect=AssertionError("demo must not initialize a remote runner")):
+                self.server = make_server(0, self.store.root, demo_launch_state=demo_state)
+        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        server = self.server
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        closed = False
+
+        def close():
+            nonlocal closed
+            if not closed:
+                server.shutdown()
+                worker.join()
+                server.server_close()
+                closed = True
+
+        self.addCleanup(close)
+        return close
+
+    def request(self, path, body=None, origin=None, expected=200):
+        policy = self.server.intent_policy
+        headers = {"Authorization": "Bearer " + policy.browser_token, "X-CTI-Intent": policy.browser_intent,
+                   "Content-Type": "application/json", "Origin": origin or self.origin}
+        request = Request(self.origin + path, canonical(body) if body is not None else None, headers=headers)
+        try:
+            response = urlopen(request, timeout=10)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            self.assertEqual(response.status, expected)
+            if response.headers["Content-Type"].startswith("text/html"):
+                return response.read().decode()
+            payload = json.load(response)
+            return payload["data" if expected == 200 else "error"]
+
+    def wait_job(self, path, condition):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            job, = self.request(path)["jobs"]
+            if condition(job):
+                return job
+            time.sleep(.2)
+        self.fail(f"Job did not reach the expected state: {job}")
+
+    def test_machine_selection_pins_route_and_reports_slurm_results(self):
+        catalog = self.request("/v1/test-launch/catalog")
+        self.assertEqual([target["id"] for target in catalog["machines"]], ["local", "east", "west"])
+        test, = [item for item in catalog["tests"] if item["id"] == TEST]
+        self.assertEqual({choice["machine"] for choice in test["choices"]}, {"east", "west"})
+        route = "/v1/test-launch/submissions"
+        ticket = "2" * 32
+        payload = {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [TEST],
+                   "optimization": "2", "flags": "-lineinfo"}
+        denied = self.request(route, payload, origin="https://outside.invalid", expected=403)
+        self.assertEqual(denied["code"], "invalid_origin")
+        invalid = self.request(route, {**payload, "machine": "unknown"}, expected=409)
+        self.assertEqual(invalid["code"], "compiler_unavailable")
+        bad_flags = self.request(route, {**payload, "flags": "--compiler-bindir=/tmp"}, expected=400)
+        self.assertEqual(bad_flags["code"], "invalid_launch")
+        response = self.request(route, payload)
+        self.assertEqual(self.request(route, {**payload, "machine": "east"}, expected=409)["code"], "request_changed")
+        self.assertEqual(self.request(route, payload)["jobs"][0]["run_id"], response["jobs"][0]["run_id"])
+
+        status = route + "/" + ticket
+        west = self.backends["ssh-west"]
+        queued = self.wait_job(status, lambda job: job["slurm_job"] == "41")
+        self.assertEqual((queued["machine"], queued["state"]), ("H20 West", "queued"))
+        self.assertFalse(self.backends["ssh-east"].calls)
+        self.assertEqual(west.packet["settings"]["expected_node"], "node-west")
+        self.assertEqual(west.packet["settings"]["compiler_flags"], ["-O2", "-lineinfo"])
+        matrix = "/run-matrix?view=times&submission=" + ticket
+        page = self.request(matrix)
+        self.assertIn("H20 West · Slurm 41", page)
+        self.assertIn("data-refresh", page)
+
+        self.close_server()
+        self.close_server = self.use_server()
+        west.snapshot.update(state="running", allocation="held")
+        self.wait_job(status, lambda job: job["state"] == "running")
+        west.snapshot.update(state="completed", allocation="released", slurm={"job_id": "41", "exit_code": 0})
+        finished = self.wait_job(status, lambda job: job["state"] not in ACTIVE)
+        self.assertEqual(finished["totals"], [1, 1, 0])
+        self.assertEqual(west.calls.count("submit"), 1)
+        page = self.request(matrix)
+        self.assertIn("1 / 1 passed", page)
+        self.assertIn("Current store · H20 West", page)
+        self.assertNotIn("data-refresh", page)
+        catalog = Catalog(self.store)
+        attempt, = catalog.items["attempt"].values()
+        self.assertEqual(attempt["test"], TEST)
+        self.assertEqual(attempt["remote"]["job_id"], "41")
+        self.assertIn("stdout.log", [entry["path"] for entry in catalog.manifests[attempt["id"]]["entries"]])
+
+        regression = self.request(route, {**payload, "request_id": "3" * 32})
+        regression_status = route + "/" + regression["id"]
+        self.wait_job(regression_status, lambda job: job["slurm_job"] == "41")
+        observation = json.loads(west.files["result.json"])
+        west.files["result.json"] = canonical({**observation, "verdict": "failed", "tag": "DiffPgmOut", "returncode": 1})
+        west.files["payload/compare.results"] = b"numerical mismatch"
+        west.snapshot.update(state="failed", allocation="released", slurm={"job_id": "41", "exit_code": 1})
+        failed = self.wait_job(regression_status, lambda job: job["state"] not in ACTIVE)
+        self.assertEqual(failed["totals"], [1, 0, 1])
+        history = self.request("/run-matrix?view=times")
+        self.assertIn('<td class="regressed">', history)
+        self.assertIn("?run=" + failed["run_id"] + "&amp;include=failed#attempts", history)
+
+
+    def test_demo_submissions_use_the_example_store_and_show_regressions(self):
+        self.close_server()
+        demo = Store.create(self.root / "demo")
+        self.close_server = self.use_server(demo_state=demo.root)
+        self.assertIn('href="/launch"', self.request("/"))
+        catalog = self.request("/v1/test-launch/catalog")
+        self.assertTrue(catalog["demo"])
+        self.assertEqual(catalog["default_machine"], "demo")
+        self.assertEqual([machine["id"] for machine in catalog["machines"]], ["demo"])
+        self.assertGreaterEqual(len(catalog["tests"]), 3)
+
+        groups = "/v1/test-launch/groups"
+        sample, = self.request(groups)["groups"]
+        self.assertEqual(sample["name"], "AI Optimization")
+        self.assertEqual([test.rsplit("/", 1)[1] for test in sample["tests"]], ["gemm", "mla", "softmax_strict"])
+        extra_group = {"request_id": "5" * 32, "name": "A subset", "tests": sample["tests"][:2]}
+        self.request(groups, extra_group)
+
+        route = "/v1/test-launch/submissions"
+        body = {"request_id": "6" * 32, "machine": "demo", "compiler": "demo-baseline", "tests": sample["tests"]}
+        self.assertEqual(self.request(route, {**body, "machine": "west"}, expected=409)["code"], "compiler_unavailable")
+        self.assertEqual(self.request(route, {**body, "optimization": "2"}, expected=400)["code"], "invalid_demo_selection")
+        self.request(route, body)
+        baseline_status = route + "/" + body["request_id"]
+        self.wait_job(baseline_status, lambda job: job["state"] == "running")
+        self.close_server()
+        self.close_server = self.use_server(demo_state=demo.root)
+        baseline = self.wait_job(baseline_status, lambda job: job["state"] == "completed")
+        self.assertEqual(baseline["totals"], [3, 3, 0])
+        self.assertTrue(baseline["results"].startswith("/sources/1/?run="))
+        self.assertEqual(len(self.request(groups)["groups"]), 2)
+
+        candidate_body = {**body, "request_id": "7" * 32, "compiler": "demo-candidate"}
+        self.request(route, candidate_body)
+        candidate = self.wait_job(route + "/" + candidate_body["request_id"], lambda job: job["state"] == "completed")
+        self.assertEqual(candidate["totals"], [3, 2, 1])
+        self.assertEqual(self.request("/sources/1/v1/runs/" + candidate["run_id"])["options"], {"Mode": "Simulated"})
+        matrix = self.request("/run-matrix?view=times")
+        self.assertIn("Example results · Demo laptop", matrix)
+        self.assertIn('<td class="regressed">', matrix)
+        self.assertIn(candidate["results"].replace("&", "&amp;"), matrix)
+        self.assertEqual(self.store.records(), [])
+        self.assertFalse(any(backend.calls for backend in self.backends.values()))
+
+    def test_named_groups_survive_restart_without_submitting_tests(self):
+        self.assertEqual(self.request("/v1/test-launch/catalog")["default_machine"], "west")
+        route = "/v1/test-launch/groups"
+        body = {"request_id": "5" * 32, "name": " AI Optimization ", "tests": [SECOND_TEST, TEST]}
+        denied = self.request(route, body, origin="https://outside.invalid", expected=403)
+        self.assertEqual(denied["code"], "invalid_origin")
+        bad = self.request(route, {**body, "tests": ["CUDA/h20/unregistered"]}, expected=409)
+        self.assertEqual(bad["code"], "test_unavailable")
+        group = self.request(route, body)
+        self.assertEqual(group, {"id": body["request_id"], "name": "AI Optimization", "tests": sorted(body["tests"])})
+        self.assertEqual(self.request(route, {**body, "tests": [TEST, SECOND_TEST]}), group)
+        changed = self.request(route, {**body, "tests": [TEST]}, expected=409)
+        self.assertEqual(changed["code"], "request_changed")
+        duplicate = self.request(route, {**body, "request_id": "6" * 32, "name": "ai optimization"}, expected=409)
+        self.assertEqual(duplicate["code"], "group_exists")
+        self.close_server()
+        self.close_server = self.use_server()
+        self.assertEqual(self.request(route), {"groups": [group]})
+        self.assertFalse(any(backend.calls for backend in self.backends.values()))
+
+    def test_wrong_slurm_node_rejected_before_using_the_gpu(self):
+        with patch.dict("os.environ", {"SLURMD_NODENAME": "node-east"}), patch.object(h20_worker.subprocess, "check_output") as command:
+            with self.assertRaisesRegex(ValueError, "outside the selected H20 target"):
+                h20_worker.inventory({"expected_node": "node-west"})
+            command.assert_not_called()

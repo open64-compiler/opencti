@@ -344,7 +344,8 @@ class NativeHarness:
         else:
             recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":
-            started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            precision = "microseconds" if self.plan.get("launch_settings") else "seconds"
+            started_at = datetime.now(timezone.utc).isoformat(timespec=precision)
             run = update(run, {"state": "running", "started_at": started_at, "test_groups": sorted(self.plan.get("units", [])),
                                "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])

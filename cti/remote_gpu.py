@@ -68,7 +68,7 @@ def absolute(value):
     return value
 
 
-def make_packet(source, inputs, entry, argv, artifacts, nvcc):
+def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=None, expected_node=None):
     if not 1 <= len(inputs) <= 128 or len(set(inputs)) != len(inputs):
         raise ValueError("select 1–128 distinct input files")
     if len(argv) > 32 or any(len(arg) > 1024 or "\0" in arg for arg in argv):
@@ -90,10 +90,17 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc):
         files[name] = {"data": base64.b64encode(raw).decode(), "executable": bool(path.stat().st_mode & 0o100)}
     if not files[entry]["executable"]:
         raise ValueError("the selected launcher must be executable")
-    raw = canonical({"schema": worker.PACKET, "files": files, "settings": {
-        "entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": 8,
-        "nvcc": absolute(nvcc), "target": "cuda/sm_90",
-    }})
+    settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": 8,
+                "nvcc": absolute(nvcc), "target": "cuda/sm_90"}
+    if compiler_flags is not None:
+        if len(compiler_flags) > 17 or any(not re.fullmatch(r"-[A-Za-z0-9_=.-]{1,79}", flag) for flag in compiler_flags):
+            raise ValueError("expected bounded nvcc flags")
+        settings["compiler_flags"] = compiler_flags
+    if expected_node is not None:
+        if not NAME.fullmatch(expected_node):
+            raise ValueError("expected a configured Slurm node name")
+        settings["expected_node"] = expected_node
+    raw = canonical({"schema": worker.PACKET, "files": files, "settings": settings})
     if len(raw) > worker.LIMIT:
         raise ValueError("encoded packet exceeds the 2 MiB size limit")
     return raw
@@ -139,11 +146,15 @@ class RemoteGpu:
         digests = [batch.data(data) for data in (raw, launcher)]
         if lookup(records, "campaign", [CAMPAIGN]) is None:
             batch.add("campaign", [CAMPAIGN], {"label": "Remote OpenCTI H20", "group": "remote-gpu"})
-            batch.add("test", [CAMPAIGN, "CUDA/H20"], {"label": "H20 test"})
-        batch.add("run", [CAMPAIGN, key], {"label": key, "state": "planned", "totals": None,
-                                        "started_at": now(), "remote_plan": plan}, digests)
-        batch.add("attempt", [CAMPAIGN, key, "CUDA/H20", "original"], {
-            "label": key, "status": "planned", "category": "planned", "target": "cuda/sm_90",
+        test = route.get("test", "CUDA/H20")
+        batch.add("test", [CAMPAIGN, test], {"label": test if "test" in route else "H20 test"})
+        details = {"test_groups": [route["group"]], "compiler": route["compiler"], "options": route["options"],
+                   "target_machine": route["machine"], "target_id": route["machine_id"]} if "test" in route else {}
+        started = datetime.now(timezone.utc).isoformat() if details else now()
+        batch.add("run", [CAMPAIGN, key], {"label": test if details else key, "state": "planned", "totals": None,
+                                        "started_at": started, "remote_plan": plan, **details}, digests)
+        batch.add("attempt", [CAMPAIGN, key, test, "original"], {
+            "label": test if details else key, "status": "planned", "category": "planned", "target": "cuda/sm_90",
             "test_scope": "remote GPU correctness", "preservation": "pending",
             "remote_status": {"connection": "not contacted", "collection": "pending"},
         })
@@ -159,17 +170,21 @@ class RemoteGpu:
         run = lookup(records, "run", [CAMPAIGN, key])
         if run is None:
             raise ValueError("unknown remote run key")
-        attempt = lookup(records, "attempt", [CAMPAIGN, key, "CUDA/H20", "original"])
-        return run, attempt, run["data"]["remote_plan"]
+        plan = run["data"]["remote_plan"]
+        attempt = lookup(records, "attempt", [CAMPAIGN, key, plan.get("test", "CUDA/H20"), "original"])
+        return run, attempt, plan
 
     def replay(self, original, key, host=None, profile=None, staging=None):
         with exclusive(self.store):
             _, attempt, plan = self.records_for(original)
             if attempt["data"]["remote_status"]["collection"] != "acknowledged":
                 raise ValueError("replay requires verified retained evidence")
-            route = {name: plan[name] for name in ("host", "profile", "staging", "minutes")}
+            routing_fields = ("host", "profile", "staging", "minutes", "test", "group", "compiler", "options", "comparison", "machine", "machine_id")
+            route = {name: plan[name] for name in routing_fields if name in plan}
             route.update({name: value for name, value in
                           {"host": host, "profile": profile, "staging": staging}.items() if value is not None})
+            if "comparison" in route and any(route[name] != plan[name] for name in ("host", "profile")):
+                route["comparison"] = sha256(canonical([route["comparison"], route["host"], route["profile"]]))
             return self._prepare(key, self.store.read_object(plan["packet_sha256"], worker.LIMIT),
                                  self.store.read_object(plan["launcher_sha256"]), route, original)
 
@@ -287,7 +302,9 @@ class RemoteGpu:
             for name, info in (("result.json", observation), ("gpu.json", gpu)):
                 if name in files and info["inputs_sha256"] != plan["packet_sha256"]:
                     raise ValueError("unexpected input digest")
-            if gpu and (gpu["slurm_job"] != job or gpu["target"] != packet["settings"]["target"]):
+            expected_node = packet["settings"].get("expected_node")
+            if gpu and (gpu["slurm_job"] != job or gpu["target"] != packet["settings"]["target"]
+                        or (expected_node and gpu.get("node") != expected_node)):
                 raise ValueError("unexpected job or target")
             if observation and (observation["verdict"] not in COMPLETE | {"incomplete"}
                                 or type(observation["returncode"]) is not int

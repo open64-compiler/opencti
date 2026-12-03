@@ -1,47 +1,89 @@
-# Run tests from the OpenCTI dashboard
+# Submit tests from OpenCTI
 
-Enable **Run tests** on the loopback dashboard with a writable primary store.
+The one-command laptop demo includes **Submit tests** with the **Demo laptop** target, a saved **AI Optimization** group, and simulated baseline and candidate results. Start there to practice submitting tests and opening the Run matrix. [Demo walkthrough](../../doc/guide/installation.md#practice-submitting-tests)
+
+Enable live **Submit tests** on the laptop's loopback dashboard. Use the same writable state directory for submissions and the Run matrix. Existing result stores can be added with `--overview-source 'LABEL=/absolute/path/to/store'`.
 
 ```sh
 python3 -B -m cti.serve --state-dir "$state" --enable-launcher --enable-replay
 ```
 
-Open `http://127.0.0.1:8765/launch`. The catalog combines checked-in test
-candidates with test identities from the primary and configured results
-stores. Use search, group selection, and the compatibility filter to find
-tests. Entries marked **No launch plan** need a qualified plan before they
-can be selected. Script or application units whose tests depend on a
-collector appear as unit entries until a retained plan enumerates them.
+Open the printed address followed by `/launch`. Choose a **Target machine** and **Compiler version**, then tick the boxes beside test names or group names. Small groups show their individual tests by default. Use **Show tests** to expand larger groups. **Filter tests** is optional. A submission runs on one selected machine. Run the same tests again with a different machine to compare platforms. The available compiler builds and tests follow the selected target. Use **View run in Run matrix** to see queued, running, and completed jobs as they update. Completed results appear in the regular group history. A purple pass count opens regressions from comparable runs. The **Results** link opens the attempts and their retained evidence.
 
-The compiler list comes from retained native OpenCTI CPU or DSL plans. Each
-entry identifies a full Docker image ID. Multiple images can use the same
-Open64 release version. Use a distinct display label for each build.
+## Save a named test group
+
+Check tests from one or more catalog groups, choose **Save as group**, enter a name, and select **Save group**. The new group appears under **Saved test groups** and is available when you reopen the page. Check its name to select all its tests. The page shows how many members are runnable for the chosen machine and compiler. Saving records the selection in the dashboard's state directory.
+
+## Linux compilers and options
+
+The **Local Linux worker** runs Docker on the machine hosting the laptop dashboard. Pin one or more approved OpenCTI test packets to immutable compiler image IDs. See the [native packet guide](../phase3/README.md) and [DSL manifest guide](../phase4/README.md).
 
 ```sh
 python3 -B -m cti.native_catalog --state-dir "$state" resolve \
   --archive "$packet" --image "$image" --native-only
-python3 -B -m cti.serve --state-dir "$state" --enable-launcher \
-  --compiler-label "$image=Open64 5.0 development build"
+python3 -B -m cti.serve --state-dir "$state" --enable-launcher --enable-replay \
+  --compiler-label "$image=Open64 development build" \
+  --launch-preset "Release options=$plan_id"
 ```
 
-For a DSL manifest, omit `--native-only`. Use
-`--overview-source 'LABEL=/absolute/path/to/store'` to include other
-retained plans and results. The first configured store with a matching
-test and image supplies the original plan when the same pairing appears
-across multiple stores. The launcher retains the selected plan options
-and input bytes in the primary store before queueing. A selection spanning
-different plans produces separate runs with a dashboard link for each.
-After a single run finishes, the page opens its dashboard automatically.
+Use the plan ID from the resolver. Omit `--native-only` for a DSL manifest or qualified application plan. Repeat `--compiler-label` for additional compiler builds. Repeat `--launch-preset` to add named configurations. A preset can cover several groups by using the same name for several retained plans. A retained plan can come from the writable store or an additional results store.
 
-The H20 results can appear in the inventory when their store is configured.
-Submit live H20 jobs through the [H20 workflow](../../doc/guide/h20-gemm-quickstart.md).
-The launcher submits only retained native CPU and DSL plans.
+Use **Optimization** and **Extra compiler flags** for overrides supported by the selected native regression, application, or CUDA recipe. Native application wrappers receive the flags through their existing make contract. The local flag field accepts debug and common optimization toggles such as `-g` and `-fno-inline`. DSL and script recipes use their pinned commands. Resolve additional plans and give them different preset names to select those options in the browser.
 
-## Browser verification
+## H20 target machines
 
-Run `browser.cjs BASE_URL IMAGE_ID TEST_ID OUTPUT_DIRECTORY` against a
-disposable enabled launcher with two compiler entries and one real test
-expected to pass. Set `CTI_PLAYWRIGHT_MODULE` and `CTI_CHROME_PATH` when using
-local installations outside the repository defaults. The check verifies the
-HTTP intent policy, one real browser submission, dashboard handoff, and
-idempotent retry.
+Use the deployed SSH gateway with an approved Slurm profile and shared staging path. Give each machine its own name and a profile whose Slurm `node` setting pins the intended worker. The allocation checks the Slurm node name, eight NVIDIA H20 GPUs, and their CUDA capability before running the workload. Separate profiles can use one shared submit host.
+
+Write a private JSON file outside the checkout and set its permissions to `0600`. This example enrolls an existing CUDA GEMM launcher and uses a versioned toolkit path. Replace the SSH alias or `ssh://user@host:port`, Slurm node, profile, staging path, local source path, and toolkit path with approved site values.
+
+```json
+{
+  "schema": "opencti.h20-launch/v1",
+  "default_machine": "h20-lab",
+  "machines": {
+    "h20-lab": {
+      "label": "H20 lab",
+      "host": "opencti-h20",
+      "node": "h20-01",
+      "profile": "h20-pilot",
+      "staging": "/home/runner/opencti-pilot",
+      "minutes": 5,
+      "toolchains": {
+        "cuda-13": {
+          "label": "CUDA Toolkit 13.0",
+          "nvcc": "/usr/local/cuda-13.0/bin/nvcc"
+        }
+      }
+    }
+  },
+  "tests": {
+    "CUDA/h20/gemm": {
+      "source": "/absolute/path/to/gpu_test/CUDA/h20/Src",
+      "entry": "run-cti-test.sh",
+      "inputs": ["run-cti-test.sh", "Makefile.CTI", "gemm_driver.cu", "selected.cu", "tests/gemm/case.mk"],
+      "argv": ["gemm"],
+      "targets": {"h20-lab": ["cuda-13"]}
+    }
+  }
+}
+```
+
+Set the optional `default_machine` to show a registered H20 machine's tests as soon as the page opens. Register additional machines under `machines` and list the allowed toolchain IDs for each under a test's `targets`. Each entry receives the pinned `NVCC` path and the selected optimization and flags through `NVCC_APPEND_FLAGS`. Supported CUDA flags include `-lineinfo`, `-G`, and `--use_fast_math`. Set `"allow_overrides": false` on a test that requires its original flags. Declare any additional output files in the optional `artifacts` list. An executable launcher must create an empty `compare.results` after validation succeeds. See [the H20 worker contract](../phase5/README.md) for failure markers and replay.
+
+```sh
+chmod 600 "$h20_config"
+python3 -B -m cti.serve --state-dir "$state" --enable-launcher --enable-replay \
+  --h20-launch-config "$h20_config"
+```
+
+Each selected H20 case receives its own reservation. OpenCTI tracks the saved Slurm job and retains its evidence in the same local Run matrix. Resume the dashboard against the same store to continue monitoring pending submissions. Stop accepting new H20 submissions by omitting the H20 configuration on the next server start. Previously accepted jobs keep the route and inputs saved when they were submitted.
+
+The browser H20 path runs the registered CUDA launcher. The [Open64-to-CUDA quickstart](../../doc/guide/h20-gemm-quickstart.md) also covers producing CUDA from OpenPy sources before staging.
+
+## Verification
+
+```sh
+python3 -B -m unittest discover -s validation/test-launch -p 'test_*.py'
+```
+
+The integration check exercises two simulated H20 machines, authorization, route and flag pinning, idempotent retries, Slurm progress, and result collection. To verify a real Linux run, start a disposable launcher as above and run `node validation/test-launch/browser.cjs BASE_URL IMAGE_ID TEST_ID OUTPUT_DIRECTORY` with a passable native regression test. Set `CTI_PLAYWRIGHT_MODULE` and `CTI_CHROME_PATH` if using a separate Playwright installation and browser.

@@ -25,11 +25,11 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <h1 id="run-gemm-and-review-results-on-h20">Run GEMM and review results on H20</h1>
 <p>This walkthrough sets up OpenCTI on your laptop, runs GEMM through the site&#x27;s H20 reservation gateway, and shows where to review results.</p>
 <h2 id="set-up-opencti-in-one-command">Set up OpenCTI in one command</h2>
-<p>Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in your laptop terminal to download the framework and start the dashboard with example results.</p>
+<p>Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in your laptop terminal to download the framework and start the dashboard with simulated submissions and example results.</p>
 <pre><code>(opencti_setup=$(mktemp) &amp;&amp; trap &#x27;rm -f &quot;$opencti_setup&quot;&#x27; EXIT &amp;&amp;
   curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
   python3 &quot;$opencti_setup&quot; --demo --start)</code></pre>
-<p>Open the printed <a href="http://127.0.0.1:8765/run-matrix?view=times">Run matrix</a>. The examples are stored separately from your results. Starting the dashboard and viewing examples require only the laptop. Stop the dashboard with Ctrl-C.</p>
+<p>Open the printed **Submit tests demo** link. Check **AI Optimization** to select sample GEMM, MLA, and strict softmax tests. Click **Submit demo run**, then choose **View run in Run matrix** to follow the submission. Demo results are simulated and stored under **Example results**. Stop the dashboard with Ctrl-C. <a href="installation.html#practice-submitting-tests">Demo walkthrough</a></p>
 <p>The default macOS install is under <code>~/Library/Application Support/OpenCTI/laptop</code>. Use the generated <code>start-dashboard</code> launcher to open it again. Omit <code>--demo</code> for your regular dashboard, or pass <code>--checkout</code> and <code>--state-dir</code> to reuse existing OpenCTI files and results. <a href="installation.html#one-command-laptop-setup">Setup options</a></p>
 <p>Run the H20 commands below from the checkout printed by setup. With the default macOS install, open a second terminal and run:</p>
 <pre><code>opencti=&quot;$HOME/Library/Application Support/OpenCTI/laptop&quot;
@@ -37,8 +37,10 @@ cd &quot;$opencti/checkout&quot;
 state=&quot;$opencti/state&quot;</code></pre>
 <h2 id="try-adding-a-test-on-your-laptop">Try adding a test on your laptop</h2>
 <p>Run <code>./tools/add-test-demo</code> from the checkout. It previews and enrolls a small C test in a disposable Git suite, then verifies discovery. Add <code>--preview-only</code> to review the changes before applying. This demo uses Git and Python on your laptop. <a href="adding-tests.html#try-the-add-test-demo-on-your-laptop">Add_test walkthrough</a></p>
+<h2 id="submit-a-registered-cuda-test-from-the-dashboard">Submit a registered CUDA test from the dashboard</h2>
+<p>Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. <a href="../../validation/test-launch/README.md#h20-target-machines">Web submission setup</a></p>
 <h2 id="before-submitting-live-h20-jobs">Before submitting live H20 jobs</h2>
-<p>The laptop demo displays saved results. For live jobs, confirm the following with your site operator.</p>
+<p>Live H20 jobs use the site&#x27;s configured worker. Confirm the following with your site operator.</p>
 <ul>
 <li>Your SSH login and the verified host key fingerprint for the Slurm submit host.</li>
 <li>The Slurm node and partition, an NVIDIA H20 node with the driver installed, and the path to its CUDA toolkit.</li>

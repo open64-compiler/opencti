@@ -80,12 +80,19 @@ def verify_launcher(launcher):
                 raise ValueError(f"Choose another install directory. {launcher} is already in use.")
 
 
+def demo_submissions_available(checkout):
+    return (checkout / "cti/demo_launch.py").is_file()
+
+
 def write_launcher(launcher, checkout, state, port, demo):
     command = [sys.executable, "-B", "-m", "cti.serve", "--state-dir", str(state), "--port", str(port)]
-    if (checkout / "cti/release-tests.json").is_file():
-        command += ["--enable-launcher", "--enable-replay"]
     if demo is not None:
-        command += ["--overview-source", f"Example results={demo}"]
+        if demo_submissions_available(checkout):
+            command += ["--demo-launch-state", str(demo)]
+        else:
+            command += ["--overview-source", f"Example results={demo}"]
+    elif (checkout / "cti/release-tests.json").is_file():
+        command += ["--enable-launcher", "--enable-replay"]
     with tempfile.TemporaryDirectory(prefix=".launcher-", dir=launcher.parent) as staging:
         script = Path(staging) / "start-dashboard"
         script.write_text(LAUNCHER_HEADER + f"cd {shlex.quote(str(checkout))} || exit 1\n"
@@ -99,7 +106,7 @@ def main():
     parser.add_argument("--install-dir", type=Path, default=default_install_dir(), help="laptop installation directory")
     parser.add_argument("--checkout", type=Path, help="use an existing checkout instead of cloning")
     parser.add_argument("--state-dir", type=Path, help="reuse this results store or create it if absent")
-    parser.add_argument("--demo", action="store_true", help="include saved laptop examples in a separate results store")
+    parser.add_argument("--demo", action="store_true", help="include laptop examples and sample submissions in a separate results store")
     parser.add_argument("--start", action="store_true", help="start the dashboard in this terminal after setup")
     parser.add_argument("--port", type=int, default=8765, help="dashboard port, or 0 for an available port")
     args = parser.parse_args()
@@ -120,8 +127,8 @@ def main():
         checkout = checkout_path.resolve()
         state = args.state_dir.expanduser().resolve() if args.state_dir else install_dir / "state"
         packaged = (checkout / "cti/release-tests.json").is_file()
-        if packaged and args.demo:
-            raise ValueError("The native release uses a new or existing results store. Demo captures are in the source repository.")
+        if packaged and args.demo and not demo_submissions_available(checkout):
+            raise ValueError("Use a native release with the Submit tests demo or a source checkout with demo captures.")
         demo = install_dir / "demo-state" if args.demo else None
         launcher = install_dir / "start-dashboard"
         stores = (state, demo) if demo is not None else (state,)
@@ -139,7 +146,7 @@ def main():
                 install_checkout(install_dir, checkout)
             prepare_store(checkout, state)
             if demo is not None:
-                prepare_store(checkout, demo, demo=True)
+                prepare_store(checkout, demo, demo=not packaged)
             write_launcher(launcher, checkout, state, args.port, demo)
     except (OSError, ValueError, ImportError, subprocess.CalledProcessError) as error:
         if isinstance(error, subprocess.CalledProcessError):
@@ -152,11 +159,20 @@ def main():
     if args.port:
         print(f"Run matrix  http://127.0.0.1:{args.port}/run-matrix?view=times", flush=True)
     if args.demo:
+        has_submissions = demo_submissions_available(checkout)
+        if has_submissions and args.port and not args.start:
+            print(f"Submit tests demo  http://127.0.0.1:{args.port}/launch", flush=True)
         add_test_demo = checkout / "tools/add-test-demo"
         if add_test_demo.is_file():
             print(f"Try Add_test  {shlex.quote(str(add_test_demo))}", flush=True)
+        if packaged:
+            description = "The demo includes simulated submissions in a separate results store."
+        elif has_submissions:
+            description = "The demo includes saved results and simulated submissions."
+        else:
+            description = "The demo displays saved results on this laptop."
         print(
-            "\nThe demo displays saved results on this laptop.\n"
+            f"\n{description}\n"
             "Confirm these prerequisites with your site operator before submitting live H20 jobs.\n"
             "  - SSH access to the Slurm submit host and access to the H20 partition.\n"
             "  - An H20 compute node with an NVIDIA driver and CUDA toolkit.\n"

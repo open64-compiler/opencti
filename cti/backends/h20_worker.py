@@ -94,6 +94,10 @@ def stage(root, work, expected, launcher):
 
 
 def inventory(spec):
+    host = socket.gethostname()
+    node = os.environ.get("SLURMD_NODENAME") or os.environ.get("SLURM_JOB_NODELIST") or host.split(".", 1)[0]
+    if spec.get("expected_node", node) != node:
+        raise ValueError(f"the allocation is on {node}, outside the selected H20 target")
     query = ["nvidia-smi", "--query-gpu=name,uuid,compute_cap,driver_version",
              "--format=csv,noheader"]
     rows = subprocess.check_output(query, text=True, timeout=12)
@@ -108,7 +112,7 @@ def inventory(spec):
             or any(not re.search(r"\bH20\b", gpu["name"]) or gpu["compute_cap"] != "9.0" for gpu in gpus)):
         raise ValueError("the allocation did not expose eight compatible H20 GPUs")
     nvcc = subprocess.check_output([spec["nvcc"], "--version"], text=True, timeout=12).strip()
-    return {"hostname": socket.gethostname(), "slurm_job": os.environ["SLURM_JOB_ID"],
+    return {"hostname": host, "node": node, "slurm_job": os.environ["SLURM_JOB_ID"],
             "gpus": gpus, "visible_devices": visible, "assigned_devices": assigned, "nvcc": nvcc,
             "target": spec["target"], "inputs_sha256": spec["inputs_sha256"]}
 
@@ -133,8 +137,10 @@ def execute(work, expected):
     entry = within(payload, settings["entry"])
     print(f"OpenCTI staged inputs SHA-256: {expected}", flush=True)
     started = time.monotonic()
-    result = subprocess.run([str(entry), *settings["argv"]], cwd=payload,
-                            env={**os.environ, "NVCC": settings["nvcc"]}, check=False)
+    environment = {**os.environ, "NVCC": settings["nvcc"]}
+    if "compiler_flags" in settings:
+        environment["NVCC_APPEND_FLAGS"] = " ".join(settings["compiler_flags"])
+    result = subprocess.run([str(entry), *settings["argv"]], cwd=payload, env=environment, check=False)
     try:
         marker = read(within(payload, "compare.results"))
     except FileNotFoundError:

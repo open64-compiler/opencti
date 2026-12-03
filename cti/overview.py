@@ -51,12 +51,16 @@ def comparison_snapshot(catalog):
         campaign = attempt["campaign_id"]
         test = attempt["test"]
         scope, remote_case = catalog.comparison_scopes.get(run["id"], ((), None))
-        if remote_case:
+        if remote_case and remote_case != test:
             tests.pop((campaign, test), None)
             test = remote_case
         key = campaign, test
         tests.setdefault(key, test)
-        comparison = canonical([scope, run.get("test_groups"), attempt.get("baseline_id"), attempt.get("target"),
+        if attempt.get("launch_comparison"):
+            scope, groups = [attempt["launch_comparison"]], None
+        else:
+            groups = run.get("test_groups")
+        comparison = canonical([scope, groups, attempt.get("baseline_id"), attempt.get("target"),
                                 attempt.get("test_scope"), bool(attempt.get("expected_rejection"))])
         by_test[key].append((run, attempt, comparison))
 

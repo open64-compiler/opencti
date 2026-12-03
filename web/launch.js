@@ -1,10 +1,20 @@
 "use strict";
+
 const find = id => document.getElementById(id);
 const token = name => document.querySelector('meta[name="cti-browser-' + name + '"]').content;
+const machine = find("target");
 const compiler = find("compiler");
+const preset = find("preset");
+const optimization = find("optimization");
+const flags = find("flags");
 const selected = new Set();
-const pageSize = 15;
-let tests = [], offset = 0, busy = false, pending = null;
+const groupExpansion = new Map();
+const groupLimit = 15;
+const visibleByDefault = 16;
+const selectionLimit = 40;
+let catalog, offset = 0, busy = false, pending = null;
+let testsById = new Map();
+let savedGroups = [], groupsReady = false, savingGroup = false, pendingGroup = null;
 
 async function api(path, body) {
     const options = body ? {
@@ -18,157 +28,334 @@ async function api(path, body) {
     return json.data;
 }
 
-function compatible(test) { return test.compilers.includes(compiler.value); }
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function checkbox(label, enabled, checked, change) {
+    const box = element("input");
+    box.type = "checkbox";
+    box.setAttribute("aria-label", label);
+    box.disabled = !enabled;
+    box.checked = checked;
+    box.addEventListener("change", () => change(box.checked));
+    return box;
+}
+
+function optionList(control, items, empty) {
+    const previous = control.value;
+    control.replaceChildren(...items.map(item => new Option(item.label, item.id)));
+    if (!items.length) control.append(new Option(empty, ""));
+    if (items.some(item => item.id === previous)) control.value = previous;
+}
+
+function matches(test) {
+    return test.choices.find(choice => choice.machine === machine.value
+        && choice.compiler === compiler.value && choice.preset === preset.value);
+}
 
 function error(message) {
     find("error").textContent = message;
     find("error").hidden = !message;
 }
 
-function selection() {
-    find("selection-title").textContent = selected.size + (selected.size === 1 ? " test selected" : " tests selected");
-    find("clear").disabled = busy || !selected.size;
-    find("submit").disabled = busy || !selected.size || !compiler.value;
-    find("selected").replaceChildren(...[...selected].map(id => {
-        const item = document.createElement("li");
-        item.textContent = id;
-        return item;
-    }));
+function selectionControls() {
+    const groups = new Set([...selected].map(id => testsById.get(id).group));
+    const count = selected.size;
+    find("count").textContent = count + " selected";
+    find("selection-title").textContent = count ? count + (count === 1 ? " test" : " tests") + " across "
+        + groups.size + (groups.size === 1 ? " group" : " groups") : "0 tests selected";
+    find("clear").disabled = busy || !count;
+    find("submit").disabled = busy || savingGroup || !count || !compiler.value;
+    find("name-selection").disabled = !groupsReady || busy || savingGroup || !count;
+    find("save-group").disabled = savingGroup || !count || !find("group-name").value.trim();
+    machine.disabled = busy || !machine.value;
+    compiler.disabled = busy || !compiler.value;
+    preset.disabled = busy;
+    const editable = Boolean(compiler.value) && (!count || [...selected].every(id => matches(testsById.get(id))?.editable));
+    if (!editable && !busy) {
+        optimization.value = "";
+        flags.value = "";
+    }
+    optimization.disabled = busy || !editable;
+    flags.disabled = busy || !editable;
+    find("flags-hint").textContent = !editable ? "This selection takes its flags from its retained recipe."
+        : machine.value === "local" ? "Examples include -g and -fno-inline." : "Examples include -lineinfo and --use_fast_math.";
 }
 
-function setChecked(id, checked) {
-    if (checked && selected.size >= 40 && !selected.has(id)) {
-        error("Choose up to 40 tests per submission.");
-        return;
+function selectTests(ids, checked) {
+    if (checked && new Set([...selected, ...ids]).size > selectionLimit) {
+        error("Choose up to 40 tests per submission. Select individual tests to narrow this group.");
+    } else {
+        error("");
+        for (const id of ids) {
+            if (checked) selected.add(id);
+            else selected.delete(id);
+        }
     }
-    if (checked) selected.add(id);
-    else selected.delete(id);
+    render();
+}
+
+function groupCard(group, rows, position, filtering, saved = null) {
+    const name = saved?.name ?? group;
+    const expansionKey = saved ? "saved:" + saved.id : group;
+    const ids = rows.filter(matches).map(test => test.id);
+    const count = ids.filter(id => selected.has(id)).length;
+    const allRunnable = !saved || ids.length === rows.length;
+    const all = allRunnable && ids.length > 0 && count === ids.length;
+    const section = element("section", undefined, "launch-group");
+    if (saved) section.id = "saved-test-group-" + saved.id;
+    const bar = element("div", undefined, "launch-group-bar" + (count ? " chosen" : ""));
+    const label = element("label");
+    const groupLabel = (filtering ? "Select matching tests in " : "Select all tests in ") + name;
+    const groupBox = checkbox(groupLabel, !busy && allRunnable && ids.length > 0, all, checked => selectTests(ids, checked));
+    groupBox.indeterminate = count > 0 && !all;
+    label.append(groupBox, element("span", name));
+    const list = element("div", undefined, "launch-cases");
+    list.id = "launch-cases-" + position;
+    list.hidden = !(groupExpansion.get(expansionKey) ?? (rows.length <= visibleByDefault));
+    const action = list.hidden ? "Show tests" : "Hide tests";
+    const toggle = element("button", action, "launch-group-toggle");
+    toggle.id = "launch-group-toggle-" + position;
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", action + " in " + name);
+    toggle.setAttribute("aria-controls", list.id);
+    toggle.setAttribute("aria-expanded", String(!list.hidden));
+    toggle.addEventListener("click", () => {
+        groupExpansion.set(expansionKey, list.hidden);
+        render();
+    });
+    let countLabel = ids.length ? ids.length + (ids.length === 1 ? " test" : " tests") : "No runnable tests";
+    if (!allRunnable) countLabel = ids.length + " of " + rows.length + " runnable";
+    const countText = count && allRunnable ? count + " of " + ids.length + " selected" : countLabel;
+    const controls = element("div", undefined, "launch-group-controls");
+    controls.append(element("small", countText), toggle);
+    bar.append(label, controls);
+    section.append(bar, list);
+    if (!list.hidden) {
+        for (const test of rows) {
+            const item = element("label", undefined, "launch-case");
+            const enabled = Boolean(matches(test));
+            const prefix = test.group + "/";
+            const title = test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
+            const caption = element("span", title);
+            if (saved && test.group && title !== test.id) caption.append(element("small", test.group, "saved-test-path"));
+            const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
+            item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
+                checked => selectTests([test.id], checked)), caption);
+            if (!enabled) item.append(element("small", "No matching plan"));
+            list.append(item);
+        }
+    }
+    return section;
 }
 
 function render() {
-    const target = find("group").value;
+    if (!catalog) return;
     const query = find("search").value.trim().toLowerCase();
-    const rows = tests.filter(test => (!target || test.group === target)
-        && (!query || test.id.toLowerCase().includes(query))
-        && (!find("compatible").checked || compatible(test)));
-    const page = rows.slice(offset, offset + pageSize);
-    const eligible = page.filter(compatible);
-    const table = find("tests");
-    table.replaceChildren();
-    for (const test of page) {
-        const row = table.insertRow(), pick = row.insertCell(), details = row.insertCell(), status = row.insertCell();
-        pick.className = "pick";
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.setAttribute("aria-label", "Select " + test.id);
-        check.disabled = busy || !compatible(test);
-        check.checked = selected.has(test.id);
-        check.addEventListener("change", () => { error(""); setChecked(test.id, check.checked); render(); });
-        pick.append(check);
-        const name = document.createElement("span");
-        name.className = "test-name";
-        name.textContent = test.id.startsWith(test.group + "/") ? test.id.slice(test.group.length + 1) : test.id;
-        const group = document.createElement("small");
-        group.textContent = test.group;
-        details.append(name, group);
-        status.textContent = compatible(test) ? "Ready" : test.compilers.length ? "Other compiler" : "No launch plan";
-        status.className = compatible(test) ? "ready" : "unavailable";
+    const showAll = find("show-all").checked;
+    const groups = new Map();
+    const panel = find("groups");
+    const savedPanel = find("saved-groups");
+    const focusedPanel = [panel, savedPanel].find(container => container.contains(document.activeElement));
+    const focused = focusedPanel ? document.activeElement : null;
+    for (const test of catalog.tests) {
+        if ((!query || test.id.toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
+            && (showAll || matches(test))) {
+            if (!groups.has(test.group)) groups.set(test.group, []);
+            groups.get(test.group).push(test);
+        }
     }
-    const all = find("select-page");
-    all.disabled = busy || !eligible.length;
-    all.checked = eligible.length > 0 && eligible.every(test => selected.has(test.id));
-    all.indeterminate = !all.checked && eligible.some(test => selected.has(test.id));
-    all.onchange = () => { error(""); eligible.forEach(test => setChecked(test.id, all.checked)); render(); };
-    find("count").textContent = rows.length === tests.length ? tests.length + " tests" : rows.length + " of " + tests.length;
-    find("page").textContent = rows.length ? (offset + 1) + "–" + (offset + page.length) + " of " + rows.length : "0 tests";
-    find("empty").textContent = tests.length ? "No tests match these filters." : "No catalog entries are available.";
-    find("empty").hidden = Boolean(rows.length);
+    const visible = [...groups].slice(offset, offset + groupLimit);
+    panel.replaceChildren(...visible.map(([group, rows], index) => groupCard(group, rows, offset + index, Boolean(query))));
+    savedPanel.replaceChildren(...savedGroups.map(saved => {
+        const rows = saved.tests.map(id => testsById.get(id) ?? {id, group: "", choices: []});
+        return groupCard("", rows, "saved-" + saved.id, false, saved);
+    }));
+    find("saved-groups-panel").hidden = savedGroups.length === 0;
+    if (focused?.id) {
+        find(focused.id)?.focus();
+    } else if (focused) {
+        const label = focused.getAttribute("aria-label");
+        [...focusedPanel.querySelectorAll("[aria-label]")].find(control => control.getAttribute("aria-label") === label)?.focus();
+    }
+    find("empty").hidden = Boolean(groups.size);
+    find("empty").textContent = compiler.value ? "No tests match this machine, compiler and options preset."
+        : "This machine has no configured compiler plans.";
+    find("pager").hidden = groups.size <= groupLimit;
     find("previous").disabled = offset === 0;
-    find("next").disabled = offset + pageSize >= rows.length;
-    selection();
+    find("next").disabled = offset + groupLimit >= groups.size;
+    find("page").textContent = (offset + 1) + "–" + (offset + visible.length) + " of " + groups.size + " groups";
+    selectionControls();
 }
 
 function reset() { offset = 0; render(); }
-function displayCompiler() {
-    compiler.disabled = busy || !compiler.value;
-    find("digest").textContent = compiler.value || "No retained compiler plans are configured.";
+
+function updateFilters() {
+    const target = catalog.machines.find(item => item.id === machine.value);
+    find("platform").textContent = target?.platform || "";
+    optionList(compiler, catalog.compilers.filter(item => item.machine === machine.value), "No compiler configured");
+    const presets = new Set([catalog.default_preset]);
+    for (const test of catalog.tests) {
+        for (const choice of test.choices) {
+            if (choice.machine === machine.value && choice.compiler === compiler.value) presets.add(choice.preset);
+        }
+    }
+    optionList(preset, [...presets].map(name => ({id: name, label: name})), "");
+    find("preset-field").hidden = presets.size <= 1;
+    for (const id of selected) if (!matches(testsById.get(id))) selected.delete(id);
+    reset();
 }
 
-function showRuns(data) {
-    find("runs").replaceChildren(...data.jobs.map(job => {
-        const li = document.createElement("li");
-        if (job.dashboard) {
-            const link = document.createElement("a");
-            link.href = job.dashboard;
-            link.textContent = "Open dashboard";
-            li.append(link, " · ");
-        }
-        li.append(job.error ? "Needs attention" : job.state);
-        if (job.error) li.append(" · " + job.error);
-        return li;
-    }));
+function groupError(message) {
+    find("group-error").textContent = message;
+    find("group-error").hidden = !message;
+}
+
+function groupStatus(message) {
+    find("group-status").textContent = message;
+    find("group-status").hidden = !message;
+}
+
+async function saveGroup() {
+    const name = find("group-name").value.trim();
+    if (busy || savingGroup || !name || !selected.size) return;
+    const selection = {name, tests: [...selected].sort()};
+    const signature = JSON.stringify(selection);
+    if (!pendingGroup || pendingGroup.signature !== signature) {
+        pendingGroup = {signature, id: crypto.randomUUID().replaceAll("-", "")};
+    }
+    savingGroup = true;
+    groupError("");
+    find("group-name").disabled = true;
+    find("cancel-group").disabled = true;
+    selectionControls();
+    let saved;
+    try {
+        saved = await api("/v1/test-launch/groups", {request_id: pendingGroup.id, ...selection});
+        savedGroups = [...savedGroups.filter(group => group.id !== saved.id), saved]
+            .sort((left, right) => left.name.localeCompare(right.name));
+        pendingGroup = null;
+        find("group-editor").hidden = true;
+        find("group-name").value = "";
+        groupStatus("Saved “" + saved.name + "”.");
+    } catch (failure) {
+        groupError(failure.message);
+    } finally {
+        savingGroup = false;
+        find("group-name").disabled = false;
+        find("cancel-group").disabled = false;
+        render();
+        if (saved) find("saved-test-group-" + saved.id).querySelector("button").focus();
+        else find("group-name").focus();
+    }
+}
+
+function receipt(id) {
+    if (!id) return;
+    const url = "/run-matrix?view=times&submission=" + encodeURIComponent(id);
+    find("matrix-link").href = url;
+    find("receipt-text").textContent = "Run submitted.";
+    find("receipt").hidden = false;
 }
 
 async function submit(event) {
     event.preventDefault();
-    if (busy || !selected.size) return;
-    const ids = [...selected].sort();
-    const same = pending && pending.compiler === compiler.value && ids.join("\n") === pending.tests.join("\n");
-    if (!same) pending = {request_id: crypto.randomUUID().replaceAll("-", ""), compiler: compiler.value, tests: ids};
-    if (new TextEncoder().encode(JSON.stringify(pending)).length > 4096) {
+    if (busy || savingGroup || !selected.size) return;
+    const request = {machine: machine.value, compiler: compiler.value, preset: preset.value,
+        optimization: optimization.disabled ? "" : optimization.value,
+        flags: flags.disabled ? "" : flags.value, tests: [...selected].sort()};
+    const signature = JSON.stringify(request);
+    if (!pending || pending.signature !== signature) {
+        pending = {signature, id: crypto.randomUUID().replaceAll("-", "")};
+    }
+    const body = {request_id: pending.id, ...request};
+    if (new TextEncoder().encode(JSON.stringify(body)).length > 4096) {
         error("This selection is too large. Choose fewer tests.");
         return;
     }
     busy = true;
     error("");
-    find("notice").textContent = "Submitting your selection…";
-    displayCompiler();
+    find("receipt").hidden = true;
+    find("submit").textContent = "Submitting…";
     render();
     try {
-        let data = await api("/v1/test-launch/submissions", pending);
-        showRuns(data);
-        find("notice").textContent = "Submitted. The dashboard link appears when the run is prepared.";
-        while (data.jobs.some(job => !job.error && ["queued", "planned", "running"].includes(job.state))) {
-            await new Promise(resolve => setTimeout(resolve, 1200));
-            data = await api("/v1/test-launch/submissions/" + data.id);
-            showRuns(data);
-        }
+        const data = await api("/v1/test-launch/submissions", body);
         pending = null;
-        if (data.jobs.length === 1 && !data.jobs[0].error) {
-            location.assign(data.jobs[0].dashboard);
-            return;
-        }
-        find("notice").textContent = data.jobs.some(job => job.error) ? "A run needs attention. See its status below." : "Runs finished.";
-        selected.clear();
+        receipt(data.id);
     } catch (failure) {
-        find("notice").textContent = "";
         error(failure.message);
     } finally {
         busy = false;
-        displayCompiler();
+        find("submit").textContent = catalog.demo ? "Submit demo run" : "Submit run";
         render();
     }
 }
 
 find("search").addEventListener("input", reset);
-find("group").addEventListener("change", reset);
-find("compatible").addEventListener("change", reset);
-compiler.addEventListener("change", () => {
-    const available = new Set(tests.filter(compatible).map(test => test.id));
-    for (const id of selected) if (!available.has(id)) selected.delete(id);
-    displayCompiler();
-    reset();
+find("search").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
 });
-find("clear").addEventListener("click", () => { selected.clear(); render(); });
-find("previous").addEventListener("click", () => { offset -= pageSize; render(); });
-find("next").addEventListener("click", () => { offset += pageSize; render(); });
+find("show-all").addEventListener("change", reset);
+machine.addEventListener("change", () => {
+    optimization.value = "";
+    flags.value = "";
+    error("");
+    updateFilters();
+});
+for (const control of [compiler, preset]) {
+    control.addEventListener("change", () => { error(""); updateFilters(); });
+}
+find("clear").addEventListener("click", () => { selected.clear(); error(""); render(); });
+find("name-selection").addEventListener("click", () => {
+    groupStatus("");
+    groupError("");
+    find("group-editor").hidden = false;
+    find("group-name").focus();
+});
+find("group-name").addEventListener("input", selectionControls);
+find("group-name").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        saveGroup();
+    }
+});
+find("save-group").addEventListener("click", saveGroup);
+find("cancel-group").addEventListener("click", () => {
+    find("group-editor").hidden = true;
+    find("group-name").value = "";
+    selectionControls();
+    find("name-selection").focus();
+});
+find("previous").addEventListener("click", () => { offset -= groupLimit; render(); });
+find("next").addEventListener("click", () => { offset += groupLimit; render(); });
 find("launch").addEventListener("submit", submit);
 
 api("/v1/test-launch/catalog").then(data => {
-    tests = data.tests;
-    const compilers = data.compilers.sort((a, b) => a.label.localeCompare(b.label));
-    compiler.replaceChildren(...compilers.map(item => new Option(item.label, item.id)));
-    find("group").append(...[...new Set(tests.map(item => item.group))].map(group => new Option(group, group)));
-    displayCompiler();
+    catalog = data;
+    if (data.demo) {
+        find("launch-intro").textContent = "Practice submitting sample tests. Results are simulated and saved under Example results.";
+        find("optimization-field").hidden = true;
+        find("flags-field").hidden = true;
+        find("submit").textContent = "Submit demo run";
+    }
+    testsById = new Map(data.tests.map(test => [test.id, test]));
+    optionList(machine, data.machines, "No target machine configured");
+    if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
+        machine.value = data.default_machine;
+    }
+    updateFilters();
+}).catch(failure => {
+    find("empty").textContent = "The test catalog is unavailable.";
+    error(failure.message);
+});
+
+
+api("/v1/test-launch/groups").then(data => {
+    savedGroups = data.groups;
+    groupsReady = true;
     render();
-}).catch(failure => error(failure.message));
+}).catch(failure => groupStatus("Saved test groups are unavailable. " + failure.message));

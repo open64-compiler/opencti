@@ -98,3 +98,8 @@ input[type="search"]:focus-visible{outline:3px solid #0d8496;outline-offset:3px}
 .matrix-views a[aria-current="page"]{font-weight:700}
 .run-matrix td.regressed{background:#f1e9fb}
 .run-matrix td.regressed .pass-count,.regression-label{color:#652b94;font-weight:750}
+
+.matrix-activity { margin-bottom: 1.25rem; }
+.matrix-activity .run-matrix { min-width: min(32rem, 100%); }
+.matrix-activity th, .matrix-activity td { white-space: normal; overflow-wrap: anywhere; }
+.matrix-activity td small { display: block; }

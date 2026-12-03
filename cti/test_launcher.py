@@ -1,25 +1,32 @@
 """Browse repository tests and launch selections from retained native plans."""
 
 from collections import defaultdict
-from http import HTTPStatus
+from datetime import datetime, timezone
+import fcntl
+import json
 from pathlib import PurePosixPath
 import re
-import json
 import subprocess
-from threading import Event, Lock, Thread
+from threading import Event, Thread
 
+from . import demo_launch
 from .adapters import native_dsl
 from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
+from .backends import h20_worker
 from .catalog import identity
 from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
+from .launch_options import LEVELS, check_flags, flags_from_text
 from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
 from .native_harness import execute
 from .records import StoreError
-from .store import sha256
+from .remote_gpu import CAMPAIGN as H20_CAMPAIGN, RemoteGpu
+from .snapshots import archive_entries, pack
+from .store import canonical, sha256
 
 TICKET = "web-test-launch:"
+SAVED_GROUP = "web-test-group:"
 REQUEST = re.compile(r"[0-9a-f]{32}")
 SUFFIXES = {".c", ".cpp", ".cxx", ".cc", ".C", ".f", ".F", ".f90", ".F90", ".f95", ".F95", ".s", ".S", ".list"}
 
@@ -65,37 +72,94 @@ def repository_tests(root):
     return rows
 
 
+DEFAULT_PRESET = "Suite defaults"
+LOCAL = "local"
+LOCAL_LABEL = "Local Linux worker"
+ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown"}
+
+
+def can_override(test):
+    return test.get("driver", "regression") in {"regression", "application"}
+
+
+def selected_native_plan(store, original, selected, compiler, preset, optimization, flags):
+    plan = {key: value for key, value in original.items() if key != "id"}
+    packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
+    if sha256(packet) != plan["inputs_sha256"]:
+        raise StoreError("Selected input packet did not verify")
+    files = archive_entries(packet)
+    suite = sha256(pack({name: entry for name, entry in files.items() if name not in {"run.opt", "extra.opt"}}))
+    tests = []
+    for test in original["tests"]:
+        if test["id"] not in selected:
+            continue
+        options = dict(test["options"])
+        if optimization:
+            options["OPT_LEVEL"] = {"value": optimization, "origin": "web submission"}
+        values = {key: entry["value"] for key, entry in options.items() if key != "COMPILER_VERSION"}
+        scope = sha256(canonical([suite, plan.get("options_reader"), values, test.get("recipe"), flags]))
+        tests.append({**test, "options": options, "launch_flags": flags, "launch_comparison": scope})
+    plan.update(tests=tests, units=sorted({test["unit"] for test in tests}), launch_parent_plan=original["id"],
+                launch_settings={"compiler": compiler, "target_machine": LOCAL_LABEL, "target_id": LOCAL, "options": {"Preset": preset,
+                                 "Optimization": "-O" + optimization if optimization else "Preset default",
+                                 "Compiler flags": " ".join(flags)}})
+    return packet, plan
+
+
 class TestLauncher:
     __test__ = False
 
-    def __init__(self, root, store, sources, labels):
+    def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
+                 demo=False, result_prefix=""):
         self.store = store
         self.sources = sources
         self.labels = labels
-        self.repository = repository_tests(root)
-        self.lock = Lock()
-        self.wake = Event()
+        self.presets = presets or {}
+        self.h20 = h20
+        self.demo = demo
+        self.result_prefix = result_prefix
+        self.remote = None if demo else (remote if remote is not None else RemoteGpu(store))
+        self.repository = {} if demo else repository_tests(root)
+        kinds = ("demo",) if demo else ("local", "h20")
+        self.wake = {kind: Event() for kind in kinds}
         self.stop = Event()
-        self.worker = Thread(target=self.work, daemon=True, name="opencti-test-launch")
-        self.worker.start()
+        if self.demo:
+            try:
+                self.save_group(demo_launch.SAMPLE_GROUP)
+            except APIError as error:
+                if error.code not in ("group_exists", "request_changed"):
+                    raise
+        for kind in self.wake:
+            Thread(target=self.work, args=(kind,), daemon=True, name="opencti-launch-" + kind).start()
 
     def close(self):
         self.stop.set()
-        self.wake.set()
+        for event in self.wake.values():
+            event.set()
 
     def available(self):
+        if self.demo:
+            machine = demo_launch.MACHINE["id"]
+            compilers = {(machine, key): label for key, label in demo_launch.COMPILERS.items()}
+            choices = {(test, machine, compiler, DEFAULT_PRESET): ("demo", None, None, False)
+                       for test in demo_launch.TESTS for compiler in demo_launch.COMPILERS}
+            return compilers, demo_launch.TESTS, choices
         compilers, tests, bindings = {}, {}, {}
-        plans = set()
+        seen = set()
         for store in self.sources:
             records = store.records()
-            plan_ids = {entry["data"].get("native_plan_id") for entry in records if entry["kind"] == "run"}
-            plan_ids.update(entry["key"][0].removeprefix("native-plan:") for entry in records if
-                            entry["kind"] == "pin" and entry["key"][0].startswith("native-plan:"))
-            for plan_id in sorted(value for value in plan_ids if isinstance(value, str) and value not in plans):
-                plan = retained_plan(store, plan_id)
+            prefix = "native-plan:"
+            plan_ids = [record["key"][0].removeprefix(prefix) for record in records
+                        if record["kind"] == "pin" and record["key"][0].startswith(prefix)]
+            # Keep unnamed plans as the default when a named alternative is also available.
+            plan_ids.sort(key=lambda plan_id: (plan_id in self.presets, plan_id))
+            for plan_id in plan_ids:
+                if plan_id in seen:
+                    continue
+                plan = retained_plan(store, plan_id, records)
                 if plan.get("launch_parent_plan"):
                     continue
-                plans.add(plan_id)
+                seen.add(plan_id)
                 for test in plan["tests"]:
                     tests[test["id"]] = test["unit"]
                 try:
@@ -103,112 +167,306 @@ class TestLauncher:
                 except ResolutionError:
                     continue
                 image = plan["image_id"]
-                compilers[image] = self.labels.get(image, "Open64 · " + image[7:19])
+                compilers[LOCAL, image] = self.labels.get(image, "Open64 · " + image[7:19])
                 for test in plan["tests"]:
                     test_id = test["id"]
-                    # Prefer the first reviewed plan containing the test for this image.
-                    bindings.setdefault((test_id, image), (store, plan))
+                    for preset in (DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ()))):
+                        bindings.setdefault((test_id, LOCAL, image, preset), ("local", store, plan, can_override(test)))
             for entry in records:
-                if entry["kind"] == "test" and any(part.startswith(("CUDA/", "H20/")) for part in entry["key"][1:]):
-                    test = entry["key"][1]
-                    tests.setdefault(test, test.rpartition("/")[0] or "CUDA/H20")
+                if entry["kind"] == "test" and entry["key"][1].startswith(("CUDA/", "H20/")):
+                    case = entry["key"][1]
+                    tests.setdefault(case, case.rpartition("/")[0] or "CUDA/H20")
+        if self.h20 is not None:
+            for test_id, test in self.h20.tests.items():
+                tests[test_id] = test["group"]
+                for machine, offered in test["targets"].items():
+                    for compiler in offered:
+                        compilers[machine, compiler] = self.h20.machines[machine]["toolchains"][compiler]["label"]
+                        bindings[test_id, machine, compiler, DEFAULT_PRESET] = ("h20", None, None, test["allow_overrides"])
         return compilers, {**self.repository, **tests}, bindings
 
     def catalog(self):
         compilers, tests, bindings = self.available()
-        images = defaultdict(list)
-        for test, image in bindings:
-            images[test].append(image)
-        return {"compilers": [{"id": image, "label": label} for image, label in compilers.items()],
-                "tests": [{"id": test, "group": unit, "compilers": sorted(images[test])}
+        choices = defaultdict(list)
+        for (test, machine, compiler, preset), (_, _, _, editable) in bindings.items():
+            choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
+        machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": "Linux / amd64"}]
+        if self.h20 is not None:
+            machines.extend({"id": key, "label": spec["label"], "platform": "NVIDIA H20 / sm_90"}
+                            for key, spec in self.h20.machines.items())
+        default_machine = self.h20.default_machine if self.h20 is not None else None
+        if self.demo:
+            machines = [demo_launch.MACHINE]
+            default_machine = demo_launch.MACHINE["id"]
+        return {"machines": machines, "default_machine": default_machine or LOCAL, "demo": self.demo,
+                "compilers": [{"machine": machine, "id": key, "label": label} for (machine, key), label in compilers.items()],
+                "default_preset": DEFAULT_PRESET,
+                "tests": [{"id": test, "group": unit, "choices": choices[test]}
                           for test, unit in sorted(tests.items(), key=lambda item: (item[1].casefold(), item[0].casefold(), item[0]))]}
 
-    def submit(self, body):
-        ticket, image, tests = (body.get(key) for key in ("request_id", "compiler", "tests"))
-        if (set(body) != {"request_id", "compiler", "tests"} or not isinstance(ticket, str) or not REQUEST.fullmatch(ticket)
-                or not isinstance(image, str) or not isinstance(tests, list) or not 1 <= len(tests) <= 40
+    @staticmethod
+    def saved_groups(records):
+        groups = [
+            {"id": record["key"][0].removeprefix(SAVED_GROUP), **record["data"]}
+            for record in records
+            if record["kind"] == "annotation" and record["key"][0].startswith(SAVED_GROUP)
+        ]
+        return sorted(groups, key=lambda group: group["name"].casefold())
+
+    def groups(self):
+        return {"groups": self.saved_groups(self.store.records())}
+
+    def save_group(self, body):
+        request, name, tests = (body.get(field) for field in ("request_id", "name", "tests"))
+        if (set(body) != {"request_id", "name", "tests"}
+                or not isinstance(request, str) or not REQUEST.fullmatch(request)
+                or not isinstance(name, str) or not name.strip() or len(name.strip()) > 80
+                or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                or not isinstance(tests, list) or not 1 <= len(tests) <= 40
                 or any(not isinstance(test, str) for test in tests) or len(set(tests)) != len(tests)):
-            raise APIError(400, "invalid_selection", "Choose a compiler and 1–40 distinct tests.")
-        request = {"compiler": image, "tests": sorted(tests)}
-        with self.lock:
-            previous = self.ticket(ticket)
-            if previous:
-                if previous["selection"] != request:
-                    raise APIError(409, "request_changed", "This submission already has a different selection.")
-                return self.status(ticket)
+            raise APIError(400, "invalid_group", "Name the group and choose 1–40 distinct tests.")
+        group = {"id": request, "name": name.strip(), "tests": sorted(tests)}
+        with (self.store.root / ".web-launch-groups.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            groups = self.saved_groups(self.store.records())
+            for saved in groups:
+                if saved["id"] == request:
+                    if saved == group:
+                        return saved
+                    raise APIError(409, "request_changed", "This request already saved a different group.")
+                if saved["name"].casefold() == group["name"].casefold():
+                    raise APIError(409, "group_exists", "A saved test group already uses that name.")
             _, _, bindings = self.available()
-            by_plan = defaultdict(set)
-            plans = {}
-            for test in tests:
-                match = bindings.get((test, image))
-                if match is None:
-                    raise APIError(409, "test_unavailable", f"{test} has no retained plan for the selected compiler.")
-                store, plan = match
-                plans[plan["id"]] = (store, plan)
-                by_plan[plan["id"]].add(test)
-            jobs = []
-            for index, parent_id in enumerate(sorted(plans), 1):
-                store, original = plans[parent_id]
-                selected = [test for test in original["tests"] if test["id"] in by_plan[parent_id]]
-                plan = {key: value for key, value in original.items() if key != "id"}
-                plan.update(tests=selected, units=sorted({test["unit"] for test in selected}), launch_parent_plan=parent_id)
-                packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
-                if sha256(packet) != plan["inputs_sha256"]:
-                    raise StoreError("Selected input packet did not verify")
-                pinned = pin_plan(self.store, packet, plan)
-                campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
-                run_key = f"web-{ticket}-{index}"
-                jobs.append({"run_key": run_key, "run_id": identity("run", [campaign, run_key]),
-                             "plan_id": pinned["id"], "tests": [test["id"] for test in selected]})
-            self.store.commit(TICKET + ticket, [row("annotation", [TICKET + ticket], {"jobs": jobs, "selection": request})])
-            self.wake.set()
+            registered = {test for test, _, _, _ in bindings}
+            if set(tests) - registered:
+                raise APIError(409, "test_unavailable", "Some selected tests no longer have a registered launch plan.")
+            key = SAVED_GROUP + request
+            self.store.commit(key, [row("annotation", [key], {"name": group["name"], "tests": group["tests"]})])
+        return group
+
+    def submit(self, body):
+        ticket, compiler, tests = (body.get(key) for key in ("request_id", "compiler", "tests"))
+        machine = body.get("machine", LOCAL)
+        preset = body.get("preset", DEFAULT_PRESET)
+        optimization = body.get("optimization", "")
+        if (set(body) - {"request_id", "machine", "compiler", "tests", "preset", "optimization", "flags"}
+                or not isinstance(ticket, str) or not REQUEST.fullmatch(ticket)
+                or not isinstance(machine, str) or not isinstance(compiler, str) or not isinstance(preset, str)
+                or optimization not in LEVELS
+                or not isinstance(tests, list) or not 1 <= len(tests) <= 40
+                or any(not isinstance(test, str) for test in tests) or len(set(tests)) != len(tests)):
+            raise APIError(400, "invalid_selection", "Choose a compiler, valid options, and 1–40 distinct tests.")
+        try:
+            flags = flags_from_text(body.get("flags", ""))
+            request = {"machine": machine, "compiler": compiler, "tests": sorted(tests),
+                       "preset": preset, "optimization": optimization, "flags": flags}
+            with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                previous = self.ticket(ticket, self.store.records())
+                if previous is not None:
+                    if self.selection(previous["selection"]) != request:
+                        raise APIError(409, "request_changed", "This submission already has a different selection.")
+                    return self.status(ticket)
+                self.enqueue(ticket, request)
+        except APIError:
+            raise
+        except StoreError as exc:
+            raise APIError(503, "store_unavailable", "The launcher could not verify the committed results store.") from exc
+        except (OSError, ValueError) as exc:
+            raise APIError(400, "invalid_launch", str(exc)) from exc
+        for event in self.wake.values():
+            event.set()
         return self.status(ticket)
 
-    def ticket(self, ticket):
-        return next((entry["data"] for entry in self.store.records()
+    @staticmethod
+    def selection(data):
+        return {"machine": LOCAL, "preset": DEFAULT_PRESET, "optimization": "", "flags": [], **data}
+
+    def enqueue(self, ticket, selection):
+        machine, compiler, preset, optimization, flags = (
+            selection[key] for key in ("machine", "compiler", "preset", "optimization", "flags"))
+        labels, _, bindings = self.available()
+        if (machine, compiler) not in labels:
+            raise APIError(409, "compiler_unavailable", "Choose a compiler configured for the selected target machine.")
+        compiler_label = labels[machine, compiler]
+        if self.demo:
+            if (preset != DEFAULT_PRESET or optimization or flags
+                    or any((test, machine, compiler, preset) not in bindings for test in selection["tests"])):
+                raise APIError(400, "invalid_demo_selection", "Choose a demo build and registered sample tests.")
+            jobs = [{"target": "demo", "campaign": demo_launch.CAMPAIGN, "compiler": compiler_label,
+                     "candidate": compiler == "demo-candidate", "tests": selection["tests"]}]
+            self.write_ticket(ticket, selection, compiler_label, demo_launch.MACHINE["label"], jobs)
+            return
+        machine_label = LOCAL_LABEL if machine == LOCAL else self.h20.machines[machine]["label"]
+        native = defaultdict(set)
+        plans, remote = {}, []
+        for test in selection["tests"]:
+            binding = bindings.get((test, machine, compiler, preset))
+            if binding is None:
+                raise APIError(409, "test_unavailable", f"{test} has no plan for this machine, compiler and options preset.")
+            target, source, plan, editable = binding
+            if (optimization or flags) and not editable:
+                raise APIError(400, "options_unavailable", f"{test} uses fixed compiler options. Choose its preset defaults.")
+            check_flags(flags, target)
+            if target == "h20":
+                remote.append(test)
+            else:
+                native[plan["id"]].add(test)
+                plans[plan["id"]] = source, plan
+        # Snapshot every recipe before publishing the durable ticket.
+        jobs, objects = [], {}
+        for parent_id in sorted(plans):
+            source, original = plans[parent_id]
+            packet, plan = selected_native_plan(source, original, native[parent_id], compiler_label, preset, optimization, flags)
+            pinned = pin_plan(self.store, packet, plan)
+            campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
+            jobs.append({"target": "local", "campaign": campaign, "plan_id": pinned["id"],
+                         "tests": [test["id"] for test in plan["tests"]]})
+        for test in remote:
+            raw, route = self.h20.packet(test, machine, compiler, optimization, flags)
+            digest = sha256(raw)
+            objects[digest] = raw
+            jobs.append({"target": "h20", "campaign": H20_CAMPAIGN, "packet": digest, "route": route, "tests": [test]})
+        self.write_ticket(ticket, selection, compiler_label, machine_label, jobs, objects)
+
+    def write_ticket(self, ticket, selection, compiler_label, machine_label, jobs, objects=None):
+        objects = objects or {}
+        for index, job in enumerate(jobs, 1):
+            run_key = f"web-{ticket}-{index}"
+            job.update(run_key=run_key, run_id=identity("run", [job["campaign"], run_key]), machine=machine_label)
+        key = TICKET + ticket
+        submitted = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        data = {"jobs": jobs, "selection": selection, "submitted_at": submitted, "compiler_label": compiler_label}
+        self.store.commit(key, [row("annotation", [key], data, sorted(objects))], objects)
+
+    @staticmethod
+    def ticket(ticket, records):
+        return next((entry["data"] for entry in records
                      if entry["kind"] == "annotation" and entry["key"] == [TICKET + ticket]), None)
 
+    @staticmethod
+    def tickets(records):
+        for entry in records:
+            if entry["kind"] == "annotation" and entry["key"][0].startswith(TICKET):
+                ticket = entry["key"][0].removeprefix(TICKET)
+                if REQUEST.fullmatch(ticket):
+                    yield ticket, entry["data"]
+
+    @staticmethod
+    def index(records):
+        runs, attempts, errors = {}, {}, {}
+        for entry in records:
+            kind, key, data = (entry[field] for field in ("kind", "key", "data"))
+            if kind == "run" and key[1].startswith("web-"):
+                runs[identity("run", key)] = data
+            elif kind == "attempt" and key[0] == H20_CAMPAIGN and key[1].startswith("web-"):
+                attempts[key[1]] = data
+            elif kind == "annotation" and key[0].startswith(TICKET + "error:"):
+                errors[key[0].removeprefix(TICKET + "error:")] = data["message"]
+        return runs, attempts, errors
+
+    @staticmethod
+    def job_status(job, index, result_prefix=""):
+        runs, attempts, errors = index
+        run = runs.get(job["run_id"])
+        error = errors.get(job["run_key"])
+        state = run["state"] if run else "queued"
+        remote = attempts.get(job["run_key"], {}).get("remote_status", {})
+        scheduler = remote.get("reservation", {})
+        if state in ACTIVE and remote:
+            if remote.get("connection") == "unknown":
+                state = "unknown"
+            elif scheduler.get("allocation") == "released" or scheduler.get("state") == "finishing":
+                state = "collecting"
+            elif scheduler:
+                state = scheduler["state"] if scheduler["state"] in ACTIVE else "running"
+        if error:
+            state = "error"
+        return {"run_key": job["run_key"], "run_id": job["run_id"], "tests": job["tests"],
+                "target": job.get("target", "local"), "machine": job.get("machine", LOCAL_LABEL),
+                "state": state, "error": error,
+                "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": scheduler.get("state"),
+                "results": result_prefix + "/?run=" + job["run_id"] if run else None,
+                "totals": run.get("totals") if run else None}
+
     def status(self, ticket):
-        data = self.ticket(ticket)
+        records = self.store.records()
+        data = self.ticket(ticket, records)
         if data is None:
             raise APIError(404, "launch_not_found", "This submission is unavailable.")
-        records = self.store.records()
-        runs = {identity("run", entry["key"]): entry["data"] for entry in records if entry["kind"] == "run"}
-        errors = {entry["key"][0].removeprefix(TICKET + "error:"): entry["data"]["message"] for entry in records if
-                  entry["kind"] == "annotation" and entry["key"][0].startswith(TICKET + "error:")}
-        jobs = []
-        for job in data["jobs"]:
-            run = runs.get(job["run_id"])
-            jobs.append({**job, "state": run["state"] if run else "queued", "error": errors.get(job["run_key"]),
-                         "dashboard": "/?run=" + job["run_id"] if run else None})
-        return {"id": ticket, "jobs": jobs}
+        index = self.index(records)
+        return {"id": ticket, "compiler": data.get("compiler_label", data["selection"]["compiler"]),
+                "jobs": [self.job_status(job, index, self.result_prefix) for job in data["jobs"]]}
 
-    def work(self):
-        while not self.stop.is_set():
-            self.wake.clear()
-            for entry in self.store.records():
-                key = entry["key"][0]
-                if entry["kind"] != "annotation" or not key.startswith(TICKET) or not REQUEST.fullmatch(key.removeprefix(TICKET)):
+    def recent(self):
+        records = self.store.records()
+        index = self.index(records)
+        tickets = list(self.tickets(records))
+        return [{"id": ticket, "compiler": data.get("compiler_label", data["selection"]["compiler"]),
+                 "submitted_at": data.get("submitted_at"), **self.job_status(job, index, self.result_prefix)}
+                for ticket, data in reversed(tickets) for job in data["jobs"]]
+
+    def run_job(self, job, index):
+        if self.demo:
+            if job["run_id"] not in index[0]:
+                demo_launch.start(self.store, job)
+            if not self.stop.wait(4):
+                demo_launch.complete(self.store, job)
+        elif job.get("target") == "h20":
+            attempt = index[1].get(job["run_key"], {})
+            remote = attempt.get("remote_status", {})
+            if not attempt:
+                raw = self.store.read_object(job["packet"], h20_worker.LIMIT)
+                self.remote.prepare(job["run_key"], raw, job["route"])
+            self.remote.advance(job["run_key"], "poll" if remote.get("submission_started") or remote.get("reservation") else "submit")
+        else:
+            if job["run_id"] not in index[0]:
+                prepare(self.store, job["plan_id"], job["run_key"])
+            execute(self.store, job["run_key"])
+
+    def work(self, kind):
+        wake = self.wake[kind]
+        with (self.store.root / (".web-launch-" + kind + ".lock")).open("a") as lock:
+            while not self.stop.is_set():
+                wake.clear()
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    wake.wait(3)
                     continue
-                for job in self.status(key.removeprefix(TICKET))["jobs"]:
-                    if self.stop.is_set():
-                        return
-                    if job["error"] or job["state"] not in ("queued", "planned", "running"):
+                try:
+                    self.work_once(kind)
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                wake.wait(5 if kind == "h20" else 3)
+
+    def work_once(self, kind):
+        records = self.store.records()
+        index = self.index(records)
+        for _, ticket in self.tickets(records):
+            for job in ticket["jobs"]:
+                if self.stop.is_set():
+                    return
+                if job.get("target", "local") != kind:
+                    continue
+                status = self.job_status(job, index)
+                attempt = index[1].get(job["run_key"], {})
+                needs_ack = attempt.get("remote_status", {}).get("remote_ack") == "pending"
+                if status["state"] not in ACTIVE and not (needs_ack and not status["error"]):
+                    continue
+                try:
+                    self.run_job(job, index)
+                except (OSError, ValueError) as exc:
+                    if getattr(exc, "code", None) in {"native_controller_busy", "docker_disconnected"}:
                         continue
-                    try:
-                        if job["state"] == "queued":
-                            prepare(self.store, job["plan_id"], job["run_key"])
-                        execute(self.store, job["run_key"])
-                    except (OSError, ValueError, StoreError) as exc:
-                        if getattr(exc, "code", None) == "native_controller_busy":
-                            continue
-                        error = TICKET + "error:" + job["run_key"]
-                        self.store.commit(error, [row("annotation", [error], {"message": str(exc)})])
-            self.wake.wait(3)
+                    error = TICKET + "error:" + job["run_key"]
+                    self.store.commit(error, [row("annotation", [error], {"message": str(exc)})])
 
     def resolve(self, path):
         if path == "/v1/test-launch/catalog":
             return Route(read=self.catalog)
+        if path == "/v1/test-launch/groups":
+            return Route(read=self.groups, write=self.save_group, json_body=True)
         if path == "/v1/test-launch/submissions":
             return Route(write=self.submit, json_body=True)
         match = re.fullmatch(r"/v1/test-launch/submissions/([0-9a-f]{32})", path)
