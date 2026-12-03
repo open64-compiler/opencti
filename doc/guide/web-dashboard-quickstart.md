@@ -1,0 +1,104 @@
+# Test your compiler from the OpenCTI web dashboard
+
+Bring one known-passing CPU test and one known-passing GPU test. For each, have the compiler build or executable path, test inputs, command and flags, and the expected output or numerical check. Run those two cases before registering the rest of your list.
+
+## 1. Install OpenCTI
+
+On the machine that will host your dashboard, open a terminal with Git, `curl`, and Python 3.9 or later. Run this once to download the framework and create a private results store.
+
+```sh
+opencti="$HOME/opencti-live"
+(opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o "$opencti_setup" &&
+  python3 "$opencti_setup" --install-dir "$opencti")
+cd "$opencti/checkout"
+state="$opencti/state"
+```
+
+Keep the compiler and test suite in your own repositories. OpenCTI will use the same results store, `$state`, for both targets. To practice the browser controls with simulated tests first, use the [laptop demo](installation.md#one-command-laptop-setup).
+
+## 2. Register one CPU test with your compiler
+
+The Local Linux worker requires a native `linux/amd64` Docker engine on the dashboard host. Use a locally available `linux/amd64` image containing your compiler, its runtime libraries, and the OpenCTI worker tools. The current C/C++ regression worker also checks for Open64 during preflight. For another compiler, start from a compatible worker image with your executable added and verify one test before enrolling the rest. [CPU worker requirements](../../validation/phase3/README.md#native-execution-and-replay)
+
+Check the Docker engine with `docker version --format '{{.Server.Os}}/{{.Server.Arch}}'`. If it reports a different architecture, use a Linux x86-64 dashboard host for these CPU tests.
+
+For a simple C/C++ regression, arrange a copy of one case like this under `$HOME/compiler-tests/cti-cpu`.
+
+```text
+cti-cpu/
+  run.opt
+  groups/Regression/MyCompiler/tmconfig
+  groups/Regression/MyCompiler/Src/hello.c
+  groups/Regression/MyCompiler/Masters/hello.out
+```
+
+Put the expected stdout in `hello.out`. In `run.opt`, replace the compiler paths with paths inside the Docker image.
+
+```sh
+export SELECTIONS=Regression/MyCompiler
+export CC=/opt/my-compiler/bin/cc
+export CXX=/opt/my-compiler/bin/c++
+export LANG_TYPE="C CXX"
+```
+
+Put these settings in `groups/Regression/MyCompiler/tmconfig`.
+
+```text
+UNIT_DRIVER=regression.pl
+MASTER_FILE_PATH=../Masters
+OUTPUT_COMPARE=true
+RUN_TESTS_CHECK_EXIT=true
+RUN_TESTS_PAD_OUTPUT=false
+```
+
+Run the following from the OpenCTI checkout. Replace `my-company/compiler:build-123` with the local Docker image tag. A successful resolver prints a JSON plan with your test and saves the plan in `$state`.
+
+```sh
+cpu_inputs="$HOME/compiler-tests/cti-cpu"
+cpu_packet="$opencti/cpu-inputs.tar"
+COPYFILE_DISABLE=1 LC_ALL=C tar -C "$cpu_inputs" -cf "$cpu_packet" run.opt groups
+image=$(docker image inspect 'my-company/compiler:build-123' --format '{{.Id}}')
+python3 -B -m cti.native_catalog --state-dir "$state" resolve \
+  --archive "$cpu_packet" --image "$image" --native-only
+```
+
+Repeat the registration when the input files or compiler build change. For an application with its own build system, use an application unit and its [Makefile.CTI wrapper](adding-tests.md#application-wrapper-contract).
+
+## 3. Register one GPU test on H20
+
+Ask your site operator for the approved H20 target and reservation profile, your SSH access to the submit host, the shared staging directory, and the CUDA toolkit path. Check SSH access from the machine hosting the dashboard. [H20 SSH setup and prerequisites](h20-gemm-quickstart.md#before-submitting-live-h20-jobs)
+
+Save the site's launch configuration as `$opencti/h20.json`, outside the checkout. Add an entry to its `tests` object like the one below. Replace the source path with a directory on the dashboard host and use the machine and toolkit IDs from your site's configuration. [Complete H20 configuration example](../../validation/test-launch/README.md#h20-target-machines)
+
+```json
+"CUDA/MyCompiler/smoke": {
+  "source": "/home/you/compiler-tests/h20-smoke",
+  "entry": "run.sh",
+  "inputs": ["run.sh", "smoke.cu"],
+  "targets": {"h20-lab": ["cuda-13"]}
+}
+```
+
+Make `run.sh` executable and list all files it needs under `inputs`. The script runs on the GPU worker and creates an empty `compare.results` after successful validation. Run `chmod 600 "$opencti/h20.json"` after saving the configuration.
+
+The H20 Compiler version menu selects the worker's CUDA toolkit. If your own compiler generates CUDA, stage that generated file for the test, or have the registered script invoke your compiler where it is installed. Include the compiler build and emitted CUDA in the test evidence so you can verify which build was exercised. [Open64-to-CUDA example](h20-gemm-quickstart.md)
+
+## 4. Start the dashboard and run both tests
+
+Run this in the same terminal from the OpenCTI checkout. Replace the displayed build label with yours. For CPU-only setup, omit the final H20 option and its preceding backslash.
+
+```sh
+python3 -B -m cti.serve --state-dir "$state" --port 8765 \
+  --enable-launcher --enable-replay \
+  --compiler-label "$image=My compiler build 123" \
+  --h20-launch-config "$opencti/h20.json"
+```
+
+1. Keep the terminal open. Open `http://127.0.0.1:8765/launch` in a browser on the dashboard host. For a dashboard running on a remote host, run `ssh -N -L 8765:127.0.0.1:8765 dashboard-host` on your laptop with the real SSH host name, then open the same URL on your laptop.
+2. Select Local Linux worker, choose the registered compiler build, check your CPU test, and click Submit run. Start with the default options. If the test is missing, check that its plan was saved in the same store named by `--state-dir`.
+3. Click View run in Run matrix and wait for the result. Results opens the tests and their logs.
+4. Return to Submit tests. Select the H20 machine and CUDA toolkit, check your registered GPU test, and click Submit run. Open View run in Run matrix to follow its Slurm status and result.
+5. Register the remaining cases once both smoke tests pass. Use Save as group to reuse a selection. Submit one target at a time. In the Run matrix, choose By run time to compare results, newest first. Click a purple pass count to see which tests regressed.
+
+Press Ctrl-C in the server terminal to stop the web service. Start it later with the same state directory to reopen the results.

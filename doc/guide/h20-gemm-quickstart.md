@@ -30,7 +30,7 @@ Run `./tools/add-test-demo` from the checkout. It previews and enrolls a small C
 
 ## Submit a registered CUDA test from the dashboard
 
-Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. [Web submission setup](../../validation/test-launch/README.md#h20-target-machines)
+Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. If you already have your own compiler and test list, see [the starter steps at the end of this guide](#start-with-your-own-compiler-and-tests).
 
 ## Before submitting live H20 jobs
 
@@ -275,3 +275,15 @@ On a site where the SSH submit host is also the H20 compute node, refresh the us
 Replace `h20` with the Slurm partition for your site if it differs. Select **H20 usage** on the page to see running and queued jobs with their submitters, seven-day submission counts by user and state, and current GPU compute processes. The counts reflect the Slurm records visible to your account. The GPU table uses process cgroups to indicate Slurm association. A process with no Slurm job cgroup may be using a GPU outside Slurm.
 
 The page shows when the snapshot was collected. Rerun the command to refresh it. The command reads scheduler and GPU data without submitting jobs. Use `--report-only --open` to reopen the saved snapshot without SSH.
+
+## Start with your own compiler and tests
+
+Pick one CPU test and one GPU test you already know should pass. Have the compiler build, input files, usual commands, and expected results ready.
+
+1. Install OpenCTI on the machine that will host the dashboard. Use the same OpenCTI results store for CPU and GPU submissions.
+2. Register the CPU test with the Docker image that contains your compiler. The test packet gives OpenCTI the compiler path, test inputs, and expected output.
+3. Register the GPU test with the site's H20 launch configuration. The browser selects the H20 machine and CUDA toolkit. If your compiler emits CUDA, the GPU test uses that output or runs your compiler as part of its registered script.
+4. Open Submit tests. Select your CPU target, compiler, and test, then click Submit run. Repeat for the H20 target.
+5. Click View run in Run matrix to track each submission. Open Results to inspect the tests and logs. After both smoke tests pass, register the rest of your tests and use Save as group for repeat runs.
+
+[CPU and H20 starter guide with setup commands and test examples](web-dashboard-quickstart.md)
