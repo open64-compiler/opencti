@@ -66,6 +66,7 @@ def comparison_snapshot(catalog):
 
     rows = []
     regressions = defaultdict(set)
+    regression_predecessors = defaultdict(set)
     for key, label in tests.items():
         campaign = campaigns[key[0]]
         group = campaign.get("group")
@@ -82,13 +83,14 @@ def comparison_snapshot(catalog):
                     trend = "incomparable" if position else "first"
                 if trend == "regression":
                     regressions[run["id"]].add(latest["id"])
+                    regression_predecessors[run["id"]].add(previous["run_id"])
                 earlier[scope] = latest
             elif group in {"controls", "evidence"} or run.get("state") in {"captured", "retained", "characterized"}:
                 trend = "recorded"
             else:
                 trend = "incomplete"
         rows.append((label, campaign["label"], trend, latest, previous))
-    return rows, regressions
+    return rows, regressions, regression_predecessors
 
 
 def query_options(query, source_count):

@@ -39,6 +39,16 @@ The demo simulates results using Python on your laptop. Sample submissions and s
 
 Enable live browser submission to choose a configured target machine, compiler version, options and tests. Open **Run matrix** to follow the jobs and review results. [Web submission setup](../../validation/test-launch/README.md)
 
+## Review and prune saved results
+
+The **Run matrix** shows the newest results on the left in both **By date** and **By run time**.
+
+1. Open **Results retention** from the Run matrix and check the displayed results store path.
+2. Choose a cutoff date and select **Preview pruning**. The dashboard uses the date each run started in the dashboard host's local time. The cutoff date itself is kept.
+3. Review the run count and estimated artifact space. Check the confirmation box and select **Prune runs** when you are ready to permanently remove those results. If the store changes after the preview, preview again.
+
+This manual operation applies to the primary store set by `--state-dir`. Active, incomplete, and undated runs are kept, along with approved baselines and evidence needed by retained regressions and debugging sessions. Files shared with retained records are kept. Additional stores opened with `--overview-source`, remote H20 staging, and standalone result directories are outside the scope of this page. The legacy `CLEAN` setting still controls temporary test work directories.
+
 ## Host and tool requirements
 
 There is no top-level compile/install target. Most CTI infrastructure runs directly as Perl or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.

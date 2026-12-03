@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCTI · Results retention</title>
+<!-- intent -->
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/retention.css">
+<script src="/retention.js" defer></script>
+</head>
+<body>
+<header class="masthead">
+  <nav class="shell masthead-content" aria-label="OpenCTI">
+    <a class="brand" href="/">OpenCTI</a>
+    <a class="nav-link" href="/run-matrix?view=times">Run matrix</a>
+    <a class="nav-link" href="/admin/retention" aria-current="page">Results retention</a>
+  </nav>
+</header>
+<main class="shell overview retention-page">
+  <h1>Results retention</h1>
+  <p class="comparison-note">Prune completed runs from the primary results store.</p>
+  <section class="panel" aria-labelledby="retention-cutoff">
+    <div class="panel-head"><h2 id="retention-cutoff">Retention cutoff</h2></div>
+    <div class="retention-body">
+      <dl><dt>Results store</dt><dd><code><!-- store-path --></code></dd></dl>
+      <form id="prune-form" class="retention-controls">
+        <div class="field">
+          <label for="before">Prune runs started before</label>
+          <input type="date" id="before" required>
+        </div>
+        <button id="preview" type="submit">Preview pruning</button>
+      </form>
+      <p class="comparison-note">Active and undated runs, approved baselines, and evidence supporting retained regressions or debug sessions are protected.</p>
+    </div>
+  </section>
+  <p id="retention-status" class="retention-message" role="status" hidden></p>
+  <p id="error" role="alert" hidden></p>
+  <section class="panel" id="retention-preview" aria-labelledby="retention-preview-heading" hidden>
+    <div class="panel-head"><h2 id="retention-preview-heading">Pruning preview</h2></div>
+    <div class="retention-body">
+      <dl>
+        <dt>Runs to remove</dt><dd id="run-count"></dd>
+        <dt>Artifact files</dt><dd id="artifact-count"></dd>
+        <dt>Estimated artifact space to reclaim</dt><dd id="artifact-bytes"></dd>
+      </dl>
+    </div>
+    <div class="table-scroll" id="prune-list" hidden>
+      <table>
+        <thead><tr><th scope="col">Run</th><th scope="col">Started</th></tr></thead>
+        <tbody id="prune-rows"></tbody>
+      </table>
+    </div>
+    <div class="retention-body" id="prune-confirmation" hidden>
+      <p id="prune-list-note" class="comparison-note" hidden></p>
+      <label class="retention-confirm"><input type="checkbox" id="confirm"> Permanently remove all eligible runs in this preview and their unshared artifacts</label>
+      <button type="button" id="apply" disabled>Prune runs</button>
+    </div>
+    <p id="nothing-to-prune" class="notice" hidden>No completed runs are eligible for this cutoff.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,6 +1,7 @@
 """Start the local OpenCTI service."""
 
 import argparse
+from html import escape
 from http import HTTPStatus
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ from .distribution import NATIVE_RELEASE
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
+from .retention import Retention
 from .run_matrix import matrix_query, render_activity, render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
@@ -72,10 +74,12 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
     return html_page(content)
 
 
-def launch_page(policy):
-    content = (ROOT / "web/launch.html").read_text(encoding="utf-8")
+def browser_page(name, policy, replacements=()):
+    content = (ROOT / "web" / name).read_text(encoding="utf-8")
     meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
             f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+    for marker, value in replacements:
+        content = content.replace(marker, value)
     return html_page(content.replace("<!-- intent -->", meta))
 
 
@@ -190,6 +194,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         demo_prefix = f"/sources/{len(sources)}"
         sources.append(("Example results", snapshot_loader(demo_root)))
 
+    retention = Retention(Store(root))
+
     def resolve(path, query, headers):
         if path == "/all-tests":
             options = query_options(query, len(sources))
@@ -200,7 +206,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
 
             def matrix_page():
-                content = template
+                content = template.replace("<!-- retention -->",
+                                           '<a class="nav-link" href="/admin/retention">Results retention</a>')
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
                     content = content.replace("<!-- activity -->", render_activity(launcher.recent(), submission))
@@ -220,13 +227,17 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption, launcher):
+        for service in (jobs, adoption, launcher, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
         return primary().resolve(path, query, headers)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
+        "/admin/retention": Route(read=lambda: browser_page("retention.html", server.intent_policy,
+                                                            [("<!-- store-path -->", escape(str(root)))])),
+        "/retention.css": Route(read=lambda: Payload((ROOT / "web/retention.css").read_bytes(), "text/css")),
+        "/retention.js": Route(read=lambda: Payload((ROOT / "web/retention.js").read_bytes(), "text/javascript")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
         "/registries": Route(read=registries_page),
         "/v1/registries/options": Route(read=lambda: registry("options")),
@@ -270,15 +281,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
 
             server.on_close = close
             server.routes.update({
-                "/launch": Route(read=lambda: launch_page(server.intent_policy)),
+                "/launch": Route(read=lambda: browser_page("launch.html", server.intent_policy)),
                 "/launch.css": Route(read=lambda: Payload((ROOT / "web/launch.css").read_bytes(), "text/css")),
                 "/launch.js": Route(read=lambda: Payload((ROOT / "web/launch.js").read_bytes(), "text/javascript")),
                 "/matrix-refresh.js": Route(read=lambda: Payload((ROOT / "web/matrix-refresh.js").read_bytes(), "text/javascript")),
             })
-        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay or launch_enabled:
-            origin = f"http://127.0.0.1:{server.server_address[1]}"
-            server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
-                                                client_token or token_urlsafe(32))
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
+                                            client_token or token_urlsafe(32))
     except (OSError, ValueError):
         server.server_close()
         raise

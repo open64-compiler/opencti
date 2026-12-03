@@ -13,7 +13,7 @@ DATE_COLUMNS = 7
 
 def started_at(run):
     timestamp = run.get("started_at")
-    if not timestamp:
+    if not isinstance(timestamp, str) or not timestamp:
         return None
     try:
         recorded = datetime.fromisoformat(timestamp.removesuffix("Z") + ("+00:00" if timestamp.endswith("Z") else ""))
@@ -69,7 +69,7 @@ def matrix_rows(sources, by_time=False):
                 label = " + ".join(groups) if groups else catalog.items["campaign"][key]["label"]
                 context = " · ".join(part for part in (source, target[1], label if group else None) if part)
                 rows.append((group or label, context, prefix, cells))
-    columns = sorted(dates)[-DATE_COLUMNS:]
+    columns = sorted(dates, reverse=True)[:DATE_COLUMNS]
     if undated:
         columns.append(None)
     return columns, sorted(rows, key=lambda row: (row[0].casefold(), row[1].casefold()))
@@ -105,7 +105,7 @@ def run_cell(cell, prefix):
 
 def matrix_query(query):
     try:
-        fields = parse_qs(query, keep_blank_values=True, max_num_fields=2, strict_parsing=True)
+        fields = parse_qs(query, keep_blank_values=True, max_num_fields=2, strict_parsing=True) if query else {}
         if fields.keys() - {"view", "submission"} or any(len(values) != 1 for values in fields.values()):
             raise ValueError
         view = fields.get("view", [""])[0]
