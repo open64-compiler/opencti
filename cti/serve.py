@@ -18,6 +18,7 @@ from .registries import registry, render_registry
 from .run_matrix import render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
+from .test_launcher import TestLauncher
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 8765
@@ -56,7 +57,7 @@ def html_page(content):
     ))
 
 
-def dashboard_page(policy, enable_annotations=False):
+def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
@@ -64,7 +65,16 @@ def dashboard_page(policy, enable_annotations=False):
         content = content.replace("<!-- intent -->", meta)
     if enable_annotations:
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
+    if enable_launcher:
+        content = content.replace("<!-- launcher -->", '<a class="nav-link" href="/launch">Run tests</a>')
     return html_page(content)
+
+
+def launch_page(policy):
+    content = (ROOT / "web/launch.html").read_text(encoding="utf-8")
+    meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+            f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+    return html_page(content.replace("<!-- intent -->", meta))
 
 
 def registries_page():
@@ -104,7 +114,7 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
-                enable_replay=False, open_replay_in_terminal=False):
+                enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=()):
     static = routes()
     if open_replay_in_terminal and not enable_replay:
         raise ValueError("Opening replay in Terminal requires --enable-replay")
@@ -121,6 +131,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             raise ValueError("Failure annotations require --state-dir")
         if enable_replay:
             raise ValueError("Replay sessions require --state-dir")
+        if enable_launcher:
+            raise ValueError("Test launching requires --state-dir")
         return LocalServer(port, static)
     root = store_root(state_dir)
     sessions = None
@@ -144,7 +156,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
-    jobs = None
+    jobs = launcher = None
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
     primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
     sources = [(state_label, primary)]
@@ -182,7 +194,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption):
+        for service in (jobs, adoption, launcher):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
@@ -199,14 +211,35 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if docker is not None:
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
-        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay:
+        if enable_launcher:
+            labels = {}
+            for option in compiler_labels:
+                image, equals, label = option.partition("=")
+                if not equals or not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not label.strip() or len(label) > 100:
+                    raise ValueError("Use --compiler-label 'sha256:IMAGE_ID=VERSION'")
+                labels[image] = label.strip()
+            launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels)
+            previous_close = server.on_close
+
+            def close():
+                launcher.close()
+                if previous_close:
+                    previous_close()
+
+            server.on_close = close
+            server.routes.update({
+                "/launch": Route(read=lambda: launch_page(server.intent_policy)),
+                "/launch.css": Route(read=lambda: Payload((ROOT / "web/launch.css").read_bytes(), "text/css")),
+                "/launch.js": Route(read=lambda: Payload((ROOT / "web/launch.js").read_bytes(), "text/javascript")),
+            })
+        if sessions is not None or jobs is not None or adoption is not None or enable_annotations or enable_replay or enable_launcher:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                                 client_token or token_urlsafe(32))
     except (OSError, ValueError):
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, enable_launcher))
     return server
 
 
@@ -228,6 +261,9 @@ def main():
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
     parser.add_argument("--enable-replay", action="store_true", help="open verified debugging sessions from configured stores")
     parser.add_argument("--open-replay-in-terminal", action="store_true", help="attach new replay sessions in macOS Terminal")
+    parser.add_argument("--enable-launcher", action="store_true", help="browse repository tests and submit retained native plans")
+    parser.add_argument("--compiler-label", action="append", default=[], metavar="IMAGE=VERSION",
+                        help="display name for a pinned compiler image in Run tests")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
@@ -235,7 +271,7 @@ def main():
             port = valid_port(args.port)
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
-                             args.enable_replay, args.open_replay_in_terminal)
+                             args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
