@@ -30,7 +30,7 @@ Run `./tools/add-test-demo` from the checkout. It previews and enrolls a small C
 
 ## Submit a registered CUDA test from the dashboard
 
-Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. If you already have your own compiler and test list, see [the starter steps at the end of this guide](#start-with-your-own-compiler-and-tests).
+Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. The last section of this guide shows how to use your own compiler and tests.
 
 ## Before submitting live H20 jobs
 
@@ -286,4 +286,27 @@ Pick one CPU test and one GPU test you already know should pass. Have the compil
 4. Open Submit tests. Select your CPU target, compiler, and test, then click Submit run. Repeat for the H20 target.
 5. Click View run in Run matrix to track each submission. Open Results to inspect the tests and logs. After both smoke tests pass, register the rest of your tests and use Save as group for repeat runs.
 
-[CPU and H20 starter guide with setup commands and test examples](web-dashboard-quickstart.md)
+### Install OpenCTI
+
+Run this once on the machine that will host the dashboard. It downloads OpenCTI and creates the results store in `~/opencti-live`.
+
+<!-- copy-command -->
+```sh
+(opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o "$opencti_setup" &&
+  python3 "$opencti_setup" --install-dir "$HOME/opencti-live")
+```
+
+Register the CPU test in `~/opencti-live/state` and save the H20 launch configuration as `~/opencti-live/h20.json`. [CPU and H20 registration examples](web-dashboard-quickstart.md)
+
+### Start the dashboard
+
+Once both tests are registered, paste this into Terminal. Keep Terminal open and visit `http://127.0.0.1:8765/launch` in your browser.
+
+<!-- copy-command -->
+```sh
+opencti="$HOME/opencti-live"
+(cd "$opencti/checkout" &&
+  python3 -B -m cti.serve --state-dir "$opencti/state" --port 8765 \
+    --enable-launcher --enable-replay --h20-launch-config "$opencti/h20.json")
+```
