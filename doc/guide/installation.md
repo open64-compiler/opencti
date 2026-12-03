@@ -37,7 +37,7 @@ The demo simulates results using Python on your laptop. Sample submissions and s
 
 ## Submit live tests from the dashboard
 
-Enable live browser submission to choose a configured target machine, compiler version, options and tests. Open **Run matrix** to follow the jobs and review results. [Web submission setup](../../validation/test-launch/README.md)
+Install OpenCTI, register your compiler and one test for each target, and submit both from **Submit tests**. [Your first live CPU and H20 tests](web-dashboard-quickstart.md)
 
 ## Review and prune saved results
 

@@ -30,7 +30,7 @@ Run `./tools/add-test-demo` from the checkout. It previews and enrolls a small C
 
 ## Submit a registered CUDA test from the dashboard
 
-Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. [Web submission setup](../../validation/test-launch/README.md#h20-target-machines)
+Use **Submit tests** to choose an H20 machine, its CUDA toolkit and registered cases such as GEMM. The result link opens the Run matrix. If you already have your own compiler and test list, follow the [live CPU and H20 dashboard walkthrough](web-dashboard-quickstart.md).
 
 ## Before submitting live H20 jobs
 
