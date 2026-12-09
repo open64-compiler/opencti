@@ -1,0 +1,23 @@
+{
+  "schema": "opencti.riscv-import/v1",
+  "snapshot_sha256": "6e0c2a91338b374cc0155a6ca723342f0754f468211ce76c59a34815906133b7",
+  "enrolled": 113,
+  "outcomes": {
+    "backend": 101,
+    "pass": 9,
+    "frontend": 3
+  },
+  "excluded_count": 898,
+  "campaigns": 4,
+  "inspection_only": true,
+  "runtime_verified": false,
+  "repeat_import_unchanged": true,
+  "live_dashboard_totals": [
+    113,
+    9,
+    104
+  ],
+  "source_and_whirl_artifacts_visible": true,
+  "session_disabled": true,
+  "unit_checks_passed": 4
+}

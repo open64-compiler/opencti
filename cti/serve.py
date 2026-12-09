@@ -19,6 +19,7 @@ from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
 from .retention import Retention
+from .riscv_jobs import RiscvJobs
 from .run_matrix import matrix_query, render_activity, render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
@@ -139,7 +140,7 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
-                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None):
+                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     launch_enabled = enable_launcher or demo_launch_state is not None
@@ -167,6 +168,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if launch_enabled:
             raise ValueError("Test launching requires --state-dir")
         return LocalServer(port, static)
+    catalog_only = not launch_enabled
+    launch_enabled = True
+    if riscv_worker_config is not None and catalog_only:
+        raise ValueError('RISC-V execution configuration requires --enable-launcher or demo mode')
     root = store_root(state_dir)
     sessions = None
     if session_config is not None:
@@ -192,7 +197,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
-    jobs = launcher = None
+    jobs = launcher = riscv = None
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
     primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
     sources = [(state_label, primary)]
@@ -231,7 +236,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                                            '<a class="nav-link" href="/admin/retention">Results retention</a>')
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
-                    content = content.replace("<!-- activity -->", render_activity(launcher.recent(), submission))
+                    try:
+                        activity = render_activity(launcher.recent() + (riscv.recent() if riscv else []), submission)
+                    except (OSError, StoreError):
+                        activity = '<p class="notice">Submission status unavailable; healthy results stores remain accessible.</p>'
+                    content = content.replace("<!-- activity -->", activity)
                     content = content.replace("<!-- refresh -->", '<script src="/matrix-refresh.js" defer></script>')
                 return html_page(render_matrix(content, sources, by_time=by_time, submission=submission))
 
@@ -248,7 +257,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption, launcher, retention):
+        for service in (jobs, adoption, riscv, launcher, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
@@ -270,6 +279,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
         if launch_enabled:
+            if riscv_worker_config is not None and ROOT in riscv_worker_config.resolve().parents:
+                raise ValueError('RISC-V worker configuration must be outside the checkout')
+            riscv = RiscvJobs(Store(root), [load().store for _, load in sources], riscv_worker_config)
             labels = {}
             for option in compiler_labels:
                 image, equals, label = option.partition("=")
@@ -290,13 +302,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                     raise ValueError("H20 launch configuration must be outside the checkout")
                 h20 = H20Launch(config)
             if demo_launch_state is not None:
-                launcher = TestLauncher(ROOT, Store(demo_root), (), {}, demo=True, result_prefix=demo_prefix)
+                launcher = TestLauncher(ROOT, Store(demo_root), [load().store for _, load in sources], {}, demo=True, result_prefix=demo_prefix, riscv=riscv)
             else:
-                launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels, presets, h20)
+                launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels, presets, h20, riscv=riscv, catalog_only=catalog_only)
             previous_close = server.on_close
 
             def close():
                 launcher.close()
+                riscv.close()
                 if previous_close:
                     previous_close()
 
@@ -311,6 +324,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                             client_token or token_urlsafe(32))
     except (OSError, ValueError):
+        if riscv is not None: riscv.close()
         server.server_close()
         raise
     server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled, legacy_url))
@@ -342,6 +356,7 @@ def main():
                         help="display name for a pinned compiler image in Submit tests")
     parser.add_argument("--launch-preset", action="append", default=[], metavar="NAME=PLAN_ID",
                         help="add a named options preset using a retained native plan, repeatable")
+    parser.add_argument("--riscv-worker-config", type=Path, help="private SSH verification worker configuration")
     parser.add_argument("--h20-launch-config", type=Path, help="private configuration for approved H20 test submissions")
     args = parser.parse_args()
     try:
@@ -351,7 +366,7 @@ def main():
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
-                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url)
+                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
