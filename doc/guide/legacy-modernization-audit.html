@@ -1,0 +1,455 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Legacy functionality migration audit — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="legacy-functionality-migration-audit">Legacy functionality migration audit</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p><a href="../../output/pdf/legacy-modernization-audit.pdf">Printable PDF</a></p>
+<p>Audited on December 8, 2026 against OpenCTI commit <code>15f5ffdcfa700d4be03692c2053108fc336281f4</code>. The fetched <code>origin/master</code> matched this revision. This is a static source audit, with no compiler, Docker, runtime or GPU verification on this MacBook. Decisions below are deliberately **undecided**; this report does not authorize migration or retirement.</p>
+<h2 id="findings">Findings</h2>
+<p>The Python/TypeScript system covers the central retained-results and debugging workflow, but does not reproduce the whole legacy infrastructure. This audit identifies **47 migration decisions**: **16 missing**, **24 partial**, and **7 legacy-dependent** contracts. These are feature groups, not counts of failed tests. A missing feature can be an intentional release-scope decision, particularly site-specific dTM, SVN or vendor integrations.</p>
+<ul>
+<li>**Missing:** no native equivalent was found for the described contract.</li>
+<li>**Partial:** a native replacement exists, with the specific limits described below.</li>
+<li>**Legacy-dependent:** the workflow needs old/external utilities or a compatibility route; generic script execution alone does not implement its semantics.</li>
+</ul>
+<p>The highest-impact candidates for evaluation are compiler diagnostic comparison, custom output oracles, regression hooks/auxiliary modules, multi-iteration/PGO, compiler core/automatic-triage capture, realistic resource/dataset limits, reusable known-failure signatures, remaster approval, and general scheduling. Specialized vendor suites and obsolete platforms should be decided from actual organizational usage.</p>
+<h2 id="scope-and-method">Scope and method</h2>
+<p>The pinned Git tree contains 319 legacy infrastructure paths under <code>Scripts</code>, <code>bin</code>, <code>lib</code>, <code>conf</code>, <code>dtm</code>, <code>cti_perf</code>, <code>cti_regression</code>, <code>www</code>, plus <code>configure.pl</code>. Source families include Perl, shell, Java, C, PHP, CGI, make/configuration files and paired compiled/media artifacts. Modern comparison covers 80 paths under <code>cti</code>, <code>tools</code> and <code>web</code>, including handwritten JavaScript as well as Python and TypeScript. Compatibility code is classified separately from a Perl-free replacement.</p>
+<p>The bundled <code>cti_groups</code> tree contains 2328 paths. This audit additionally inventories 27 suite-integration candidates: tmconfig files, application/performance make wrappers, performance helper paths and script/option/schedule files. C/C++/Fortran application algorithms and output masters are test payload; migrating the framework does not imply rewriting those programs in Python. Existing validation evidence and parity documents were used as corroboration, not substituted for implementation traces or treated as fresh runtime proof.</p>
+<p>The analysis follows entry points through option resolution, recipe construction, execution, collection, dashboard/API actions and administration. Explicit rejection branches are stronger evidence than a name search. For specialized utilities, the old tool&#x27;s contract is compared with native adapter and route capabilities; absence findings mean no equivalent was found in this pinned source tree, not a mathematical proof that no composition of user scripts could implement it.</p>
+<p>Supporting files:</p>
+<ul>
+<li><a href="../audits/legacy-modernization-findings.json">Machine-readable decision list</a>: descriptions, exact source anchors and undecided migration questions.</li>
+<li><a href="../audits/legacy-modernization-source-inventory.json">Full scoped file inventory</a>: Git modes/object IDs, legacy files, suite integrations and modern files. Enumeration is not a per-file semantic equivalence certificate.</li>
+<li><a href="../audits/legacy-option-lexical-coverage.tsv">All registered test-option names and lexical native references</a>: lexical references are navigation aids, not coverage claims. An accepted, stored or displayed option can have no execution effect. Conversely, dynamic key construction can implement an option without spelling its complete name.</li>
+<li><a href="../../validation/phase6/parity.md">Existing release parity limits</a> and <a href="../../validation/perl-free/README.md">Perl-free packaging boundary</a>.</li>
+</ul>
+<h2 id="functionality-already-present">Functionality already present</h2>
+<p>The audit does **not** classify the following as wholly missing:</p>
+<ul>
+<li>Bounded regression compilation/link/run/exit checks, negative compile/link/runtime expectations, basic FC command generation, and application/script recipes with supported harness contracts.</li>
+<li>Pinned input/baseline objects, result journal/projection/recovery, managed retention and available-evidence collection.</li>
+<li>Failed-attempt artifacts, independent preserved Docker sessions, saved environment and dashboard-to-Terminal access; supported portable captures can preserve declared symlink closure.</li>
+<li>Run matrix, All tests, filters/pagination, scoped reference/trend comparison, grouped text exports and exact-attempt known-failure annotation history.</li>
+<li>Git enrollment preview/apply/rollback, native installation, and bounded local CPU/DSL schedules.</li>
+<li>Persistent SSH/Slurm H20 submission/reservation, status/cancellation, collection retries and replay. This MacBook has not runtime-verified them.</li>
+<li>Registry/display support for legacy result names. Displaying a tag is not implementation of every specialized oracle that originally produced it.</li>
+</ul>
+<p>The source-checkout compatibility route can still read stock options through Perl and invoke some legacy helpers. <code>native_only</code>/Perl-free execution has stricter boundaries. Therefore a successful compatibility workflow does not establish that Perl can be removed from that workflow.</p>
+<h2 id="decision-index">Decision index</h2>
+<table><thead><tr><th>ID</th><th>Area</th><th>Functionality to evaluate</th><th>Status</th></tr></thead><tbody>
+<tr><td><a href="#lg01">LG01</a></td><td>Harness</td><td>Full option language and selection semantics</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg02">LG02</a></td><td>Harness</td><td>Multi-iteration tests and per-iteration controls</td><td>missing</td></tr>
+<tr><td><a href="#lg03">LG03</a></td><td>Harness</td><td>Regression hooks and shared auxiliary modules</td><td>partial</td></tr>
+<tr><td><a href="#lg04">LG04</a></td><td>Harness</td><td>Compiler diagnostic golden files and error filters</td><td>missing</td></tr>
+<tr><td><a href="#lg05">LG05</a></td><td>Harness</td><td>Custom runtime comparison and ordered filters</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg06">LG06</a></td><td>Harness</td><td>Automatic compiler triage and keep-directory generation</td><td>missing</td></tr>
+<tr><td><a href="#lg07">LG07</a></td><td>Harness</td><td>Core-file collection and core-based result checks</td><td>partial</td></tr>
+<tr><td><a href="#lg08">LG08</a></td><td>Harness</td><td>Full Fortran and assembler test profiles</td><td>partial</td></tr>
+<tr><td><a href="#lg09">LG09</a></td><td>Harness</td><td>General compiler and execution-platform profiles</td><td>partial</td></tr>
+<tr><td><a href="#lg10">LG10</a></td><td>Harness</td><td>Shared-library targets and legacy linker selection</td><td>partial</td></tr>
+<tr><td><a href="#lg11">LG11</a></td><td>Harness</td><td>Full suite environment and resource settings</td><td>partial</td></tr>
+<tr><td><a href="#lg12">LG12</a></td><td>Harness</td><td>Large suites, datasets and artifact streams</td><td>partial</td></tr>
+<tr><td><a href="#lg13">LG13</a></td><td>Harness</td><td>Native submission of link-rich and case-sensitive trees</td><td>partial</td></tr>
+<tr><td><a href="#lg14">LG14</a></td><td>Harness</td><td>Custom unit drivers and external UTM delegation</td><td>missing</td></tr>
+<tr><td><a href="#lg15">LG15</a></td><td>Specialized tests</td><td>SPEC speed/rate and real-hardware performance campaigns</td><td>missing</td></tr>
+<tr><td><a href="#lg16">LG16</a></td><td>Specialized tests</td><td>Cycle and initiation-interval performance oracles</td><td>missing</td></tr>
+<tr><td><a href="#lg17">LG17</a></td><td>Specialized tests</td><td>DWARF, debug strings, line tables, macros and unwind checks</td><td>missing</td></tr>
+<tr><td><a href="#lg18">LG18</a></td><td>Specialized tests</td><td>Debugger-driven variable/symbol tests and simulator testing</td><td>missing</td></tr>
+<tr><td><a href="#lg19">LG19</a></td><td>Specialized tests</td><td>ABI, codegen .z and disassembly harnesses</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg20">LG20</a></td><td>Specialized tests</td><td>Commercial suite support adapters</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg21">LG21</a></td><td>Specialized tests</td><td>Unicomp Fortran collectors and result interpretation</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg22">LG22</a></td><td>Specialized tests</td><td>Profile-guided optimization and flow-data lifecycle</td><td>missing</td></tr>
+<tr><td><a href="#lg23">LG23</a></td><td>Specialized tests</td><td>IR-to-C round trips and runtime-checking protocols</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg24">LG24</a></td><td>Specialized tests</td><td>CodeAdvisor and specialized compiler report checks</td><td>legacy-dependent</td></tr>
+<tr><td><a href="#lg25">LG25</a></td><td>Scheduling and operations</td><td>General distributed CPU unit scheduling</td><td>missing</td></tr>
+<tr><td><a href="#lg26">LG26</a></td><td>Scheduling and operations</td><td>Machine pools, health and administrative controls</td><td>missing</td></tr>
+<tr><td><a href="#lg27">LG27</a></td><td>Scheduling and operations</td><td>Group/user cancellation, rescheduling and server handoff</td><td>partial</td></tr>
+<tr><td><a href="#lg28">LG28</a></td><td>Scheduling and operations</td><td>General performance reservation policies</td><td>partial</td></tr>
+<tr><td><a href="#lg29">LG29</a></td><td>Scheduling and operations</td><td>Historical runtime ordering</td><td>missing</td></tr>
+<tr><td><a href="#lg30">LG30</a></td><td>Scheduling and operations</td><td>Full campaign schedule configuration</td><td>partial</td></tr>
+<tr><td><a href="#lg31">LG31</a></td><td>Scheduling and operations</td><td>Completion and administrative email</td><td>missing</td></tr>
+<tr><td><a href="#lg32">LG32</a></td><td>Enrollment and baselines</td><td>Non-Git source-control workflows</td><td>missing</td></tr>
+<tr><td><a href="#lg33">LG33</a></td><td>Enrollment and baselines</td><td>General remaster and golden-file approval</td><td>partial</td></tr>
+<tr><td><a href="#lg34">LG34</a></td><td>Enrollment and baselines</td><td>Interactive test enrollment form</td><td>partial</td></tr>
+<tr><td><a href="#lg35">LG35</a></td><td>Dashboard</td><td>Full legacy run-matrix controls and presentation</td><td>partial</td></tr>
+<tr><td><a href="#lg36">LG36</a></td><td>Dashboard</td><td>Legacy setup/stale/cache-administration states</td><td>partial</td></tr>
+<tr><td><a href="#lg37">LG37</a></td><td>Dashboard</td><td>Cumulative campaign timing and elapsed-time reports</td><td>partial</td></tr>
+<tr><td><a href="#lg38">LG38</a></td><td>Dashboard</td><td>Legacy bucket/filter/order combinations</td><td>partial</td></tr>
+<tr><td><a href="#lg39">LG39</a></td><td>Dashboard</td><td>Normalized-message and independent-schedule comparisons</td><td>partial</td></tr>
+<tr><td><a href="#lg40">LG40</a></td><td>Dashboard</td><td>Known-failure rules that match future attempts</td><td>partial</td></tr>
+<tr><td><a href="#lg41">LG41</a></td><td>Dashboard</td><td>Bulk known-failure maintenance and cross-schedule import</td><td>missing</td></tr>
+<tr><td><a href="#lg42">LG42</a></td><td>Dashboard</td><td>Legacy ASCII/bucket report formats</td><td>partial</td></tr>
+<tr><td><a href="#lg43">LG43</a></td><td>Dashboard</td><td>File tail/filter/refresh and alternate-master inspection</td><td>partial</td></tr>
+<tr><td><a href="#lg44">LG44</a></td><td>Dashboard</td><td>Full start/rerun selection and override workflow</td><td>partial</td></tr>
+<tr><td><a href="#lg45">LG45</a></td><td>Dashboard</td><td>General web command execution</td><td>missing</td></tr>
+<tr><td><a href="#lg46">LG46</a></td><td>Migration and maintenance</td><td>General historical campaign/log import</td><td>partial</td></tr>
+<tr><td><a href="#lg47">LG47</a></td><td>Migration and maintenance</td><td>Global temporary-directory and legacy daemon maintenance</td><td>partial</td></tr>
+</tbody></table>
+<h2 id="detailed-contracts-and-evidence">Detailed contracts and evidence</h2>
+<h3 id="lg01">LG01</h3>
+<p>**Full option language and selection semantics — legacy-dependent.**</p>
+<p>Legacy behavior: Hierarchical shell-evaluated .opt files, option preprocessing, qualified/iteration overrides and selection aliases.</p>
+<p>Native coverage and gap: Native resolver accepts literal assignments and a bounded tmconfig grammar; nested aliases and some legacy selections are rejected. Source-checkout stock/trusted option reading invokes legacy Perl in Docker; Perl-free releases omit that path.</p>
+<p>Decision: Keep dynamic configuration, or convert supported sites to declarative data? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/customizeOptions.pm#L1">Scripts/drivers/lib/customizeOptions.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/filepp#L1">bin/filepp:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L66">cti/adapters/regression_catalog.py:66</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L133">cti/adapters/regression_catalog.py:133</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/native_catalog.py#L74">cti/native_catalog.py:74</a>.</p>
+<h3 id="lg02">LG02</h3>
+<p>**Multi-iteration tests and per-iteration controls — missing.**</p>
+<p>Legacy behavior: Repeated builds/runs with iteration-specific options and scripts.</p>
+<p>Native coverage and gap: Regression native resolution rejects MULTIPLE_ITERATIONS except empty/1; application/script paths reject configured iterations.</p>
+<p>Decision: Are multi-pass optimization and repeated test protocols required? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/generateMetaScript.pm#L1">Scripts/drivers/lib/generateMetaScript.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L336">Scripts/drivers/lib/regressionDriver.pm:336</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L275">cti/adapters/regression_catalog.py:275</a>.</p>
+<h3 id="lg03">LG03</h3>
+<p>**Regression hooks and shared auxiliary modules — partial.**</p>
+<p>Legacy behavior: Pre-compile/run/iteration hooks and once-per-unit auxiliary module builds, including language support modules.</p>
+<p>Native coverage and gap: Regression recipe explicitly rejects the listed hooks and TEST_AUXMODDIR. Application setup/run generators and script invokers exist, so hooks are not universally absent.</p>
+<p>Decision: Which hook contracts and auxiliary build graphs must become native? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildAuxiliaryModules.pl#L1">Scripts/utils/buildAuxiliaryModules.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L1">Scripts/drivers/lib/regressionDriver.pm:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L141">cti/adapters/native_regression.py:141</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L15">cti/adapters/native_wrappers.py:15</a>.</p>
+<h3 id="lg04">LG04</h3>
+<p>**Compiler diagnostic golden files and error filters — missing.**</p>
+<p>Legacy behavior: CT_DIFF, optimization-level gating, error filters and qualified compiler-output masters.</p>
+<p>Native coverage and gap: Negative compile exit checks exist; ordinary CT_DIFF is rejected and negative compile returns before diagnostic comparison. Native exit checking is not the compiler-message oracle; CT_CHECK_EXIT=false is also explicitly rejected.</p>
+<p>Decision: Which compiler diagnostics must match golden output? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L236">Scripts/drivers/lib/regressionDriver.pm:236</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/errDiff.pl#L1">Scripts/utils/errDiff.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L167">cti/adapters/native_regression.py:167</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L185">cti/adapters/native_regression.py:185</a>.</p>
+<h3 id="lg05">LG05</h3>
+<p>**Custom runtime comparison and ordered filters — legacy-dependent.**</p>
+<p>Legacy behavior: Per-test comparator programs and ordered output filtering, including suite-specific normalization.</p>
+<p>Native coverage and gap: Perl-free regression output comparison supports the default outDiff meaning through diff -w and rejects custom comparators/OUTPUT_FILTERS. Compatibility mode can invoke retained legacy utilities. A captured non-Perl script can implement its own oracle, but no automatic replacement of these utilities exists.</p>
+<p>Decision: Which comparator/filter contracts should be ported and registered? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/outDiff.pl#L1">Scripts/utils/outDiff.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/pfyErrCompare.pl#L1">Scripts/utils/pfyErrCompare.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/HPT/hptDiffCompare.pl#L1">Scripts/utils/HPT/hptDiffCompare.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L106">cti/adapters/native_regression.py:106</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L92">cti/adapters/native_regression.py:92</a>.</p>
+<h3 id="lg06">LG06</h3>
+<p>**Automatic compiler triage and keep-directory generation — missing.**</p>
+<p>Legacy behavior: HP_BE_DEBUG KEEP capture, generated .triage.sh and budgeted automatic triage of selected failures.</p>
+<p>Native coverage and gap: Interactive preserved Docker sessions exist. Native execution does not generate the compiler-specific .keep/triage protocol or run its budgeted candidate selection.</p>
+<p>Decision: Retain automated compiler triage in addition to interactive replay? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/generateTriageScript.pm#L1">Scripts/drivers/lib/generateTriageScript.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/runTriageOnFailure.pl#L48">Scripts/utils/runTriageOnFailure.pl:48</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L732">Scripts/drivers/lib/regressionDriver.pm:732</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L134">cti/adapters/native_regression.py:134</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/phase_worker.py#L165">cti/phase_worker.py:165</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_session/cli.py#L1">tools/cti_session/cli.py:1</a>.</p>
+<h3 id="lg07">LG07</h3>
+<p>**Core-file collection and core-based result checks — partial.**</p>
+<p>Legacy behavior: RUN_TESTS_CHECK_CORE detects and renames produced cores and makes them available for debugging.</p>
+<p>Native coverage and gap: Signals, exit status and debugging sessions are supported; the local Docker worker sets core=0 and does not implement the legacy core-file oracle/renaming.</p>
+<p>Decision: Should selected profiles enable bounded core capture and postmortem debugging? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L609">Scripts/drivers/lib/regressionDriver.pm:609</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/backends/docker.py#L59">cti/backends/docker.py:59</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/phase_worker.py#L1">cti/phase_worker.py:1</a>.</p>
+<h3 id="lg08">LG08</h3>
+<p>**Full Fortran and assembler test profiles — partial.**</p>
+<p>Legacy behavior: Fortran application/module harnesses and explicitly selected assembler frontend, alongside C/C++.</p>
+<p>Native coverage and gap: Simple FC regression command generation exists. Fortran application recipes and simulator execution are rejected; explicit ASM frontend is outside the accepted regression frontend set. Auxiliary Fortran modules depend on LG03.</p>
+<p>Decision: Which Fortran/module/assembler suites remain active? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildF90Regression.sh#L1">Scripts/utils/buildF90Regression.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/conf/TestLevelCustomizableOptions.conf#L59">conf/TestLevelCustomizableOptions.conf:59</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L279">cti/adapters/regression_catalog.py:279</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L23">cti/adapters/native_wrappers.py:23</a>.</p>
+<h3 id="lg09">LG09</h3>
+<p>**General compiler and execution-platform profiles — partial.**</p>
+<p>Legacy behavior: Configured native/cross compilers, simulators and historical OS/architecture launchers.</p>
+<p>Native coverage and gap: C-family worker preflight requires Open64 opencc and a native linux/amd64 Docker engine. Compiler option variables do not create a general GCC/Clang/ARM/simulator profile. Separate DSL and remote GPU routes exist with their own contracts.</p>
+<p>Decision: Which supported compiler/host/target combinations need explicit profiles? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/TM.pl#L1">bin/TM.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/bin/osarch_exec.sh#L1">dtm/bin/osarch_exec.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/backends/docker.py#L26">cti/backends/docker.py:26</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/backends/docker.py#L76">cti/backends/docker.py:76</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_dsl.py#L1">cti/adapters/native_dsl.py:1</a>.</p>
+<h3 id="lg10">LG10</h3>
+<p>**Shared-library targets and legacy linker selection — partial.**</p>
+<p>Legacy behavior: Non-executable link targets and linker-specific driver behavior.</p>
+<p>Native coverage and gap: ALT_LINK_COMPILER/flags and positive/negative executable linking exist; the shared-library branch explicitly requires the legacy route. Legacy LD/LD_OPTIONS selection is not used by this recipe; an explicitly supplied ALT_LINK_COMPILER command is a separate supported route.</p>
+<p>Decision: Do any suites validate shared objects or direct ld invocation? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L482">Scripts/drivers/lib/regressionDriver.pm:482</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L177">cti/adapters/native_regression.py:177</a>.</p>
+<h3 id="lg11">LG11</h3>
+<p>**Full suite environment and resource settings — partial.**</p>
+<p>Legacy behavior: Suite-defined environment variables and configurable time/file-size/resource limits.</p>
+<p>Native coverage and gap: Saved environment is a fixed whitelist plus pinned dependencies. Regression phases cap TIME_LIMIT/LIMIT_OPTIONS at 25 seconds; worker defaults are 1 CPU/512 MiB/128 PIDs with an 8 MiB file limit. These are useful pilot bounds, not equivalent to legacy long application runs.</p>
+<p>Decision: Which variables and per-profile resource budgets must be supported? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/limit.pl#L1">Scripts/limit.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L596">Scripts/drivers/lib/regressionDriver.pm:596</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L63">cti/adapters/native_regression.py:63</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L46">cti/adapters/native_regression.py:46</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/backends/docker.py#L17">cti/backends/docker.py:17</a>.</p>
+<h3 id="lg12">LG12</h3>
+<p>**Large suites, datasets and artifact streams — partial.**</p>
+<p>Legacy behavior: Application trees, support libraries and datasets consumed from configured paths.</p>
+<p>Native coverage and gap: Native input archives are limited to 2 MiB/256 entries; ingestion output has separate 8 MiB/4096-entry limits and phase streams are bounded. Large suites need a dependency/dataset contract rather than simply submitting their entire tree.</p>
+<p>Decision: What size limits and content-addressed dataset strategy fit real workloads? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti_groups/Perf/ex1/Src/Makefile.perf#L1">cti_groups/Perf/ex1/Src/Makefile.perf:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/applicationDriver.pm#L1">Scripts/drivers/lib/applicationDriver.pm:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/snapshots.py#L13">cti/snapshots.py:13</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/ingest.py#L17">cti/ingest.py:17</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/phase_worker.py#L17">cti/phase_worker.py:17</a>.</p>
+<h3 id="lg13">LG13</h3>
+<p>**Native submission of link-rich and case-sensitive trees — partial.**</p>
+<p>Legacy behavior: Source/support symlinks, executable scripts and case-distinct filenames on compatible filesystems.</p>
+<p>Native coverage and gap: Portable session tooling preserves supported declared symlink closures. Native input/adoption accepts regular files with constrained names/modes, rejects links, and Git adoption rejects case-fold aliases; worker output archiving skips links. This is an inlet/output gap, not absence of all replay support.</p>
+<p>Decision: Must native enrollment support symlink graphs and same-directory case pairs? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/lib/regressionDriver.pm#L1">Scripts/drivers/lib/regressionDriver.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/doc/guide/phase0-ft17-results.html#L1">doc/guide/phase0-ft17-results.md:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/snapshots.py#L121">cti/snapshots.py:121</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adoption.py#L148">cti/adoption.py:148</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/phase_worker.py#L165">cti/phase_worker.py:165</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_session/portable.py#L1">tools/cti_session/portable.py:1</a>.</p>
+<h3 id="lg14">LG14</h3>
+<p>**Custom unit drivers and external UTM delegation — missing.**</p>
+<p>Legacy behavior: UNIT_DRIVER selects additional unit drivers, including delegating to UTM run.</p>
+<p>Native coverage and gap: Native catalog supports regression/application/script families and rejects unrecognized drivers. Script invocation is a possible new adapter boundary, not an implementation of the UTM protocol.</p>
+<p>Decision: Retain any custom unit-driver protocols or retire them? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/drivers/legacyTmUnitDriver.sh#L1">Scripts/drivers/legacyTmUnitDriver.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L297">cti/adapters/regression_catalog.py:297</a>.</p>
+<h3 id="lg15">LG15</h3>
+<p>**SPEC speed/rate and real-hardware performance campaigns — missing.**</p>
+<p>Legacy behavior: SPEC input sets, speed/rate copies, NUMA binding, real-hardware run scripts and reference-output diff generation.</p>
+<p>Native coverage and gap: Remote H20 correctness cases, timings and GPU reservations exist; they do not implement the SPEC speed/rate campaign or its binding/copy/reporting contracts.</p>
+<p>Decision: Are SPEC and comparable CPU benchmark campaigns required? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti_perf/perf.speed.opt#L1">cti_perf/perf.speed.opt:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti_perf/perf.rate.opt#L1">cti_perf/perf.rate.opt:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh#L1">Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh#L1">cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/post_build.py#L1">cti/post_build.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_reservation/slurm.py#L1">tools/cti_reservation/slurm.py:1</a>.</p>
+<h3 id="lg16">LG16</h3>
+<p>**Cycle and initiation-interval performance oracles — missing.**</p>
+<p>Legacy behavior: Cycle analysis and software-pipeline initiation-interval comparison with suite-specific thresholds.</p>
+<p>Native coverage and gap: Generic process/output result handling is present; no native cycle/II parser or equivalent threshold policy was found.</p>
+<p>Decision: Which generated-code performance metrics need regression gates? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/cycleCompare.pl#L1">Scripts/utils/cycleCompare.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/cycleAnalyzeHook.sh#L1">Scripts/utils/cycleAnalyzeHook.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/iidiff.pl#L1">Scripts/utils/iidiff.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L106">cti/adapters/native_regression.py:106</a>.</p>
+<h3 id="lg17">LG17</h3>
+<p>**DWARF, debug strings, line tables, macros and unwind checks — missing.**</p>
+<p>Legacy behavior: Specialized parsers/normalizers compare compiler debug and unwind structures.</p>
+<p>Native coverage and gap: No native implementation of these structural oracles was found; default text diff is insufficient. Capturing an old tool preserves compatibility but does not retire Perl.</p>
+<p>Decision: Which debug-format and unwind contracts remain supported? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/dwarfDiff.pl#L1">Scripts/utils/dwarfDiff.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/debugstrcheck.pl#L1">Scripts/utils/debugstrcheck.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/lineTableSanityCompare.pl#L1">Scripts/utils/lineTableSanityCompare.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/macinfoCompare.pl#L1">Scripts/utils/macinfoCompare.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/unwindRegionFilter.pl#L1">Scripts/utils/unwindRegionFilter.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L106">cti/adapters/native_regression.py:106</a>.</p>
+<h3 id="lg18">LG18</h3>
+<p>**Debugger-driven variable/symbol tests and simulator testing — missing.**</p>
+<p>Legacy behavior: GDB symbol/variable checks, simulator wrappers and post-iteration debugger oracles.</p>
+<p>Native coverage and gap: Attaching a debugger to a preserved session exists; automated debugger assertions and simulator test harnesses are separate, unimplemented native features.</p>
+<p>Decision: Which automated debugger and simulator tests should be retained? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/docVarGdbTest.pl#L1">Scripts/utils/docVarGdbTest.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/gdbsymco.pl#L1">Scripts/utils/gdbsymco.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/gdbsymcomp.pl#L1">Scripts/utils/gdbsymcomp.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/runGdbSimWrapper.sh#L1">Scripts/utils/runGdbSimWrapper.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L141">cti/adapters/native_regression.py:141</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/replay.py#L1">cti/replay.py:1</a>.</p>
+<h3 id="lg19">LG19</h3>
+<p>**ABI, codegen .z and disassembly harnesses — legacy-dependent.**</p>
+<p>Legacy behavior: Build/link shared ABI/codegen harnesses, collect .z tests, run specialized scripts and compare disassembly.</p>
+<p>Native coverage and gap: Generic external scripts can be captured, but no equivalent native ABI/codegen collector, support build or disassembly oracle was found. Legacy scripts and provisioned external tools remain necessary for these contracts.</p>
+<p>Decision: Which ABI/codegen suites and support tools are still used? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildABIHarness.sh#L1">Scripts/utils/buildABIHarness.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildCodegenRegrHarness.sh#L1">Scripts/utils/buildCodegenRegrHarness.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/codegen/codegenDotzOutDiff.pl#L1">Scripts/utils/codegen/codegenDotzOutDiff.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/disassembleDiffCompare.pl#L1">Scripts/utils/disassembleDiffCompare.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L66">cti/adapters/native_wrappers.py:66</a>.</p>
+<h3 id="lg20">LG20</h3>
+<p>**Commercial suite support adapters — legacy-dependent.**</p>
+<p>Legacy behavior: Perennial, PlumHall, Modena and RogueWave support builders/linkers, invokers and result parsers.</p>
+<p>Native coverage and gap: No dedicated native equivalents were found. Generic application/script support is a foundation, but external licensed suites and old harnesses must be supplied or reimplemented; some shipped scripts contain site placeholders.</p>
+<p>Decision: Which licensed suites are deployed and legally available for migration? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildPeren_CPPHarness.sh#L1">Scripts/utils/buildPeren_CPPHarness.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildPlumHallHarness.sh#L1">Scripts/utils/buildPlumHallHarness.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/buildModenaHarness.sh#L1">Scripts/utils/buildModenaHarness.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/RogueWave_Invoker.sh#L1">Scripts/utils/RogueWave_Invoker.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/perennialOutDiff.pl#L1">Scripts/utils/perennialOutDiff.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L1">cti/adapters/native_wrappers.py:1</a>.</p>
+<h3 id="lg21">LG21</h3>
+<p>**Unicomp Fortran collectors and result interpretation — legacy-dependent.**</p>
+<p>Legacy behavior: CONVERT/KEYWORD test collection and per-suite semantic, IO, syntax and other output parsing.</p>
+<p>Native coverage and gap: Simple FC and generic script support do not reproduce these named collectors and pass/fail parsers. They remain external shell utilities rather than native adapters.</p>
+<p>Decision: Which Unicomp suite protocols are required? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/Unicomp/CONVERT_collection.sh#L1">Scripts/utils/Unicomp/CONVERT_collection.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/Unicomp/KEYWORD_invocation.sh#L1">Scripts/utils/Unicomp/KEYWORD_invocation.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/Unicomp/SEMANTICS_outputDiff.sh#L1">Scripts/utils/Unicomp/SEMANTICS_outputDiff.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L66">cti/adapters/native_wrappers.py:66</a>.</p>
+<h3 id="lg22">LG22</h3>
+<p>**Profile-guided optimization and flow-data lifecycle — missing.**</p>
+<p>Legacy behavior: Instrumentation/preprocessing iterations, profile database collection/location, flow cleanup and profile trace filtering.</p>
+<p>Native coverage and gap: No native orchestration of the profile-collection/use cycle was found; multi-iteration and regression-hook rejection also blocks the stock workflow.</p>
+<p>Decision: Which PBO/PGO data contracts and tool profiles should be preserved? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/preprocIterationHook.pm#L1">Scripts/utils/preprocIterationHook.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/postProfCollectHook.pl#L1">Scripts/utils/postProfCollectHook.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/flowLocationHook.sh#L1">Scripts/utils/flowLocationHook.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/dprofCopyDataBase.sh#L1">Scripts/utils/dprofCopyDataBase.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/spec2kPostProf.pl#L1">Scripts/utils/spec2kPostProf.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L275">cti/adapters/regression_catalog.py:275</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_regression.py#L143">cti/adapters/native_regression.py:143</a>.</p>
+<h3 id="lg23">LG23</h3>
+<p>**IR-to-C round trips and runtime-checking protocols — legacy-dependent.**</p>
+<p>Legacy behavior: IR2C compile/link/run round trips, runtime-checking invoker and EDG/negative-test interpretation.</p>
+<p>Native coverage and gap: Generic script execution exists; these semantic contracts have no dedicated native recipe/oracle and need their old external utilities or a replacement.</p>
+<p>Decision: Which transformation and runtime-checker tests should migrate? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/ir2c_hook.sh#L1">Scripts/utils/ir2c_hook.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/rts_invoker.sh#L1">Scripts/utils/rts_invoker.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/check_negative_tests-edg.sh#L1">Scripts/utils/check_negative_tests-edg.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L66">cti/adapters/native_wrappers.py:66</a>.</p>
+<h3 id="lg24">LG24</h3>
+<p>**CodeAdvisor and specialized compiler report checks — legacy-dependent.**</p>
+<p>Legacy behavior: CodeAdvisor report hooks and .dotS/.dotout checks, with associated compiler-specific filtering.</p>
+<p>Native coverage and gap: No native report parser or explicit CodeAdvisor profile was found. External non-Perl commands can be wrapped, but that does not establish preserved report semantics.</p>
+<p>Decision: Retain these vendor tools, adapt to modern equivalents, or retire? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/HPCodeAdvisorReportHook.sh#L1">Scripts/utils/HPCodeAdvisorReportHook.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/HPCodeAdvisorU2COMPHook.sh#L1">Scripts/utils/HPCodeAdvisorU2COMPHook.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/check_dotSfile.sh#L1">Scripts/utils/check_dotSfile.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/utils/check_dotoutfiles.sh#L1">Scripts/utils/check_dotoutfiles.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/native_wrappers.py#L1">cti/adapters/native_wrappers.py:1</a>.</p>
+<h3 id="lg25">LG25</h3>
+<p>**General distributed CPU unit scheduling — missing.**</p>
+<p>Legacy behavior: dTM schedules many units across machines using pools, users, priorities and load information.</p>
+<p>Native coverage and gap: Local native execution is serialized per store; SSH/Slurm H20 jobs exist but are not a general multi-worker CPU scheduler. The current release explicitly defers broad dTM replacement.</p>
+<p>Decision: Delegate scheduling to Slurm or build a general worker scheduler? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/TaskScheduler.java#L1">dtm/src/TaskScheduler.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/TaskAssignment.java#L1">dtm/src/TaskAssignment.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/TaskGroup.java#L1">dtm/src/TaskGroup.java:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/native_harness.py#L369">cti/native_harness.py:369</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/remote_gpu.py#L1">cti/remote_gpu.py:1</a>.</p>
+<h3 id="lg26">LG26</h3>
+<p>**Machine pools, health and administrative controls — missing.**</p>
+<p>Legacy behavior: Create/delete pools, add/remove/enable/disable machines, inspect CPU/disk/swap/load and assign launch behavior.</p>
+<p>Native coverage and gap: No native dTM-equivalent inventory/health/admin service or page was found. GPU reservation usage is narrower than general host administration.</p>
+<p>Decision: Which controls belong in CTI versus the organization scheduler? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/bin/dtm.pl#L1">dtm/bin/dtm.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/TestMachine.java#L1">dtm/src/TestMachine.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/TestMachineMonitor.java#L1">dtm/src/TestMachineMonitor.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/loadd.c#L1">dtm/src/loadd.c:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/www/cgi-bin/dTMState.php#L1">dtm/www/cgi-bin/dTMState.php:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/serve.py#L1">cti/serve.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_reservation/cli.py#L1">tools/cti_reservation/cli.py:1</a>.</p>
+<h3 id="lg27">LG27</h3>
+<p>**Group/user cancellation, rescheduling and server handoff — partial.**</p>
+<p>Legacy behavior: Cancel by task/group/user, reschedule queued units and maintain foreground/background dTM server handoff/watchdog.</p>
+<p>Native coverage and gap: Native cancellation, timeout handling and persistent remote job recovery exist. They do not expose dTM group/user queue operations or foreground/background server semantics.</p>
+<p>Decision: Which queue-level operations and availability guarantees are needed? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/RequestManager.java#L306">dtm/src/RequestManager.java:306</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/WatchdogTimer.java#L1">dtm/src/WatchdogTimer.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/dTMServer.java#L1">dtm/src/dTMServer.java:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/docker_jobs.py#L1">cti/docker_jobs.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/remote_gpu.py#L1">cti/remote_gpu.py:1</a>.</p>
+<h3 id="lg28">LG28</h3>
+<p>**General performance reservation policies — partial.**</p>
+<p>Legacy behavior: dTM performance locks coordinate exclusive real-hardware experiments and waiting tasks.</p>
+<p>Native coverage and gap: Python Slurm reservation tools exist with an H20-specific exclusive 1-node/8-GPU profile. They are not the general CPU/GPU performance-lock policy or dTM handoff protocol.</p>
+<p>Decision: Parameterize reservations or rely on site Slurm policies? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/PerfScheduler.java#L1">dtm/src/PerfScheduler.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/PerfTask.java#L1">dtm/src/PerfTask.java:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_reservation/slurm.py#L1">tools/cti_reservation/slurm.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/cti_reservation/service.py#L1">tools/cti_reservation/service.py:1</a>.</p>
+<h3 id="lg29">LG29</h3>
+<p>**Historical runtime ordering — missing.**</p>
+<p>Legacy behavior: Sort units longest-first using median historical dTM runtime data.</p>
+<p>Native coverage and gap: Native catalog/run iteration does not implement this historical scheduling heuristic.</p>
+<p>Decision: Is duration-aware ordering worth preserving at expected scale? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/Scripts/sortUnitList.pm#L1">Scripts/sortUnitList.pm:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L186">cti/adapters/regression_catalog.py:186</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/native_harness.py#L1">cti/native_harness.py:1</a>.</p>
+<h3 id="lg30">LG30</h3>
+<p>**Full campaign schedule configuration — partial.**</p>
+<p>Legacy behavior: Executable Perl schedules combine test sets, execution accounts/machines, views, mail and site launch options.</p>
+<p>Native coverage and gap: Native timezone/weekday/HH:MM JSON schedules and preview/run-due exist for pinned CPU/DSL plans. They require an external timer and do not import or evaluate arbitrary legacy schedules.</p>
+<p>Decision: Which campaign fields and scheduling policies should be declarative? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/tm-schedule.pl#L1">bin/tm-schedule.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti_regression/cti_regression.sched#L1">cti_regression/cti_regression.sched:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/schedule.py#L26">cti/schedule.py:26</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/schedule.py#L76">cti/schedule.py:76</a>.</p>
+<h3 id="lg31">LG31</h3>
+<p>**Completion and administrative email — missing.**</p>
+<p>Legacy behavior: SEND_LOG and dTM mail writers notify users/operators with run or server information.</p>
+<p>Native coverage and gap: No native email delivery/notification policy was found; accepting SEND_LOG in metadata does not send mail.</p>
+<p>Decision: Add email/webhook notifications, or rely on external monitoring? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/TM.pl#L213">bin/TM.pl:213</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/MailWriter.java#L1">dtm/src/MailWriter.java:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adapters/regression_catalog.py#L12">cti/adapters/regression_catalog.py:12</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/serve.py#L1">cti/serve.py:1</a>.</p>
+<h3 id="lg32">LG32</h3>
+<p>**Non-Git source-control workflows — missing.**</p>
+<p>Legacy behavior: SVN, RCS and ClearCase operations for enrollment, views and remaster/check-in.</p>
+<p>Native coverage and gap: Git preview/apply/rollback exists. SVN metadata inspection is only a boundary; live SVN and RCS/ClearCase workflows have no native backend. SVN is explicitly outside the present release scope.</p>
+<p>Decision: Retire non-Git backends or name sites requiring adapters? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/remaster-test.pl#L1">bin/www/remaster-test.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/checkin_subtree.pl#L1">bin/www/checkin_subtree.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/checkin_files.sh#L1">bin/www/checkin_files.sh:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adoption.py#L125">cti/adoption.py:125</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adoption.py#L441">cti/adoption.py:441</a>.</p>
+<h3 id="lg33">LG33</h3>
+<p>**General remaster and golden-file approval — partial.**</p>
+<p>Legacy behavior: Choose error/runtime master and qualifiers, inspect candidate output, preview edit/check-in with author/comment.</p>
+<p>Native coverage and gap: Pinned baselines, Git master-file adoption and approval of a completed Open64 campaign revision exist. These do not provide the general legacy remaster selection/review/publication workflow.</p>
+<p>Decision: Which output/diagnostic promotion approvals should the dashboard support? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/remaster-test.cgi#L1">www/cgi-bin/remaster-test.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/remaster-test.pl#L1">bin/www/remaster-test.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/post_build.py#L586">cti/post_build.py:586</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adoption.py#L125">cti/adoption.py:125</a>.</p>
+<h3 id="lg34">LG34</h3>
+<p>**Interactive test enrollment form — partial.**</p>
+<p>Legacy behavior: Browser addtest wizard gathers test family/source/options/masters and performs source-control enrollment.</p>
+<p>Native coverage and gap: Native adoption API and add-test-demo/Git skill workflows exist, but there is no equivalent general interactive addtest form. This is a UI gap, not absence of test enrollment.</p>
+<p>Decision: Is a browser wizard needed beyond CLI/Git review? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/addtest.cgi#L1">www/cgi-bin/addtest.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/addtest.pl#L1">bin/www/addtest.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/adoption.py#L21">cti/adoption.py:21</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/add-test-demo#L1">tools/add-test-demo:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/launch.js#L1">web/launch.js:1</a>.</p>
+<h3 id="lg35">LG35</h3>
+<p>**Full legacy run-matrix controls and presentation — partial.**</p>
+<p>Legacy behavior: Schedule menus, site colors, selected days/views, old-log navigation and detailed cell/context controls.</p>
+<p>Native coverage and gap: Native date/time matrix, test groups and cross-store All tests exist; not all SCHED menu/custom color/day/context options are represented.</p>
+<p>Decision: Which presentation controls do current users rely on? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/show-schedule.cgi#L1">www/cgi-bin/show-schedule.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/run_matrix.py#L1">cti/run_matrix.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/run-matrix.html#L1">web/run-matrix.html:1</a>.</p>
+<h3 id="lg36">LG36</h3>
+<p>**Legacy setup/stale/cache-administration states — partial.**</p>
+<p>Legacy behavior: Differentiate setup/stale/malformed legacy caches, administrator overrides and forced log/cache reconstruction.</p>
+<p>Native coverage and gap: Native journal/projection recovery and partial/live results exist. Legacy cache-state semantics and CGI update-cache workflows have no direct equivalent. Decide which remain meaningful under the new store.</p>
+<p>Decision: Which operational states require native UI visibility rather than retirement? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/update_cache.cgi#L1">www/cgi-bin/update_cache.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/update_cache.pl#L1">bin/www/update_cache.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/show-schedule.cgi#L1">www/cgi-bin/show-schedule.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/projection.py#L1">cti/projection.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/store.py#L1">cti/store.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/run_matrix.py#L1">cti/run_matrix.py:1</a>.</p>
+<h3 id="lg37">LG37</h3>
+<p>**Cumulative campaign timing and elapsed-time reports — partial.**</p>
+<p>Legacy behavior: Compare elapsed spans and cumulative timings across schedules/days.</p>
+<p>Native coverage and gap: Per-phase/run timing and matrix views exist; no equivalent general cross-schedule timing utility or cumulative legacy report was found.</p>
+<p>Decision: Which duration/throughput reports guide resource planning? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/check_test_times.pl#L1">bin/check_test_times.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/show-schedule.cgi#L1">www/cgi-bin/show-schedule.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/run_matrix.py#L1">cti/run_matrix.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L1">cti/catalog.py:1</a>.</p>
+<h3 id="lg38">LG38</h3>
+<p>**Legacy bucket/filter/order combinations — partial.**</p>
+<p>Legacy behavior: Failure bucket include/exclude, bucket sorting, result-priority ordering, suppress-empty and overlapping message filters.</p>
+<p>Native coverage and gap: Native tag include/exclude, scope filters, pagination and label sorting exist. They do not expose the complete legacy bucket/message/priority combinations.</p>
+<p>Decision: Which filtering combinations should be first-class? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/show-failures.cgi#L55">www/cgi-bin/show-failures.cgi:55</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/bucketize.cgi#L1">www/cgi-bin/bucketize.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L39">cti/catalog.py:39</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L50">cti/catalog.py:50</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/dashboard.ts#L1">web/dashboard.ts:1</a>.</p>
+<h3 id="lg39">LG39</h3>
+<p>**Normalized-message and independent-schedule comparisons — partial.**</p>
+<p>Legacy behavior: Normalize error messages and compare failures between independently chosen schedules/days.</p>
+<p>Native coverage and gap: Native overview compares scoped attempt status/raw result tags and supports reference reports; it does not implement cmp_err_msg normalization or arbitrary two-schedule legacy comparison.</p>
+<p>Decision: Should identical failure signatures persist across paths, PIDs and schedules? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/lib/CTI_lib.pm#L135">lib/CTI_lib.pm:135</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/show_regressions.pl#L1">bin/show_regressions.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/compare_cache.pl#L1">bin/www/compare_cache.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/overview.py#L25">cti/overview.py:25</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L211">cti/catalog.py:211</a>.</p>
+<h3 id="lg40">LG40</h3>
+<p>**Known-failure rules that match future attempts — partial.**</p>
+<p>Legacy behavior: Known-failure records match error text/patterns and classify later observations.</p>
+<p>Native coverage and gap: Native mark/withdraw annotations are versioned and keyed to an exact attempt; they do not constitute a reusable future-attempt matching rule engine.</p>
+<p>Decision: Use exact annotations only, or add reviewed signature/rule matching? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/lib/CTI_lib.pm#L1">lib/CTI_lib.pm:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/update_known_failures.cgi#L1">www/cgi-bin/update_known_failures.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/known_failures.py#L10">cti/known_failures.py:10</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/known_failures.py#L30">cti/known_failures.py:30</a>.</p>
+<h3 id="lg41">LG41</h3>
+<p>**Bulk known-failure maintenance and cross-schedule import — missing.**</p>
+<p>Legacy behavior: Mark same-message/pattern groups, bulk/daily deletion and import known failures using schedule mappings.</p>
+<p>Native coverage and gap: Single-attempt annotation UI exists; legacy bulk/pattern/import operations are absent from the native API/UI.</p>
+<p>Decision: Which bulk actions are needed, with preview and audit history? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/update_known_failures.cgi#L1">www/cgi-bin/update_known_failures.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/update_all_known_failures.cgi#L1">www/cgi-bin/update_all_known_failures.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/import_known_failures.pl#L1">bin/www/import_known_failures.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/known_failures.py#L1">cti/known_failures.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/dashboard.ts#L1">web/dashboard.ts:1</a>.</p>
+<h3 id="lg42">LG42</h3>
+<p>**Legacy ASCII/bucket report formats — partial.**</p>
+<p>Legacy behavior: Specific awk/grouped ASCII failure reports and bucket-oriented output consumed by humans or scripts.</p>
+<p>Native coverage and gap: Native grouped text exports and known-failure reports exist, but do not preserve every legacy format/field/protocol.</p>
+<p>Decision: Which external consumers depend on exact report formats? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/awk_show_failures.sh#L1">www/cgi-bin/awk_show_failures.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/awk_show_failures_group.sh#L1">www/cgi-bin/awk_show_failures_group.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/genTestLog#L1">bin/genTestLog:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L226">cti/catalog.py:226</a>.</p>
+<h3 id="lg43">LG43</h3>
+<p>**File tail/filter/refresh and alternate-master inspection — partial.**</p>
+<p>Legacy behavior: Read configured files with tail/filter/refresh controls and inspect build/triage logs or alternate masters.</p>
+<p>Native coverage and gap: Attempt-bound artifact preview/download and saved replay exist. General filesystem browsing, tail/filter controls and complete alternate-master tools are absent; arbitrary file access need not be carried forward unchanged.</p>
+<p>Decision: Which safe artifact-scoped viewer actions replace old file CGI features? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/get-file.cgi#L1">www/cgi-bin/get-file.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/get-build-log.cgi#L1">www/cgi-bin/get-build-log.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/get-triage-log-file.cgi#L1">www/cgi-bin/get-triage-log-file.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/chk_test_errors.cgi#L1">www/cgi-bin/chk_test_errors.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/catalog.py#L22">cti/catalog.py:22</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/dashboard.ts#L1">web/dashboard.ts:1</a>.</p>
+<h3 id="lg44">LG44</h3>
+<p>**Full start/rerun selection and override workflow — partial.**</p>
+<p>Legacy behavior: Select failure subsets with preview, campaign/account/machine/pool/view/work-root overrides and start/rerun controls.</p>
+<p>Native coverage and gap: Native registered-plan launches, job cancellation and attempt lineage/reruns exist. They do not expose the full legacy subset/override workflow or dTM pool semantics.</p>
+<p>Decision: Which rerun controls should be supported by validated native plans? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/start_tests.cgi#L1">www/cgi-bin/start_tests.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/rerun_test.cgi#L1">www/cgi-bin/rerun_test.cgi:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/test_launcher.py#L1">cti/test_launcher.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/native_catalog.py#L263">cti/native_catalog.py:263</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/web/launch.js#L1">web/launch.js:1</a>.</p>
+<h3 id="lg45">LG45</h3>
+<p>**General web command execution — missing.**</p>
+<p>Legacy behavior: CGI endpoint executes a requested command through a configured web account.</p>
+<p>Native coverage and gap: No equivalent arbitrary-command HTTP endpoint was found. Native named actions cover specific launch/adoption/retention/replay operations.</p>
+<p>Decision: Retire the endpoint or replace required commands with named authorized actions? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/www/cgi-bin/webserver_run.cgi#L1">www/cgi-bin/webserver_run.cgi:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/webserver_run.pl#L1">bin/www/webserver_run.pl:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/serve.py#L1">cti/serve.py:1</a>.</p>
+<h3 id="lg46">LG46</h3>
+<p>**General historical campaign/log import — partial.**</p>
+<p>Legacy behavior: Legacy schedules, summary/cache records, result files and known-failure history represent deployed campaigns.</p>
+<p>Native coverage and gap: Native import code is specialized to retained Phase 0 fixtures/known bundles. It is not a general arbitrary historical schedule/log/cache migration tool. No historical campaign archive was supplied, so archive compatibility remains unmeasured.</p>
+<p>Decision: Need a production importer, or start new stores and retain old dashboards read-only? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/www/update_cache.pl#L1">bin/www/update_cache.pl:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/lib/CTI_lib.pm#L1">lib/CTI_lib.pm:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/ingest.py#L311">cti/ingest.py:311</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/validation/phase6/parity.md#L1">validation/phase6/parity.md:1</a>.</p>
+<h3 id="lg47">LG47</h3>
+<p>**Global temporary-directory and legacy daemon maintenance — partial.**</p>
+<p>Legacy behavior: Root cron cleanup of shared temporary work/sockets and maintenance of legacy dTM logs/services.</p>
+<p>Native coverage and gap: Native store retention, protected evidence cleanup and worker resource cleanup exist. They are not a global /tmp sweeper or legacy dTM service/log lifecycle replacement.</p>
+<p>Decision: Retire these scripts with dTM, or delegate retained responsibilities to host management? **Undecided.**</p>
+<p>Legacy evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/bin/CTItmpclean.sh#L1">bin/CTItmpclean.sh:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/LogWriter.java#L1">dtm/src/LogWriter.java:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/dtm/src/WatchdogTimer.java#L1">dtm/src/WatchdogTimer.java:1</a>.</p>
+<p>Native evidence: <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/retention.py#L1">cti/retention.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/cti/docker_jobs.py#L1">cti/docker_jobs.py:1</a>, <a href="https://github.com/open64-compiler/opencti/blob/15f5ffdcfa700d4be03692c2053108fc336281f4/tools/setup-opencti#L1">tools/setup-opencti:1</a>.</p>
+<h2 id="suggested-review-order">Suggested review order</h2>
+<ol>
+<li>Decide the required test contracts: diagnostics, filters/comparators, hook/module builds, iteration/PGO, core/automatic triage, languages and execution profiles. These determine whether real suites can be enrolled without retaining old helpers.</li>
+<li>Set practical environment/resource/dataset limits and enrollment rules from representative suites. Treat native input support and portable session preservation as separate acceptance surfaces.</li>
+<li>Decide operational ownership: CTI versus Slurm/host management for pools, scheduling, health, notifications and cleanup.</li>
+<li>Choose dashboard workflows that users still need: failure signatures, bulk operations, comparisons, remaster review, rerun selection and log viewing.</li>
+<li>Inventory deployed vendor suites and source-control/report consumers before retiring their adapters. Prefer explicit named native actions over recreating a general command endpoint.</li>
+</ol>
+<h2 id="limits-and-follow-up-acceptance">Limits and follow-up acceptance</h2>
+<p>This report changes documentation only. It does not alter the framework, original evidence, private sessions or the pre-existing filename-collision changes. It does not mark any runtime parity gate complete.</p>
+<p>There is no supplied historical CTI campaign archive. General production cache/history import and complete historical dashboard behavior therefore cannot be certified from the retained fixtures. Site placeholders and proprietary dependencies also prevent assumptions about deployed usage. Some old utilities target HP-UX/IA64, commercial compilers, simulators or retired source-control systems; their source presence alone is not a reason to port them.</p>
+<p>After decisions are made, each retained contract should receive an acceptance fixture on the designated verification computer: legacy and native outcomes, failure artifacts, fresh private replay, and dashboard action parity where applicable. Record intentional retirements alongside those fixtures. No such runtime work was performed for this audit.</p>
+<h2 id="rebuilding-the-pdf">Rebuilding the PDF</h2>
+<p>The PDF is generated from this Markdown report by <a href="../tools/build_audit_pdf.py">doc/tools/build_audit_pdf.py</a>. With ReportLab installed, run <code>python3 -B doc/tools/build_audit_pdf.py</code> from the checkout root. The default output is <code>output/pdf/legacy-modernization-audit.pdf</code>. The generator preserves source hyperlinks, adds a linked decision index and PDF bookmarks, and uses fixed PDF metadata for reproducible output. ReportLab is an optional document-generation dependency; it is not required by the framework or the standard HTML documentation build.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>
