@@ -9,6 +9,7 @@ import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
+from urllib.parse import urlsplit
 
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
@@ -61,7 +62,20 @@ def html_page(content):
     ))
 
 
-def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
+def legacy_dashboard_url(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or any(char.isspace() or ord(char) < 32 for char in value):
+        raise ValueError("Legacy dashboard URL must be an absolute HTTP(S) base URL")
+    parts = urlsplit(value)
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.query or parts.fragment):
+        raise ValueError("Legacy dashboard URL must have no credentials, query or fragment")
+    parts.port  # Reject an invalid or out-of-range port.
+    return value
+
+
+def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
@@ -71,6 +85,10 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     if enable_launcher:
         content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+    if legacy_url:
+        content = content.replace('<!-- legacy-dashboard -->Legacy dashboard actions are unavailable in this local view.',
+                                  f'<a href="{escape(legacy_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                                  'Open configured legacy dashboard</a>. Site login and availability apply.')
     return html_page(content)
 
 
@@ -121,8 +139,9 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
-                launch_presets=(), h20_launch_config=None, demo_launch_state=None):
+                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None):
     static = routes()
+    legacy_url = legacy_dashboard_url(legacy_url)
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -131,6 +150,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if (launch_presets or h20_launch_config) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
     if state_dir is None:
+        if legacy_url is not None:
+            raise ValueError("Legacy dashboard links require --state-dir")
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
         if docker_config is not None:
@@ -292,7 +313,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     except (OSError, ValueError):
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled, legacy_url))
     return server
 
 
@@ -309,6 +330,7 @@ def main():
     parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
     parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
     parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
+    parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
@@ -329,7 +351,7 @@ def main():
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
-                             args.launch_preset, args.h20_launch_config, args.demo_launch_state)
+                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

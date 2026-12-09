@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Package A dashboard continuity](package-a-dashboard-continuity.md): coherent result states, retained-artifact inspection, failure-access fallbacks and fixture qualification with live replay gates still pending.
+
 - [Recommended migration priorities](legacy-migration-priorities.md) ([PDF](../../output/pdf/legacy-migration-priorities.pdf)): proposed dispositions for all 47 findings and a phased plan gated by dashboard and failure-triage continuity.
 
 - [Legacy functionality migration audit](legacy-modernization-audit.md) ([PDF](../../output/pdf/legacy-modernization-audit.pdf)): source-based gap list and undecided migration questions for the Python/TypeScript system.

@@ -136,12 +136,17 @@ def render(template, sources, options):
         return f'<option value="{value}"{selection}>{escape(label)}</option>'
 
     rows = []
+    unavailable = []
     totals = dict.fromkeys(TRENDS, 0)
     priority = {key: index for index, key in enumerate(TRENDS)}
     for index, (label, load) in enumerate(sources):
         if source and source != str(index):
             continue
-        catalog = load()
+        try:
+            catalog = load()
+        except APIError as exc:
+            unavailable.append((label, str(exc)))
+            continue
         for test, campaign, change, latest, prior in catalog.test_overview:
             if search.casefold() not in f"{test} {campaign} {label}".casefold():
                 continue
@@ -159,7 +164,8 @@ def render(template, sources, options):
                      + attempt_cell(latest, catalog, prefix) + attempt_cell(prior, catalog, prefix)
                      + f'<td><span class="trend {change}">{TRENDS[change]}</span></td></tr>')
     if not table:
-        table.append('<tr><td colspan="4">No test results match these filters.</td></tr>')
+        message = "Results unavailable for the selected stores." if unavailable else "No test results match these filters."
+        table.append(f'<tr><td colspan="4">{message}</td></tr>')
     links = []
     if page > 1:
         links.append(f'<a href="{href(page=page - 1)}">Previous page</a>')
@@ -168,6 +174,8 @@ def render(template, sources, options):
     summary = [("", "Tests", sum(totals.values())), ("regression", "Regressions", totals["regression"]),
                ("fixed", "Fixed", totals["fixed"]), ("changed", "Changed failures", totals["changed"])]
     return template.replace("<!-- overview -->", "".join((
+        *(f'<p class="notice" role="alert">{escape(label)} is unavailable: {escape(message)}. '
+          'Counts cover available stores only.</p>' for label, message in unavailable),
         '<div class="overview-stats" aria-label="Test totals">',
         *(f'<a class="overview-stat {key}" href="{href(trend=key)}"><strong>{count:,}</strong>{title}</a>'
           for key, title, count in summary),

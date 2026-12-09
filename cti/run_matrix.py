@@ -6,6 +6,7 @@ from html import escape
 from urllib.parse import parse_qs, quote
 
 from .api import APIError
+from .presentation import run_presentation
 from .test_launcher import ACTIVE, REQUEST
 
 DATE_COLUMNS = 7
@@ -25,12 +26,18 @@ def started_at(run):
     return recorded.astimezone().replace(tzinfo=None) if recorded.tzinfo else recorded
 
 
-def matrix_rows(sources, by_time=False):
+def matrix_rows(sources, by_time=False, unavailable=None):
     dates = set()
     undated = False
     rows = []
     for index, (source, load) in enumerate(sources):
-        catalog = load()
+        try:
+            catalog = load()
+        except APIError as exc:
+            if unavailable is None:
+                raise
+            unavailable.append((source, str(exc)))
+            continue
         campaigns = defaultdict(dict)
         attempts = defaultdict(list)
         for attempt_id in catalog.original_attempts:
@@ -79,17 +86,15 @@ def run_cell(cell, prefix):
     if cell is None:
         return '<td class="muted"><span aria-label="No recorded run">—</span></td>'
     order, run, regressions = cell
-    status = run.get("state", "unknown")
-    totals = run.get("totals")
-    result = escape(status.replace("_", " ").capitalize())
+    presentation = run_presentation(run)
+    totals = presentation["totals"]
+    result = escape(presentation["label"])
     style = "pending"
     url = f'{prefix}/?run={run["id"]}'
     if run.get("test_group"):
         url += "&amp;test_group=" + quote(run["test_group"], safe="")
     attributes = ""
-    if (status == "completed" and run.get("normalization") != "unreconciled" and isinstance(totals, list)
-            and len(totals) == 3 and all(type(value) is int and value >= 0 for value in totals)
-            and totals[0] == totals[1] + totals[2]):
+    if presentation["complete"]:
         total, passed, failed = totals
         result = f'<span class="pass-count">{passed:,}</span> / {total:,}'
         style = "regressed" if regressions else "with-failures" if failed else "all-passed" if total else "pending"
@@ -123,9 +128,13 @@ def activity_row(job):
         status = "Connection unknown"
         if job["observed"]:
             status += " · last seen " + job["observed"]
-    elif job["totals"] and state == "completed":
-        total, passed, _ = job["totals"]
-        status = f"{passed:,} / {total:,} passed"
+    elif state == "completed":
+        presentation = run_presentation(job)
+        if presentation["complete"]:
+            total, passed, _ = presentation["totals"]
+            status = f"{passed:,} / {total:,} passed"
+        else:
+            status = presentation["label"]
     else:
         status = {"planned": "Queued", "error": "Needs attention"}.get(state, state.capitalize())
     target = job["machine"]
@@ -158,7 +167,11 @@ def render_activity(jobs, submission):
 
 
 def render_matrix(template, sources, by_time=False, submission=""):
-    columns, rows = matrix_rows(sources, by_time)
+    unavailable = []
+    columns, rows = matrix_rows(sources, by_time, unavailable)
+    notices = "".join('<p class="notice" role="alert">' + escape(label)
+                      + " is unavailable: " + escape(message) + ". Other retained results remain accessible.</p>"
+                      for label, message in unavailable)
     dates = "" if by_time else ' aria-current="page"'
     times = ' aria-current="page"' if by_time else ""
     date_url = f"/run-matrix?submission={submission}" if submission else "/run-matrix"
@@ -167,7 +180,8 @@ def render_matrix(template, sources, by_time=False, submission=""):
                f'<a href="{time_url}"{times}>By run time</a></nav>')
     template = template.replace("<!-- matrix-views -->", choices)
     if not rows:
-        return template.replace("<!-- matrix -->", '<p class="notice">No runs are recorded in the configured stores.</p>')
+        message = "No available results stores." if unavailable else "No runs are recorded in the configured stores."
+        return template.replace("<!-- matrix -->", notices + f'<p class="notice">{message}</p>')
     seconds = defaultdict(int)
     if by_time:
         for day in columns:
@@ -190,4 +204,4 @@ def render_matrix(template, sources, by_time=False, submission=""):
     table = ('<section class="panel"><div class="table-scroll"><table class="run-matrix">'
              f'<thead><tr><th scope="col">Test group</th>{headings}</tr></thead><tbody>{"".join(body)}</tbody>'
              '</table></div></section>')
-    return template.replace("<!-- matrix -->", table)
+    return template.replace("<!-- matrix -->", notices + table)
