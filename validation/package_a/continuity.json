@@ -1,0 +1,124 @@
+{
+  "schema": "opencti.package-a-continuity/v1",
+  "qualification": "synthetic display/API fixtures; no compiler, Docker, Terminal or GPU execution",
+  "recorded_legacy_reference": "validation/phase0/legacy/evidence/run-002",
+  "completed": {
+    "run": "reference-failures",
+    "totals": [
+      5,
+      1,
+      4
+    ],
+    "tests": [
+      {
+        "name": "compile.c",
+        "status": "failed",
+        "category": "new",
+        "raw_tag": "CompileErr",
+        "phase": "compile",
+        "group": "Compiler"
+      },
+      {
+        "name": "runtime.c",
+        "status": "failed",
+        "category": "new",
+        "raw_tag": "ExecErr",
+        "phase": "run",
+        "group": "Execution"
+      },
+      {
+        "name": "compare.c",
+        "status": "failed",
+        "category": "new",
+        "raw_tag": "DiffPgmOut",
+        "phase": "compare",
+        "group": "Execution"
+      },
+      {
+        "name": "known.c",
+        "status": "failed",
+        "category": "new",
+        "raw_tag": "DiffPgmOut",
+        "phase": "compare",
+        "group": "Execution"
+      },
+      {
+        "name": "negative.c",
+        "status": "passed",
+        "category": "passed",
+        "raw_tag": "SuccessCompile",
+        "phase": "compile",
+        "expected_rejection": true,
+        "group": "Compiler"
+      }
+    ],
+    "groups": [
+      "Regression/Continuity/Compiler",
+      "Regression/Continuity/Execution"
+    ]
+  },
+  "nonfinal": [
+    {
+      "state": "planned",
+      "label": "Queued"
+    },
+    {
+      "state": "running",
+      "label": "Running"
+    },
+    {
+      "state": "collecting",
+      "label": "Collecting evidence"
+    },
+    {
+      "state": "incomplete",
+      "label": "Incomplete"
+    },
+    {
+      "state": "cancelled",
+      "label": "Cancelled"
+    },
+    {
+      "state": "unknown",
+      "label": "Unknown - last observation only"
+    },
+    {
+      "state": "stale",
+      "label": "Stale observation"
+    },
+    {
+      "state": "unavailable",
+      "label": "Unavailable"
+    },
+    {
+      "state": "recovering",
+      "label": "Recovering"
+    }
+  ],
+  "reconciliation": [
+    {
+      "key": "unreconciled",
+      "state": "completed",
+      "totals": [
+        5,
+        1,
+        4
+      ],
+      "normalization": "unreconciled"
+    },
+    {
+      "key": "malformed-counts",
+      "state": "completed",
+      "totals": [
+        5,
+        5,
+        2
+      ]
+    },
+    {
+      "key": "missing-counts",
+      "state": "completed",
+      "totals": null
+    }
+  ]
+}

@@ -14,6 +14,7 @@ from .ingest import BINARY_LIMIT
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
 from .overview import comparison_snapshot
+from .presentation import run_presentation
 from .records import SHA256, StoreError, canonical, identity
 from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
@@ -126,6 +127,7 @@ class Catalog:
             if kind != "campaign":
                 view["campaign_id"] = identity("campaign", key[:1])
             if kind == "run":
+                view["presentation"] = run_presentation(value)
                 plan = value.get("remote_plan")
                 if plan:
                     parent = plan.get("replay_of")
@@ -178,6 +180,10 @@ class Catalog:
         for item in self.items["run"].values():
             if item.get("log_digest"):
                 self.objects[item["log_digest"]] = "summary.log"
+        for baseline in self.baselines.values():
+            digest = baseline.get("sha256")
+            if isinstance(digest, str) and SHA256.fullmatch(digest):
+                self.objects.setdefault(digest, "original-baseline.txt")
         self.ordered = {
             kind: sorted(items.values(), key=lambda item: (
                 -item.get("order", 0), (item.get("label") or item.get("phase") or "").casefold(), item["id"],

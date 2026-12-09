@@ -3,6 +3,7 @@ type Comparison = {latest: number[] | null; previous: number[] | null};
 type Regression = {reference: {revision: string; passed: number; failed: number} | null;
                    new_regressions: number; changed_failures: number; fixed: number};
 type Run = {id: string; campaign_id: string; label: string; state: string; totals: number[] | null; slot?: string; started_at?: string;
+            presentation?: {label: string; complete: boolean; totals: number[] | null; observed_totals: number[] | null; issues: string[]};
             test_groups?: string[]; worker_image?: string;
             raw_counts?: number[]; normalization?: string; order?: number; compiler?: string; options?: Record<string, string>;
             log_digest?: string; regression?: Regression; approved_reference?: boolean};
@@ -10,6 +11,7 @@ type RemoteAttempt = {connection: string; last_contact?: string; collection: str
                       allocation?: string; cancel_requested?: boolean; job_id?: string; observation?: string;
                       last_observed?: string; missing?: string[]};
 type Attempt = {remote?: RemoteAttempt; id: string; label: string; status: string; category: string; raw_tag?: string; expected_rejection?: boolean;
+                campaign_id: string; run_id: string; test: string;
                 annotated_known?: boolean; regression?: boolean;
                 baseline_id?: string; diagnostic_signal?: string; process_signal?: string;
                 failure_returncode?: number; launcher_returncode?: number; process_returncode?: number;
@@ -77,6 +79,7 @@ function link(text: string, path: string) {
 }
 
 function statusLabel(value: string): string {
+    if (typeof value !== "string") return "Unknown";
     return ({known: "Known failure", new: "New failure", unchanged: "Unchanged failure",
              changed_failure: "Changed failure", fixed: "Fixed",
              incomplete_unit: "Incomplete unit", inspection_only: "Inspection only"} as Record<string, string>)[value]
@@ -85,6 +88,19 @@ function statusLabel(value: string): string {
 
 function countLabel(count: number, noun: string): string {
     return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function runPresentation(item: Run): NonNullable<Run["presentation"]> {
+    if (item.presentation) return item.presentation;
+    // A running older service can serve the updated static UI before restart.
+    const totals = item.totals;
+    const coherent = Array.isArray(totals) && totals.length === 3
+        && totals.every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
+        && totals[0] === totals[1] + totals[2];
+    const complete = item.state === "completed" && coherent && item.normalization !== "unreconciled";
+    return {label: item.state === "completed" && !complete ? "Needs reconciliation" : statusLabel(item.state),
+            complete, totals: complete ? totals : null, observed_totals: coherent ? totals : null,
+            issues: item.normalization === "unreconciled" ? ["Recorded counts have not been reconciled."] : []};
 }
 
 function renderRuns() {
@@ -97,14 +113,15 @@ function renderRuns() {
         if (item.approved_reference) label += " · approved baseline";
         cell(line, null).replaceChildren(link(label, "/?run=" + item.id));
         cell(line, item.started_at);
-        cell(line, item.normalization === "unreconciled" ? "Incomplete · unreconciled" : statusLabel(item.state));
-        for (let i = 0; i < 3; i++) cell(line, item.totals?.[i]);
+        const presentation = runPresentation(item);
+        cell(line, presentation.label);
+        for (let i = 0; i < 3; i++) cell(line, presentation.totals?.[i]);
         const log = cell(line, null);
         if (item.log_digest) log.replaceChildren(link("Original log", "/v1/artifacts/" + item.log_digest));
     }
-    const completed = runRows.filter(item => item.state === "completed" && item.totals);
+    const completed = runRows.filter(item => runPresentation(item).complete);
     for (const [id, item] of [["current", completed[0]], ["previous", completed[1]]] as const) {
-        const totals = item?.totals;
+        const totals = item ? runPresentation(item).totals : null;
         get(id).textContent = totals ? totals[2] + " failed · " + totals[1] + " passed · " + totals[0] + " total" : "—";
     }
     const aggregate = get("aggregate");
@@ -127,6 +144,10 @@ function renderRuns() {
     const context = [selected?.compiler, selected?.worker_image, ...(selected?.test_groups ?? []),
                      ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
     if (selected?.normalization === "unreconciled") context.push("Raw legacy counts [" + selected.raw_counts?.join(" / ") + "]");
+    const presentation = selected ? runPresentation(selected) : null;
+    if (presentation && !presentation.complete && presentation.observed_totals)
+        context.push("Observed counts [" + presentation.observed_totals.join(" / ") + "] · not final");
+    context.push(...(presentation?.issues ?? []));
     get("context").textContent = context.filter(Boolean).join(" · ");
 }
 
@@ -196,13 +217,84 @@ function bullet(list: string, value: string) {
     get(list).append(row);
 }
 
-async function previewArtifact(digest: string) {
-    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, {headers: {Range: "bytes=0-65535"}});
-    if (!response.ok && response.status !== 416) throw new Error("Artifact preview is unavailable");
-    const output = get("preview");
-    output.textContent = response.status === 416 ? "(Empty artifact)" : await response.text();
-    output.hidden = false;
-    output.focus();
+let artifactRequest = 0;
+let artifactSelection: {digest: string; path: string; tail: boolean} | null = null;
+let previewText = "", expectedText: string | null = null;
+
+function resetPreview() {
+    ++artifactRequest;
+    artifactSelection = null;
+    previewText = "";
+    expectedText = null;
+    get("artifact-viewer").hidden = true;
+    get("preview").hidden = true;
+    get("baseline-pane").hidden = true;
+    get<HTMLButtonElement>("preview-compare").disabled = true;
+    get<HTMLInputElement>("preview-filter").value = "";
+}
+
+function filterPreview() {
+    const needle = get<HTMLInputElement>("preview-filter").value.toLocaleLowerCase();
+    const filtered = (value: string) => needle ? value.split("\n").filter(line => line.toLocaleLowerCase().includes(needle)).join("\n") : value;
+    get("preview").textContent = filtered(previewText) || (needle ? "(No matching lines in this range)" : "(Empty artifact)");
+    get("baseline-preview").textContent = expectedText === null ? "" : filtered(expectedText) || "(No matching lines in this range)";
+}
+
+async function artifactText(digest: string, tail: boolean) {
+    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest,
+                                 {headers: {Range: tail ? "bytes=-65536" : "bytes=0-65535"}});
+    if (response.status === 416) return {text: "", range: "Empty artifact"};
+    if (!response.ok) throw new Error("Saved artifact unavailable or could not be verified; other retained evidence remains accessible.");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.includes(0)) throw new Error("Binary artifact: use Download original artifact for the complete file.");
+    return {text: new TextDecoder().decode(bytes), range: response.headers.get("Content-Range") || `${bytes.length} bytes`};
+}
+
+async function previewArtifact(digest: string, path: string, tail = false) {
+    const request = ++artifactRequest;
+    artifactSelection = {digest, path, tail};
+    previewText = "";
+    expectedText = null;
+    get("baseline-pane").hidden = true;
+    get("preview").hidden = true;
+    get<HTMLButtonElement>("preview-compare").disabled = true;
+    get("artifact-viewer").hidden = false;
+    get("artifact-heading").textContent = path;
+    const download = get<HTMLAnchorElement>("preview-download");
+    download.href = sourcePrefix + "/v1/artifacts/" + digest;
+    download.download = path.split("/").pop() || "artifact";
+    get("preview-status").textContent = "Loading saved artifact…";
+    try {
+        const result = await artifactText(digest, tail);
+        if (request !== artifactRequest) return;
+        previewText = result.text;
+        filterPreview();
+        get("preview").hidden = false;
+        get<HTMLButtonElement>("preview-compare").disabled = false;
+        get("preview-status").textContent = `${tail ? "Last" : "First"} up to 64 KiB · ${result.range}`;
+        get("preview").focus();
+    } catch (error) {
+        if (request === artifactRequest) get("preview-status").textContent = error instanceof Error ? error.message : "Preview unavailable.";
+    }
+}
+
+async function compareArtifact() {
+    const selected = artifactSelection;
+    const digest = get<HTMLSelectElement>("compare-artifact").value;
+    if (!selected || !digest) return;
+    const request = ++artifactRequest;
+    get("baseline-pane").hidden = true;
+    expectedText = null;
+    try {
+        const result = await artifactText(digest, selected.tail);
+        if (request !== artifactRequest) return;
+        expectedText = result.text;
+        filterPreview();
+        get("baseline-pane").hidden = false;
+        get("preview-status").textContent += ` · Comparison range: ${result.range}. Recorded verdict unchanged.`;
+    } catch (error) {
+        if (request === artifactRequest) get("preview-status").textContent = error instanceof Error ? error.message : "Comparison unavailable.";
+    }
 }
 
 function browserCredentials(): Record<string, string> {
@@ -257,6 +349,8 @@ async function editAnnotation(action: "mark" | "withdraw") {
 
 async function loadDetail(id: string) {
     const request = ++detailRequest;
+    resetPreview();
+    get("detail").hidden = true;
     launch.disabled = true;
     launchId = "";
     annotationSelection = null;
@@ -264,18 +358,46 @@ async function loadDetail(id: string) {
     get("annotation-feedback").textContent = "";
     get("launch-result").textContent = "";
     const base = "/v1/attempts/" + id;
-    const [attempt, artifacts, preservation, phases, baseline, notes] = await Promise.all([
-        api<Attempt>(base), api<{entries: Artifact[]}>(base + "/artifacts"),
-        api<Preservation>(base + "/preservation"), api<Page<Phase>>(base + "/phases"),
-        api<{original: {label: string; sha256: string} | null}>(base + "/baseline"),
-        api<NoteHistory>(base + "/annotation"),
+    const attempt = await api<Attempt>(base);
+    if (request !== detailRequest) return;
+    const problems: string[] = [];
+    async function optional<T>(path: string, label: string, fallback: T): Promise<T> {
+        try {return await api<T>(path);} catch (error) {
+            problems.push(label + " unavailable: " + (error instanceof Error ? error.message : "Request failed"));
+            return fallback;
+        }
+    }
+    const [artifacts, preservation, phases, baseline, notes, parent, owner] = await Promise.all([
+        optional(base + "/artifacts", "Artifact list", {entries: [] as Artifact[]}),
+        optional<Preservation>(base + "/preservation", "Preservation", {manifest_state: "unavailable", replay_state: "unavailable",
+            missing: [], requirements: [], mounts: [], session_available: false}),
+        optional<Page<Phase>>(base + "/phases?limit=100", "Phase list", {items: [], total: 0, next_offset: null}),
+        optional<{original: {label: string; sha256: string} | null}>(base + "/baseline", "Baseline", {original: null}),
+        optional<NoteHistory>(base + "/annotation", "Annotation history", {current: null, recent_edits: []}),
+        optional<Run | null>("/v1/runs/" + attempt.run_id, "Run context", null),
+        optional<Campaign | null>("/v1/campaigns/" + attempt.campaign_id, "Campaign context", null),
     ]);
     if (request !== detailRequest) return;
     get("detail").hidden = false;
     get("detail-heading").textContent = attempt.label;
     const fields = get("detail-fields");
     fields.replaceChildren();
+    addField(fields, "Campaign", owner?.label || attempt.campaign_id);
+    addField(fields, "Run", parent?.label || attempt.run_id);
+    addField(fields, "Run state", parent?.presentation?.label || parent?.state);
+    addField(fields, "Test", attempt.test);
+    addField(fields, "Attempt", id);
+    addField(fields, "Compiler", parent?.compiler);
+    addField(fields, "Worker image", parent?.worker_image);
+    addField(fields, "Options", parent?.options ? Object.entries(parent.options).map(([key, value]) => `${key}=${value}`).join(" · ") : undefined);
+    get("detail-problems").replaceChildren();
+    get("detail-problems").hidden = !problems.length;
+    for (const problem of problems) bullet("detail-problems", problem);
     renderAnnotation(attempt, notes);
+    if (problems.some(problem => problem.startsWith("Annotation history"))) {
+        annotationSelection = null;
+        annotationEditor.hidden = true;
+    }
     addField(fields, "Result tag", attempt.raw_tag);
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
@@ -320,6 +442,7 @@ async function loadDetail(id: string) {
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
         bullet("phases", phase.phase + recipe + outcome);
     }
+    if (phases.next_offset !== null) bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");
     if (!phases.items.length) bullet("phases", "No retained phase recipe.");
     for (const item of artifacts.entries) {
         if (!item.sha256) {
@@ -333,7 +456,7 @@ async function loadDetail(id: string) {
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "Preview";
-            button.addEventListener("click", () => action(() => previewArtifact(digest)));
+            button.addEventListener("click", () => action(() => previewArtifact(digest, item.path)));
             row.append(" ", button);
         }
         get("artifacts").append(row);
@@ -344,6 +467,18 @@ async function loadDetail(id: string) {
     const portable = get<HTMLAnchorElement>("session-bundle");
     portable.hidden = !preservation.portable_bundle;
     portable.href = sourcePrefix + base + "/session-bundle";
+    get("standalone-help").textContent = preservation.portable_bundle
+        ? "Standalone: download the replay bundle, then run ./tools/cti-session open --bundle /path/to/opencti-session.zip with the pinned runtime."
+        : "Standalone: use ./tools/cti-session open --capture /path/to/checksummed-capture if you have a supported retained capture. An inspected bundle alone may not be replayable.";
+    const comparisons = get<HTMLSelectElement>("compare-artifact");
+    comparisons.replaceChildren(option("", "Choose expected or alternate artifact"));
+    const expected = baseline.original?.sha256;
+    if (expected) comparisons.add(option(expected, "Original baseline · " + (baseline.original?.label || attempt.baseline_id)));
+    for (const entry of artifacts.entries) {
+        if (entry.sha256 && entry.sha256 !== expected && !entry.path.endsWith(".tar.gz"))
+            comparisons.add(option(entry.sha256, entry.path));
+    }
+    if (expected) comparisons.value = expected;
     launchId = preservation.session_available ? id : "";
     launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
@@ -354,15 +489,17 @@ async function loadDetail(id: string) {
 
 async function launchSession() {
     if (!launchId) return;
+    const selected = launchId, request = detailRequest;
     launch.disabled = true;
     try {
-        const result = await api<{attach_command?: string; terminal_opened?: boolean}>("/v1/attempts/" + launchId + "/session", {
+        const result = await api<{attach_command?: string; terminal_opened?: boolean}>("/v1/attempts/" + selected + "/session", {
             method: "POST", headers: browserCredentials(),
         });
+        if (request !== detailRequest) return;
         get("launch-result").textContent = result.terminal_opened ? "Opened debugging session in Terminal."
             : result.attach_command || "Requested Terminal session.";
     } finally {
-        launch.disabled = !launchId;
+        if (request === detailRequest) launch.disabled = !launchId;
     }
 }
 
@@ -396,6 +533,14 @@ next.addEventListener("click", () => action(async () => {
 }));
 window.addEventListener("hashchange", () => action(detailFromHash));
 launch.addEventListener("click", () => action(launchSession));
+get("preview-filter").addEventListener("input", filterPreview);
+for (const [button, mode] of [["preview-head", "head"], ["preview-tail", "tail"], ["preview-refresh", "refresh"]]) {
+    get(button).addEventListener("click", () => {
+        const selected = artifactSelection;
+        if (selected) void previewArtifact(selected.digest, selected.path, mode === "refresh" ? selected.tail : mode === "tail");
+    });
+}
+get("preview-compare").addEventListener("click", () => void compareArtifact());
 action(async () => {
     const runId = dashboardQuery.get("run"), include = dashboardQuery.get("include");
     if (include && Array.from(input("include").options).some(option => option.value === include)) input("include").value = include;
