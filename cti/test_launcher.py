@@ -24,6 +24,7 @@ from .records import StoreError
 from .remote_gpu import CAMPAIGN as H20_CAMPAIGN, RemoteGpu
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
+from .submission_inventory import retained_tests
 
 TICKET = "web-test-launch:"
 SAVED_GROUP = "web-test-group:"
@@ -110,17 +111,19 @@ class TestLauncher:
     __test__ = False
 
     def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
-                 demo=False, result_prefix=""):
+                 demo=False, result_prefix="", riscv=None, catalog_only=False):
         self.store = store
         self.sources = sources
         self.labels = labels
         self.presets = presets or {}
         self.h20 = h20
         self.demo = demo
+        self.riscv = riscv
+        self.catalog_only = catalog_only
         self.result_prefix = result_prefix
         self.remote = None if demo else (remote if remote is not None else RemoteGpu(store))
         self.repository = {} if demo else repository_tests(root)
-        kinds = ("demo",) if demo else ("local", "h20")
+        kinds = () if catalog_only else ("demo",) if demo else ("local", "h20")
         self.wake = {kind: Event() for kind in kinds}
         self.stop = Event()
         if self.demo:
@@ -143,11 +146,15 @@ class TestLauncher:
             compilers = {(machine, key): label for key, label in demo_launch.COMPILERS.items()}
             choices = {(test, machine, compiler, DEFAULT_PRESET): ("demo", None, None, False)
                        for test in demo_launch.TESTS for compiler in demo_launch.COMPILERS}
-            return compilers, demo_launch.TESTS, choices
+            observed, _ = retained_tests(self.sources)
+            tests = {key: item['group'] for key, item in observed.items()}
+            tests.update(demo_launch.TESTS)
+            return compilers, tests, choices
         compilers, tests, bindings = {}, {}, {}
         seen = set()
         for store in self.sources:
-            records = store.records()
+            try: records = store.records()
+            except (OSError, StoreError): continue
             prefix = "native-plan:"
             plan_ids = [record["key"][0].removeprefix(prefix) for record in records
                         if record["kind"] == "pin" and record["key"][0].startswith(prefix)]
@@ -173,7 +180,7 @@ class TestLauncher:
                     for preset in (DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ()))):
                         bindings.setdefault((test_id, LOCAL, image, preset), ("local", store, plan, can_override(test)))
             for entry in records:
-                if entry["kind"] == "test" and entry["key"][1].startswith(("CUDA/", "H20/")):
+                if entry["kind"] == "test":
                     case = entry["key"][1]
                     tests.setdefault(case, case.rpartition("/")[0] or "CUDA/H20")
         if self.h20 is not None:
@@ -183,25 +190,36 @@ class TestLauncher:
                     for compiler in offered:
                         compilers[machine, compiler] = self.h20.machines[machine]["toolchains"][compiler]["label"]
                         bindings[test_id, machine, compiler, DEFAULT_PRESET] = ("h20", None, None, test["allow_overrides"])
-        return compilers, {**self.repository, **tests}, bindings
+        observed, _ = retained_tests(self.sources)
+        return compilers, {**self.repository, **{key: item['group'] for key, item in observed.items()}, **tests}, bindings
 
     def catalog(self):
         compilers, tests, bindings = self.available()
+        observed, inventory_problems = retained_tests(self.sources)
+        remote_catalog = self.riscv.catalog() if self.riscv else {'choices': {}, 'compilers': [], 'worker': {'state': 'not_configured', 'message': 'Verification computer SSH connection is not configured.'}}
         choices = defaultdict(list)
         for (test, machine, compiler, preset), (_, _, _, editable) in bindings.items():
             choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
+        if self.catalog_only: choices.clear()
         machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": "Linux / amd64"}]
         if self.h20 is not None:
             machines.extend({"id": key, "label": spec["label"], "platform": "NVIDIA H20 / sm_90"}
                             for key, spec in self.h20.machines.items())
+        machines.append({'id': 'riscv-ssh', 'label': 'RISC-V verification computer', 'platform': remote_catalog['worker']['message']})
+        for key, offered in remote_catalog['choices'].items(): choices[key].extend(offered)
         default_machine = self.h20.default_machine if self.h20 is not None else None
         if self.demo:
-            machines = [demo_launch.MACHINE]
+            machines = [demo_launch.MACHINE, machines[-1]]
             default_machine = demo_launch.MACHINE["id"]
         return {"machines": machines, "default_machine": default_machine or LOCAL, "demo": self.demo,
-                "compilers": [{"machine": machine, "id": key, "label": label} for (machine, key), label in compilers.items()],
+                "worker_status": remote_catalog["worker"], "inventory_problems": inventory_problems,
+                "compilers": [{"machine": machine, "id": key, "label": label} for (machine, key), label in compilers.items()] + remote_catalog["compilers"],
                 "default_preset": DEFAULT_PRESET,
-                "tests": [{"id": test, "group": unit, "choices": choices[test]}
+                "tests": [{"id": test, "label": observed.get(test, {}).get("label", test), "group": unit, "choices": choices[test],
+                           "histories": observed.get(test, {}).get('histories', []),
+                           "availability": ('Runnable with matching configuration' if choices[test] else
+                             remote_catalog['worker']['message'] if test.startswith('Regression/riscv-gcc-regression/') else
+                             'Submission disabled for this results-only service.' if self.catalog_only else 'No qualified execution plan. Retained results remain available.')}
                           for test, unit in sorted(tests.items(), key=lambda item: (item[1].casefold(), item[0].casefold(), item[0]))]}
 
     @staticmethod
@@ -217,6 +235,7 @@ class TestLauncher:
         return {"groups": self.saved_groups(self.store.records())}
 
     def save_group(self, body):
+        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
         request, name, tests = (body.get(field) for field in ("request_id", "name", "tests"))
         if (set(body) != {"request_id", "name", "tests"}
                 or not isinstance(request, str) or not REQUEST.fullmatch(request)
@@ -238,6 +257,7 @@ class TestLauncher:
                     raise APIError(409, "group_exists", "A saved test group already uses that name.")
             _, _, bindings = self.available()
             registered = {test for test, _, _, _ in bindings}
+            if self.riscv: registered.update(self.riscv.catalog()["choices"])
             if set(tests) - registered:
                 raise APIError(409, "test_unavailable", "Some selected tests no longer have a registered launch plan.")
             key = SAVED_GROUP + request
@@ -245,6 +265,7 @@ class TestLauncher:
         return group
 
     def submit(self, body):
+        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
         ticket, compiler, tests = (body.get(key) for key in ("request_id", "compiler", "tests"))
         machine = body.get("machine", LOCAL)
         preset = body.get("preset", DEFAULT_PRESET)

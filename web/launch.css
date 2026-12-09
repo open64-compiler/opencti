@@ -34,10 +34,14 @@
 .launch-group-bar label { flex: 1; min-width: min(10rem, 100%); font-weight: 650; }
 .launch-group-bar .launch-group-toggle { background: transparent; border-color: transparent; color: var(--link); white-space: nowrap; font-size: .85rem; }
 .launch-cases { padding: .2rem .6rem; }
-.launch-case { font-size: .93rem; padding: .15rem .55rem .15rem 1.8rem; border-radius: .25rem; }
+.launch-case { font-size: .93rem; padding: .65rem .55rem .65rem 1rem; border-radius: .25rem; align-items: flex-start; gap: .7rem; }
+.launch-case + .launch-case { border-top: 1px solid #e8edf2; }
+.launch-case > input[type="checkbox"] { margin-top: .25rem; }
 .launch-case:has(input:checked) { background: #ebf6f3; }
 .launch-group-bar label:has(input:enabled), .launch-case:has(input:enabled) { cursor: pointer; }
-.launch-case span { flex: 1; min-width: 0; }
+.launch-case-content { flex: 1; min-width: 0; }
+.launch-case-name { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .93rem; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+.launch-case-status { display: block; margin-top: .25rem; line-height: 1.45; }
 .saved-test-path { display: block; }
 .launch-layout small { font-size: .8rem; color: var(--muted); }
 .launch-review { border-top: 1px solid var(--line); margin-top: .45rem; padding-top: .65rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .92rem; }

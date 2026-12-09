@@ -56,10 +56,12 @@
         <div class="launch-filter-fields">
           <label for="search">Filter by name</label>
           <input type="search" id="search" placeholder="Test name or group">
-          <label class="browse-all"><input type="checkbox" id="show-all"> Include tests without a matching plan</label>
+          <label class="browse-all"><input type="checkbox" id="show-all" checked> Include tests without a matching plan</label>
         </div>
       </details>
     </section>
+    <p id="worker-status" role="status"></p>
+    <button id="check-worker" type="button">Check RISC-V worker prerequisites</button>
     <section class="panel" aria-labelledby="settings-title">
       <div class="panel-head"><h2 id="settings-title">Run settings</h2></div>
       <div class="launch-settings">

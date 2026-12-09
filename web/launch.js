@@ -140,13 +140,14 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const item = element("label", undefined, "launch-case");
             const enabled = Boolean(matches(test));
             const prefix = test.group + "/";
-            const title = test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
-            const caption = element("span", title);
+            const title = test.label && test.label !== test.id ? test.label : test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
+            const caption = element("span", undefined, "launch-case-content");
+            caption.append(element("span", title, "launch-case-name"));
             if (saved && test.group && title !== test.id) caption.append(element("small", test.group, "saved-test-path"));
             const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
             item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
                 checked => selectTests([test.id], checked)), caption);
-            if (!enabled) item.append(element("small", "No matching plan"));
+            if (!enabled) caption.append(element("small", test.choices.length ? "Unavailable for this worker, compiler or preset." : test.availability || "No matching plan", "launch-case-status"));
             list.append(item);
         }
     }
@@ -163,7 +164,7 @@ function render() {
     const focusedPanel = [panel, savedPanel].find(container => container.contains(document.activeElement));
     const focused = focusedPanel ? document.activeElement : null;
     for (const test of catalog.tests) {
-        if ((!query || test.id.toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
+        if ((!query || test.id.toLowerCase().includes(query) || (test.label || "").toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
             && (showAll || matches(test))) {
             if (!groups.has(test.group)) groups.set(test.group, []);
             groups.get(test.group).push(test);
@@ -195,6 +196,7 @@ function render() {
 function reset() { offset = 0; render(); }
 
 function updateFilters() {
+    find("submit").textContent = catalog.demo && machine.value !== "riscv-ssh" ? "Submit demo run" : "Submit run";
     const target = catalog.machines.find(item => item.id === machine.value);
     find("platform").textContent = target?.platform || "";
     optionList(compiler, catalog.compilers.filter(item => item.machine === machine.value), "No compiler configured");
@@ -283,14 +285,14 @@ async function submit(event) {
     find("submit").textContent = "Submitting…";
     render();
     try {
-        const data = await api("/v1/test-launch/submissions", body);
+        const data = await api(machine.value === "riscv-ssh" ? "/v1/riscv/submissions" : "/v1/test-launch/submissions", body);
         pending = null;
         receipt(data.id);
     } catch (failure) {
         error(failure.message);
     } finally {
         busy = false;
-        find("submit").textContent = catalog.demo ? "Submit demo run" : "Submit run";
+        find("submit").textContent = catalog.demo && machine.value !== "riscv-ssh" ? "Submit demo run" : "Submit run";
         render();
     }
 }
@@ -336,8 +338,9 @@ find("launch").addEventListener("submit", submit);
 
 api("/v1/test-launch/catalog").then(data => {
     catalog = data;
+    find("worker-status").textContent = [data.worker_status?.message || "Worker not configured", ...(data.inventory_problems || [])].join(" ");
     if (data.demo) {
-        find("launch-intro").textContent = "Practice submitting sample tests. Results are simulated and saved under Example results.";
+        find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests are also listed below; RISC-V execution requires the verification computer.";
         find("optimization-field").hidden = true;
         find("flags-field").hidden = true;
         find("submit").textContent = "Submit demo run";
@@ -359,3 +362,15 @@ api("/v1/test-launch/groups").then(data => {
     groupsReady = true;
     render();
 }).catch(failure => groupStatus("Saved test groups are unavailable. " + failure.message));
+
+find("check-worker").addEventListener("click", async () => {
+    find("check-worker").disabled = true;
+    try {
+        const status = await api("/v1/riscv/probe", {});
+        find("worker-status").textContent = status.message;
+        catalog = await api("/v1/test-launch/catalog");
+        testsById = new Map(catalog.tests.map(test => [test.id, test]));
+        updateFilters();
+    } catch (failure) { error(failure.message); }
+    finally {find("check-worker").disabled = false;}
+});
