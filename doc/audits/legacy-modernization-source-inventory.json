@@ -1,0 +1,4198 @@
+{
+  "schema": "opencti.static-migration-inventory/v1",
+  "date": "2026-12-08",
+  "commit": "15f5ffdcfa700d4be03692c2053108fc336281f4",
+  "method": "git ls-tree at pinned commit; object IDs identify content including symlinks. Entries enumerate scope, not a per-file equivalence certification.",
+  "counts": {
+    "all_tracked_paths": 4800,
+    "legacy_infrastructure": 319,
+    "bundled_suite_paths": 2328,
+    "suite_integration_candidates": 27,
+    "modern_runtime_frontend": 80
+  },
+  "files": [
+    {
+      "path": "Scripts/drivers/README",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c1987d5db3abd63a9298cca083ed94898af481b8",
+      "scope": "legacy-infrastructure",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/application.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3e90688a07a59d2fedf7dc25e7d67d5fbaaa2322",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/dummy.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ded793e022bc4b0b57a561a173edc67884ed18e2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/legacyTmUnitDriver.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0fa0c6f86466b175ddc092b6d177f85ea095f45d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG14"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/CTI.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ea7c938d9b276608fa1d8953b7b39dbe3fd6bc7d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/applicationDriver.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "90c0a4e8210e750d7504c7a9e779f4d47ecfc750",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG12"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/chopSrcExtension.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c7edc47a9f345d1ba1164e00f726d3feb127a675",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/collectTests.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a969e587fe3a0bc6c25746aec49675e5a01897fe",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/cti_error.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "dc11cbd1f2558955e34e7204fb16f46c4899d625",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/customizeOptions.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e0700ecd4b698a1e6efec7770c38df0a5726954d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG01"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/driverEnv.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c01321e6ad166131e3ddb542d997d5fca10fc7ff",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/emitScriptUtils.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "24b4065420b735389aa6fb3c71a9266ef42f9d28",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/extToCompiler.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "855f996c4defef2e20bd56ebc558d3bbf3955d0c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/generateCompareScript.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "689d09eb027cbad737b3d184112826735d7fbff0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/generateMetaScript.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "8197c7ec105f4e9ea7d19510aef0b5e5c6ac4f87",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG02"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/generateTriageScript.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "aabcdd3008c2e2eab107f04963f834040052d408",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG06"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/getEnvVar.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d22982bb9b2c70796c8817fcb6de4f569ca43fd2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/invokeScript.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7a7f7766d9680b1a467031b8b64db873fe780160",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/locateMaster.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "392043eb2b667e805282b2a1c3a4510d597aa5d3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/locateTools.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "92844d1919c540a4ff28b28107ac2b5bc3f0daf8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/matchGlob.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2b6065b97f6e02c9350ea711a2e3c59b84d8eaa5",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/metaDriver.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "26219ec276bb738d31f245e7d7b40a8b2816f4c0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/openFile.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "34a8792a71f60b57ad8c2d90f6baeb0d29c31986",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/readListFile.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "cc96232b17b176ed6b8724e17907974eadfc45b3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "101d48a8be5a2b206200a8fab8e29c2c65b2ecf6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/readTestResultTypes.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ed03a1bf248795a324012a556de75c6f346185dc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/readTmConfigFile.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e44a2e18cfff617f2a5c73358249091ffc8d3e9c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/recordTestResult.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "379f32c8db970594a839b023d00150086974b015",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/refineTestList.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ba1be0e67bd6aa89cab3c2910d38c3c52d50cd8b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/regressionDriver.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "fd76149d1c99d9a8c7579b2b3b18748e81055fff",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG02",
+        "LG03",
+        "LG04",
+        "LG06",
+        "LG07",
+        "LG10",
+        "LG11",
+        "LG13"
+      ]
+    },
+    {
+      "path": "Scripts/drivers/lib/savedOptions.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "9d4ad3d4c15412a143e9518adaf608fc4701d19b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/lib/scriptDriver.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "1200998b78ee8986288854fa95c53358705de33c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/meta-driver.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a54faa3f2e7cc0b86ea6b0679b4e5a1c265769b8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/regression.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "d506140d9e5085c36ddbe949510fca5edd2343ac",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/drivers/script-driver.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "65258ac14fff6fdf1f4131ccee489e363d61e6bc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/generateUnitList.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e62ff7a981cd58d4bac7cb159628fd4588a21ac3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/gmake/common.mk",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b1fece9017f51f49d626125c190ce699302e72a0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/killtree.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f001cb626a41c5309e6324dc3ab679191c398df2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/limit",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0ca1b0f0368d9f015d5310ca189f2081bb77500e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/limit.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "1dbda1a1977e1ecb6aa79ccf5a988954b9400df6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG11"
+      ]
+    },
+    {
+      "path": "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "26e449111bbbdae65aabca5cf1e8e9be64a3a988",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15"
+      ]
+    },
+    {
+      "path": "Scripts/real_hardware_scripts/dan_limit.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0062a0747f6de7835dc1d4316e3c78dc5dc691cd",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/remove_norecovery_option",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "05cc40115bc92d17a310d384b197db0d31e9b073",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/saveOpt2Env",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "dc4acfb0d89848d0e493a7862e519b1f875831ca",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/sortUnitList.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "94b3053c7780e44ce968b4dc29068d52e4a06089",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG29"
+      ]
+    },
+    {
+      "path": "Scripts/tmUtilities.pl",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5cfccbd451b4e8e8d801a30ce9ac03441b567fae",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/C++peren_invoker.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "03a2456ea3d472ad3922a59e198737db6b61a00f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/CPP_Peren_Invoker.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "fd422f21b4e073ab0593e2334c15668b190615f3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Filter_info.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "590a0e94aeba5472ef4e3935575fd32df5af18ab",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Filter_warnings.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "eeb5488cdffba59e2d54d95d944a23d8c8b5c0f7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/HPCodeAdvisorReportHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "144a585ccf0a599dfd2e631bfdbc7c2414ede8b7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG24"
+      ]
+    },
+    {
+      "path": "Scripts/utils/HPCodeAdvisorU2COMPHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e90e6868ac4cf80cb21d4cbe7519d816c0534005",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG24"
+      ]
+    },
+    {
+      "path": "Scripts/utils/HPT/driverlib",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "94bf8f14042448dcbba6355831d984144e898cd2",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/HPT/hptDiffCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "53d85e141d9abcfafd864ff39a6002c59d7b3ca9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG05"
+      ]
+    },
+    {
+      "path": "Scripts/utils/HPT/hptErrDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b63e5a44a9dddf83445ad352bf66d1d34f02fce1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/HPT/hptOutDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "41b6cbe800b578c4af174693b98c477e5c8d8818",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/README",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "9f3530aa3c4d75af93a8c06b0c79938853b1dfcb",
+      "scope": "legacy-infrastructure",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/RogueWave_Invoker.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "70da22d22567af8ce555ebbac56a883932480f14",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG20"
+      ]
+    },
+    {
+      "path": "Scripts/utils/Unicomp/CONVERT_collection.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "917cff48794efa9823f86f19ebd121c568af482c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG21"
+      ]
+    },
+    {
+      "path": "Scripts/utils/Unicomp/CONVERT_invocation.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c981ecb7216b331889f6350cb8ddabcd9352676e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/CONVERT_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "95f91a8868a6765513e8496ebb00d47feaab71fc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/DEPREC_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7365b03f581b909eb46f5850c178ee959ef3ba90",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/GUIDE_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b598a5ba9c095d3b89acd6d67c7ea8014e9ba627",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/IO_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7006835617451b8c7b36550e2420065aa6da54a5",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/KEYWORD_collection.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c49f60bf384a7fc7e19fbf6b47dfc3065ab0b0de",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/KEYWORD_invocation.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2310641e93c75073c79624bb85b0292ebd58d5c6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG21"
+      ]
+    },
+    {
+      "path": "Scripts/utils/Unicomp/SEMANTICS_POINTERS_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "986ee38a8fe93a6816966c9a5e11768410705194",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/SEMANTICS_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "986ee38a8fe93a6816966c9a5e11768410705194",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG21"
+      ]
+    },
+    {
+      "path": "Scripts/utils/Unicomp/SPOT_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "917c62cbd6f020af2a70b3f781f22552616e1fd0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/SYNTAX_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f4dbfe79f0347033840d5b2acc19cd81524183a7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/Unicomp/TOP_outputDiff.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "917c62cbd6f020af2a70b3f781f22552616e1fd0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/acxx/invokeHpcDotzScript.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "52a937801d36d3fdd8db6119ec33a0f1a98bc812",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/asmLineNum_filter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "711fd2aa2a3a35408e17d881eb54d3f10dbec798",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/asmWarningfilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "332df692155cd7721bb88ea51c880d7a16a54f5c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/be_copy_data.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "aef80a9542687bd47390b88c6d629c9ae7fc70ab",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildABIHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7725786148471ae0580f46419eb41a4637b0346a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG19"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildAuxiliaryModules.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "87246aa88b2d5c0816acf1502c708aef2a1591d0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG03"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildCodegenRegrHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "5a08406a4842c42770ab7d851fa6aadf29c98e97",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG19"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildF90Regression.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ad01e3f38c61f53d24d4b6677657eeb58054bb09",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG08"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildModenaHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f81cd7492486c4cd9a4c7241f9dc5bb511338d66",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG20"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildModena_libHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ac2330b504c87060159a693e87f962400c7f97d8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildPeren_CHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cc422256c95aaf255bc567e70de9c20a58e2d4ad",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildPeren_CPPHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "da0144e89a181c31d6cf2574aafd7adf7e6ff9fa",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG20"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildPlumHallHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "edabbc56b0da444626847320ff5feaba267f2b3a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG20"
+      ]
+    },
+    {
+      "path": "Scripts/utils/buildRw_StdlibHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "5564b3432fe6c92d4ba2735b986c30ac285746bf",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildRw_Stdlib_newHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "66a67bb0865011712c94bb43f2cda27cd9f9d8fa",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildRw_tools.h++Harness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7924a3bcc187e0576082bb9db021bafe541fa4be",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/buildRw_tools.h++Harness_new.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "d4ecae71fbfc92ca7f3f43304831e4970b65471b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/cadviseGenRunLog.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0edd7c0b95ae91af54260ab9c0506d8ce389dc68",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/check_dotSfile.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "df2ce3d8e75dde79860b0d434d85683b34c266bb",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG24"
+      ]
+    },
+    {
+      "path": "Scripts/utils/check_dotoutfiles.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "91bc0d73ce13611548e28ec597412d2b4275c65f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG24"
+      ]
+    },
+    {
+      "path": "Scripts/utils/check_negative_tests-edg.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ed714a0a242af37fef75d96add884e4a93198d2e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG23"
+      ]
+    },
+    {
+      "path": "Scripts/utils/check_negative_tests.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "613b2d378c09efbbc39361d695915c1f795701e7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/cleanFlow.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "95a9d58adaf95224a81d7af764d47eba595ce458",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/cleanupFlowCollectHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f29b110c42aced7d4d46ca95c5bb02e967630693",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/codegen/codegenDotzOutDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "06573c5b1afbcc024058eb271f6c492999f222d3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG19"
+      ]
+    },
+    {
+      "path": "Scripts/utils/codegen/codegenDotzRunHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c30fa899ef5db20df768e3ad9088baac5861ca2e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/codegen/driverlib",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "94bf8f14042448dcbba6355831d984144e898cd2",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/codegen/invokeCodegenDotzScript.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "322aad86323cf8e961be32e8cd7bb44773cdeea9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/collector.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "8dde2e7bc91c58218a14f2c733085e3c7cf4f7e1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/ctidriverOptionsTestFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "801800b5878b6c24bb070906694fafe85a987ee6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/cycleAnalyzeHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "119c7beb6dc320156fa3d4a53b7db59b743b52be",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG16"
+      ]
+    },
+    {
+      "path": "Scripts/utils/cycleCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3d045aff084776c6977af5d422373ee640ca96fc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG16"
+      ]
+    },
+    {
+      "path": "Scripts/utils/debugstrcheck.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "50411f6ca7ed1b141300ab2320f9bdb949f485e6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG17"
+      ]
+    },
+    {
+      "path": "Scripts/utils/diffCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6ba7bc88d95a7c40a64ad2c1d7f44e30271d15f5",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/disassembleDiffCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "544817b5b09d50bf76fb9a44207cb5d0d572a964",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG19"
+      ]
+    },
+    {
+      "path": "Scripts/utils/display-test.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "73013e65238408d63a2a0ebbe9e3f371eba970fa",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/docVarGdbTest.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "acc3097ab3f5f3588047d276fb20c7e8a11bdf0b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG18"
+      ]
+    },
+    {
+      "path": "Scripts/utils/docVarTestPostIterationHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "50415d351168476a2949649d48791fea8e65776a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/docVarTestPostRunHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e96c698a55a44a5d65c21d917f37012308f8d04f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/dprofCopyDataBase.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "8c908c25365678e6ef5a33e1fc609febd57b2fda",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG22"
+      ]
+    },
+    {
+      "path": "Scripts/utils/driverlib",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "a42ca3bf45d78fb078876ace2c42e685b4ae5027",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/dwarfDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "fbaec96068e8c3358dfed855e10c21e43f3e0179",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG17"
+      ]
+    },
+    {
+      "path": "Scripts/utils/dwdFlagCheckCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "8c07f99bb2ecee728e6ef29f7fa9aa3fcff5ee52",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/dwdPostIterationHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6fad1606814685022caa694debbfa8921a00f78f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/errDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7c675876a12565d1e447e82785d488d1350751c1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG04"
+      ]
+    },
+    {
+      "path": "Scripts/utils/failSafeSoftFail.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "1b70dc7a610b4dc5b17f3ef5aca40455973082c1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/fdpWarningFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c6a482fe8c31cadbce7ac63848938de399d354aa",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/findDotcmFiles.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "1a3e3edb29d47f9036618f3dc7da2bcc4b0cd380",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/findDotzFiles.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "05da10e82c05a3141607566cf7b8e94c305e0f0c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/findrw_toolsh_new.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0486e52006f30659201551e2270079703c331aca",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/flowLocationHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "fa37454dc934903e28e833ef32a6626f61dbef41",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG22"
+      ]
+    },
+    {
+      "path": "Scripts/utils/gdbsymco.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "44672d48e41aae0dafc0f0f81557005be3c1afc1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG18"
+      ]
+    },
+    {
+      "path": "Scripts/utils/gdbsymcomp.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f6d9e2a4de1fe70acf7bf785a0c0699acf0dc49f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG18"
+      ]
+    },
+    {
+      "path": "Scripts/utils/gvlTraceFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "78f35cbce1642c77e5ed6ca6824b5b0dde30a91b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/gzipAllDotSHook.sh",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "465acf33d781c1f2b4ed02d976c14606e7a4fe35",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/gzipSomeFiles.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "203d92ac9b258837b31d18f31d25bddc72b25e2c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/iidiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "35c17685208797245d731823c193fcec2ca47968",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG16"
+      ]
+    },
+    {
+      "path": "Scripts/utils/ir2c_hook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e4dd4b91d243008177658d31b8af60a60641d9e8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG23"
+      ]
+    },
+    {
+      "path": "Scripts/utils/layoutFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "1975f5cf29656360a412b09d8b1a5e5cce69685e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/ldst2ErrFilter.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cb96e5713367e3267a22d4aed79fc306b2d37a99",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/lineTableSanityCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b35ae95ef716952e81345acde10411244dc20afa",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG17"
+      ]
+    },
+    {
+      "path": "Scripts/utils/linkToABIHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c97c32a686fd2153b17f10680ef555e35c6fba5a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToCodegenRegrHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7cc001928cd5a0f0bb7d19f2112c5d45d1a8c026",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToModenaHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7de4a77df6961374be980a2b70f39dfaa08c17a4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToModena_libHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "d6456774cebc2c4416bef5937c1592f55f7b1562",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToPeren_CHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "956c482308947532c596b8c6b157ad1f8efcbed2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToPeren_CPPHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7299369db963b28b98c73a3accdee906345f4c09",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToPlumHallHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "25e7f16608535c1baec84bd10919d732704063f1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToRw_StdlibHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "39ea2f9d8d196d20d95fe8e2568ea74aa6ec2f0f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToRw_Stdlib_newHarness.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "39ea2f9d8d196d20d95fe8e2568ea74aa6ec2f0f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/linkToRw_tools.h++Harness_new.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "39ea2f9d8d196d20d95fe8e2568ea74aa6ec2f0f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/macinfoCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "568c25f686ffb02408eae97fbecaf8b61ecdb254",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG17"
+      ]
+    },
+    {
+      "path": "Scripts/utils/modsched_cryptic_filter.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "fce07b84f09b8d718498e96938dbea94e5a963e4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/nopErrFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "d9e29e08395555c6250afb6b14b2f622381f4119",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/openf90DateTimeFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f2af54bd75a3a66f7b8e4f24f1144f7d74c61d7f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/openmpFortran_filter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "dd7d367269a687d5fd72afa0483d8430dbc20eb3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/opquErrFilter.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "9d1ea52e26f843933ede93dcd3d9cfa814f28cb9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/options_test/collect_hook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "73a4716db128651505c436dc5044751e5052ca50",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/options_test/mycompare.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "242bcfa94b9cf9813e35f1730fe2da6887199cf7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/options_test/script_invoker.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c52b8c248ba33442c01e57554dbc3e02104fb00e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/outDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cae9f400c8e24fc5635802607884a689f8efdcb1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG05"
+      ]
+    },
+    {
+      "path": "Scripts/utils/pauseErrFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "686e71e7c2b6330f83b34635bceb6575be9baa20",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/pbomatchTraceCleanup.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7682841c972f1996d59be81a6483ef5c2713e4cd",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/perennialOutDiff.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "db0e66e72f8cfe15ef766c7a4ce151dbf32c669c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG20"
+      ]
+    },
+    {
+      "path": "Scripts/utils/perennialRunHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "735263beb0e2905427f93ed680b9831dfe2eb362",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/perenresultscheck.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "de0430b08b41d23327ab8d52f8f7e97e686eecdb",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/pfyErrCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2b4b1afe273fe989bddb35e18ac32e412021cda8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG05"
+      ]
+    },
+    {
+      "path": "Scripts/utils/pfyErrFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6f556476181eaacefe617ec0815e4224db33c268",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/postProfCollectHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "eb3c997017762f14aad3402d632107a4dd17b8fd",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG22"
+      ]
+    },
+    {
+      "path": "Scripts/utils/preprocIterationHook.pm",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f80faa89603b07df14eb5b70075e9783e010b3c2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG22"
+      ]
+    },
+    {
+      "path": "Scripts/utils/preprocSposPostIterationHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7acf8b4bdc8e1372a1a9ef5d59c9a588c4a46926",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/preprocSposPreIterationHook.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "9f7f13dfd74fc6f689441c74c663b83d5bba17c4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/profDbLoc_filter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ad2fcb074518b6d96833b5ed98963c3a8dd4e911",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/removeDotOsHook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "00825ec47d1460cb88358d418fc84e8566a457ee",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/rts_invoker.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c4aae22c11349ab5cde854f0fddace0a9e6423ac",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG23"
+      ]
+    },
+    {
+      "path": "Scripts/utils/runGdbSimOutputCompare.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a197be742526d1967b0f787e0dbb9b63f983e1fc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/runGdbSimOutputFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6df782e26c5628caeb1cda0bd7ffa9f53487e6f4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/runGdbSimWrapper.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3306d1892d84b065ca0e4b3f9f14abf0bfc80e04",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG18"
+      ]
+    },
+    {
+      "path": "Scripts/utils/runTriageOnFailure.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "62f601770b53e59b2f78c61b7969979ade585653",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG06"
+      ]
+    },
+    {
+      "path": "Scripts/utils/selectPboMatchRatio_filter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "55c3400040608d0d597f7f9e40d419de59769725",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/sortedInfoMsgsFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c16728ff2d8e3166035f7b491dd01c3aa90834ca",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/sortedPboMatchRatioFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2b7c5aded10a457f4634042054808a6c9c38cb7f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/sortedProfInstProcnameFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2c645b82391e43c507622359e9fcf35b05e100b2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/spec2004/spec2004_workdir_setup_hook.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "91723337b7aefb70821ef9f0712ed21d5f37bc2e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/spec2kPostProf.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "62b2ee708872f191d16e04c11f192d392710d9fc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG22"
+      ]
+    },
+    {
+      "path": "Scripts/utils/tailOptLessThanO2ErrFilt.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "5e86eddc36fb57655b322e6ba8c749cbb738823c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/unwindRegionFilter.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "aeee66eb8ef1db3d36551df26b1ea670e7d4732d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG17"
+      ]
+    },
+    {
+      "path": "Scripts/utils/writeErrFile.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "43ffa494fc6ec90ed5ba308bc9f3680c49b7c90a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "Scripts/utils/zinRegression15158.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "8606cb56cba8e74e31972807366db36ea3fc84b1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/CTItmpclean.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3958ae9bbc049a9d109a578878d8410d73d2e045",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG47"
+      ]
+    },
+    {
+      "path": "bin/TM.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b3b4211f3b11de3159484867b4d6866b9b271844",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG09",
+        "LG31"
+      ]
+    },
+    {
+      "path": "bin/check_test_times.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "d6cd8fc20991492298ef10a04ee5770e1527fe9f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG37"
+      ]
+    },
+    {
+      "path": "bin/ckill",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c82d38602346c11726e570484367fdfc4b109477",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/filepp",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6c63dbc7996156b6663f12f6762e878406d501bb",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG01"
+      ]
+    },
+    {
+      "path": "bin/genTestLog",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "4f99037ba15f6538dfc5c137643eccaa472a2498",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG42"
+      ]
+    },
+    {
+      "path": "bin/generate_SPEC_CTI_options.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f7e9bd7f7f357f82434873797f87f23db53127a3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/get_load_info.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3d520d8dfee59665927e86d29e3b52cce0d5ea30",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/gmake",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "780e53b4cc19b7f2a8b7208cf012627335b8b8e9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/inview.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "def7adebdc105cd9f858531dbd1f744e6f9a9411",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/ping_machines.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "36edfda45ec27e48e9dffa19b2c3e34ae3984e97",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/show_regressions.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e5c5cb30d9b9dcd855b5040c7fa005b786cc21a1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG39"
+      ]
+    },
+    {
+      "path": "bin/tm",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "3b525602074478ff8f4dd29ca28422e0e4789606",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/tm-schedule",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "73055464454497b84a753acb3d4679ac987504e5",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "bin/tm-schedule.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a355a37d46a72b80f7617007cd17d19257412955",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG30"
+      ]
+    },
+    {
+      "path": "bin/www/addtest.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "75df8c397986313d38b55b84b6d4b527098d0b89",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG34"
+      ]
+    },
+    {
+      "path": "bin/www/checkin_files.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "34905797bf808a56770dedf9d05886787c78ea71",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG32"
+      ]
+    },
+    {
+      "path": "bin/www/checkin_subtree.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b1782eaf6a8289a2c73c3d7d2c0342b5fca20295",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG32"
+      ]
+    },
+    {
+      "path": "bin/www/compare_cache.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f21898287b7a935e141f0cc0a6e6c8f7e406645d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG39"
+      ]
+    },
+    {
+      "path": "bin/www/import_known_failures.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a771ecab887b8d11184e268a279841e65a7eb7dd",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG41"
+      ]
+    },
+    {
+      "path": "bin/www/remaster-test.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e86c249068803fee541c45e476e9635e55afd709",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG32",
+        "LG33"
+      ]
+    },
+    {
+      "path": "bin/www/update_cache.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3a453c52d9cfe607a7ba4842d76af0120227523b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG36",
+        "LG46"
+      ]
+    },
+    {
+      "path": "bin/www/webserver_run.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "5763a793399d786c7c6b6efaa87f79ed976e7ba4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG45"
+      ]
+    },
+    {
+      "path": "conf/SavedOptions.conf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e28b788a2d1fc83d1b33ef5c89204a01b1dd6564",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "conf/TestLevelCustomizableOptions.conf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "da11bbca08b439d4658594c3fbe5542088e0ac5d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG08"
+      ]
+    },
+    {
+      "path": "conf/TestResultTypes.conf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "9ea5bd01bd83b57bba6168cb46c3537e62ba777e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "conf/UnsavedOptions.conf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "756e1326bffa6c103a582223280e64d5350eafe5",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "conf/default.conf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "609cd1c3cc4cf2f38fb129f709ef78f529cc1b2c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "configure.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "69ec0c1fb3f4ee4793581ba1b202c52ec53b57b0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_perf/perf.rate.opt",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "52f604d2e7190b8d87171dad8e70e5f2e950dc90",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15"
+      ]
+    },
+    {
+      "path": "cti_perf/perf.sched",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "819a8a8566a2a45cb8e4715d55fea52c03c98566",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_perf/perf.speed.opt",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2c0c8841958c9940fb283684fca7ffe7f7a926d4",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15"
+      ]
+    },
+    {
+      "path": "cti_regression/cti_regression.opt",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "cdcd5efefb94ceacc2e47c3129da841958203973",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_regression/cti_regression.sched",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "980959f6566e524ccbf93811983b23cfbe161882",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG30"
+      ]
+    },
+    {
+      "path": "dtm/bin/cleanup_by_day.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "868bcf916edd6fdc731b6ae37c39d3f6f7522a94",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/dtm",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "5357fb7811520ceed037efca6bdb0a43b94232a4",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/dtm.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3b111ede132a4d5ff9bd97bb6567ac81bb2ddee0",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "dtm/bin/dtm_inactivate_task",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "5e27a5ced101f79f6121ee566681ed7a7a6d6872",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/dtm_killPS.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cc5412efe48260fa5eae89da14618738556d123e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/dtm_runUTM.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a1152f789102dbb349f41eefe33f608eefb9ac02",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/get_sys_info.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "619d32899844d11155c4fe80865129260df520ef",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/getlock",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "999fd02e46684888df41ef53a525dcabc7186e12",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/getlock.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e0c4a13644b3bb056da738766ee2f545117a97be",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/inview.sh",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "b2da4b064ac7b11fa081bbfc1d8f3ca7d226de96",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/loadd",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "74fbe1886f9e3138f3fa4b667c17698e2a6f359f",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/loadd.Linux.i686",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2bd0b99cc67b6806202050349e193e9d23cf000e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/loadd.Linux.ia64",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "3ad789c5135e961acfa3a4557e1f86cd3982f0a2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/loadd.Linux.x86_64",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "86318c89af5a170d3bf401a374a9796b0201af19",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/osarch_exec.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "bc915e21195cf2bb7973579e9721cc904b7ee8e3",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG09"
+      ]
+    },
+    {
+      "path": "dtm/bin/recycle_logs.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cd7907e07301d35ba6e2df86d129783d21579c95",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/releaselock",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "dc95d90cdc8f6faf4326103448c7025dcbb9d8dd",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/releaselock.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "4bfc7c557da4efa2d99fbdfae02e4868b18cdaaf",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/bin/rsh.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "788df2bd24230e658d260de58ab59b84f1c8d71b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/conf/dTM_conf.xml",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2b813fd9006d60f5bc5b0b583840fa6d6996a9c8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/Connection.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b2425e271eb4a10c36259464c0de5420f84ae7d0",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/DTM_global.env",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4314aafc62a910d8796bd92190622f56c6d070a7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/DTM_lib.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "0a1469b34a8b7daca8239b2744154412b6c2457f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/Exec.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "98eea8b9bfc54ef34afdd0e4985f71647f1669ca",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/Listener.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "100c4df6ba95c41c959eb3430531223046239bed",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/LogWriter.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e44affb958ce9c67d186e2a87ff621bf3640a164",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/MailWriter.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "9cdb4c9e182c08627270909e323765be10947114",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/PerfScheduler.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e1b50bd3c9d4dbcaaf64d9bb0b0ac867c8433d81",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/PerfTask.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "fbb003b66d100a03f85aa1c6d53abf70bdc62c63",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/Pool.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f9eb3f7239d131edc58de4c6443b66650de036f9",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/RequestManager.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "27cd68c7945b83379cbdbf5bc5d17e3b8b126164",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/TaskAssignment.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "621a459c153cc96d7fc57d5995da8e22a09c9000",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/TaskGroup.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "79d6072ef93fec08e95fc62954d4411047577348",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/TaskScheduler.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5be461ed4c7ccbf81f5c5ec12fc049fe51db1426",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/TestMachine.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3f5b29229adc08acaab72f70e71e4a5fd4bd3c82",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/TestMachineMonitor.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "bf27f5776755a8befced000afbf0af35e62d0cde",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/UnitTask.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "30542b96dccf20ff67c0bdc0823dd5fad7110c5c",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/User.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "27ac89e7224222e61977deb53de3ec21c796cb2e",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/WatchdogTimer.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "a8e9486b78480db5972e419ac79e427f08be78ae",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/dTMConfig$1.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "198fab5068e144ac83a6567f3b3609151034ec19",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/dTMConfig.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "636e7ea283468271c686d63a1d257c5bf5a3eabd",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/lib/dTMServer.class",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "eaedf189ab8cc3ba2399cc18e1ce41594f412f55",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/Connection.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1db8afbfa932b766f79e145562a5899935bb0dab",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/Exec.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "61b638acacbe7ee6cb31b16628e4cd51830aed30",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/Listener.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7aeda71e89956f542f702a8e2e68459ff13466dd",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/LogWriter.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "736fa3b31c1bd11ba49eae49888131bbd4d94f4b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG47"
+      ]
+    },
+    {
+      "path": "dtm/src/MailWriter.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "90eebec9832d078f241d18a771b691ab670c28ca",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG31"
+      ]
+    },
+    {
+      "path": "dtm/src/Makefile",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d89d1f163e45ccf4a5da6fcf9eacea70ecf59da8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/PerfScheduler.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1a549b82a9cd11d998d919a138c640301458367c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG28"
+      ]
+    },
+    {
+      "path": "dtm/src/PerfTask.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "bd142746a2b748e92890b10b88b31d8921f49c06",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG28"
+      ]
+    },
+    {
+      "path": "dtm/src/Pool.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "0f5e0d214a6c48877f68a79844c6c3526b74f8f1",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/RequestManager.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b66379b6f2048b5a8ecae798e117371317b9c279",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG27"
+      ]
+    },
+    {
+      "path": "dtm/src/TaskAssignment.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "cf67cdf5caabb3141a1dc00b38ee75af1d94c8e2",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG25"
+      ]
+    },
+    {
+      "path": "dtm/src/TaskGroup.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "cd4894b484ee597e17d25d8c7d17bc1aac9c2d02",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG25"
+      ]
+    },
+    {
+      "path": "dtm/src/TaskScheduler.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "8e4390ab60c8812dac7eafcc09179018d0cfa759",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG25"
+      ]
+    },
+    {
+      "path": "dtm/src/TestMachine.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "63c1246dde5bda05c44bb9d83d15d218098128e7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "dtm/src/TestMachineMonitor.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d3e04d8d5af3aef8818f940cce54347eda4b4427",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "dtm/src/UnitTask.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "418e6a79aafa1db1dd0b570d963bc9ba9a656d3a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/User.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3777096af8985b9b0c2622340a167d27646cb819",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/WatchdogTimer.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "bc046af2383e0d7a5d2a29e3424a673ce466f164",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG27",
+        "LG47"
+      ]
+    },
+    {
+      "path": "dtm/src/dTMConfig.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "8883c02c4007e2bff0ee95f205c7027409d45c5c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/dTMServer.java",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "92bd965b8ff6d3795474f69a2e16129aaaabc665",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG27"
+      ]
+    },
+    {
+      "path": "dtm/src/dtm_rexec.c",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2ca47b3bc906a6c3a9febf9bb34be075db65884b",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/fstat.c",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f68f403d65ed7cd47127a94f34dc7ba40fb4f43e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/src/loadd.c",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "830163a9f611d3d9bf17574c45b140c1dfe76c4c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "dtm/src/pokemachine.c",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3340848b5615150b9b8c7fcde0c4313c529a8aa7",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/www/cgi-bin/dTMState.php",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "05160ba98e86a1cbcdf756c1811f36fd6372a1db",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "dtm/www/cgi-bin/dtmcmd.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c8fd177582955bc708de19777d5b06f3ed33f883",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/www/css/homepages-v5.css",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2d38493095e6b4782a0e13a7d0a10aedf11b7018",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "dtm/www/images/dTMSplash.jpg",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b75c181a5b9bafa368fbbc00c6ab12c4399a42ce",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "lib/CTI_global.env",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3951cf2f9de6155a9bdbefc361b4d0fddcaea89a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "lib/CTI_lib.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "942c2c6e8d26e865bc34e8d725f03afb28adcc6d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG39",
+        "LG40",
+        "LG46"
+      ]
+    },
+    {
+      "path": "lib/TestInfo.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3e30d8d38ff8b6ad44f0262ffcdf97564d5bff45",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/.gitignore",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e93ce4e1e2c9be595cc88a92f8ec2b4535641f4a",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/bin",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "19f285ac7c294bb361b37e7efd20baede12e9859",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/addtest.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c92175c7107d44c595fe5127886f696fcbe6041d",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG34"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/awk_show_failures.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "7b71fb45b8514a40ee2d62719f3c63b8f47ef3d9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG42"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/awk_show_failures_group.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "9fa62e7aa7f8b4449a6207dd4d905f957d46904e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG42"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/bucketize.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "52a90364bb2e95285f432cffa20c62c4e386eb4e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG38"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/chk_test_errors.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "4352bd475736bd0f221baaa568e4d683c7b21f4e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG43"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/cti-session-identity.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "6816eed0345e4edb7ff97e8e88dedfd11e7716ea",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/describe-cti-options.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "902ed71750ebc8a27ffee1258f4ba118933be8f9",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/describe-test-results.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "dde61bcd110ce499d2d1cbe5f210a1bde1a7c16e",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/get-build-log.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "31a35d9e35571d70a33d786b9e8fd37fb513c7c6",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG43"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/get-file.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e270f8a55ab01ace42ed039d270c213dcfc26003",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG43"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/get-log-file.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ff7d41be38e42a3d8510845dccb5d3cc8c19ebcc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/get-options-file.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "cc85430fccd6bfdb4bb6b76e340aa5a34f1fa618",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/cgi-bin/get-triage-log-file.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "79f87972efa029eccbb19727611425f5973bfc18",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG43"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/remaster-test.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f4c6ad758d787da92198555bf783f96f127bcb6f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG33"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/rerun_test.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ad9395388ea1f045e627e1a77bc21b23b98c3933",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG44"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/show-failures.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "b64dfb22dde0774abcc5f46b384af1f5a83c476f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG38"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/show-schedule.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "ce41ebda56a24fc9540a20a13488d3cc1f6ba91c",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG35",
+        "LG36",
+        "LG37"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/start_tests.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "0ddda8b9ba5b40d578b7a20803dcc7cad1eeaf20",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG44"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/update_all_known_failures.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f800dda09b15e7c6ed07b4b601562b0dfff67a12",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG41"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/update_cache.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "9cbb659d02bf058dbf72ed8cede93408fdcc77dc",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG36"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/update_known_failures.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e56aa9a5369e566e2c52ce5d75444248cfb02980",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG40",
+        "LG41"
+      ]
+    },
+    {
+      "path": "www/cgi-bin/webserver_run.cgi",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "e3b4a890502834bfe3990814806e20b388afbdd8",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG45"
+      ]
+    },
+    {
+      "path": "www/conf",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "59f0502e85851a65c921dd26fefb4302dea1d6bc",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/css/homepages-v5.css",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2d38493095e6b4782a0e13a7d0a10aedf11b7018",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/doc",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "6af34c9a8c54a2974c2d47cf9505aad61d8d3577",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/dtm",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "3a220cb97956a68c42f857dc9e631d57b583fbfb",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/images/minus.gif",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1deac2fe1a42e35b994f1b855488f392c50f6a89",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/images/plus.gif",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2d15c14173d23f664b955cd24f51c82f5f09d91d",
+      "scope": "legacy-infrastructure",
+      "file_class": "compiled-or-media-artifact",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/index.html",
+      "mode": "120000",
+      "kind": "blob",
+      "git_object": "d959df5a5f8f3868238143965134146f8934fb6b",
+      "scope": "legacy-infrastructure",
+      "file_class": "symbolic-link",
+      "direct_finding_references": []
+    },
+    {
+      "path": "www/js/cti-sessions.js",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "09f5cb115e447d1023faa395e6e4d7aee38a3c5f",
+      "scope": "legacy-infrastructure",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/Src/Makefile.CTI",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "33c919afd8c61a1a5d6adae5bd97648b0aaa34b4",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/Src/autogen.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "07d803a493160553c47d33b3a5643275893f6f57",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/Src/ltmain.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "a72f2fd78bfc86bb35a404d1954c4ca9bb923c06",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/Src/siman/siman_test_driver.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "21b393ccfec39cc03ca1e15f253808189e404036",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/Src/test_gsl_histogram.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "74116605ed080507af29c79effaf98d8f00d8bfd",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/gsl-1.14/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4c72ea3f74a36937ba1d5748d0fe59643b7b5e16",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/hmmer-2.3.2/Src/Makefile.CTI",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "110af895e9833e9a86bde1a84c8777ae6f64f25d",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/hmmer-2.3.2/Src/squid/Testsuite/testsuite.pm",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f9fc8e8b4300d2d49bb5c598b011c32d6af3125a",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/hmmer-2.3.2/Src/testsuite/test1-conversion.pl",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "761ad01d32c14c09339524321eff89c5bfb00f14",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/hmmer-2.3.2/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4c72ea3f74a36937ba1d5748d0fe59643b7b5e16",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Applications/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "627a8854e2992109e52820f557f5bd8d8d896ec1",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/diff_Perf_perf_ref",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "47bcb849342a973a306a29914f61103025eda005",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/diff_Perf_test",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "9332736ffb9cd1b6a14c0660ddb03aa010329d16",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/diff_Perf_train",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "2b07715f44d5ad676747ee2022e02b97b6d5173e",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "da5edffff8d70968f7feca44b2e1eb03010142f4",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15"
+      ]
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/run_Perf_perf_ref",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "42a3ecb1aadb8642db1d0d56c9c16a8b24e75076",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/run_Perf_test",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f3ea628857fbd91f15fb7638c1f6970f8395ba8a",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/bin/run_utils/run_Perf_train",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f3ea628857fbd91f15fb7638c1f6970f8395ba8a",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/ex1/Src/Makefile.perf",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "07c967edc27d37dd69efc1310bcf5d85088689a3",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG12"
+      ]
+    },
+    {
+      "path": "cti_groups/Perf/ex1/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7fcd275d0194fb0d05875265205014fa0af96c14",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Perf/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d4f134417353e0ef65b490204ded7c6c337175ff",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/apo/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "902c566f255caddc9d41740c568e4ec57aad299a",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/lno/Src/struct_split_regression.sh",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "cfd72d1f2740fe210173c3dbc85fb2c33e5e1b60",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/omp/bugs/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4631d9099972232b3881067b1b40554defd903d6",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/omp/validate/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4631d9099972232b3881067b1b40554defd903d6",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/sync/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5a8d9e0ea3548062ec668e4aedca60f81131067b",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti_groups/Regression/tmconfig",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "623ba7cea61a36acf0eb5034af90e52acfd71170",
+      "scope": "suite-integration",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/__init__.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b369570b2968cae8c42efa22cb18c569a4a7a65b",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/adapters/__init__.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "a1e483db2fa303736c6f391d7b93da7a839c5f2e",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/adapters/legacy_options.pl",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "90ec8325042def4a444dafe55ed802ce7bd523ee",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/adapters/native_dsl.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1c5e951803f5bf7cdadb60644c4258c7bc64f099",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG09"
+      ]
+    },
+    {
+      "path": "cti/adapters/native_regression.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d143ed5fd34522f76edd0c6320bc1afbbb7c0068",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG03",
+        "LG04",
+        "LG05",
+        "LG06",
+        "LG10",
+        "LG11",
+        "LG16",
+        "LG17",
+        "LG18",
+        "LG22"
+      ]
+    },
+    {
+      "path": "cti/adapters/native_wrappers.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "10776a77de35b670a34e42080877c3072efbabe1",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG03",
+        "LG08",
+        "LG19",
+        "LG20",
+        "LG21",
+        "LG23",
+        "LG24"
+      ]
+    },
+    {
+      "path": "cti/adapters/regression_catalog.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7edec1bdecdcfbd6bdee50c2e3c3459d92d3dafa",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG01",
+        "LG02",
+        "LG08",
+        "LG14",
+        "LG22",
+        "LG29",
+        "LG31"
+      ]
+    },
+    {
+      "path": "cti/adoption.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c5b4f7d1f466231196e60aed07f244a964d44a53",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG13",
+        "LG32",
+        "LG33",
+        "LG34"
+      ]
+    },
+    {
+      "path": "cti/api.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "dd75bca5ba236c9c19d156d070b4ce44b19d6677",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/backends/docker.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "871dcddc4b036bc9be84c49091e70d92fcee4837",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG07",
+        "LG09",
+        "LG11"
+      ]
+    },
+    {
+      "path": "cti/backends/h20_worker.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5d990ecab49f48173e6844b6fec4561601e745a3",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/campaign_routes.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1bf8b1bca198d36a1279ae3e5a68d6d4a13e1485",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/catalog.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "141af04e6fa6ef2ba8f4c540ca0b628df7ae37e7",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG37",
+        "LG38",
+        "LG39",
+        "LG42",
+        "LG43"
+      ]
+    },
+    {
+      "path": "cti/contracts.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ee14e1d5e301252d2662447b85120c85d78bee96",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/demo_launch.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5e9f6b726bf33ded733bff449347b57037e5f88f",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/distribution.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "a73e37497caba565eb58cfeac77bd61ac0ce7a9d",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/docker_collection.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "8a589b0b9bf924ea0c41ca29b6466e91b691df08",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/docker_jobs.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "32bd0d5bb44193f1e5b4baec177cd7b6470b31e0",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG27",
+        "LG47"
+      ]
+    },
+    {
+      "path": "cti/ingest.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "a70fc898b169b6769fd23e8e09e7e65b289c1e00",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG12",
+        "LG46"
+      ]
+    },
+    {
+      "path": "cti/known_failures.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ee714e62cee0e4b8682ec4b3375565a35b086bc0",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG40",
+        "LG41"
+      ]
+    },
+    {
+      "path": "cti/launch_h20.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "988f6db201f8111390b230b19194dfe5db72a0e6",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/launch_options.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f47b1ca81b3a7bb4f9da1ab9fc96424c7283af70",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/native_catalog.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "25ce9387d31637782c8e366a274b6b5ca25efaa8",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG01",
+        "LG44"
+      ]
+    },
+    {
+      "path": "cti/native_harness.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7cea6995061e163bf26f8b9f9fe748bbd65f17d6",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG25",
+        "LG29"
+      ]
+    },
+    {
+      "path": "cti/overview.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "caae3d4099a13c8362ce384be47094a91b53975f",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG39"
+      ]
+    },
+    {
+      "path": "cti/phase_worker.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "043f7b8dfe718d25511c55b45d90eb10b82c720a",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG06",
+        "LG07",
+        "LG12",
+        "LG13"
+      ]
+    },
+    {
+      "path": "cti/post_build.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4c8f755d851fa972e78fa1f393da88471f0a5b1b",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15",
+        "LG33"
+      ]
+    },
+    {
+      "path": "cti/projection.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2242c97827410fdcab5d67dc87ee503487221820",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG36"
+      ]
+    },
+    {
+      "path": "cti/records.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "115ca60873d57e4b8f1ce99e2d38fa59f1b0012a",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/registries.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3dce39e82dd91059c9bf9915bdad7d187a3520b5",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/remote_gpu.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "17f07af01d30722b358148e712e9e0c686a71373",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG25",
+        "LG27"
+      ]
+    },
+    {
+      "path": "cti/replay.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4f3ab474ad9d2ba249e6030f8e8acb89f21ee9b3",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG18"
+      ]
+    },
+    {
+      "path": "cti/retention.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3c7d85c7c227afa40d4e846634c89eec48491001",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG47"
+      ]
+    },
+    {
+      "path": "cti/run_matrix.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3e4097f74cf2187b15fa882f05049b0e7204b1bf",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG35",
+        "LG36",
+        "LG37"
+      ]
+    },
+    {
+      "path": "cti/schedule.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7a7d1d0c4fb77a8ef9a717d24d28344210ad16cc",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG30"
+      ]
+    },
+    {
+      "path": "cti/serve.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c7fc3766c576068b9ea7b332e4de92b10786e1b9",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26",
+        "LG31",
+        "LG45"
+      ]
+    },
+    {
+      "path": "cti/session_bindings.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "222a110ce1a0f143f26b4cba47d0228d04a60e88",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/snapshots.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "87a9932ca796729a54d537d277fad327bdf49946",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG12",
+        "LG13"
+      ]
+    },
+    {
+      "path": "cti/store.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "97c8900040db10d77f347098c3df18de6e339396",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG36"
+      ]
+    },
+    {
+      "path": "cti/test_launcher.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "76dcb552c24993a31bbd695c6fce240e2ca0a0bd",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG44"
+      ]
+    },
+    {
+      "path": "cti/test_manager.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3636b5c90139ae42350c3e477a33f7c959f5bcb9",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "cti/worker_inputs.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "38780cfc2eeba8faa9fb529ca9378d024efc70a1",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/.gitignore",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c18dd8d83ceed1806b50b0aaa46beb7e335fff13",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/add-test-demo",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "055eb60bf2289f1d1f7cf52b2f7ea7d4a26c3948",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG34"
+      ]
+    },
+    {
+      "path": "tools/cti-dashboard",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "84a50439d048b94a479c6b4e65d5d521f4d5c327",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti-gpu",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "c3bca1af4a6622104d7cd2d84117c2817b2b270a",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti-session",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f23ed58c856a02063a9463479cd70c1445c55477",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_reservation/README.md",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "446c8b7ae5842edcf48cd4cb3f1c963e2ab1cbec",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_reservation/__init__.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "92c026f2c4c1c408e3f010e5f6df1d1ec62fe210",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_reservation/cli.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "b094a23216ecd73ea8501c77066b6d09b3982f79",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG26"
+      ]
+    },
+    {
+      "path": "tools/cti_reservation/protocol.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "ade48d01cc2df092f0d9e0806ad2ff03cddc99e1",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_reservation/service.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "d50b9889e02b4c144605830ef6585a410cb7310d",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG28"
+      ]
+    },
+    {
+      "path": "tools/cti_reservation/slurm.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "86ae8177d1d5c107f30e8502727b00993546a6f8",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG15",
+        "LG28"
+      ]
+    },
+    {
+      "path": "tools/cti_session/__init__.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "90adb746a916576533ad3af4d7df32cf25952542",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_session/capture.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "65961a558bac89a25394dd80e4126ba6ed9d8e03",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_session/cli.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "dd36de5ee5e68b6e56306488bf7d1911d05ba11d",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG06"
+      ]
+    },
+    {
+      "path": "tools/cti_session/dashboard.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f1a47b2c2ed0007213cfe0ec91aa32eb5b240df1",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_session/interactive.bash",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "70e38aa41ff4447c0a48a0ac550d03a75a5c9685",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/cti_session/portable.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "bba7b4f1b4cf2800b069c72624b2240df4aca894",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG13"
+      ]
+    },
+    {
+      "path": "tools/cti_session/runtime.py",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f40a6fb8fe1324777e5f2818b52278c059a4b4f4",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/native-worker.Dockerfile",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "85a9a8d74f715881700126da59e2161ab482503f",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/open64-worker.Dockerfile",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "f15fdb0b8a4198b2d173cd6bd8d261fda99e7f3c",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "tools/setup-opencti",
+      "mode": "100755",
+      "kind": "blob",
+      "git_object": "f2e0aa32f46b9b70f2c14ac6d00fa71c0a53e52c",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG47"
+      ]
+    },
+    {
+      "path": "web/all-tests.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "029b32e505865066923948f17e1c81f08bb1414b",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/dashboard.css",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "215b414fdab09e1027c781322c082c4071742e42",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/dashboard.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c547fdabfc9b09ed0ca4ae797e0682814165a41f",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/dashboard.js",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "0569c66b87ed1e782324a7fdad287a913326fc68",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/dashboard.ts",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "4a6aa9549f68c3f0d2f65f40f16b9bfa3e6a6358",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG38",
+        "LG41",
+        "LG43"
+      ]
+    },
+    {
+      "path": "web/launch.css",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "092e9a18389c8b890c75b8681fc7a4604b2370cd",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/launch.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "9496bf2bb98bf05f7fe054a131f4a748e3cc0d8f",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/launch.js",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "2f22c5ff36becbed4eb1f0c71fe28b53f4962619",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": [
+        "LG34",
+        "LG44"
+      ]
+    },
+    {
+      "path": "web/matrix-refresh.js",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "e80f366e2d5968310c38ee00489c2da126128d36",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/package-lock.json",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "50f175b4aeb19d7de2eb3fb91ed1d26414c14b82",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/package.json",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "7f5105ec4c26f3537110b787eb33a63829072bf5",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/registries.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1fa95768623d18e8caccaad9406627df13761cd3",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/retention.css",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "c79076a50ae93a353436d884e910fca2db9ccb32",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/retention.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "5c5553331f6f82f9b6f98ba7259e25991a67427d",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/retention.js",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "1a177ac28f2ab0387ae883a818007c2075571088",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    },
+    {
+      "path": "web/run-matrix.html",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "3f3f9e52fd8de9e47c2bd0a70a37b7e6838ca20a",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "documentation",
+      "direct_finding_references": [
+        "LG35"
+      ]
+    },
+    {
+      "path": "web/tsconfig.json",
+      "mode": "100644",
+      "kind": "blob",
+      "git_object": "81ba342576202983d49b42c7e818eb6b05b5052a",
+      "scope": "modern-runtime-and-frontend",
+      "file_class": "source/configuration",
+      "direct_finding_references": []
+    }
+  ]
+}

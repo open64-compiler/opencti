@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Legacy functionality migration audit](legacy-modernization-audit.md) ([PDF](../../output/pdf/legacy-modernization-audit.pdf)): source-based gap list and undecided migration questions for the Python/TypeScript system.
+
 - [Set up OpenCTI on your laptop](installation.md#one-command-laptop-setup) to download the framework and open the Run matrix.
 - [H20 quickstart](h20-gemm-quickstart.md) for SSH key setup, GEMM and strict softmax, result review, and refreshing Slurm usage.
 

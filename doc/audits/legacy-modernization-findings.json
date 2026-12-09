@@ -1,0 +1,1550 @@
+{
+  "schema": "opencti.static-migration-audit/v1",
+  "date": "2026-12-08",
+  "commit": "15f5ffdcfa700d4be03692c2053108fc336281f4",
+  "scope": {
+    "all_tracked_paths": 4800,
+    "legacy_infrastructure": 319,
+    "bundled_suite_paths": 2328,
+    "suite_integration_candidates": 27,
+    "modern_runtime_frontend": 80
+  },
+  "runtime_verification_performed": false,
+  "status_meaning": {
+    "missing": "No equivalent native implementation found for the described contract.",
+    "partial": "A bounded native replacement exists; described legacy behavior is outside it.",
+    "legacy-dependent": "The contract still needs legacy/external utilities or a legacy compatibility path; a dedicated native equivalent was not found."
+  },
+  "findings": [
+    {
+      "id": "LG01",
+      "area": "Harness",
+      "title": "Full option language and selection semantics",
+      "status": "legacy-dependent",
+      "legacy_behavior": "Hierarchical shell-evaluated .opt files, option preprocessing, qualified/iteration overrides and selection aliases.",
+      "native_coverage_and_gap": "Native resolver accepts literal assignments and a bounded tmconfig grammar; nested aliases and some legacy selections are rejected. Source-checkout stock/trusted option reading invokes legacy Perl in Docker; Perl-free releases omit that path.",
+      "decision_question": "Keep dynamic configuration, or convert supported sites to declarative data?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/customizeOptions.pm",
+          "line": 1
+        },
+        {
+          "path": "bin/filepp",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 66
+        },
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 133
+        },
+        {
+          "path": "cti/native_catalog.py",
+          "line": 74
+        }
+      ]
+    },
+    {
+      "id": "LG02",
+      "area": "Harness",
+      "title": "Multi-iteration tests and per-iteration controls",
+      "status": "missing",
+      "legacy_behavior": "Repeated builds/runs with iteration-specific options and scripts.",
+      "native_coverage_and_gap": "Regression native resolution rejects MULTIPLE_ITERATIONS except empty/1; application/script paths reject configured iterations.",
+      "decision_question": "Are multi-pass optimization and repeated test protocols required?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/generateMetaScript.pm",
+          "line": 1
+        },
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 336
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 275
+        }
+      ]
+    },
+    {
+      "id": "LG03",
+      "area": "Harness",
+      "title": "Regression hooks and shared auxiliary modules",
+      "status": "partial",
+      "legacy_behavior": "Pre-compile/run/iteration hooks and once-per-unit auxiliary module builds, including language support modules.",
+      "native_coverage_and_gap": "Regression recipe explicitly rejects the listed hooks and TEST_AUXMODDIR. Application setup/run generators and script invokers exist, so hooks are not universally absent.",
+      "decision_question": "Which hook contracts and auxiliary build graphs must become native?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/buildAuxiliaryModules.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 141
+        },
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 15
+        }
+      ]
+    },
+    {
+      "id": "LG04",
+      "area": "Harness",
+      "title": "Compiler diagnostic golden files and error filters",
+      "status": "missing",
+      "legacy_behavior": "CT_DIFF, optimization-level gating, error filters and qualified compiler-output masters.",
+      "native_coverage_and_gap": "Negative compile exit checks exist; ordinary CT_DIFF is rejected and negative compile returns before diagnostic comparison. Native exit checking is not the compiler-message oracle; CT_CHECK_EXIT=false is also explicitly rejected.",
+      "decision_question": "Which compiler diagnostics must match golden output?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 236
+        },
+        {
+          "path": "Scripts/utils/errDiff.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 167
+        },
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 185
+        }
+      ]
+    },
+    {
+      "id": "LG05",
+      "area": "Harness",
+      "title": "Custom runtime comparison and ordered filters",
+      "status": "legacy-dependent",
+      "legacy_behavior": "Per-test comparator programs and ordered output filtering, including suite-specific normalization.",
+      "native_coverage_and_gap": "Perl-free regression output comparison supports the default outDiff meaning through diff -w and rejects custom comparators/OUTPUT_FILTERS. Compatibility mode can invoke retained legacy utilities. A captured non-Perl script can implement its own oracle, but no automatic replacement of these utilities exists.",
+      "decision_question": "Which comparator/filter contracts should be ported and registered?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/outDiff.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/pfyErrCompare.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/HPT/hptDiffCompare.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 106
+        },
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 92
+        }
+      ]
+    },
+    {
+      "id": "LG06",
+      "area": "Harness",
+      "title": "Automatic compiler triage and keep-directory generation",
+      "status": "missing",
+      "legacy_behavior": "HP_BE_DEBUG KEEP capture, generated .triage.sh and budgeted automatic triage of selected failures.",
+      "native_coverage_and_gap": "Interactive preserved Docker sessions exist. Native execution does not generate the compiler-specific .keep/triage protocol or run its budgeted candidate selection.",
+      "decision_question": "Retain automated compiler triage in addition to interactive replay?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/generateTriageScript.pm",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/runTriageOnFailure.pl",
+          "line": 48
+        },
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 732
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 134
+        },
+        {
+          "path": "cti/phase_worker.py",
+          "line": 165
+        },
+        {
+          "path": "tools/cti_session/cli.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG07",
+      "area": "Harness",
+      "title": "Core-file collection and core-based result checks",
+      "status": "partial",
+      "legacy_behavior": "RUN_TESTS_CHECK_CORE detects and renames produced cores and makes them available for debugging.",
+      "native_coverage_and_gap": "Signals, exit status and debugging sessions are supported; the local Docker worker sets core=0 and does not implement the legacy core-file oracle/renaming.",
+      "decision_question": "Should selected profiles enable bounded core capture and postmortem debugging?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 609
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/backends/docker.py",
+          "line": 59
+        },
+        {
+          "path": "cti/phase_worker.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG08",
+      "area": "Harness",
+      "title": "Full Fortran and assembler test profiles",
+      "status": "partial",
+      "legacy_behavior": "Fortran application/module harnesses and explicitly selected assembler frontend, alongside C/C++.",
+      "native_coverage_and_gap": "Simple FC regression command generation exists. Fortran application recipes and simulator execution are rejected; explicit ASM frontend is outside the accepted regression frontend set. Auxiliary Fortran modules depend on LG03.",
+      "decision_question": "Which Fortran/module/assembler suites remain active?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/buildF90Regression.sh",
+          "line": 1
+        },
+        {
+          "path": "conf/TestLevelCustomizableOptions.conf",
+          "line": 59
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 279
+        },
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 23
+        }
+      ]
+    },
+    {
+      "id": "LG09",
+      "area": "Harness",
+      "title": "General compiler and execution-platform profiles",
+      "status": "partial",
+      "legacy_behavior": "Configured native/cross compilers, simulators and historical OS/architecture launchers.",
+      "native_coverage_and_gap": "C-family worker preflight requires Open64 opencc and a native linux/amd64 Docker engine. Compiler option variables do not create a general GCC/Clang/ARM/simulator profile. Separate DSL and remote GPU routes exist with their own contracts.",
+      "decision_question": "Which supported compiler/host/target combinations need explicit profiles?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/TM.pl",
+          "line": 1
+        },
+        {
+          "path": "dtm/bin/osarch_exec.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/backends/docker.py",
+          "line": 26
+        },
+        {
+          "path": "cti/backends/docker.py",
+          "line": 76
+        },
+        {
+          "path": "cti/adapters/native_dsl.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG10",
+      "area": "Harness",
+      "title": "Shared-library targets and legacy linker selection",
+      "status": "partial",
+      "legacy_behavior": "Non-executable link targets and linker-specific driver behavior.",
+      "native_coverage_and_gap": "ALT_LINK_COMPILER/flags and positive/negative executable linking exist; the shared-library branch explicitly requires the legacy route. Legacy LD/LD_OPTIONS selection is not used by this recipe; an explicitly supplied ALT_LINK_COMPILER command is a separate supported route.",
+      "decision_question": "Do any suites validate shared objects or direct ld invocation?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 482
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 177
+        }
+      ]
+    },
+    {
+      "id": "LG11",
+      "area": "Harness",
+      "title": "Full suite environment and resource settings",
+      "status": "partial",
+      "legacy_behavior": "Suite-defined environment variables and configurable time/file-size/resource limits.",
+      "native_coverage_and_gap": "Saved environment is a fixed whitelist plus pinned dependencies. Regression phases cap TIME_LIMIT/LIMIT_OPTIONS at 25 seconds; worker defaults are 1 CPU/512 MiB/128 PIDs with an 8 MiB file limit. These are useful pilot bounds, not equivalent to legacy long application runs.",
+      "decision_question": "Which variables and per-profile resource budgets must be supported?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/limit.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 596
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 63
+        },
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 46
+        },
+        {
+          "path": "cti/backends/docker.py",
+          "line": 17
+        }
+      ]
+    },
+    {
+      "id": "LG12",
+      "area": "Harness",
+      "title": "Large suites, datasets and artifact streams",
+      "status": "partial",
+      "legacy_behavior": "Application trees, support libraries and datasets consumed from configured paths.",
+      "native_coverage_and_gap": "Native input archives are limited to 2 MiB/256 entries; ingestion output has separate 8 MiB/4096-entry limits and phase streams are bounded. Large suites need a dependency/dataset contract rather than simply submitting their entire tree.",
+      "decision_question": "What size limits and content-addressed dataset strategy fit real workloads?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "cti_groups/Perf/ex1/Src/Makefile.perf",
+          "line": 1
+        },
+        {
+          "path": "Scripts/drivers/lib/applicationDriver.pm",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/snapshots.py",
+          "line": 13
+        },
+        {
+          "path": "cti/ingest.py",
+          "line": 17
+        },
+        {
+          "path": "cti/phase_worker.py",
+          "line": 17
+        }
+      ]
+    },
+    {
+      "id": "LG13",
+      "area": "Harness",
+      "title": "Native submission of link-rich and case-sensitive trees",
+      "status": "partial",
+      "legacy_behavior": "Source/support symlinks, executable scripts and case-distinct filenames on compatible filesystems.",
+      "native_coverage_and_gap": "Portable session tooling preserves supported declared symlink closures. Native input/adoption accepts regular files with constrained names/modes, rejects links, and Git adoption rejects case-fold aliases; worker output archiving skips links. This is an inlet/output gap, not absence of all replay support.",
+      "decision_question": "Must native enrollment support symlink graphs and same-directory case pairs?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/lib/regressionDriver.pm",
+          "line": 1
+        },
+        {
+          "path": "doc/guide/phase0-ft17-results.md",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/snapshots.py",
+          "line": 121
+        },
+        {
+          "path": "cti/adoption.py",
+          "line": 148
+        },
+        {
+          "path": "cti/phase_worker.py",
+          "line": 165
+        },
+        {
+          "path": "tools/cti_session/portable.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG14",
+      "area": "Harness",
+      "title": "Custom unit drivers and external UTM delegation",
+      "status": "missing",
+      "legacy_behavior": "UNIT_DRIVER selects additional unit drivers, including delegating to UTM run.",
+      "native_coverage_and_gap": "Native catalog supports regression/application/script families and rejects unrecognized drivers. Script invocation is a possible new adapter boundary, not an implementation of the UTM protocol.",
+      "decision_question": "Retain any custom unit-driver protocols or retire them?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/drivers/legacyTmUnitDriver.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 297
+        }
+      ]
+    },
+    {
+      "id": "LG15",
+      "area": "Specialized tests",
+      "title": "SPEC speed/rate and real-hardware performance campaigns",
+      "status": "missing",
+      "legacy_behavior": "SPEC input sets, speed/rate copies, NUMA binding, real-hardware run scripts and reference-output diff generation.",
+      "native_coverage_and_gap": "Remote H20 correctness cases, timings and GPU reservations exist; they do not implement the SPEC speed/rate campaign or its binding/copy/reporting contracts.",
+      "decision_question": "Are SPEC and comparable CPU benchmark campaigns required?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "cti_perf/perf.speed.opt",
+          "line": 1
+        },
+        {
+          "path": "cti_perf/perf.rate.opt",
+          "line": 1
+        },
+        {
+          "path": "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh",
+          "line": 1
+        },
+        {
+          "path": "cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/post_build.py",
+          "line": 1
+        },
+        {
+          "path": "tools/cti_reservation/slurm.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG16",
+      "area": "Specialized tests",
+      "title": "Cycle and initiation-interval performance oracles",
+      "status": "missing",
+      "legacy_behavior": "Cycle analysis and software-pipeline initiation-interval comparison with suite-specific thresholds.",
+      "native_coverage_and_gap": "Generic process/output result handling is present; no native cycle/II parser or equivalent threshold policy was found.",
+      "decision_question": "Which generated-code performance metrics need regression gates?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/cycleCompare.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/cycleAnalyzeHook.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/iidiff.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 106
+        }
+      ]
+    },
+    {
+      "id": "LG17",
+      "area": "Specialized tests",
+      "title": "DWARF, debug strings, line tables, macros and unwind checks",
+      "status": "missing",
+      "legacy_behavior": "Specialized parsers/normalizers compare compiler debug and unwind structures.",
+      "native_coverage_and_gap": "No native implementation of these structural oracles was found; default text diff is insufficient. Capturing an old tool preserves compatibility but does not retire Perl.",
+      "decision_question": "Which debug-format and unwind contracts remain supported?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/dwarfDiff.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/debugstrcheck.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/lineTableSanityCompare.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/macinfoCompare.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/unwindRegionFilter.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 106
+        }
+      ]
+    },
+    {
+      "id": "LG18",
+      "area": "Specialized tests",
+      "title": "Debugger-driven variable/symbol tests and simulator testing",
+      "status": "missing",
+      "legacy_behavior": "GDB symbol/variable checks, simulator wrappers and post-iteration debugger oracles.",
+      "native_coverage_and_gap": "Attaching a debugger to a preserved session exists; automated debugger assertions and simulator test harnesses are separate, unimplemented native features.",
+      "decision_question": "Which automated debugger and simulator tests should be retained?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/docVarGdbTest.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/gdbsymco.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/gdbsymcomp.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/runGdbSimWrapper.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 141
+        },
+        {
+          "path": "cti/replay.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG19",
+      "area": "Specialized tests",
+      "title": "ABI, codegen .z and disassembly harnesses",
+      "status": "legacy-dependent",
+      "legacy_behavior": "Build/link shared ABI/codegen harnesses, collect .z tests, run specialized scripts and compare disassembly.",
+      "native_coverage_and_gap": "Generic external scripts can be captured, but no equivalent native ABI/codegen collector, support build or disassembly oracle was found. Legacy scripts and provisioned external tools remain necessary for these contracts.",
+      "decision_question": "Which ABI/codegen suites and support tools are still used?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/buildABIHarness.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/buildCodegenRegrHarness.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/codegen/codegenDotzOutDiff.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/disassembleDiffCompare.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 66
+        }
+      ]
+    },
+    {
+      "id": "LG20",
+      "area": "Specialized tests",
+      "title": "Commercial suite support adapters",
+      "status": "legacy-dependent",
+      "legacy_behavior": "Perennial, PlumHall, Modena and RogueWave support builders/linkers, invokers and result parsers.",
+      "native_coverage_and_gap": "No dedicated native equivalents were found. Generic application/script support is a foundation, but external licensed suites and old harnesses must be supplied or reimplemented; some shipped scripts contain site placeholders.",
+      "decision_question": "Which licensed suites are deployed and legally available for migration?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/buildPeren_CPPHarness.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/buildPlumHallHarness.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/buildModenaHarness.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/RogueWave_Invoker.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/perennialOutDiff.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG21",
+      "area": "Specialized tests",
+      "title": "Unicomp Fortran collectors and result interpretation",
+      "status": "legacy-dependent",
+      "legacy_behavior": "CONVERT/KEYWORD test collection and per-suite semantic, IO, syntax and other output parsing.",
+      "native_coverage_and_gap": "Simple FC and generic script support do not reproduce these named collectors and pass/fail parsers. They remain external shell utilities rather than native adapters.",
+      "decision_question": "Which Unicomp suite protocols are required?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/Unicomp/CONVERT_collection.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/Unicomp/KEYWORD_invocation.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/Unicomp/SEMANTICS_outputDiff.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 66
+        }
+      ]
+    },
+    {
+      "id": "LG22",
+      "area": "Specialized tests",
+      "title": "Profile-guided optimization and flow-data lifecycle",
+      "status": "missing",
+      "legacy_behavior": "Instrumentation/preprocessing iterations, profile database collection/location, flow cleanup and profile trace filtering.",
+      "native_coverage_and_gap": "No native orchestration of the profile-collection/use cycle was found; multi-iteration and regression-hook rejection also blocks the stock workflow.",
+      "decision_question": "Which PBO/PGO data contracts and tool profiles should be preserved?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/preprocIterationHook.pm",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/postProfCollectHook.pl",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/flowLocationHook.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/dprofCopyDataBase.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/spec2kPostProf.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 275
+        },
+        {
+          "path": "cti/adapters/native_regression.py",
+          "line": 143
+        }
+      ]
+    },
+    {
+      "id": "LG23",
+      "area": "Specialized tests",
+      "title": "IR-to-C round trips and runtime-checking protocols",
+      "status": "legacy-dependent",
+      "legacy_behavior": "IR2C compile/link/run round trips, runtime-checking invoker and EDG/negative-test interpretation.",
+      "native_coverage_and_gap": "Generic script execution exists; these semantic contracts have no dedicated native recipe/oracle and need their old external utilities or a replacement.",
+      "decision_question": "Which transformation and runtime-checker tests should migrate?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/ir2c_hook.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/rts_invoker.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/check_negative_tests-edg.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 66
+        }
+      ]
+    },
+    {
+      "id": "LG24",
+      "area": "Specialized tests",
+      "title": "CodeAdvisor and specialized compiler report checks",
+      "status": "legacy-dependent",
+      "legacy_behavior": "CodeAdvisor report hooks and .dotS/.dotout checks, with associated compiler-specific filtering.",
+      "native_coverage_and_gap": "No native report parser or explicit CodeAdvisor profile was found. External non-Perl commands can be wrapped, but that does not establish preserved report semantics.",
+      "decision_question": "Retain these vendor tools, adapt to modern equivalents, or retire?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/utils/HPCodeAdvisorReportHook.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/HPCodeAdvisorU2COMPHook.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/check_dotSfile.sh",
+          "line": 1
+        },
+        {
+          "path": "Scripts/utils/check_dotoutfiles.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/native_wrappers.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG25",
+      "area": "Scheduling and operations",
+      "title": "General distributed CPU unit scheduling",
+      "status": "missing",
+      "legacy_behavior": "dTM schedules many units across machines using pools, users, priorities and load information.",
+      "native_coverage_and_gap": "Local native execution is serialized per store; SSH/Slurm H20 jobs exist but are not a general multi-worker CPU scheduler. The current release explicitly defers broad dTM replacement.",
+      "decision_question": "Delegate scheduling to Slurm or build a general worker scheduler?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "dtm/src/TaskScheduler.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/TaskAssignment.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/TaskGroup.java",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/native_harness.py",
+          "line": 369
+        },
+        {
+          "path": "cti/remote_gpu.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG26",
+      "area": "Scheduling and operations",
+      "title": "Machine pools, health and administrative controls",
+      "status": "missing",
+      "legacy_behavior": "Create/delete pools, add/remove/enable/disable machines, inspect CPU/disk/swap/load and assign launch behavior.",
+      "native_coverage_and_gap": "No native dTM-equivalent inventory/health/admin service or page was found. GPU reservation usage is narrower than general host administration.",
+      "decision_question": "Which controls belong in CTI versus the organization scheduler?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "dtm/bin/dtm.pl",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/TestMachine.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/TestMachineMonitor.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/loadd.c",
+          "line": 1
+        },
+        {
+          "path": "dtm/www/cgi-bin/dTMState.php",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/serve.py",
+          "line": 1
+        },
+        {
+          "path": "tools/cti_reservation/cli.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG27",
+      "area": "Scheduling and operations",
+      "title": "Group/user cancellation, rescheduling and server handoff",
+      "status": "partial",
+      "legacy_behavior": "Cancel by task/group/user, reschedule queued units and maintain foreground/background dTM server handoff/watchdog.",
+      "native_coverage_and_gap": "Native cancellation, timeout handling and persistent remote job recovery exist. They do not expose dTM group/user queue operations or foreground/background server semantics.",
+      "decision_question": "Which queue-level operations and availability guarantees are needed?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "dtm/src/RequestManager.java",
+          "line": 306
+        },
+        {
+          "path": "dtm/src/WatchdogTimer.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/dTMServer.java",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/docker_jobs.py",
+          "line": 1
+        },
+        {
+          "path": "cti/remote_gpu.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG28",
+      "area": "Scheduling and operations",
+      "title": "General performance reservation policies",
+      "status": "partial",
+      "legacy_behavior": "dTM performance locks coordinate exclusive real-hardware experiments and waiting tasks.",
+      "native_coverage_and_gap": "Python Slurm reservation tools exist with an H20-specific exclusive 1-node/8-GPU profile. They are not the general CPU/GPU performance-lock policy or dTM handoff protocol.",
+      "decision_question": "Parameterize reservations or rely on site Slurm policies?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "dtm/src/PerfScheduler.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/PerfTask.java",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "tools/cti_reservation/slurm.py",
+          "line": 1
+        },
+        {
+          "path": "tools/cti_reservation/service.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG29",
+      "area": "Scheduling and operations",
+      "title": "Historical runtime ordering",
+      "status": "missing",
+      "legacy_behavior": "Sort units longest-first using median historical dTM runtime data.",
+      "native_coverage_and_gap": "Native catalog/run iteration does not implement this historical scheduling heuristic.",
+      "decision_question": "Is duration-aware ordering worth preserving at expected scale?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "Scripts/sortUnitList.pm",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 186
+        },
+        {
+          "path": "cti/native_harness.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG30",
+      "area": "Scheduling and operations",
+      "title": "Full campaign schedule configuration",
+      "status": "partial",
+      "legacy_behavior": "Executable Perl schedules combine test sets, execution accounts/machines, views, mail and site launch options.",
+      "native_coverage_and_gap": "Native timezone/weekday/HH:MM JSON schedules and preview/run-due exist for pinned CPU/DSL plans. They require an external timer and do not import or evaluate arbitrary legacy schedules.",
+      "decision_question": "Which campaign fields and scheduling policies should be declarative?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/tm-schedule.pl",
+          "line": 1
+        },
+        {
+          "path": "cti_regression/cti_regression.sched",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/schedule.py",
+          "line": 26
+        },
+        {
+          "path": "cti/schedule.py",
+          "line": 76
+        }
+      ]
+    },
+    {
+      "id": "LG31",
+      "area": "Scheduling and operations",
+      "title": "Completion and administrative email",
+      "status": "missing",
+      "legacy_behavior": "SEND_LOG and dTM mail writers notify users/operators with run or server information.",
+      "native_coverage_and_gap": "No native email delivery/notification policy was found; accepting SEND_LOG in metadata does not send mail.",
+      "decision_question": "Add email/webhook notifications, or rely on external monitoring?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/TM.pl",
+          "line": 213
+        },
+        {
+          "path": "dtm/src/MailWriter.java",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adapters/regression_catalog.py",
+          "line": 12
+        },
+        {
+          "path": "cti/serve.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG32",
+      "area": "Enrollment and baselines",
+      "title": "Non-Git source-control workflows",
+      "status": "missing",
+      "legacy_behavior": "SVN, RCS and ClearCase operations for enrollment, views and remaster/check-in.",
+      "native_coverage_and_gap": "Git preview/apply/rollback exists. SVN metadata inspection is only a boundary; live SVN and RCS/ClearCase workflows have no native backend. SVN is explicitly outside the present release scope.",
+      "decision_question": "Retire non-Git backends or name sites requiring adapters?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/www/remaster-test.pl",
+          "line": 1
+        },
+        {
+          "path": "bin/www/checkin_subtree.pl",
+          "line": 1
+        },
+        {
+          "path": "bin/www/checkin_files.sh",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adoption.py",
+          "line": 125
+        },
+        {
+          "path": "cti/adoption.py",
+          "line": 441
+        }
+      ]
+    },
+    {
+      "id": "LG33",
+      "area": "Enrollment and baselines",
+      "title": "General remaster and golden-file approval",
+      "status": "partial",
+      "legacy_behavior": "Choose error/runtime master and qualifiers, inspect candidate output, preview edit/check-in with author/comment.",
+      "native_coverage_and_gap": "Pinned baselines, Git master-file adoption and approval of a completed Open64 campaign revision exist. These do not provide the general legacy remaster selection/review/publication workflow.",
+      "decision_question": "Which output/diagnostic promotion approvals should the dashboard support?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/remaster-test.cgi",
+          "line": 1
+        },
+        {
+          "path": "bin/www/remaster-test.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/post_build.py",
+          "line": 586
+        },
+        {
+          "path": "cti/adoption.py",
+          "line": 125
+        }
+      ]
+    },
+    {
+      "id": "LG34",
+      "area": "Enrollment and baselines",
+      "title": "Interactive test enrollment form",
+      "status": "partial",
+      "legacy_behavior": "Browser addtest wizard gathers test family/source/options/masters and performs source-control enrollment.",
+      "native_coverage_and_gap": "Native adoption API and add-test-demo/Git skill workflows exist, but there is no equivalent general interactive addtest form. This is a UI gap, not absence of test enrollment.",
+      "decision_question": "Is a browser wizard needed beyond CLI/Git review?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/addtest.cgi",
+          "line": 1
+        },
+        {
+          "path": "bin/www/addtest.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/adoption.py",
+          "line": 21
+        },
+        {
+          "path": "tools/add-test-demo",
+          "line": 1
+        },
+        {
+          "path": "web/launch.js",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG35",
+      "area": "Dashboard",
+      "title": "Full legacy run-matrix controls and presentation",
+      "status": "partial",
+      "legacy_behavior": "Schedule menus, site colors, selected days/views, old-log navigation and detailed cell/context controls.",
+      "native_coverage_and_gap": "Native date/time matrix, test groups and cross-store All tests exist; not all SCHED menu/custom color/day/context options are represented.",
+      "decision_question": "Which presentation controls do current users rely on?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/show-schedule.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/run_matrix.py",
+          "line": 1
+        },
+        {
+          "path": "web/run-matrix.html",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG36",
+      "area": "Dashboard",
+      "title": "Legacy setup/stale/cache-administration states",
+      "status": "partial",
+      "legacy_behavior": "Differentiate setup/stale/malformed legacy caches, administrator overrides and forced log/cache reconstruction.",
+      "native_coverage_and_gap": "Native journal/projection recovery and partial/live results exist. Legacy cache-state semantics and CGI update-cache workflows have no direct equivalent. Decide which remain meaningful under the new store.",
+      "decision_question": "Which operational states require native UI visibility rather than retirement?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/update_cache.cgi",
+          "line": 1
+        },
+        {
+          "path": "bin/www/update_cache.pl",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/show-schedule.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/projection.py",
+          "line": 1
+        },
+        {
+          "path": "cti/store.py",
+          "line": 1
+        },
+        {
+          "path": "cti/run_matrix.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG37",
+      "area": "Dashboard",
+      "title": "Cumulative campaign timing and elapsed-time reports",
+      "status": "partial",
+      "legacy_behavior": "Compare elapsed spans and cumulative timings across schedules/days.",
+      "native_coverage_and_gap": "Per-phase/run timing and matrix views exist; no equivalent general cross-schedule timing utility or cumulative legacy report was found.",
+      "decision_question": "Which duration/throughput reports guide resource planning?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/check_test_times.pl",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/show-schedule.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/run_matrix.py",
+          "line": 1
+        },
+        {
+          "path": "cti/catalog.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG38",
+      "area": "Dashboard",
+      "title": "Legacy bucket/filter/order combinations",
+      "status": "partial",
+      "legacy_behavior": "Failure bucket include/exclude, bucket sorting, result-priority ordering, suppress-empty and overlapping message filters.",
+      "native_coverage_and_gap": "Native tag include/exclude, scope filters, pagination and label sorting exist. They do not expose the complete legacy bucket/message/priority combinations.",
+      "decision_question": "Which filtering combinations should be first-class?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/show-failures.cgi",
+          "line": 55
+        },
+        {
+          "path": "www/cgi-bin/bucketize.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/catalog.py",
+          "line": 39
+        },
+        {
+          "path": "cti/catalog.py",
+          "line": 50
+        },
+        {
+          "path": "web/dashboard.ts",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG39",
+      "area": "Dashboard",
+      "title": "Normalized-message and independent-schedule comparisons",
+      "status": "partial",
+      "legacy_behavior": "Normalize error messages and compare failures between independently chosen schedules/days.",
+      "native_coverage_and_gap": "Native overview compares scoped attempt status/raw result tags and supports reference reports; it does not implement cmp_err_msg normalization or arbitrary two-schedule legacy comparison.",
+      "decision_question": "Should identical failure signatures persist across paths, PIDs and schedules?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "lib/CTI_lib.pm",
+          "line": 135
+        },
+        {
+          "path": "bin/show_regressions.pl",
+          "line": 1
+        },
+        {
+          "path": "bin/www/compare_cache.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/overview.py",
+          "line": 25
+        },
+        {
+          "path": "cti/catalog.py",
+          "line": 211
+        }
+      ]
+    },
+    {
+      "id": "LG40",
+      "area": "Dashboard",
+      "title": "Known-failure rules that match future attempts",
+      "status": "partial",
+      "legacy_behavior": "Known-failure records match error text/patterns and classify later observations.",
+      "native_coverage_and_gap": "Native mark/withdraw annotations are versioned and keyed to an exact attempt; they do not constitute a reusable future-attempt matching rule engine.",
+      "decision_question": "Use exact annotations only, or add reviewed signature/rule matching?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "lib/CTI_lib.pm",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/update_known_failures.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/known_failures.py",
+          "line": 10
+        },
+        {
+          "path": "cti/known_failures.py",
+          "line": 30
+        }
+      ]
+    },
+    {
+      "id": "LG41",
+      "area": "Dashboard",
+      "title": "Bulk known-failure maintenance and cross-schedule import",
+      "status": "missing",
+      "legacy_behavior": "Mark same-message/pattern groups, bulk/daily deletion and import known failures using schedule mappings.",
+      "native_coverage_and_gap": "Single-attempt annotation UI exists; legacy bulk/pattern/import operations are absent from the native API/UI.",
+      "decision_question": "Which bulk actions are needed, with preview and audit history?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/update_known_failures.cgi",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/update_all_known_failures.cgi",
+          "line": 1
+        },
+        {
+          "path": "bin/www/import_known_failures.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/known_failures.py",
+          "line": 1
+        },
+        {
+          "path": "web/dashboard.ts",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG42",
+      "area": "Dashboard",
+      "title": "Legacy ASCII/bucket report formats",
+      "status": "partial",
+      "legacy_behavior": "Specific awk/grouped ASCII failure reports and bucket-oriented output consumed by humans or scripts.",
+      "native_coverage_and_gap": "Native grouped text exports and known-failure reports exist, but do not preserve every legacy format/field/protocol.",
+      "decision_question": "Which external consumers depend on exact report formats?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/awk_show_failures.sh",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/awk_show_failures_group.sh",
+          "line": 1
+        },
+        {
+          "path": "bin/genTestLog",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/catalog.py",
+          "line": 226
+        }
+      ]
+    },
+    {
+      "id": "LG43",
+      "area": "Dashboard",
+      "title": "File tail/filter/refresh and alternate-master inspection",
+      "status": "partial",
+      "legacy_behavior": "Read configured files with tail/filter/refresh controls and inspect build/triage logs or alternate masters.",
+      "native_coverage_and_gap": "Attempt-bound artifact preview/download and saved replay exist. General filesystem browsing, tail/filter controls and complete alternate-master tools are absent; arbitrary file access need not be carried forward unchanged.",
+      "decision_question": "Which safe artifact-scoped viewer actions replace old file CGI features?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/get-file.cgi",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/get-build-log.cgi",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/get-triage-log-file.cgi",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/chk_test_errors.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/catalog.py",
+          "line": 22
+        },
+        {
+          "path": "web/dashboard.ts",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG44",
+      "area": "Dashboard",
+      "title": "Full start/rerun selection and override workflow",
+      "status": "partial",
+      "legacy_behavior": "Select failure subsets with preview, campaign/account/machine/pool/view/work-root overrides and start/rerun controls.",
+      "native_coverage_and_gap": "Native registered-plan launches, job cancellation and attempt lineage/reruns exist. They do not expose the full legacy subset/override workflow or dTM pool semantics.",
+      "decision_question": "Which rerun controls should be supported by validated native plans?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/start_tests.cgi",
+          "line": 1
+        },
+        {
+          "path": "www/cgi-bin/rerun_test.cgi",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/test_launcher.py",
+          "line": 1
+        },
+        {
+          "path": "cti/native_catalog.py",
+          "line": 263
+        },
+        {
+          "path": "web/launch.js",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG45",
+      "area": "Dashboard",
+      "title": "General web command execution",
+      "status": "missing",
+      "legacy_behavior": "CGI endpoint executes a requested command through a configured web account.",
+      "native_coverage_and_gap": "No equivalent arbitrary-command HTTP endpoint was found. Native named actions cover specific launch/adoption/retention/replay operations.",
+      "decision_question": "Retire the endpoint or replace required commands with named authorized actions?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "www/cgi-bin/webserver_run.cgi",
+          "line": 1
+        },
+        {
+          "path": "bin/www/webserver_run.pl",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/serve.py",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG46",
+      "area": "Migration and maintenance",
+      "title": "General historical campaign/log import",
+      "status": "partial",
+      "legacy_behavior": "Legacy schedules, summary/cache records, result files and known-failure history represent deployed campaigns.",
+      "native_coverage_and_gap": "Native import code is specialized to retained Phase 0 fixtures/known bundles. It is not a general arbitrary historical schedule/log/cache migration tool. No historical campaign archive was supplied, so archive compatibility remains unmeasured.",
+      "decision_question": "Need a production importer, or start new stores and retain old dashboards read-only?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/www/update_cache.pl",
+          "line": 1
+        },
+        {
+          "path": "lib/CTI_lib.pm",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/ingest.py",
+          "line": 311
+        },
+        {
+          "path": "validation/phase6/parity.md",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "LG47",
+      "area": "Migration and maintenance",
+      "title": "Global temporary-directory and legacy daemon maintenance",
+      "status": "partial",
+      "legacy_behavior": "Root cron cleanup of shared temporary work/sockets and maintenance of legacy dTM logs/services.",
+      "native_coverage_and_gap": "Native store retention, protected evidence cleanup and worker resource cleanup exist. They are not a global /tmp sweeper or legacy dTM service/log lifecycle replacement.",
+      "decision_question": "Retire these scripts with dTM, or delegate retained responsibilities to host management?",
+      "decision": "undecided",
+      "legacy_sources": [
+        {
+          "path": "bin/CTItmpclean.sh",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/LogWriter.java",
+          "line": 1
+        },
+        {
+          "path": "dtm/src/WatchdogTimer.java",
+          "line": 1
+        }
+      ],
+      "native_sources": [
+        {
+          "path": "cti/retention.py",
+          "line": 1
+        },
+        {
+          "path": "cti/docker_jobs.py",
+          "line": 1
+        },
+        {
+          "path": "tools/setup-opencti",
+          "line": 1
+        }
+      ]
+    }
+  ]
+}
