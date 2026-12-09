@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Recommended migration priorities](legacy-migration-priorities.md) ([PDF](../../output/pdf/legacy-migration-priorities.pdf)): proposed dispositions for all 47 findings and a phased plan gated by dashboard and failure-triage continuity.
+
 - [Legacy functionality migration audit](legacy-modernization-audit.md) ([PDF](../../output/pdf/legacy-modernization-audit.pdf)): source-based gap list and undecided migration questions for the Python/TypeScript system.
 
 - [Set up OpenCTI on your laptop](installation.md#one-command-laptop-setup) to download the framework and open the Run matrix.

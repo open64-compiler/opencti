@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the legacy audit Markdown to a linked, printable PDF (ReportLab required)."""
+"""Render the audit or migration priorities to a linked PDF (ReportLab required)."""
 import argparse
 from html import escape
 from pathlib import Path
@@ -65,13 +65,13 @@ def footer(canvas, doc):
     canvas.line(48, 38, width - 48, 38)
     canvas.setFont('AuditSans', 8)
     canvas.setFillColor(colors.HexColor('#536b7e'))
-    canvas.drawString(48, height - 27, 'OPENCTI  /  LEGACY FUNCTIONALITY AUDIT')
-    canvas.drawString(48, 25, 'December 8, 2026  |  Static source review  |  Migration decisions pending')
+    canvas.drawString(48, height - 27, doc.report_header)
+    canvas.drawString(48, 25, doc.report_footer)
     canvas.drawRightString(width - 48, 25, str(doc.page))
     canvas.restoreState()
 
 
-def build(source, output):
+def build(source, output, *, document_kind='audit'):
     fonts = Path(reportlab.__file__).parent / 'fonts'
     for name, filename in [('AuditSans', 'Vera.ttf'), ('AuditSansBold', 'VeraBd.ttf'),
                            ('AuditSansItalic', 'VeraIt.ttf'), ('AuditSansBoldItalic', 'VeraBI.ttf')]:
@@ -105,13 +105,27 @@ def build(source, output):
             while i < len(lines) and lines[i].strip().startswith('|'):
                 table_rows.append(lines[i].strip())
                 i += 1
-            data = []
+            raw_rows = []
             for row in table_rows:
                 cells = [x.strip() for x in row.strip('|').split('|')]
                 if all(re.fullmatch(r':?-+:?', x) for x in cells):
                     continue
-                data.append([Paragraph(inline(x), cell) for x in cells])
-            table = Table(data, colWidths=[38, 100, 292, 86], repeatRows=1, hAlign='LEFT')
+                raw_rows.append(cells)
+            if len(raw_rows[0]) == 6:
+                # The plan's six-column web tables become readable print cards.
+                for identifier, name, priority, disposition, phase, reason in raw_rows[1:]:
+                    label = re.match(r'\[([^\]]+)\]', identifier).group(1)
+                    paragraph = Paragraph(inline(identifier + ' - ' + name), finding)
+                    paragraph.audit_anchor = label.lower()
+                    flow.extend([
+                        paragraph,
+                        Paragraph(inline(f'Priority: **{priority}** | Recommendation: **{disposition}** | Phase: **{phase}**'), subtitle),
+                        Paragraph(inline(reason), body),
+                    ])
+                continue
+            data = [[Paragraph(inline(x), cell) for x in row] for row in raw_rows]
+            widths = [42, 432, 42] if len(raw_rows[0]) == 3 else [38, 100, 292, 86]
+            table = Table(data, colWidths=widths, repeatRows=1, hAlign='LEFT')
             table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e6eef4')),
                 ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f5f8fa')]),
@@ -161,20 +175,31 @@ def build(source, output):
     if pending:
         grouped.append(KeepTogether(pending))
     output.parent.mkdir(parents=True, exist_ok=True)
+    is_plan = document_kind == 'priorities'
+    pdf_title = 'OpenCTI Prioritized Migration Plan' if is_plan else 'OpenCTI Legacy Functionality Migration Audit'
+    pdf_subject = ('47 recommendations and phased dashboard/triage preservation plan, December 8, 2026'
+                   if is_plan else '47 source-based migration decisions, December 8, 2026')
     document = AuditDocument(str(output), pagesize=letter, leftMargin=48, rightMargin=48,
-                             topMargin=49, bottomMargin=52, title='OpenCTI Legacy Functionality Migration Audit',
-                             author='OpenCTI', subject='47 source-based migration decisions, December 8, 2026',
+                             topMargin=49, bottomMargin=52, title=pdf_title,
+                             author='OpenCTI', subject=pdf_subject,
                              pageCompression=1, invariant=1)
+    document.report_header = 'OPENCTI  /  PRIORITIZED MIGRATION PLAN' if is_plan else 'OPENCTI  /  LEGACY FUNCTIONALITY AUDIT'
+    document.report_footer = ('December 8, 2026  |  Proposed roadmap  |  Dashboard and triage preservation'
+                              if is_plan else 'December 8, 2026  |  Static source review  |  Migration decisions pending')
     document.build(grouped, onFirstPage=footer, onLaterPages=footer)
     print(output)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=SOURCE)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--document', choices=('audit', 'priorities'), default='audit')
+    parser.add_argument('--source', type=Path)
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    build(args.source, args.output)
+    is_plan = args.document == 'priorities'
+    source = args.source or (ROOT / 'doc/guide/legacy-migration-priorities.md' if is_plan else SOURCE)
+    output = args.output or (ROOT / 'output/pdf/legacy-migration-priorities.pdf' if is_plan else OUTPUT)
+    build(source, output, document_kind=args.document)
 
 
 if __name__ == '__main__':
