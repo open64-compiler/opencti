@@ -1,0 +1,12 @@
+{
+  "append_descriptor_stays_live": true,
+  "backup_error_leaves_live_log_and_prior_backup_intact": true,
+  "classic_log_path_prefix_preserved": true,
+  "classic_perl_and_python_backups_and_modes_match": true,
+  "higher_startup_backup_preserved": true,
+  "keeps_live_log_inode": true,
+  "missing_logs_ignored": true,
+  "overlapping_runs_produce_one_complete_backup": true,
+  "six_backups_and_gaps_match": true,
+  "strict_and_independent_size_checks": true
+}

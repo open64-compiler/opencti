@@ -1,0 +1,10 @@
+{
+  "compiled_java_maintenance_calls_python": true,
+  "default_threshold_bytes": 500000000,
+  "explicit_config_overrides_legacy_environment": true,
+  "installation_and_config_paths_with_spaces": true,
+  "log_at_default_threshold_not_rotated": true,
+  "perl_available": false,
+  "platform": "linux/aarch64",
+  "python_rotates_both_logs_with_override": true
+}

@@ -149,13 +149,11 @@ public class dTMServer extends Thread
                if (!NativePilot.enabled() && msgTimer.getHour() == 2) {
                   TestMachineMonitor.dTMdirectoryCleanUp();
 
-		  // recycle the server log and error log file
-                  String cmd = dTMConfig.dtmHomeDir() + "/bin/recycle_logs.pl";
                   try {
-                      Exec.exec(cmd);
+                      recycleLogs(theConfigFile);
                   }
                   catch (Exception ex) {
-                      LogWriter.log("Failed to run: " + cmd, ex);
+                      LogWriter.log("Failed to start dTM log rotation", ex);
                   }
 	       }
             }
@@ -165,6 +163,13 @@ public class dTMServer extends Thread
             e.printStackTrace();
          }
       }
+   }
+
+   static Process recycleLogs(String configFile) throws IOException
+   {
+      String script = dTMConfig.dtmHomeDir() + "/bin/recycle_logs.py";
+      return new ProcessBuilder("python3", "-B", script, "--config", configFile)
+         .inheritIO().start();
    }
 
    public static void switchToBackground()
