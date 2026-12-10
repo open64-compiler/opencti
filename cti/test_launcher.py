@@ -489,11 +489,15 @@ class TestLauncher:
                 "target": job.get("target", "local"), "machine": job.get("machine", LOCAL_LABEL),
                 "state": state, "error": error, "cancel_requested": bool(markers or scheduler.get("cancel_requested")),
                 "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": scheduler.get("state"),
+                "reservation_id": (run or {}).get("remote_plan", {}).get("reservation_id"),
+                "submission_started": remote.get("submission_started", False),
+                "allocation": scheduler.get("allocation"), "remote_ack": remote.get("remote_ack"),
+                "connection": remote.get("connection"), "missing": remote.get("missing", []),
                 "results": result_prefix + "/?run=" + job["run_id"] if run else None,
                 "totals": run.get("totals") if run else None}
 
-    def status(self, ticket):
-        records = self.store.records()
+    def status(self, ticket, records=None):
+        records = self.store.records() if records is None else records
         data = self.ticket(ticket, records)
         if data is None:
             raise APIError(404, "launch_not_found", "This submission is unavailable.")

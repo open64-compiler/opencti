@@ -16,7 +16,8 @@ import tempfile
 
 from . import phase_worker
 from .adapters.native_recipe import build_recipe
-from .ingest import Batch, archive_files
+from .harness_result import verify_return
+from .ingest import Batch
 from .records import canonical
 from .snapshots import Entry
 from .store import Store, atomic_write, sha256
@@ -247,14 +248,13 @@ def worker(root, work, task):
 def verified_result(work):
     output = work / 'output'
     observation = (output / 'result.json').read_bytes()
-    report = json.loads(observation)
     recipe = (work / 'packet/recipe.json').read_bytes()
     archive = (output / 'evidence.tar').read_bytes()
-    if (sha256(recipe) != report['recipe_sha256'] or sha256(archive) != report['archive_sha256']
-            or report['schema'] != 'opencti.phase-observation/v1'
-            or report['verdict'] not in {'passed', 'failed', 'cancelled', 'incomplete'}):
-        raise ValueError('Worker evidence does not match the observation')
-    return report, recipe, archive, observation
+    report, files = verify_return(json.loads(recipe), sha256(recipe), observation, archive,
+                                  cooperative_cancellation=True)
+    if report['schema'] != 'opencti.phase-observation/v1':
+        raise ValueError('Unknown worker observation format')
+    return report, recipe, archive, observation, files
 
 
 def attempt_key(ticket):
@@ -265,13 +265,11 @@ def collect(work, store):
     state = status(work)
     if not (work / 'output/result.json').is_file():
         raise ValueError(f"No worker evidence is available for the {state['state']} attempt")
-    report, recipe, archive, observation = verified_result(work)
+    report, recipe, archive, observation, files = verified_result(work)
     _, spec = fixture(state['variant'])
     if canonical(spec) != recipe:
         raise ValueError('Worker recipe does not match the registered pilot case')
     key = attempt_key(state['ticket'])
-    files = {name.removeprefix(f'work/{UNIT}/'): data for name, data in archive_files(archive).items()
-             if name.startswith(f'work/{UNIT}/')}
     if files.get('probe.c') != SOURCE or files.get('probe.out.master') != BASELINE:
         raise ValueError('Worker evidence is missing the registered source or master')
     batch = Batch()
@@ -282,10 +280,10 @@ def collect(work, store):
     batch.add('test', [CAMPAIGN, TEST], {'label': TEST})
     batch.add('run', key[:2], {'label': f"dTM {state['variant']} {state['ticket'][:8]}",
                                'state': 'completed' if verdict in {'passed', 'failed'} else verdict,
-                               'totals': {verdict: 1} if verdict in {'passed', 'failed'} else None})
+                               'totals': [1, int(verdict == 'passed'), int(verdict == 'failed')] if verdict in {'passed', 'failed'} else None})
     batch.add('baseline', [master], {'label': 'dTM pilot source master', 'sha256': master}, [master])
     batch.add('attempt', key, {'label': TEST, 'status': verdict, 'raw_tag': report['tag'],
-                               'baseline_id': master, 'preservation': 'inspection_only',
+                               'baseline_id': master, 'preservation': 'inspection_only', 'harness': 'regression',
                                'provenance': {'provider': 'dtm-native-pilot', 'task': state['task'],
                                               'variant': state['variant']}})
     for phase in report['phases']:

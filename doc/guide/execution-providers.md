@@ -69,6 +69,10 @@ A query summarizes child states such as `queued`, `running`, `cancelling`,
 `collecting`, `unknown`, or a terminal outcome. Use each child's state and
 `cancel_requested` flag when a selection spans multiple runs.
 
+Each child query also includes a \`lifecycle\` object with separate fields for submission, execution, transfer, and publication. Slurm includes the reservation ID once it is pinned locally, including while acceptance is uncertain. For example, a Slurm job can be \`completed\` on the scheduler while transfer is \`retrying\` and publication is \`pending\`. A verified publication means the provider has committed the available per-test manifest. Replay qualification is reported independently in the attempt's [evidence contract](immutable-evidence.md#read-the-evidence-contract).
+
+On SSH, reconnect with the existing submission ID. OpenCTI keeps the last verified execution observation while retrying collection, commits the final job receipt with its artifacts, and can repair an older unfinalized receipt from matching committed evidence. Opening a new browser session or repeating a status or results request reads these same records.
+
 A collection receipt is separate from the run state. It reports `pending`,
 `partial`, `verified`, or `unavailable`, with available attempt IDs, artifact-index URLs, and
 dashboard result links. A verified receipt can contain a failed test or an

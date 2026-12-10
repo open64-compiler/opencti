@@ -28,6 +28,14 @@ class Capabilities(TypedDict):
     cancellation_reason: Optional[str]
 
 
+class Lifecycle(TypedDict):
+    submission: str
+    execution: str
+    transfer: str
+    publication: str
+    reservation_id: Optional[str]
+
+
 class ChildJob(TypedDict):
     run_id: str
     state: str
@@ -35,6 +43,7 @@ class ChildJob(TypedDict):
     cancel_requested: bool
     message: Optional[str]
     scheduler_job: Optional[str]
+    lifecycle: Lifecycle
 
 
 class ProviderJob(TypedDict):
@@ -91,26 +100,61 @@ def state_summary(states):
     return "incomplete"
 
 
-def describe_job(provider, ticket, jobs) -> ProviderJob:
+def job_lifecycle(provider, job, publication):
+    state = job["state"]
+    scheduler = job.get("observed")
+    execution = scheduler or job.get("remote_execution")
+    if execution is None:
+        execution = ("not_started" if state in {"planned", "queued", "submitting"} else
+                     "unknown" if state == "collecting" else state)
+    submission = "recorded"
+    if scheduler or execution in {"preflighting", "running", "completed", "preflight_failed"}:
+        submission = "accepted"
+    if provider == "slurm" and job.get("submission_started") and not scheduler:
+        submission = "uncertain"
+    elif execution == "unknown" and submission == "recorded":
+        submission = "uncertain"
+    elif state == "cancelled" and submission == "recorded":
+        submission = "withdrawn"
+
+    if provider == "local-docker":
+        transfer = "local"
+    elif provider == "slurm" and job.get("remote_ack") in {"pending", "acknowledged"}:
+        transfer = "verified"
+    elif provider == "slurm" and job.get("allocation") == "released":
+        transfer = "retrying" if job.get("missing") or job.get("connection") == "unknown" else "collecting"
+    elif provider == "ssh" and job.get("transfer"):
+        transfer = job["transfer"]
+    elif publication == "verified":
+        transfer = "verified"  # A receipt written by an older SSH controller.
+    else:
+        transfer = "unavailable" if publication == "unavailable" else "pending"
+    return {"submission": submission, "execution": execution, "transfer": transfer,
+            "publication": publication, "reservation_id": job.get("reservation_id")}
+
+
+def describe_job(provider, ticket, jobs, public_receipts=None) -> ProviderJob:
     # Preserve separate child states when a browser selection maps to several
     # native plans or Slurm allocations.
     aliases = {"planned": "queued", "submitting": "preflighting"}
     children = []
+    public_receipts = public_receipts or {}
     for job in jobs:
         children.append({
             "run_id": job["run_id"], "state": aliases.get(job["state"], job["state"]),
             "tests": job["tests"], "cancel_requested": job.get("cancel_requested", False),
             "message": job.get("error"),
             "scheduler_job": job.get("slurm_job"),
+            "lifecycle": job_lifecycle(provider, job, public_receipts.get(job["run_id"], "pending")),
         })
     return {"provider": provider, "id": ticket, "state": state_summary([j["state"] for j in children]),
             "children": children}
 
 
-def retained_results(store, job: ProviderJob, *, prefix="") -> Collection:
+def retained_results(store, job: ProviderJob, *, prefix="", records=None) -> Collection:
     """Read durable receipts without starting, polling, or resubmitting jobs."""
     runs, attempts, manifests, acknowledgements = {}, {}, {}, {}
-    for record in store.records():
+    for record in store.records() if records is None else records:
         key = record["key"]
         kind = record["kind"]
         if kind == "run":
@@ -162,6 +206,13 @@ def retained_results(store, job: ProviderJob, *, prefix="") -> Collection:
     else:
         state = "pending"
     return {"provider": job["provider"], "id": job["id"], "state": state, "children": children}
+
+
+def describe_with_receipts(store, records, provider, ticket, jobs):
+    status = describe_job(provider, ticket, jobs)
+    receipt = retained_results(store, status, records=records)
+    return describe_job(provider, ticket, jobs,
+                        {child["run_id"]: child["state"] for child in receipt["children"]})
 
 
 def operations(enabled, *, cancel):
@@ -227,20 +278,21 @@ class WebQueueProvider:
 
     def query(self, ticket):
         try:
-            result = self.launcher.status(ticket)
+            records = self.launcher.store.records()
+            result = self.launcher.status(ticket, records)
         except APIError as exc:
             if exc.code == "launch_not_found":
                 raise unavailable() from exc
             raise
         if not result["jobs"] or any(job["target"] != self.target for job in result["jobs"]):
             raise unavailable()
-        return describe_job(self.id, ticket, result["jobs"])
+        return describe_with_receipts(self.launcher.store, records, self.id, ticket, result["jobs"])
 
     def cancel(self, ticket):
         self.require_live()
         self.query(ticket)
-        result = self.launcher.cancel_provider_ticket(ticket, self.target)
-        return describe_job(self.id, ticket, result["jobs"])
+        self.launcher.cancel_provider_ticket(ticket, self.target)
+        return self.query(ticket)
 
     def collect(self, ticket):
         return retained_results(self.launcher.store, self.query(ticket), prefix=self.launcher.result_prefix)
@@ -275,12 +327,14 @@ class SshProvider:
         return self.query(result["id"])
 
     def query(self, ticket):
-        job = self.jobs.job(ticket)
+        records = self.jobs.store.records()
+        job = self.jobs.job(ticket, records)
         if job is None:
             raise unavailable()
         child = {"run_id": identity("run", [SSH_CAMPAIGN, "web-" + ticket]), "state": job["state"],
-                 "tests": job["selection"]["tests"], "error": job.get("error")}
-        return describe_job(self.id, ticket, [child])
+                 "tests": job["selection"]["tests"], "error": job.get("error"),
+                 "remote_execution": job.get("remote_execution"), "transfer": job.get("transfer")}
+        return describe_with_receipts(self.jobs.store, records, self.id, ticket, [child])
 
     def cancel(self, ticket):
         self.require_live()

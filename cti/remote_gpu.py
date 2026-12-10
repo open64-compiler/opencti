@@ -228,7 +228,7 @@ class RemoteGpu:
                                         "started_at": started, "remote_plan": plan, **details}, digests)
         batch.add("attempt", [CAMPAIGN, key, test, "original"], {
             "label": test if details else key, "status": "planned", "category": "planned", "target": worker.PROFILE["target"],
-            "test_scope": "remote GPU correctness", "preservation": "pending",
+            "test_scope": "remote GPU correctness", "preservation": "pending", "harness": "registered-script",
             "remote_status": {"connection": "not contacted", "collection": "pending"},
         })
         self.store.commit("remote-prepare:" + key, batch.records, batch.objects)

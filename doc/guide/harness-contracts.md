@@ -18,13 +18,14 @@ boundary is the retained recipe and the evidence it produces.
 
 See [adding tests](adding-tests.md) for suite layouts and [worker readiness](worker-readiness.md)
 for differences between a qualified harness and an available worker.
-The RISC-V GCC screen and H20 Slurm recipe use their own remote contracts.
+The RISC-V GCC screen retains its site-owned regression recipe. H20 uses a registered launcher and comparison contract. Their SSH and Slurm providers handle connection, allocation, and collection. For a new harness, register its preparation, commands, and comparison policy before qualifying compatible workers.
 
 ## What the shared worker owns
 
 - The plan pins the input archive and worker image. The adapter constructs the
   ordered argument vectors, effective environment, time limits and comparator
   policy. Native plan validation and dispatch use the same adapter lookup.
+- Docker and the Java dTM pilot accept phase returns through the same verifier. It checks the dispatched recipe digest, command sequence and evidence archive. Each controller owns its job identity and cancellation handling. The dTM pilot uses the native regression recipe without involving Docker-specific dispatch logic.
 - The worker materializes inputs in the attempt's workspace and records step
   status, streams and observations. The controller checks the recipe and archive
   digests and the observed phase order before acknowledging a captured return.

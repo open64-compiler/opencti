@@ -181,7 +181,12 @@ class WebSubmissionTests(unittest.TestCase):
         finished = self.wait_job(status, lambda job: job["state"] not in ACTIVE)
         self.assertEqual(finished["totals"], [1, 1, 0])
         common = "/v1/execution-providers/slurm/jobs/" + ticket
-        self.assertEqual(self.request(common)["state"], "completed")
+        job = self.request(common)
+        self.assertEqual(job["state"], "completed")
+        slurm, = job["children"]
+        self.assertEqual(slurm["lifecycle"], {"submission": "accepted", "execution": "completed",
+                                               "transfer": "verified", "publication": "verified",
+                                               "reservation_id": west.snapshot["reservation_id"]})
         received = self.request(common + "/results")
         self.assertEqual(received["state"], "verified")
         self.assertEqual(received["children"][0]["attempts"][0]["verdict"], "passed")
@@ -285,6 +290,10 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertIn('id="h20-replay-submit"', html)
         self.assertIn('id="h20-replay-problems"', html)
         self.assertEqual(self.request(url), {"ready": True, "problems": []})
+        context = self.request(f"/v1/attempts/{original}/preservation")["evidence"]
+        self.assertEqual(context["harness"], "registered-script")
+        self.assertEqual(context["replay"], "provider_replay")
+        self.assertEqual([item["name"] for item in context["context"]["baseline"]["references"]], ["expected.out"])
         runner = RemoteGpu(self.store)
         _, _, plan = runner.records_for(key)
         (self.root / "expected.out").unlink()

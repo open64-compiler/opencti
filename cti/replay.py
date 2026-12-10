@@ -63,7 +63,10 @@ def work_packet(raw, unit, stem, sources, *, master=True, dsl=False):
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
         modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
     entries.pop(prefix + stem + ".out.master", None)
-    entries.update({prefix + filename: source for filename, source in sources.items()})
+    for filename, source in sources.items():
+        name = prefix + filename
+        entries[name] = source.data
+        modes.setdefault(name, source.mode)
     entries[prefix + "opencti-replay.env"] = (
         f"export OPENCTI_DEPENDENCIES={INPUT_ROOT}/dependencies\n"
         f"export OPENCTI_INITIAL_WORK={INPUT_ROOT}/initial-work\n"
@@ -78,7 +81,7 @@ def work_packet(raw, unit, stem, sources, *, master=True, dsl=False):
             archive.addfile(alias)
     phases = {}
     candidates = ((name, (name,)) for name in native_dsl.PHASES) if dsl else (
-        ("compile", ("compile", "link")), ("run", ("run",)), ("compare", ("compare-out",)))
+        ("compile", ("setup", "compile", "link")), ("run", ("run",)), ("compare", ("compare-out",)))
     for phase, suffixes in candidates:
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
         if scripts:
@@ -92,12 +95,12 @@ def payload(store, attempt_id, plan, roles):
     native = "files" in plan
     if native:
         unit, stem, master = plan["unit"], plan["stem"], plan.get("baseline_path")
-        sources = {destination: file_bytes(inputs, source) for source, destination in plan["files"]
+        sources = {destination: inputs[source] for source, destination in plan["files"]
                    if inputs[source].data is not None}
     else:
         unit, filename, source, master = test_paths(plan["test"])
         stem = Path(filename).stem
-        sources = {filename: file_bytes(inputs, source)}
+        sources = {filename: inputs[source]}
     expected = file_bytes(inputs, master) if master is not None else b""
     if baseline is not None and expected != baseline:
         raise SessionError("Original replay baseline does not match the retained input packet")
@@ -118,7 +121,7 @@ def payload(store, attempt_id, plan, roles):
     dependencies = {name: entry for name, entry in inputs.items() if name.startswith("dependencies/")}
     if dependencies:
         mount("dependencies", native_dsl.DEPENDENCIES if dsl else INPUT_ROOT + "/dependencies", pack(dependencies), True)
-    tools = dsl["tools"] if dsl else ["/opt/open64/bin/opencc"]
+    tools = dsl["tools"] if dsl else plan.get("tools", ["/opt/open64/bin/opencc"])
     requirements = [{"role": "compiler" if not dsl else "toolchain", "path": path, "executable": True} for path in tools]
     if dsl:
         for item in dsl["oracle"]:

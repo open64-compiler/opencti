@@ -18,9 +18,11 @@ type Attempt = {remote?: RemoteAttempt; h20_replay?: boolean; id: string; label:
                 target?: string; test_scope?: string; provenance?: {source: string; sha256: string}};
 type Page<T> = {items: T[]; total: number; next_offset: number | null};
 type Artifact = {path: string; required: boolean; sha256: string | null};
+type Evidence = {harness: string | null; replay: string;
+                 context: Record<string, {state: string; references: {name: string}[]}>};
 type Preservation = {manifest_state: string; replay_state: string; missing: string[];
                      requirements: {name: string; sha256?: string; image_id?: string}[]; session_available: boolean;
-                     replay_problem?: string; replay_phases?: string[]; portable_bundle?: boolean; session_kind?: string;
+                     evidence?: Evidence; replay_problem?: string; replay_phases?: string[]; portable_bundle?: boolean; session_kind?: string;
                      mounts: {id: string; destination: string; read_only: boolean}[]};
 type H20Replay = {ready: boolean; problems: string[]};
 type Phase = {phase: string; recipe?: string; outcome?: string};
@@ -350,6 +352,28 @@ async function editAnnotation(action: "mark" | "withdraw") {
     }
 }
 
+function renderEvidence(evidence?: Evidence) {
+    const view = get("evidence-context");
+    view.replaceChildren();
+    view.hidden = !evidence;
+    if (!evidence) return;
+    if (evidence.harness) addField(view, "Harness", evidence.harness);
+    const modes: Record<string, string> = {
+        private_session: "Private debugging session", registered_session: "Registered Terminal session",
+        provider_replay: "Fresh replay on the execution provider", inspection_only: "Inspection only",
+        unavailable: "Capture unavailable",
+    };
+    addField(view, "Replay capability", modes[evidence.replay]);
+    const roles = {sources: "Source inputs", commands: "Commands", environment: "Environment",
+                   baseline: "Comparison baseline", dependencies: "Dependencies"};
+    for (const [role, label] of Object.entries(roles)) {
+        const capture = evidence.context[role];
+        if (!capture) continue;
+        const names = capture.references.map(reference => reference.name).join(", ");
+        addField(view, label, statusLabel(capture.state) + (names ? " · " + names : ""));
+    }
+}
+
 async function loadDetail(id: string) {
     const request = ++detailRequest;
     resetPreview();
@@ -431,6 +455,7 @@ async function loadDetail(id: string) {
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;
+    renderEvidence(preservation.evidence);
     for (const field of ["requirements", "artifacts", "phases"]) get(field).replaceChildren();
     for (const missing of preservation.missing) bullet("requirements", "Missing: " + missing);
     for (const requirement of preservation.requirements) {

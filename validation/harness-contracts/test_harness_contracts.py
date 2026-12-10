@@ -6,11 +6,14 @@ import unittest
 from unittest.mock import patch
 
 from cti import phase_worker
+from cti.harness_result import verify_return
+from cti.replay import work_packet
 from cti.adapters.native_dsl import resolve_case
 from cti.adapters.native_recipe import build_recipe
 from cti.adapters.regression_catalog import ResolutionError
 from cti.native_harness import observation
-from cti.snapshots import Entry
+from cti.snapshots import Entry, pack
+from tools.cti_session.runtime import extract_tree
 from cti.store import canonical, sha256
 
 
@@ -19,6 +22,42 @@ def options(**values):
 
 
 class HarnessContracts(unittest.TestCase):
+    def test_worker_return_cannot_substitute_a_command_inside_an_accepted_phase(self):
+        recipe = {"unit": "Regression/Sample", "phases": [{"name": "compile", "argv": [["/usr/bin/cc"]]}]}
+        archive = pack({"work/Regression/Sample/main.c": Entry(0o644, b"int main(void) {}\n")})
+        digest = sha256(canonical(recipe))
+        report = {"recipe_sha256": digest, "archive_sha256": sha256(archive), "verdict": "passed",
+                  "phases": [{"phase": "compile", "steps": [{"argv": ["/usr/bin/cc"]}]}]}
+        _, files = verify_return(recipe, digest, canonical(report), archive)
+        self.assertIn("main.c", files)
+        report["phases"][0]["steps"][0]["argv"] = ["/bin/false"]
+        with self.assertRaisesRegex(ValueError, "outside the dispatched phase"):
+            verify_return(recipe, digest, canonical(report), archive, cooperative_cancellation=True)
+
+    def test_private_reconstruction_preserves_modes_environment_and_setup_order(self):
+        unit = "Applications/Sample"
+        prefix = f"work/{unit}/"
+        archive = pack({
+            prefix + "sample.env": Entry(0o644, b"export CTI_FIXTURE=original\n"),
+            prefix + "sample.setup.sh": Entry(0o755, b"#!/bin/sh\n"),
+            prefix + "sample.compile.sh": Entry(0o755, b"#!/bin/sh\n"),
+        })
+        restaged, phases = work_packet(archive, unit, "sample", {
+            "support/build.sh": Entry(0o755, b"#!/bin/sh\n"),
+        }, master=False)
+        self.assertEqual(phases["compile"], ["sample.setup.sh", "sample.compile.sh"])
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            saved = path / "work.tar"
+            saved.write_bytes(restaged)
+            destination = path / "replay"
+            destination.mkdir()
+            extract_tree(saved, "work", destination, str(destination), [str(destination)])
+            replay = destination / unit
+            self.assertEqual((replay / "support/build.sh").stat().st_mode & 0o777, 0o755)
+            self.assertEqual((replay / "sample.env").read_bytes(), b"export CTI_FIXTURE=original\n")
+            self.assertIn(b". ./sample.env", (replay / "opencti-replay.env").read_bytes())
+
     def observe(self, recipe, entries, behavior):
         """Run actual staging and evidence collection with simulated command results."""
         with TemporaryDirectory() as directory:
