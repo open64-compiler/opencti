@@ -244,7 +244,7 @@ The compile time measures the `nvcc` invocation. The execution time covers the f
 If the submit host is also the compute node, you can stage, submit, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.
 
 ```sh
-./validation/h20-pilot/run-cti-test.sh --host opencti-h20 --profile h20-pilot \
+./validation/h20-pilot/run-gemm.py --host opencti-h20 --profile h20-pilot \
   --groups /absolute/local/path/to/gpu_test --node h20-01 \
   --staging /absolute/remote/staging/root --unit CUDA/h20 --open
 ```
@@ -258,7 +258,7 @@ Use `--nvcc /absolute/path/to/nvcc` to override the default CUDA toolkit path. I
 The staged runner saves a standalone H20 results page with verdicts, Slurm states, timings and log links. Use the post-build workflow above to publish results to the native Run matrix. Reopen the standalone page from the saved results:
 
 ```sh
-./validation/h20-pilot/run-cti-test.sh --report-only --open
+./validation/h20-pilot/run-gemm.py --report-only --open
 ```
 
 The page and logs are under `~/opencti-h20-results`. Use `--results DIR` for a different local directory.
@@ -268,7 +268,7 @@ The page and logs are under `~/opencti-h20-results`. Use `--results DIR` for a d
 On a site where the SSH submit host is also the H20 compute node, refresh the usage snapshot and open the results page:
 
 ```sh
-./validation/h20-pilot/run-cti-test.sh --report-only --usage \
+./validation/h20-pilot/run-gemm.py --report-only --usage \
   --host opencti-h20 --partition h20 --open
 ```
 

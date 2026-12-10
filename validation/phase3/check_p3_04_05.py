@@ -95,7 +95,7 @@ def phases(store, result):
 
 
 def adapter_run(store, worker, key, packet_bytes):
-    plan = resolve_plan(store, packet_bytes, worker.image)
+    plan = resolve_plan(store, packet_bytes, worker.image, stock_defaults=True)
     prepare(store, plan["id"], key)
     return plan, execute(store, key)
 
@@ -212,7 +212,7 @@ def verify_script(store, worker, output, entries):
         if code == "unsupported_iterations":
             changed[f"groups/{SCRIPT}/tmconfig"] = Entry(0o644, b"MULTIPLE_ITERATIONS=2\n")
         try:
-            resolve_plan(store, packet(changed, SCRIPT), worker.image)
+            resolve_plan(store, packet(changed, SCRIPT), worker.image, stock_defaults=True)
         except ResolutionError as exc:
             require(exc.code == code, f"expected {code}, got {exc.code}: {exc}")
             diagnostics[code] = str(exc)

@@ -1,0 +1,9 @@
+{
+  "schema": "opencti.regression-suite/v1",
+  "unit": "Regression/lno",
+  "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
+  "cases": {
+    "bug15841.c": {"allow_overrides": false},
+    "bug16160.c": {"allow_overrides": false}
+  }
+}

@@ -1,0 +1,11 @@
+# Native GCC pilot for two tracked Regression/lno cases in cti_regression.
+export SELECTIONS=Regression/lno
+export TESTS="bug15841.c bug16160.c"
+export DATA_MODE=
+export DATA_MODE_CHECK=false
+export OPT_LEVEL=2
+export CC=/usr/bin/gcc
+export CC_OPTIONS="-include stdio.h"
+export MASTER_FILE_PATH="../Masters"
+export RUN_TESTS_CHECK_EXIT=true
+export RUN_TESTS_PAD_OUTPUT=true

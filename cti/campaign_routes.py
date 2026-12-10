@@ -189,7 +189,7 @@ def dispatch(config, store, archive, image, run_key, requested=None, *, native_o
         worker.preflight("cpu-campaign-route")
         if requested == "native" or requested is None and config["default"] == "native":
             try:
-                plan = resolve_plan(store, packet, image)
+                plan = resolve_plan(store, packet, image, stock_defaults=True)
             except ResolutionError:
                 if requested == "native":
                     raise

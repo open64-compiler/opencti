@@ -4,15 +4,15 @@
 
 ## One-command laptop setup
 
-Use Git with sparse-checkout support and Python 3.9 or later with SQLite. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with sample submissions and saved example results.
+Use Python 3.9 or later with SQLite and curl. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with sample submissions and saved example results.
 
 ```sh
 (opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
-  curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o "$opencti_setup" &&
+  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.1/setup-opencti -o "$opencti_setup" &&
   python3 "$opencti_setup" --demo --start)
 ```
 
-Open **Submit tests demo** or the **Run matrix** using the URLs printed by setup. Ctrl-C stops the dashboard. On macOS, the checkout, private result store and `start-dashboard` launcher are under `~/Library/Application Support/OpenCTI/laptop`. On Linux, the default is `$XDG_DATA_HOME/opencti/laptop`, or `~/.local/share/opencti/laptop` when that variable is unset.
+Open **Submit tests demo** or the **Run matrix** using the URLs printed by setup. Ctrl-C stops the dashboard. On macOS, the versioned release, private result store and `start-dashboard` launcher are under `~/Library/Application Support/OpenCTI/laptop`. On Linux, the default is `$XDG_DATA_HOME/opencti/laptop`, or `~/.local/share/opencti/laptop` when that variable is unset.
 
 From a checkout that includes the installer, use the local script to reuse that checkout.
 
@@ -20,11 +20,11 @@ From a checkout that includes the installer, use the local script to reuse that 
 ./tools/setup-opencti --checkout "$PWD" --demo --start
 ```
 
-Omit `--start` to finish setup and print the launcher command. Omit `--demo` for a results-only dashboard. Demo runs, groups, and example results live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup with the same options reuses the checkout and results and refreshes the launcher. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
+Omit `--start` to finish setup and print the launcher command. Omit `--demo` to use your regular results and live submission configuration. Demo runs, groups, and example results live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup reuses the pinned release and results and refreshes the launcher. For an offline install, supply **--archive PATH --sha256 DIGEST**. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
 
-Demo setup also prints the command for the laptop Add_test example. Try it to preview and enroll a sample test in a disposable Git suite. [Add_test walkthrough](adding-tests.md#try-the-add-test-demo-on-your-laptop)
+When using a source checkout, demo setup also prints the command for the laptop Add_test example. Try it to preview and enroll a sample test in a disposable Git suite. [Add_test walkthrough](adding-tests.md#try-the-add-test-demo-on-your-laptop)
 
-The laptop installer uses a sparse checkout to keep the framework and avoid case collisions in the bundled `cti_groups` tree. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. Demo mode prints a checklist for live H20 jobs. Confirm the SSH, Slurm, hardware and reservation settings with your site operator when you are ready to run on H20. [Live H20 prerequisites](h20-gemm-quickstart.md#before-submitting-live-h20-jobs)
+The installer verifies the published SHA-256 before unpacking the named release. The release includes the test catalog without requiring a checkout of the case-sensitive suites. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. Demo mode prints a checklist for live H20 jobs. Confirm the SSH, Slurm, hardware and reservation settings with your site operator when you are ready to run on H20. [Live H20 prerequisites](h20-gemm-quickstart.md#before-submitting-live-h20-jobs)
 
 ## Practice submitting tests
 

@@ -151,18 +151,18 @@ def reject_perl_inputs(entries):
 
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
-                 native_only=False, compile_profile=None, resource_profile=None):
+                 native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None):
     if compile_profile is not None or resource_profile is not None:
-        if trusted_legacy_options:
+        if trusted_legacy_options or stock_defaults:
             fail("incompatible_profile", "Worker profiles require literal native options")
         native_only = True
-    if NATIVE_RELEASE and trusted_legacy_options:
+    if NATIVE_RELEASE and (trusted_legacy_options or stock_defaults):
         fail("legacy_options_unavailable", "This release requires literal native OpenCTI options")
-    if native_only and trusted_legacy_options:
-        fail("mixed_options_readers", "Choose either the native or the trusted legacy option reader")
+    if sum(map(bool, (native_only, trusted_legacy_options, stock_defaults))) > 1:
+        fail("mixed_options_readers", "Choose one options reader")
     entries = archive_entries(raw, allow_links=True)
     if native_dsl.MANIFEST in entries:
-        if (early or late or trusted_legacy_options or native_only or generation is not None
+        if (early or late or trusted_legacy_options or stock_defaults or native_only or generation is not None
                 or {"run.opt", "extra.opt"} & entries.keys()):
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
         if NATIVE_RELEASE:
@@ -176,12 +176,12 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 "inputs_sha256": sha256(packet), "manifest_sha256": sha256(file_bytes(entries, native_dsl.MANIFEST)),
                 **catalog}
         return pin_plan(store, packet, plan)
-    if not (native_only or NATIVE_RELEASE) and any(entry.link for entry in entries.values()):
+    native_only = not (trusted_legacy_options or stock_defaults)
+    if not native_only and any(entry.link for entry in entries.values()):
         fail("native_link_profile", "Resolve packets containing declared links using native-only options")
     if generation is not None:
         service, plan_id = generation
         entries = archive_entries(pack(service.overlay(plan_id, entries)), allow_links=True)
-    native_only = native_only or NATIVE_RELEASE
     if native_only:
         reject_perl_inputs(entries)
     qualification = None
@@ -366,7 +366,9 @@ def main(argv=None):
     resolve.add_argument("--set", dest="late", default=[], action="append", metavar="NAME=VALUE")
     reader = resolve.add_mutually_exclusive_group()
     reader.add_argument("--trusted-legacy-options", action="store_true")
-    reader.add_argument("--native-only", action="store_true", help="use the Perl-free Open64 C/C++ regression profile")
+    reader.add_argument("--native-only", action="store_true", help="explicitly select the default native options reader")
+    reader.add_argument("--stock-defaults", action="store_true",
+                        help="read historical stock defaults with Perl, keeping packet options literal")
     resolve.add_argument("--adoption-config", type=Path)
     resolve.add_argument("--generation", help="explicitly selected ready Git adoption plan ID")
     for name in ("show", "prepare"):
@@ -390,7 +392,7 @@ def main(argv=None):
                                               archive_entries(raw, allow_links=True)))
             result = resolve_plan(store, raw, args.image, args.early, args.late,
                                   trusted_legacy_options=args.trusted_legacy_options, generation=generation,
-                                  native_only=args.native_only,
+                                  native_only=args.native_only, stock_defaults=args.stock_defaults,
                                   compile_profile=load_profile(args.compile_profile, "compile") if args.compile_profile else None,
                                   resource_profile=load_profile(args.resource_profile, "resources") if args.resource_profile else None)
         elif args.action == "show":

@@ -45,7 +45,7 @@ def regression_packet(selected="Regression", tests=""):
 
 
 def first_run(store, worker, packet, key):
-    plan = resolve_plan(store, packet, worker.image)
+    plan = resolve_plan(store, packet, worker.image, stock_defaults=True)
     prepare(store, plan["id"], key)
     return execute(store, key)
 

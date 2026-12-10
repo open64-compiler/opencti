@@ -25,9 +25,12 @@ campaign whose native migration still needs qualification.
 
 ## Install and run the native release
 
-Extract `opencti-native.tar.gz`, enter the `opencti` directory, and run
-`./tools/setup-opencti`. For a running dashboard in the current terminal,
-add `--start`. Use `--state-dir` to reuse an existing private results store.
+Download **setup-opencti** from the [pinned native prerelease](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.1)
+and run **python3 setup-opencti --start**. The installer downloads the
+versioned archive and verifies the published SHA-256 before installation.
+Alternatively, pass **--archive PATH --sha256 DIGEST** for an offline install,
+or extract the release and run its bundled **tools/setup-opencti**. Use
+**--state-dir** to reuse an existing private results store.
 
 Run `./tools/setup-opencti --demo --start` to try **Submit tests** with sample plans and
 simulated results. Check **AI Optimization**, select **Submit demo run**, then
