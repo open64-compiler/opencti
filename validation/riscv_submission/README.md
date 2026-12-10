@@ -18,8 +18,9 @@ The existing launcher remains in demo mode with read-only RISC-V history attache
 The new target **RISC-V verification computer** lists the real tests but stays
 unavailable until SSH and the worker configuration are supplied. No connection
 alias or toolchain paths have been guessed. Select that target and use **Check worker prerequisites** after configuration. Successful checks expire after
-five minutes; the returned status means declared paths/tools are available, not
-compiler correctness certification.
+five minutes and are scoped to the selected profile and captured case descriptors.
+The check reports gateway connectivity, declared tool/header prerequisites, and
+source matching separately. See the [readiness guide](../../doc/guide/worker-readiness.md).
 
 ## Configure after SSH setup
 
@@ -73,7 +74,7 @@ are copied into imported evidence or checked into Git.
 ## Submit and collect
 
 1. Open Submit tests. Unavailable tests stay listed. Select the RISC-V target.
-2. Check prerequisites; choose the fixed coverage/ISA/ABI/optimization profile.
+2. Choose the fixed coverage/ISA/ABI/optimization profile and check prerequisites.
 3. Select up to 40 cases and submit. Generic flag/optimization overrides are
    disabled because the captured case descriptor owns these settings.
 4. A durable local request records original-attempt IDs, exact descriptors and
@@ -111,6 +112,8 @@ python3 -B -m unittest validation.riscv_submission.test_http
 
 These checks mock SSH, process creation and compiler invocation. They cover
 inventory inclusion, disabled/unconfigured execution, idempotency, lost SSH,
-source drift, digest-bound collection and unchanged original evidence. Live SSH,
+source drift, a blocked profile on a connected gateway, per-case eligibility,
+receipt expiration, final preflight diagnostics, digest-bound collection and
+unchanged original evidence. Live SSH,
 compiler/toolchain prerequisites, persistent job recovery and real result
 collection still require qualification after the connection is configured.

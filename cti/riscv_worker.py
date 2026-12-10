@@ -18,8 +18,9 @@ import traceback
 
 from cti.adoption import private_json
 from cti.records import canonical
-from cti.riscv_import import relative
+from cti.riscv_import import profile_fields, relative
 from cti.store import sha256
+from cti.worker_checks import check
 
 LIMIT=64*1024*1024
 
@@ -47,28 +48,112 @@ def configuration(path):
 def runner_for(config):
     spec=importlib.util.spec_from_file_location('opencti_site_riscv_runner',config['runner'])
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    required=('OPEN64_RV64_CLANG_FRONTEND','OPEN64_RV64_DRIVER','OPEN64_RV64_LLVM_CLANG')
-    for key in required:
-        path=os.environ.get(key,'')
-        if not Path(path).is_file() or not os.access(path,os.X_OK): raise ValueError('Required worker executable unavailable: '+key)
-    inspector=Path(os.environ.get('OPEN64_RV64_IR_TOOLS',''))/'ir_b2a'
-    if not inspector.is_file() or not os.access(inspector,os.X_OK): raise ValueError('Required ir_b2a unavailable')
-    for key in ('OPEN64_RV64_PHASE_DIR','OPEN64_RV64_SYSROOT','OPEN64_CLANG_RESOURCE_DIR'):
-        if not os.environ.get(key) or not Path(os.environ[key]).is_dir(): raise ValueError('Required worker directory unavailable: '+key)
-    provenance={'runner_sha256':sha256(Path(config['runner']).read_bytes()),
-                'tools':{key:sha256(Path(os.environ[key]).read_bytes()) for key in required},
-                'scope':'Recorded tool hashes; not a complete runtime/library replay closure'}
-    return module,provenance
+    return module
+
+
+def profile_tools(config, runner, profile):
+    coverage, march, abi, optimization = profile
+    scalar_extensions = getattr(runner, "ZIHINTNTL_ARCHES", {"rv64gc_zihintntl", "rv64gc_zihintntl1p0"})
+    compile_arches = getattr(runner, "PROJECTED_ARCHES", {"rv64gc", "rv64gcv"})
+    arches = compile_arches | scalar_extensions if coverage == "frontend-whirl" else compile_arches
+    if (coverage not in {"frontend-whirl", "compile"} or march not in arches
+            or abi not in {"lp64", "lp64d"} or (march == "rv64gcv" and abi != "lp64d")
+            or optimization not in {"-O0", "-O1", "-O2", "-O3"}):
+        raise ValueError("The requested coverage, ISA, ABI or optimization is outside this worker's regression profiles.")
+
+    env = os.environ
+    commands = {"frontend": env.get("OPEN64_RV64_CLANG_FRONTEND", ""),
+                "ir_b2a": Path(env.get("OPEN64_RV64_IR_TOOLS", "")) / "ir_b2a"}
+    paths = {"sysroot": Path(env.get("OPEN64_RV64_SYSROOT", "")),
+             "Clang resource headers": Path(env.get("OPEN64_CLANG_RESOURCE_DIR", "")) / "include"}
+    if coverage == "compile":
+        commands.update(driver=env.get("OPEN64_RV64_DRIVER", ""),
+                        assembler=env.get("OPEN64_RV64_LLVM_CLANG", ""))
+        paths["compiler phases"] = Path(env.get("OPEN64_RV64_PHASE_DIR", ""))
+    for name, path in commands.items():
+        if not Path(path).is_absolute() or not Path(path).is_file() or not os.access(path, os.X_OK):
+            raise ValueError(f"Required worker executable unavailable: {name}.")
+    for name, path in paths.items():
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError(f"Required worker directory unavailable: {name}.")
+    if not any((paths["sysroot"] / include).is_dir() for include in ("usr/include", "usr/riscv64-linux-gnu/include")):
+        raise ValueError("RISC-V sysroot headers unavailable.")
+    return {"runner_sha256": sha256(Path(config["runner"]).read_bytes()),
+            "profile": profile,
+            "tools": {key: sha256(Path(path).read_bytes()) for key, path in commands.items()},
+            "scope": "Path and executable identity checks. Compiler behavior and runtime are unverified."}
+
+
+def matches_submission(pinned, observed):
+    if pinned == observed:
+        return True
+    # A pre-upgrade ticket pinned three executable hashes under environment keys.
+    legacy_scope = "Recorded tool hashes; not a complete runtime/library replay closure"
+    if not isinstance(pinned, dict) or pinned.get("scope") != legacy_scope:
+        return False
+    keys = ("OPEN64_RV64_CLANG_FRONTEND", "OPEN64_RV64_DRIVER", "OPEN64_RV64_LLVM_CLANG")
+    legacy = {"runner_sha256": observed["runner_sha256"], "scope": legacy_scope,
+              "tools": {key: sha256(Path(os.environ[key]).read_bytes()) for key in keys}}
+    return legacy == pinned
+
+
+def case_source(suite, item):
+    case = item["case"]
+    path = suite.joinpath(*relative(case["source"]).parts)
+    if path.resolve() != suite.resolve() / relative(case["source"]) or path.is_symlink():
+        return check("blocked", "source_link", "Source path contains a symbolic link."), path
+    if not path.is_file():
+        return check("blocked", "source_missing", "Source is missing from the worker's suite."), path
+    if path.stat().st_size > 8 * 1024 * 1024 or sha256(path.read_bytes()) != item["source_sha256"]:
+        return check("blocked", "source_mismatch", "Worker source differs from the retained snapshot."), path
+    if path.suffix in {".C", ".cc", ".cpp", ".cxx"}:
+        libcxx = Path(os.environ.get("OPEN64_RV64_LIBCXX_INCLUDE_DIR", ""))
+        if not libcxx.is_absolute() or not libcxx.is_dir():
+            return check("blocked", "libcxx_missing", "Required libc++ headers are unavailable."), path
+    return check("eligible", "source_match", "Worker source matches the retained snapshot."), path
+
+
+def probe(config, request):
+    connected = check("connected", "gateway_replied", "SSH gateway connected.")
+    profile = request.get("profile")
+    if profile is None:
+        return {"connection": connected}
+    items = request.get("cases", [])
+    if not isinstance(items, list) or not 1 <= len(items) <= 128:
+        raise ValueError("Probe requires 1–128 retained cases.")
+    try:
+        runner = runner_for(config)
+        provenance = profile_tools(config, runner, profile)
+        if not runner.TESTSUITE.is_dir():
+            raise ValueError("The worker's imported GCC suite is unavailable.")
+    except (OSError, ValueError, ImportError, AttributeError) as exc:
+        return {"connection": connected, "profile": check("blocked", "profile_prerequisite", str(exc))}
+    cases = {}
+    for item in items:
+        try:
+            cases[item["test"]], _ = case_source(runner.TESTSUITE, item)
+        except (OSError, ValueError) as exc:
+            cases[item["test"]] = check("blocked", "source_unreadable", str(exc))
+    return {"connection": connected, "profile": check("checked", "declared_prerequisites",
+            "Declared tool and header prerequisites checked. Compiler behavior remains unverified."),
+            "provenance": provenance, "cases": cases}
 
 
 def execute(config, directory):
     job=json.loads((directory/'request.json').read_bytes())
     result={'state':'completed','id':job['id'],'request_sha256':sha256(canonical(job)), 'cases':[]}
+    started = False
     try:
-        runner,provenance=runner_for(config)
-        if job.get('worker_provenance') is not None and job['worker_provenance'] != provenance:
-            raise ValueError('Worker tools changed after submission preflight')
-        result['provenance']=provenance
+        runner = runner_for(config)
+        fields = profile_fields(job["cases"][0]["case"])
+        if any(profile_fields(item["case"]) != fields for item in job["cases"]):
+            raise ValueError("Job contains different execution profiles.")
+        provenance = profile_tools(config, runner, fields)
+        result["provenance"] = provenance
+        pinned = job.get("worker_provenance")
+        if not matches_submission(pinned, provenance):
+            raise ValueError("Worker tools changed after submission preflight. Check the profile again.")
+        result["provenance"] = pinned
         # Compile from a private suite snapshot, never the mutable installed inputs.
         suite = directory / 'suite-snapshot'
         suite.mkdir()
@@ -93,12 +178,17 @@ def execute(config, directory):
         runner.TESTSUITE = suite
         result['suite_sha256'] = sha256(canonical(suite_inventory))
         publish(directory/'suite-manifest.json',suite_inventory)
-        for index, item in enumerate(job['cases']):
+        sources = []
+        for item in job["cases"]:
+            status, source = case_source(suite, item)
+            if status["state"] != "eligible":
+                raise ValueError(f'{item["case"]["source"]}: {status["message"]}')
+            sources.append(source)
+        publish(directory / "execution.json", {"state": "running"})
+        started = True
+        for index, (item, source) in enumerate(zip(job["cases"], sources)):
             work=directory/('case-'+str(index));work.mkdir()
             case=dict(item['case'])
-            source=runner.TESTSUITE.joinpath(*relative(case['source']).parts)
-            if runner.TESTSUITE.resolve() not in source.resolve().parents or source.is_symlink() or sha256(source.read_bytes())!=item['source_sha256']:
-                raise ValueError('Worker test source differs from submitted snapshot: '+case['source'])
             try:
                 outcome,native=runner.compile_source(case,work)
             except Exception:
@@ -120,16 +210,15 @@ def execute(config, directory):
             if len(canonical(result))>LIMIT: raise ValueError('Result exceeds collection limit; all artifacts remain in remote job directory')
     except Exception as exc:
         (directory/'worker-error.log').write_text(traceback.format_exc())
-        result={'state':'error','id':job['id'],'message':str(exc)+'; available evidence retained in the remote job spool'}
+        result = {"state": "error" if started else "preflight_failed", "id": job["id"],
+                  "request_sha256": sha256(canonical(job)), "message": str(exc)[:2048],
+                  "observed_provenance": result.get("provenance")}
     publish(directory/'response.json',result)
 
 
 def gateway(config_path,config,request):
-    if request.get('action')=='probe':
-        try:
-            _,provenance=runner_for(config)
-            return {'state':'ready','provenance':provenance}
-        except Exception as exc:return {'state':'unavailable','message':str(exc)}
+    if request.get("action") == "probe":
+        return probe(config, request)
     if request.get('action')!='submit':raise ValueError('Unknown gateway operation')
     job=request['job'];ticket=job['id']
     if not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket):raise ValueError('Invalid job identity')
@@ -161,7 +250,9 @@ def gateway(config_path,config,request):
         if pid:
             try:os.kill(pid,0)
             except ProcessLookupError:return {'state':'unknown','message':'Worker exited before completion; evidence retained remotely'}
-        return {'state':'running' if pid else 'unknown'}
+        if not pid:
+            return {"state": "unknown"}
+        return {"state": "running" if (directory / "execution.json").exists() else "preflighting"}
 
 
 def main():

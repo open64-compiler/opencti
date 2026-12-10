@@ -1,0 +1,87 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worker readiness and preflight — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="worker-readiness-and-preflight">Worker readiness and preflight</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>A working connection tells OpenCTI it can speak to a worker. Before enabling a RISC-V submission, OpenCTI also checks the selected profile and each captured test source. All known tests remain visible in **Submit tests**, with a reason beside cases that cannot be selected.</p>
+<h2 id="check-a-risc-v-profile">Check a RISC-V profile</h2>
+<ol>
+<li>Configure SSH and the paired gateway as described in the</li>
+</ol>
+<p>   <a href="riscv-regression.html">RISC-V dashboard guide</a>. Update the MacBook and worker    checkouts together for profile and source checks.</p>
+<ol>
+<li>Choose **RISC-V verification computer** and select a compiler profile.</li>
+</ol>
+<p>   The profile identifies coverage, ISA, ABI and optimization, for example    <code>compile / rv64gc / lp64d / -O0</code>.</p>
+<ol>
+<li>Click **Check worker prerequisites**. The page shows the connection</li>
+</ol>
+<p>   and profile status next to the selected target. For a blocked test,    read the reason below its filename.</p>
+<ol>
+<li>Select the cases with enabled checkboxes and submit. The check applies to</li>
+</ol>
+<p>   that profile for five minutes. A new profile or changed retained descriptor    needs its own check. Refresh the catalog or check again if the receipt expires.</p>
+<ol>
+<li>Use **Run matrix** to follow the ticket. **Checking worker and sources**</li>
+</ol>
+<p>   precedes **Running**. If a final check fails, use **Results** on the    **Preflight failed** row to inspect the new attempt&#x27;s artifacts.</p>
+<table><thead><tr><th>What the dashboard says</th><th>Meaning</th><th>What to do</th></tr></thead><tbody>
+<tr><td>SSH worker not configured</td><td>The local service has no private worker configuration.</td><td>Configure the local worker alias and remote gateway paths.</td></tr>
+<tr><td>SSH gateway unavailable</td><td>The client could not confirm the connection or receive a usable gateway response.</td><td>Check the host key, authorization, SSH alias, Python, and gateway path.</td></tr>
+<tr><td>SSH gateway connected, profile blocked</td><td>The gateway replied. The selected coverage, ISA, ABI, or its declared tools or headers did not pass preflight.</td><td>Read the profile message and correct the worker installation or choose a supported profile.</td></tr>
+<tr><td>Worker source differs or is missing</td><td>The profile passed its declared checks, but that test&#x27;s source differs from the retained bytes or is absent.</td><td>Restore the matching GCC suite on the worker. Other eligible cases in the profile remain selectable.</td></tr>
+<tr><td>No retained source snapshot</td><td>The imported result has no captured source to bind a new attempt to.</td><td>Reimport with the matching suite using <code>--suite</code>. Keep the original import available for inspection.</td></tr>
+<tr><td>Profile and source checks expired</td><td>The previous observation is too old for a new submission.</td><td>Check worker prerequisites again.</td></tr>
+<tr><td>Preflight failed</td><td>The job was accepted, but a worker check failed before compilation started.</td><td>Open Results and read <code>preflight.json</code>. Correct the condition, check again, and submit a new attempt.</td></tr>
+<tr><td>Connection unknown</td><td>An existing job could not be observed. Its outcome is unknown.</td><td>Reconnect and let OpenCTI continue polling the same ticket.</td></tr>
+</tbody></table>
+<h2 id="what-each-provider-checks">What each provider checks</h2>
+<p>**RISC-V SSH.** The gateway checks the supported coverage, ISA, ABI and optimization combination, the executable paths for that coverage, and the required headers and directories. For C++ cases it also checks the libc++ include directory. For every case in the selected profile it compares the installed source with the original captured SHA-256. These are prerequisite and identity checks. They neither compile a test nor certify instruction semantics, runtime support, shared-library closure or the contents of the sysroot. The adapter supports the existing compile and frontend-WHIRL screens.</p>
+<p>**Local Docker.** With a registered worker image selected, **Check worker prerequisites** inspects the local engine and pinned image, including their platform. The result is advisory. Launch checks the engine and image again and runs the compiler or harness preflight in the selected worker environment.</p>
+<p>**H20 / Slurm.** A test with a registered toolchain and target binding can be queued. The allocated worker checks the actual node, assigned GPU count, model and compute capability, and CUDA compiler before starting the workload. The dashboard describes the allocation check as deferred while browsing or queueing.</p>
+<h2 id="interaction-design-for-cross-compilers">Interaction design for cross compilers</h2>
+<p>This design applies to future plans that bind a cross compiler to a build worker and runtime verification to a separate target worker. The current RISC-V GCC profiles already run compile or frontend-WHIRL checks on their SSH build worker. They have no runtime phase or automatic fallback. If that SSH build worker is unavailable, the current profiles remain unavailable.</p>
+<p>In **Run settings**, show **Verification scope** with **Compile and run** and **Compile only**. Show the two prerequisites below it, using the registered worker name and observed status:</p>
+<ul>
+<li>**Build worker:** Linux build worker · Available · RISC-V cross compiler.</li>
+<li>**Runtime worker:** RISC-V target worker · Unreachable.</li>
+</ul>
+<p>Keep **Compile and run** selected if that is what the user requested. Disable its submit action and show **The RISC-V target worker is unavailable. You can compile now on the Linux build worker and run the generated program later.** Offer **Use compile only** as the primary action and **Check runtime worker** as the secondary action. Selecting **Use compile only** changes the scope and keeps the compiler, profile and selected cases that have a qualified compile plan. Show any cases that cannot compile independently and explain why, such as a test with only a runtime oracle. The user confirms by clicking **Submit compile-only run**. A saved group still stores the intended cases.</p>
+<table><thead><tr><th>Build worker</th><th>Runtime worker</th><th>Submit tests</th></tr></thead><tbody>
+<tr><td>Qualified</td><td>Qualified</td><td>Offer both scopes when the harness supports them.</td></tr>
+<tr><td>Qualified</td><td>Unavailable or unchecked</td><td>Recommend compile-only for cases with a qualified compile plan. Keep full verification disabled.</td></tr>
+<tr><td>Unavailable or incompatible</td><td>Any state</td><td>Block both scopes and show the build prerequisite that needs attention.</td></tr>
+<tr><td>Qualified, but no independent compile plan</td><td>Unavailable</td><td>Keep the case visible and unavailable, with its harness reason.</td></tr>
+</tbody></table>
+<p>A qualified compile-only plan pins the cross compiler, target ISA and ABI, sysroot or required inputs, and its compile or inspection oracle. It never sends a run phase to the build worker. Results report the requested scope, the compile verdict, and **Runtime not run** for omitted runtime phases. Compile-only results compare with equivalent compile-only history. Compile-only success cannot replace a runtime baseline or resolve an earlier runtime failure.</p>
+<p>When the target returns, **Run on target** can start a linked attempt from the verified compiled artifact if its format, ABI and runtime dependencies match. When the harness cannot use that artifact independently, offer **Submit compile and run** as a new full attempt with the same case selection. Preserve the original compile results and show the runtime outcome separately.</p>
+<h2 id="what-opencti-retains">What OpenCTI retains</h2>
+<p>For RISC-V, local submission verifies a fresh profile receipt, eligible case, and unchanged retained descriptor. The durable request pins the runner and relevant executable hashes and the selected source digests. The worker creates a separate suite snapshot and checks **all** selected sources before starting any case in the batch. A drifted tool or source stops the batch.</p>
+<p>The local results store keeps a new inspection-only attempt for each requested case when final preflight fails. Its status is **unrun** and the run is **incomplete**, with no compiler pass/fail totals. <code>preflight.json</code> contains the request identity and diagnostic, and includes observed tool identity when available. <code>submission.json</code> records the original attempt reference and the submitted case and source digest. Original attempts and baselines are immutable. A transport failure retains the ticket for polling and has no compiler verdict.</p>
+<h2 id="provider-contract">Provider contract</h2>
+<p>The catalog can carry a structured status with <code>state</code>, <code>code</code>, and <code>message</code> on the machine, compiler profile and test case. Case checks identify the machine and compiler. The browser displays them for the active selection. The existing <code>choices</code> list controls which cases can be selected, but the server independently checks submission eligibility. A catalog-only service has no execution choices.</p>
+<p>The authenticated RISC-V probe accepts <code>{&quot;compiler&quot;:&quot;PROFILE_ID&quot;}</code>. An empty request checks the gateway connection. The controller obtains all case descriptors and hashes from retained evidence and sends bounded batches to the SSH gateway. The gateway returns independent connection, profile and case checks. Its tool identities must agree across batches. The SSH submit action keeps its durable ticket and returns the same terminal receipt on retry.</p>
+<p>See <a href="../../validation/riscv_submission/README.md">local validation</a> for fixture coverage and pending live worker qualification.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

@@ -13,7 +13,7 @@ from . import demo_launch
 from .adapters import native_dsl
 from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
-from .backends.docker import PLATFORM, WORKER_LABEL as LOCAL_LABEL
+from .backends.docker import DockerWorker, PLATFORM, WorkerError, WORKER_LABEL as LOCAL_LABEL
 from .catalog import identity
 from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
@@ -25,6 +25,7 @@ from .records import StoreError
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
 from .submission_inventory import retained_tests
+from .worker_checks import check
 
 TICKET = "web-test-launch:"
 SAVED_GROUP = "web-test-group:"
@@ -113,6 +114,7 @@ class TestLauncher:
         self.store = store
         self.sources = sources
         self.labels = labels
+        self.docker_checks = {}
         self.presets = presets or {}
         self.h20 = h20
         self.demo = demo
@@ -207,14 +209,17 @@ class TestLauncher:
             default_machine = demo_launch.MACHINE["id"]
         else:
             machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": PLATFORM,
-                         "flags_hint": "Examples include -g and -fno-inline."}]
+                         "flags_hint": "Examples include -g and -fno-inline.",
+                         "status": check("unchecked", "docker_not_checked", "Docker engine and image are checked before launch."),
+                         **({} if self.catalog_only else {"probe_url": "/v1/test-launch/probe"})}]
             if queued_catalog:
                 machines.extend(queued_catalog["machines"])
                 default_machine = queued_catalog["default_machine"] or LOCAL
 
-        labels = [{"machine": machine, "id": key, "label": label}
+        labels = [{"machine": machine, "id": key, "label": label,
+                   **(self.docker_checks[key] if machine == LOCAL and key in self.docker_checks else {})}
                   for (machine, key), label in compilers.items()]
-        availability, statuses = {}, []
+        availability, case_checks, statuses = {}, {}, []
         for provider in self.external_providers:
             offered = provider.catalog()
             for machine in offered["machines"]:
@@ -223,6 +228,8 @@ class TestLauncher:
                     statuses.append(machine["status"])
             labels.extend(offered["compilers"])
             availability.update(offered.get("availability", {}))
+            for test, checks in offered.get("case_checks", {}).items():
+                case_checks.setdefault(test, []).extend(checks)
             for test, options in offered["choices"].items():
                 choices[test].extend(options)
         if self.catalog_only:
@@ -234,6 +241,7 @@ class TestLauncher:
                 "default_preset": DEFAULT_PRESET,
                 "tests": [{"id": test, "label": observed.get(test, {}).get("label", test), "group": unit, "choices": choices[test],
                            "histories": observed.get(test, {}).get('histories', []),
+                           **({"checks": case_checks[test]} if test in case_checks else {}),
                            "availability": ('Runnable with matching configuration' if choices[test] else
                              'Submission disabled for this results-only service.' if self.catalog_only else
                              availability.get(test, 'No qualified execution plan. Retained results remain available.'))}
@@ -498,7 +506,35 @@ class TestLauncher:
                     error = TICKET + "error:" + job["run_key"]
                     self.store.commit(error, [row("annotation", [error], {"message": str(exc)})])
 
+    def probe_local(self, body):
+        if self.catalog_only or self.demo:
+            raise APIError(403, "submission_disabled", "Local Docker checks require live submission mode.")
+        compiler = body.get("compiler")
+        if set(body) != {"compiler"} or not isinstance(compiler, str) or (LOCAL, compiler) not in self.available()[0]:
+            raise APIError(400, "unknown_profile", "Select a registered local worker image.")
+        connection = check("connected", "docker_engine_replied", "Local Docker engine responded.")
+        try:
+            worker = DockerWorker(compiler)
+        except ValueError as exc:
+            raise APIError(400, "unknown_profile", str(exc)) from exc
+        try:
+            worker.verify_runtime()
+        except WorkerError as exc:
+            if exc.code in {"docker_unavailable", "docker_not_local"}:
+                connection = check("unreachable", exc.code, str(exc))
+                status = check("unchecked", "image_unchecked", "The pinned image could not be checked.")
+            else:
+                status = check("blocked", exc.code, str(exc))
+        else:
+            status = check("checked", "docker_image_verified",
+                           "Pinned image and platform match. Compiler prerequisites are checked during launch.")
+        observation = {"connection": connection, "status": status}
+        self.docker_checks[compiler] = observation
+        return observation
+
     def resolve(self, path):
+        if path == "/v1/test-launch/probe":
+            return Route(write=self.probe_local, json_body=True)
         if path == "/v1/test-launch/catalog":
             return Route(read=self.catalog)
         if path == "/v1/test-launch/groups":

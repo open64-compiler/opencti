@@ -9,6 +9,7 @@ from .backends.h20_worker import LIMIT, PROFILE, logical
 from .launch_options import DEFAULT_PRESET, check_flags
 from .remote_gpu import CAMPAIGN, RemoteGpu, absolute, make_packet
 from .ssh_hosts import valid_host
+from .worker_checks import check
 from .store import canonical, sha256
 from tools.cti_reservation.protocol import NAME
 
@@ -85,7 +86,9 @@ class H20Launch:
                                           "preset": DEFAULT_PRESET, "editable": recipe["allow_overrides"]})
         return {
             "machines": [{"id": key, "label": site["label"], "platform": PROFILE["label"],
-                          "flags_hint": "Examples include -lineinfo and --use_fast_math."}
+                          "flags_hint": "Examples include -lineinfo and --use_fast_math.",
+                          "status": check("deferred", "allocation_required",
+                                          "Registered for queueing. GPU and CUDA checks run inside the Slurm allocation.")}
                          for key, site in self.machines.items()],
             "default_machine": self.default_machine,
             "tests": tests,

@@ -155,7 +155,12 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
             item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
                 checked => selectTests([test.id], checked)), caption);
-            if (!enabled) caption.append(element("small", test.choices.length ? "Unavailable for this worker, compiler or preset." : test.availability || "No matching plan", "launch-case-status"));
+            if (!enabled) {
+                const status = test.checks?.find(check => check.machine === machine.value && check.compiler === compiler.value);
+                const message = status?.message || (test.choices.length
+                    ? "Unavailable for this worker, compiler or preset." : test.availability || "No matching plan");
+                caption.append(element("small", message, "launch-case-status"));
+            }
             list.append(item);
         }
     }
@@ -206,12 +211,16 @@ function reset() { offset = 0; render(); }
 function updateFilters() {
     find("submit").textContent = submitLabel();
     const target = currentTarget();
-    find("worker-status").textContent = [target?.status?.message, ...(catalog.inventory_problems || [])].filter(Boolean).join(" ");
     find("check-worker").hidden = !target?.probe_url;
     find("optimization-field").hidden = Boolean(target?.simulated);
     find("flags-field").hidden = Boolean(target?.simulated);
     find("platform").textContent = target?.platform || "";
     optionList(compiler, catalog.compilers.filter(item => item.machine === machine.value), "No compiler configured");
+    const profile = catalog.compilers.find(item => item.machine === machine.value && item.id === compiler.value);
+    const status = [profile?.connection?.message || target?.status?.message, profile?.status?.message,
+        ...(catalog.inventory_problems || [])];
+    find("worker-status").textContent = [...new Set(status.filter(Boolean))].join(" ");
+
     const presets = new Set([catalog.default_preset]);
     for (const test of catalog.tests) {
         for (const choice of test.choices) {
@@ -376,7 +385,7 @@ find("check-worker").addEventListener("click", async () => {
     if (!endpoint) return;
     find("check-worker").disabled = true;
     try {
-        await api(endpoint, {});
+        await api(endpoint, compiler.value ? {compiler: compiler.value} : {});
         catalog = await api("/v1/test-launch/catalog");
         testsById = new Map(catalog.tests.map(test => [test.id, test]));
         updateFilters();

@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Worker readiness and preflight](worker-readiness.md): check connection, profile and case eligibility, and recover diagnostics from an unrun attempt.
+
 - [RISC-V retained results and SSH submissions](riscv-regression.md): read-only import, shared test inventory, worker prerequisites and separate remote attempts.
 
 - [Package A dashboard continuity](package-a-dashboard-continuity.md): coherent result states, retained-artifact inspection, failure-access fallbacks and fixture qualification with live replay gates still pending.

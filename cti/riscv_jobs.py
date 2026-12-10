@@ -16,12 +16,15 @@ from .ingest import Batch, row, BINARY_LIMIT
 from .launch_options import DEFAULT_PRESET
 from .ssh_hosts import valid_host
 from .records import canonical, identity
-from .riscv_import import relative
+from .riscv_import import profile_fields, relative
 from .store import sha256
+from .worker_checks import check
 
 PREFIX = 'riscv-ssh-job:'
 CAMPAIGN = 'riscv-ssh-submissions'
 LIMIT = 64 * 1024 * 1024
+CHECK_TTL = 300
+TERMINAL = {'completed', 'error', 'preflight_failed'}
 
 
 class RiscvJobs:
@@ -40,12 +43,13 @@ class RiscvJobs:
             for key in ('worker', 'worker_config'):
                 if not isinstance(self.config[key], str) or not self.config[key].startswith('/') or any(c in self.config[key] for c in '\n\r\0'):
                     raise ValueError('Worker and configuration paths must be absolute')
-        self.worker = {'state': 'not_configured', 'message': 'SSH worker not configured. Set up the verification computer connection; execution on this MacBook is disabled.'}
-        self.verified = 0
+        self.worker = check('not_configured', 'worker_unconfigured', 'SSH worker not configured. Set up the verification computer connection.')
+        self.checks = {}
         self.stop = Event()
         self.lock = Lock()
+        self.probe_lock = Lock()
         if self.config:
-            self.worker = {'state': 'unchecked', 'message': 'Verification computer configured; check SSH and prerequisites before submitting.'}
+            self.worker = check('unchecked', 'connection_unchecked', 'SSH connection has not been checked.')
             self.thread = Thread(target=self.poll, daemon=True)
             self.thread.start()
 
@@ -62,20 +66,80 @@ class RiscvJobs:
             if result.returncode or output.tell() > LIMIT: raise ValueError('SSH worker unavailable or response exceeded limit; check host key, authentication and configuration')
             output.seek(0)
             response = json.load(output)
-        if response.get('error'): raise ValueError(response['error'])
+        if response.get('error') and request['action'] != 'probe': raise ValueError(response['error'])
         return response
 
-    def probe(self):
-        if not self.config: return self.worker
-        try:
-            response = self.rpc({'action': 'probe'})
-            if response.get('state') != 'ready': raise ValueError(response.get('message', 'Worker prerequisites unavailable'))
-            self.worker = {'state': 'ready', 'message': 'SSH connected; required worker paths available. Execution is on the verification computer.', 'provenance': response.get('provenance', {})}
-            self.verified = time.monotonic()
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-            self.worker = {'state': 'unavailable', 'message': str(exc)}
-            self.verified = 0
-        return self.worker
+    def probe(self, profile=None):
+        if not self.config:
+            return self.worker
+        selected = {test: spec for (test, key), spec in self.descriptors().items()
+                    if key == profile and spec["source_sha256"]} if profile else {}
+        if profile is not None and not selected:
+            raise APIError(400, "unknown_profile", "Select a retained profile with captured source files.")
+        with self.probe_lock:
+            request = {"action": "probe"}
+            profile_check, cases, provenance = None, {}, None
+            try:
+                if selected:
+                    fields = profile_fields(next(iter(selected.values()))["case"])
+                    pending = [{"test": test, "case": {"source": spec["case"]["source"]},
+                                "source_sha256": spec["source_sha256"]} for test, spec in selected.items()]
+                    batches = [pending[i:i + 128] for i in range(0, len(pending), 128)]
+                else:
+                    batches = [None]
+                for batch in batches:
+                    response = self.rpc(request if batch is None else
+                                        {**request, "profile": fields, "cases": batch})
+                    self.worker = response.get("connection", check(
+                        "connected", "gateway_replied", "SSH gateway connected."))
+                    if "connection" not in response:
+                        profile_check = check("blocked", "gateway_protocol",
+                            response.get("error", "Update the SSH worker to support profile and source checks."))
+                        self.worker = check("connected", "gateway_protocol", profile_check["message"])
+                        self.checks.clear()
+                        break
+                    if batch is None:
+                        break
+                    profile_check = response["profile"]
+                    if profile_check["state"] != "checked":
+                        break
+                    if provenance is not None and provenance != response["provenance"]:
+                        profile_check = check("blocked", "profile_changed", "Worker tools changed during the check. Check again.")
+                        break
+                    provenance = response["provenance"]
+                    if set(response["cases"]) != {item["test"] for item in batch}:
+                        profile_check = check("blocked", "gateway_protocol", "Worker returned the wrong case set.")
+                        break
+                    cases.update(response["cases"])
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                self.worker = check("unreachable", "gateway_unavailable", str(exc))
+                self.checks.clear()
+                return self.worker
+            if profile is not None:
+                self.checks[profile] = {"status": profile_check, "cases": cases, "provenance": provenance,
+                    "fingerprints": {test: sha256(canonical(spec)) for test, spec in selected.items()},
+                    "expires": time.monotonic() + CHECK_TTL}
+            return {**self.worker, "profile": profile_check}
+
+    def profile_status(self, receipt):
+        if self.worker["state"] != "connected":
+            return self.worker
+        if receipt is None:
+            return check("unchecked", "profile_unchecked", "Check prerequisites for the selected profile.")
+        if receipt["expires"] <= time.monotonic():
+            return check("stale", "profile_expired", "Profile and source checks expired. Check again.")
+        return receipt["status"]
+
+    def eligibility(self, spec, receipt):
+        if not spec["source_sha256"]:
+            return check("blocked", "capture_missing", "No retained source snapshot. Reimport with the matching suite.")
+        status = self.profile_status(receipt)
+        if status["state"] != "checked":
+            return status
+        test = spec["test"]
+        if receipt["fingerprints"].get(test) != sha256(canonical(spec)):
+            return check("unchecked", "case_changed", "Retained case changed. Check worker prerequisites again.")
+        return receipt["cases"][test]
 
     def descriptors(self):
         cases = {}
@@ -92,34 +156,35 @@ class RiscvJobs:
                 if not entries.get('case/result.json'): continue
                 case = json.loads(source.read_object(entries['case/result.json'], BINARY_LIMIT))
                 source_digest = entries.get('source/' + case['source'])
-                profile = 'riscv-' + sha256(canonical([case.get(k) for k in ('coverage','march','abi','optimization')]))[:20]
+                profile = 'riscv-' + sha256(canonical(profile_fields(case)))[:20]
                 cases[key[2], profile] = {'case': case, 'source_sha256': source_digest, 'original_attempt': aid,
                                          'profile': profile, 'test': key[2]}
         return cases
 
     def catalog(self):
         descriptors = self.descriptors()
-        fresh = self.worker['state']=='ready' and time.monotonic()-self.verified < 300
-        choices, compilers = {}, {}
+        choices, compilers, availability, case_checks = {}, {}, {}, {}
         for (test, profile), spec in descriptors.items():
-            if not spec['source_sha256']: continue
-            compilers[profile] = 'Verification candidate · ' + ' / '.join(str(spec['case'].get(k,'')) for k in ('coverage','march','abi','optimization'))
-            if fresh: choices.setdefault(test, []).append({'machine':self.machine_id,'compiler':profile,'preset':DEFAULT_PRESET,'editable':False})
-        worker = self.worker if fresh or self.worker['state']!='ready' else {'state':'stale','message':'Worker prerequisite check expired; check again before submitting.'}
-        availability = {}
-        for (test, _), spec in descriptors.items():
+            receipt = self.checks.get(profile)
             if spec["source_sha256"]:
-                availability[test] = worker["message"]
-            else:
-                availability.setdefault(test, "The retained case has no source snapshot. Reimport it with the matching suite.")
+                label = "Verification candidate · " + " / ".join(map(str, profile_fields(spec["case"])))
+                compilers[profile] = {"machine": self.machine_id, "id": profile, "label": label,
+                                      "status": self.profile_status(receipt)}
+            status = self.eligibility(spec, receipt)
+            case_checks.setdefault(test, []).append({"machine": self.machine_id, "compiler": profile, **status})
+            availability.setdefault(test, status["message"])
+            if status["state"] == "eligible":
+                choices.setdefault(test, []).append({"machine": self.machine_id, "compiler": profile,
+                                                       "preset": DEFAULT_PRESET, "editable": False})
+        worker = self.worker
         return {
             "machines": [{"id": self.machine_id,
                           "label": (self.config or {}).get("label", "RISC-V verification computer"),
                           "platform": "RISC-V GCC verification", "status": worker,
                           "probe_url": "/v1/riscv/probe", "submission_url": "/v1/riscv/submissions"}],
             "choices": choices,
-            "compilers": [{"machine": self.machine_id, "id": key, "label": label}
-                          for key, label in compilers.items()],
+            "compilers": list(compilers.values()),
+            "case_checks": case_checks,
             "availability": availability,
             "worker": worker,
         }
@@ -137,11 +202,18 @@ class RiscvJobs:
             if previous:
                 if previous['selection'] != selection: raise APIError(409,'request_changed','Submission identity already has different tests')
                 return {'id':ticket,'state':previous['state']}
-            available = self.catalog()
-            if any(not any(c['compiler']==profile for c in available['choices'].get(test,[])) for test in tests):
-                raise APIError(409,'worker_unavailable',available['worker']['message'])
             descriptors = self.descriptors()
-            request = {'id':ticket,'worker_provenance':self.worker.get('provenance',{}),'cases':[descriptors[t,profile] for t in sorted(tests)]}
+            receipt = self.checks.get(profile)
+            items = []
+            for test in sorted(tests):
+                spec = descriptors.get((test, profile))
+                if spec is None:
+                    raise APIError(409, "worker_unavailable", "The retained test is unavailable for this profile.")
+                status = self.eligibility(spec, receipt)
+                if status["state"] != "eligible":
+                    raise APIError(409, status["code"], f'{test}: {status["message"]}')
+                items.append(spec)
+            request = {"id": ticket, "worker_provenance": receipt["provenance"], "cases": items}
             self.save(ticket, {'selection':selection,'request':request,'state':'queued','worker_fingerprint':sha256(canonical(self.config)),'version':1})
         return {'id':ticket,'state':'queued'}
 
@@ -154,7 +226,7 @@ class RiscvJobs:
     def advance(self, ticket):
         with self.lock:
             job = self.job(ticket)
-            if not job or job['state'] in ('completed','error'): return
+            if not job or job['state'] in TERMINAL: return
             try:
                 if job.get('worker_fingerprint') != sha256(canonical(self.config)):
                     raise ValueError('Worker configuration changed; reconcile the original job before selecting a new worker')
@@ -163,7 +235,10 @@ class RiscvJobs:
                     self.collect(ticket, job, response)
                     return
                 state = response.get('state')
-                if state not in ('running','unknown','error'): raise ValueError('Invalid worker state')
+                if state == "preflight_failed":
+                    self.collect_preflight(ticket, job, response)
+                    return
+                if state not in ('preflighting','running','unknown','error'): raise ValueError('Invalid worker state')
                 next_job = {**job,'state':state,'error':response.get('message')}
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
                 next_job = {**job,'state':'unknown','error':str(exc)}
@@ -209,11 +284,39 @@ class RiscvJobs:
         self.store.commit('riscv-collection:'+ticket,batch.records,batch.objects)
         self.save(ticket,{**job,'state':'completed','version':job['version']+1})
 
+    def collect_preflight(self, ticket, job, response):
+        if response.get("id") != ticket or response.get("request_sha256") != sha256(canonical(job["request"])):
+            raise ValueError("Preflight receipt does not match the submitted request.")
+        message = response.get("message")
+        if not isinstance(message, str) or not 1 <= len(message) <= 2048:
+            raise ValueError("Invalid preflight diagnostics.")
+        batch = Batch()
+        batch.add("campaign", [CAMPAIGN], {"label": "RISC-V verification submissions", "group": "riscv-remote"})
+        run = [CAMPAIGN, "web-" + ticket]
+        batch.add("run", run, {"label": "Remote RISC-V " + ticket[:8], "state": "incomplete",
+                               "options": {"Profile": job["selection"]["profile"]}})
+        for item in job["request"]["cases"]:
+            test = item["test"]
+            label = item["case"]["source"]
+            key = [*run, test, "original"]
+            batch.add("test", [CAMPAIGN, test], {"label": label})
+            batch.add("attempt", key, {"label": label, "status": "unrun", "category": "inspection_only",
+                "preservation": "inspection_only", "test_scope": item["profile"],
+                "provenance": {"source": "SSH worker preflight", "sha256": response["request_sha256"]}})
+            batch.artifact(key, {"preflight.json": canonical(response), "submission.json": canonical(item)},
+                           requirements=[{"name": "Preflight failed before the compiler started"}])
+        self.store.commit("riscv-collection:" + ticket, batch.records, batch.objects)
+        self.save(ticket, {**job, "state": "preflight_failed", "error": message, "version": job["version"] + 1})
+
     def recent(self):
-        jobs=[(r['key'][0][len(PREFIX):],r['data']) for r in self.store.records() if r['kind']=='annotation' and r['key'][0].startswith(PREFIX)]
-        return [{'id':ticket,'compiler':'RISC-V verification candidate','tests':j['selection']['tests'],'machine':'Verification computer (SSH)',
-            'state':j['state'],'results':'/?run='+identity('run',[CAMPAIGN,'web-'+ticket]) if j['state']=='completed' else None,
-            'totals':None,'slurm_job':None,'observed':None,'error':j.get('error')} for ticket,j in jobs]
+        jobs = {r["key"][0][len(PREFIX):]: r["data"] for r in self.store.records()
+                if r["kind"] == "annotation" and r["key"][0].startswith(PREFIX)}
+        return [{"id": ticket, "compiler": "RISC-V verification candidate", "tests": job["selection"]["tests"],
+                 "machine": "Verification computer (SSH)", "state": job["state"],
+                 "results": "/?run=" + identity("run", [CAMPAIGN, "web-" + ticket])
+                            if job["state"] in {"completed", "preflight_failed"} else None,
+                 "totals": None, "slurm_job": None, "observed": None, "error": job.get("error")}
+                for ticket, job in reversed(jobs.items())]
 
     def poll(self):
         while not self.stop.wait(3):
@@ -221,11 +324,17 @@ class RiscvJobs:
             except (OSError, ValueError): continue
             for job in jobs:
                 if self.stop.is_set(): return
-                if job['state'] not in ('completed','error'):
+                if job['state'] not in TERMINAL:
                     try: self.advance(job['id'])
                     except (OSError, ValueError): pass
 
+    def probe_request(self, body):
+        profile = body.get("compiler")
+        if set(body) - {"compiler"} or (profile is not None and not isinstance(profile, str)):
+            raise APIError(400, "invalid_probe", "Choose a compiler profile to check.")
+        return self.probe(profile)
+
     def resolve(self,path):
-        if path=='/v1/riscv/probe': return Route(write=lambda _: self.probe(),json_body=True)
+        if path=='/v1/riscv/probe': return Route(write=self.probe_request,json_body=True)
         if path=='/v1/riscv/submissions': return Route(read=lambda:{'jobs':self.recent()},write=self.submit,json_body=True)
         return None
