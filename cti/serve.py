@@ -18,6 +18,7 @@ from .classic_annotations import ClassicAnnotations
 from .classic_details import ClassicDetails
 from .classic_failures import ClassicFailures
 from .classic_schedules import ClassicSchedules
+from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
 from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
@@ -32,28 +33,12 @@ from .store import Store, StoreError, read_file
 from .test_launcher import DEFAULT_PRESET, TestLauncher
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PORT = 8765
 LAUNCH_LINK = '<a class="nav-link" href="/launch">Submit tests</a>'
 CLASSIC_SCHEDULE_LINK = '<a class="nav-link" href="/classic-schedule">Classic schedules</a>'
 
 
 def load_port(path):
-    if path is None:
-        return DEFAULT_PORT
-    path = path.resolve(strict=True)
-    # Do not use repository-relative state or store deployment settings in the checkout.
-    if path == ROOT or ROOT in path.parents:
-        raise ValueError("configuration must be outside the source checkout")
-    values = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(values, dict) or values.keys() - {"port"}:
-        raise ValueError("configuration must be an object with an optional port")
-    return valid_port(values.get("port", DEFAULT_PORT))
-
-
-def valid_port(value):
-    if type(value) is not int or not 0 <= value <= 65535:
-        raise ValueError("port must be an integer from 0 to 65535")
-    return value
+    return load_config(path)[0]
 
 
 def routes():

@@ -114,7 +114,7 @@ class NativeHarness:
         self.store = store
         self.plan = plan
         self.dsl = plan["schema"] == native_dsl.PLAN
-        self.worker = native_dsl.worker_for(plan["image_id"]) if self.dsl else worker_for(plan, DockerWorker)
+        self.worker = native_dsl.worker_for(plan["image_id"], plan.get("resources")) if self.dsl else worker_for(plan, DockerWorker)
         self.packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
         self.entries = archive_entries(self.packet, allow_links=True)
         self.scope = sha256(canonical(str(store.root.resolve())))
@@ -173,6 +173,8 @@ class NativeHarness:
                   "files": recipe["files"], "tools": tools}
         if self.capture_limit != BINARY_LIMIT:
             replay["capture_limit"] = self.capture_limit
+        if "resources" in self.plan:
+            replay["resources"] = self.plan["resources"]
         if acknowledge:
             details["native_replay"] = {**replay, "application": True} if recipe.get("application") else replay
         if acknowledge and master in masters:

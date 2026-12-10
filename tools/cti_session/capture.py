@@ -7,6 +7,8 @@ import re
 import shutil
 import tarfile
 
+from cti.worker_profiles import resources
+
 PHASES = ("frontend", "lower", "inspect-ir", "codegen", "compile", "run", "compare")
 
 
@@ -83,7 +85,7 @@ def normalize(spec):
         raise SessionError('Session specs cannot choose runtime resource IDs or existing volumes')
     allowed = {'schema', 'attempt_id', 'platform', 'image', 'trees', 'work_tree', 'test_directory',
                'environment', 'requirements', 'external_requirements', 'cpu_features',
-               'capture_profile', 'capture_files', 'capture_root', 'phases'}
+               'capture_profile', 'capture_files', 'capture_root', 'phases', 'resources'}
     if set(spec) - allowed:
         raise SessionError('Unsupported session fields: ' + ', '.join(sorted(set(spec) - allowed)))
     if not isinstance(spec.get('attempt_id'), str) or not spec['attempt_id'].strip():
@@ -94,6 +96,14 @@ def normalize(spec):
         raise SessionError('An immutable sha256 image ID is required; tags are not accepted')
     if spec.get('platform') not in ('linux/arm64', 'linux/amd64'):
         raise SessionError('Supported execution platforms: linux/arm64 and linux/amd64')
+    if "resources" in spec:
+        profile = spec["resources"]
+        try:
+            if not isinstance(profile, dict) or profile.get("platform") != spec["platform"]:
+                raise ValueError("resource platform mismatch")
+            resources(profile, expanded=True)
+        except ValueError as exc:
+            raise SessionError("Invalid pinned session resources") from exc
     trees = spec.get('trees', [])
     ids, destinations = set(), set()
     forbidden = ('/bin', '/sbin', '/usr', '/lib', '/lib64', '/etc', '/proc', '/sys', '/dev',

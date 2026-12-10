@@ -14,15 +14,16 @@ from .adapters import native_dsl, regression_suite
 from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
 from .adapters.native_recipe import build_recipe
 from .adapters.native_regression import Options, helper
-from .backends.docker import DockerWorker, PLATFORM, WorkerError
+from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
+from .config import OPEN64_DSL, load_config
 from .distribution import NATIVE_RELEASE
 from .ingest import BINARY_LIMIT, Batch
 from .records import SHA256, StoreError
 from .registries import registry
 from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regular
 from .store import Store, canonical, sha256
-from .worker_profiles import application_preflight, build_preflight, cross_build, load_profile, regression_preflight, resources
+from .worker_profiles import application_preflight, build_preflight, cross_build, load_profile, regression_preflight, resources, worker_for
 
 PLAN = "opencti.native-regression-plan/v1"
 LOCAL_PLAN = "opencti.native-local-plan/v1"
@@ -152,7 +153,13 @@ def reject_perl_inputs(entries):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
-                 regression_only=False):
+                 regression_only=False, resource_policy=None):
+    if resource_policy is None:
+        _, resource_policy = load_config()
+    if compile_profile is not None:
+        compile_profile = cross_build(compile_profile)
+    if resource_profile is not None:
+        resource_profile = resources(resource_profile)
     if compile_profile is not None or resource_profile is not None:
         if trusted_legacy_options or stock_defaults:
             fail("incompatible_profile", "Worker profiles require literal native options")
@@ -170,14 +177,22 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
         if NATIVE_RELEASE:
             reject_perl_inputs(entries)
-        catalog = native_dsl.resolve(entries)
-        worker = native_dsl.worker_for(image)
+        profile = resource_policy.effective(OPEN64_DSL)
+        phase_settings = ({"default_timeout": resource_policy.dsl_default_timeout(profile),
+                           "phase_limit": profile["phase_timeout_seconds"]} if profile else {})
+        catalog = native_dsl.resolve(entries, **phase_settings)
+        worker = native_dsl.worker_for(image, profile)
+        if any(test["recipe"]["dsl"]["target"].startswith("linux/")
+               and test["recipe"]["dsl"]["target"] != worker.platform for test in catalog["tests"]):
+            fail("dsl_platform_mismatch", "The DSL CPU target must match the Local Docker worker platform")
         tools = sorted({path for test in catalog["tests"] for path in test["recipe"]["dsl"]["tools"]})
         native_dsl.check_worker(worker, tools)
         packet = pack(entries)
-        plan = {"schema": native_dsl.PLAN, "image_id": image, "platform": PLATFORM,
+        plan = {"schema": native_dsl.PLAN, "image_id": image, "platform": worker.platform,
                 "inputs_sha256": sha256(packet), "manifest_sha256": sha256(file_bytes(entries, native_dsl.MANIFEST)),
                 **catalog}
+        if profile is not None:
+            plan["resources"] = profile
         return pin_plan(store, packet, plan)
     native_only = not (trusted_legacy_options or stock_defaults)
     if not native_only and any(entry.link for entry in entries.values()):
@@ -196,15 +211,16 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
     after = dict(setting(value, f"-x #{number}") for number, value in enumerate(late, 1))
-    worker_args = {}
-    if resource_profile is not None:
-        worker_args["limits"] = resources(resource_profile)
-        worker_args["platform"] = resource_profile.get("platform", PLATFORM)
+    platform = (compile_profile or (qualification or {}).get("worker") or {}).get("platform")
+    worker_profile = resource_policy.effective(platform=platform, explicit=resource_profile)
+    worker_plan = {"image_id": image}
+    if worker_profile is not None:
+        worker_plan["resources"] = worker_profile
     if compile_profile is not None:
-        worker_args["platform"] = cross_build(compile_profile)["platform"]
+        worker_plan["compile_profile"] = compile_profile
     if qualification is not None:
-        worker_args["platform"] = qualification["worker"]["platform"]
-    worker = DockerWorker(image, **worker_args)
+        worker_plan["regression_worker"] = qualification["worker"]
+    worker = worker_for(worker_plan, DockerWorker)
     if not trusted_legacy_options:
         primary = opt_assignments(entries, "run.opt")
         extra = opt_assignments(entries, "extra.opt")
@@ -234,9 +250,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)
     if qualification is not None:
         regression_suite.attach(catalog, qualification)
-    if resource_profile is not None:
+    if worker_profile is not None:
         for test in catalog["tests"]:
-            test["phase_timeout_seconds"] = resource_profile["phase_timeout_seconds"]
+            test["phase_timeout_seconds"] = worker_profile["phase_timeout_seconds"]
     if compile_profile is not None:
         for test in catalog["tests"]:
             if test.get("driver", "regression") != "regression" or any(
@@ -251,7 +267,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                  for tool in build_recipe(test, entries, native_only=True).get("tools", [])}
         if qualification is not None:
             regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
-        elif compile_profile is None and resource_profile and all(
+        elif compile_profile is None and worker_profile and all(
                 test.get("driver") == "application" for test in catalog["tests"]):
             application_preflight(worker, uuid.uuid4().hex)
         elif compile_profile is None:
@@ -263,17 +279,15 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         if state != "exited" or code != 0:
             fail("application_make_unavailable", "The pinned application worker must provide GNU Make")
     schema = LOCAL_PLAN if any(test.get("driver") for test in catalog["tests"]) else PLAN
-    plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
+    plan = {"schema": schema, "image_id": image, "platform": worker.platform, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
     if qualification is not None:
         plan.update(regression_worker=qualification["worker"], platform=qualification["worker"]["platform"])
     if compile_profile is not None:
         plan.update(compile_profile=compile_profile, platform=compile_profile["platform"])
-    if resource_profile is not None:
-        plan["resources"] = resource_profile
-        if compile_profile is None:
-            plan["platform"] = resource_profile.get("platform", PLATFORM)
+    if worker_profile is not None:
+        plan["resources"] = worker_profile
     if generation is not None:
         plan["adoption_generation"] = generation[1]
     return pin_plan(store, packet, plan)
@@ -356,6 +370,7 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, type=Path)
+    parser.add_argument("--config", type=Path, help="OpenCTI configuration file for new plans")
     actions = parser.add_subparsers(dest="action", required=True)
     resolve = actions.add_parser("resolve", help="resolve and pin a stock or Open64 DSL packet")
     resolve.add_argument("--archive", type=Path, required=True)
@@ -393,7 +408,8 @@ def main(argv=None):
                     fail("invalid_git_inputs", "Supply the Git input root, exact revision and tracked input paths")
                 raw = pack(capture_git_inputs(args.git_input_root, args.git_revision, args.git_input,
                                               archive_entries(raw, allow_links=True)))
-            result = resolve_plan(store, raw, args.image, args.early, args.late,
+            _, policy = load_config(args.config)
+            result = resolve_plan(store, raw, args.image, args.early, args.late, resource_policy=policy,
                                   trusted_legacy_options=args.trusted_legacy_options, generation=generation,
                                   native_only=args.native_only, stock_defaults=args.stock_defaults,
                                   compile_profile=load_profile(args.compile_profile, "compile") if args.compile_profile else None,

@@ -160,6 +160,8 @@ def payload(store, attempt_id, plan, roles):
         "capture_profile": "phase4-open64-dsl" if dsl else "phase3-native" if native else "phase2-local", "capture_files": roles,
         "requirements": requirements,
     }
+    if "resources" in plan:
+        spec["resources"] = {**plan["resources"], "platform": plan["platform"]}
     return spec, bundle_bytes("opencti.session-bundle/v1", {"attempt_id": attempt_id},
                               {**blobs, "session.json": document(spec)})
 

@@ -2,6 +2,8 @@
 
 [Documentation home](index.md)
 
+[Configure default resource limits](resource-policy.md) once for newly resolved Local Docker and Open64 DSL plans.
+
 For the approved RISC-V build fallback, portable Git inputs, application resource profiles and cutover checks, see [the cutover validation guide](../../validation/cutover/README.md).
 
 ## Local Docker regression with TM.py

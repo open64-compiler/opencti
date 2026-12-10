@@ -6,6 +6,8 @@ import re
 from .backends.docker import DockerWorker, LIMITS, PLATFORM
 
 PLATFORMS = {PLATFORM, "linux/arm64"}
+MAX_CAPTURE_MIB = 256
+MAX_FILE_MIB = 512
 RISCV_ABIS = {"lp64", "lp64f", "lp64d"}
 RESOURCES = {
     "cpus": (1, 8), "memory_mib": (128, 8192), "pids": (32, 1024),
@@ -27,13 +29,19 @@ def load_profile(path, kind):
     return cross_build(value)
 
 
-def resources(value):
+def resource_ranges(*, expanded=False):
+    return {**RESOURCES, "file_mib": (8, MAX_FILE_MIB if expanded else 128),
+            "capture_mib": (2, MAX_CAPTURE_MIB if expanded else 32)}
+
+
+def resources(value, *, expanded=False):
+    ranges = resource_ranges(expanded=expanded)
     platform = value.get("platform", PLATFORM)
-    capture = value.get("capture_mib", 8)
-    if (type(capture) is not int or not 2 <= capture <= 32
-            or set(value) - {"platform", "capture_mib"} != set(RESOURCES) or not isinstance(platform, str) or platform not in PLATFORMS or any(type(value[key]) is not int or not low <= value[key] <= high
-                                           for key, (low, high) in RESOURCES.items())
-            or value["phase_timeout_seconds"] >= value["timeout_seconds"]):
+    values = {"capture_mib": 8, **{key: item for key, item in value.items() if key != "platform"}}
+    if (values.keys() != ranges.keys() or not isinstance(platform, str) or platform not in PLATFORMS
+            or any(type(values[key]) is not int or not low <= values[key] <= high
+                   for key, (low, high) in ranges.items())
+            or values["phase_timeout_seconds"] >= values["timeout_seconds"]):
         raise ValueError("Invalid resource profile or phase timeout exceeds the worker deadline")
     return value
 
@@ -100,7 +108,7 @@ def regression_preflight(worker, profile, owner, tools=()):
 def worker_for(plan, factory=DockerWorker):
     options = {}
     if "resources" in plan:
-        options["limits"] = resources(plan["resources"])
+        options["limits"] = resources(plan["resources"], expanded=True)
         options["platform"] = plan["resources"].get("platform", PLATFORM)
     if "compile_profile" in plan:
         options["platform"] = cross_build(plan["compile_profile"])["platform"]
@@ -108,5 +116,5 @@ def worker_for(plan, factory=DockerWorker):
         profile = plan["regression_worker"]
         options["platform"] = profile["platform"]
         if profile.get("core_mib"):
-            options["limits"] = {**LIMITS, "core_mib": profile["core_mib"]}
+            options["limits"] = {**options.get("limits", LIMITS), "core_mib": profile["core_mib"]}
     return factory(plan["image_id"], **options)

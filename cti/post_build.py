@@ -20,7 +20,7 @@ from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, ROOT
 from .native_catalog import prepare, resolve_plan
 from .native_harness import execute as execute_native
-from .serve import DEFAULT_PORT
+from .config import DEFAULT_PORT
 from .snapshots import Entry, pack
 from .store import Store, atomic_write, canonical, sha256
 from .worker_inputs import DEFAULT_OPTIONS, collect_artifacts
