@@ -1,0 +1,23 @@
+{
+  "perl_baseline": "6fa805bfcb28ed3ffd61efd952a4066b803f6857",
+  "checked_calendars": [
+    "reference",
+    "calendar_rollover",
+    "dst_forward",
+    "dst_backward"
+  ],
+  "failure_labels": 50,
+  "byte_identical_read_pages": [
+    "schedule",
+    "failures",
+    "filtered_failures",
+    "failure_import_form",
+    "known_failures",
+    "bulk_known_failures",
+    "shared_log_renderer"
+  ],
+  "single_and_bulk_known_failure_cache_parity": true,
+  "cache_refresh_parity": true,
+  "invalid_weekday_rejected": true,
+  "reference_log_sha256": "91a1273847f898a753930c1c5581961a20d1d8cc0a8ac02bfe565ac231135c4d"
+}

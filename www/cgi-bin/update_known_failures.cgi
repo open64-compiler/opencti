@@ -303,7 +303,7 @@ sub display_known_fails
          );
     }
 
-  print $q->endform;
+  print $q->end_form;
   print $q->end_html;
 }
 #------------------------------------------

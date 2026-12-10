@@ -565,7 +565,7 @@ sub display_page
       print $q->submit('doit', 'Import known failures'), ' from ';
       print qq(<input type=text name="from_schedule" size="80" value="&lt;/an/absolute/path/to/a/schedule/file&gt" onfocus="value=''">);
       # print $q->textfield('from_schedule', '', 80, 80),
-      print $q->endform;
+      print $q->end_form;
     }
   else
     { print qq(<a href="$full_url&import_known_failures=1">Import known failures</a>);
