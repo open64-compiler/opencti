@@ -1,0 +1,15 @@
+{
+  "perl_baseline": "2b9071863eaa4c92ec01fd582dbd4c95cc0cb69d",
+  "option_rows": 113,
+  "option_groups": {
+    "saved": 45,
+    "unsaved": 43
+  },
+  "result_rows": 48,
+  "legacy_trailing_at_labels_corrected": 38,
+  "historical_three_column_results": true,
+  "configured_cti_home_and_environment_override": true,
+  "malformed_rows_and_missing_files_reported": true,
+  "request_cannot_select_a_registry_path": true,
+  "markup_escaped": true
+}

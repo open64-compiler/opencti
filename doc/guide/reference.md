@@ -8,7 +8,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 
 ## Test-level customizable options
 
-[Source registry](../../conf/TestLevelCustomizableOptions.conf). The malformed literal key containing `TestLevelCustomizableOptions.conf:APP_LANG` is retained exactly as stored; do not assume it declares the ordinary `APP_LANG` key.
+[Source registry](../../conf/TestLevelCustomizableOptions.conf).
 
 | Name | Description |
 | --- | --- |
@@ -46,7 +46,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | `DWD` | Pathname to 'dwd' executable to run as part of tests that validate debug output of object files. Should be a full path. |
 | `INCLUDE_PATH` | List of include directories to pass on the command line (via -I...) when compiling tests. Any non-absolute path on this list will be expressed relative to the unit source directory.  |
 | `INSTRUMENTER_OPTIONS` | Additional options to pass to the IA64 static profile instrumenter (sin). |
-| `TestLevelCustomizableOptions.conf:APP_LANG` | Source language to be tested. Available choices for this variable are: "C", "CXX", "FORTRAN". This variable is inspected only by application driver. |
+| `APP_LANG` | Source language to be tested. Available choices for this variable are: "C", "CXX", "FORTRAN". This variable is inspected only by application driver. |
 | `LANG_TYPE` | Source language to be tested. Available choices for this variable are: "C", "CXX", "FORTRAN", "ASM", "ALL", and "EXPLICIT". This variable is currently inspected only by the regression driver; if LANG_TYPE is set to C, the driver will select only C tests (based on suffixes listed in EXT_TO_FE) when collecting tests to execute from the unit source directory.  If LANG_TYPE is ALL then the driver will search for tests in any language.  If LANG_TYPE is EXPLICIT then no searching is done and only tests explicitly listed in a list file are selected.  Tests that are in a list file will always be included regardless of the LANG_TYPE setting. |
 | `LANG` | The LANG environment variable, read by the compiler, controls the locale used while processing the source files, as well as gating a few other FE-related features. This typically influences how error and warning messages are delivered to the user. |
 | `LD` | Name of linker wrapper or executable. Must be an absolute path. Note that this control variable is used only in those cases where the linker is invoked directly by CTI, as opposed to being implicitly invoked via a front end. |

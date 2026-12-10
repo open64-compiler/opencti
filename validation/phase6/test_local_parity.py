@@ -38,14 +38,14 @@ class LocalParityTests(HTTPHarness, unittest.TestCase):
             self.assertEqual(response.status, 200)
             return response.read().decode()
 
-    def test_reference_reports_malformed_source_row_verbatim(self):
+    def test_reference_serves_customizable_options_and_result_types(self):
         server = self.start_server(make_server(0, self.store.root))
         status, _, body = self.call(server, "GET", "/v1/registries/options")
         entries = body["data"]
         self.assertEqual(status, 200)
-        self.assertIn("CC_OPTIONS", {item["key"] for item in entries["entries"]})
-        self.assertEqual(len(entries["issues"]), 1)
-        self.assertIn("TestLevelCustomizableOptions.conf:APP_LANG@", entries["issues"][0]["text"])
+        keys = {item["key"] for item in entries["entries"]}
+        self.assertTrue({"APP_LANG", "CC_OPTIONS"} <= keys)
+        self.assertEqual(entries["issues"], [])
         status, _, body = self.call(server, "GET", "/v1/registries/results")
         result = next(item for item in body["data"]["entries"] if item["key"] == "CompileErr")
         self.assertEqual((status, result["label"], result["properties"]), (200, "COMPILATION FAILURES", "CT_TRIAGEABLE"))
