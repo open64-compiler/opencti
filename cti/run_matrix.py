@@ -136,7 +136,8 @@ def activity_row(job):
         else:
             status = presentation["label"]
     else:
-        status = {"planned": "Queued", "error": "Needs attention"}.get(state, state.capitalize())
+        status = {"planned": "Queued", "error": "Needs attention", "preflighting": "Checking worker and sources",
+                  "preflight_failed": "Preflight failed"}.get(state, state.capitalize())
     target = job["machine"]
     if job["slurm_job"]:
         target += " · Slurm " + job["slurm_job"]

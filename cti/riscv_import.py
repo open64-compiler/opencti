@@ -18,6 +18,10 @@ from .store import Store, sha256
 MAX_TOTAL = 256 * 1024 * 1024
 
 
+def profile_fields(case):
+    return [case.get(field) for field in ("coverage", "march", "abi", "optimization")]
+
+
 def relative(value):
     path = PurePosixPath(value)
     if not value or path.is_absolute() or path.as_posix() != value or any(x in ('', '.', '..') for x in value.split('/')) or '\\' in value:

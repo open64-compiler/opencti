@@ -36,9 +36,70 @@ class SubmissionTests(unittest.TestCase):
         profile=next(iter(self.service.descriptors().values()))['profile']
         return {'request_id':'a'*32,'machine':'riscv-ssh','compiler':profile,'tests':[self.test],'preset':'Suite defaults','optimization':'','flags':''}
 
-    def ready(self):
-        self.service.config={'label':'Fixture worker'}
-        with patch.object(self.service,'rpc',return_value={'state':'ready','provenance':{'fixture':True}}):self.service.probe()
+    def ready(self, cases=None, state="checked"):
+        self.service.config = {"label": "Fixture worker"}
+        profile = self.selection()["compiler"]
+        if cases is None:
+            cases = {self.test: {"state": "eligible", "code": "source_match", "message": "Source matches."}}
+        reply = {"connection": {"state": "connected", "code": "gateway_replied", "message": "SSH connected."},
+                 "profile": {"state": state, "code": "profile_prerequisite", "message": "Check compiler."},
+                 "cases": cases, "provenance": {"fixture": True}}
+        with patch.object(self.service, "rpc", return_value=reply):
+            self.service.probe(profile)
+
+    def test_connected_gateway_with_missing_compiler_cannot_run(self):
+        self.ready(state="blocked")
+        catalog = self.service.catalog()
+        self.assertEqual(catalog["worker"]["state"], "connected")
+        self.assertEqual(catalog["compilers"][0]["status"]["state"], "blocked")
+        self.assertEqual(catalog["choices"], {})
+        with self.assertRaisesRegex(APIError, "Check compiler"):
+            self.service.submit(self.selection())
+
+    def test_profile_receipt_expires_at_submission(self):
+        self.ready()
+        selection = self.selection()
+        self.service.checks[selection["compiler"]]["expires"] = 0
+        with self.assertRaisesRegex(APIError, "expired"):
+            self.service.submit(selection)
+
+    def test_case_mismatch_does_not_disable_other_cases_in_profile(self):
+        selection = self.selection()
+        profile = selection["compiler"]
+        original = self.service.descriptors()
+        second = "Regression/riscv-gcc-regression/part01/b.case"
+        other = {**original[self.test, profile], "test": second}
+        checks = {self.test: {"state": "eligible", "code": "source_match", "message": "Source matches."},
+                  second: {"state": "blocked", "code": "source_mismatch", "message": "Worker source differs."}}
+        with patch.object(self.service, "descriptors", return_value={**original, (second, profile): other}):
+            self.ready(checks)
+            catalog = self.service.catalog()
+            self.assertEqual(set(catalog["choices"]), {self.test})
+            self.assertEqual(catalog["case_checks"][second][0]["code"], "source_mismatch")
+            with self.assertRaisesRegex(APIError, "Worker source differs"):
+                self.service.submit({**selection, "tests": [second]})
+            self.assertEqual(self.service.submit(selection)["state"], "queued")
+
+    def test_final_preflight_failure_creates_non_verdict_evidence(self):
+        self.ready()
+        selection = self.selection()
+        ticket = selection["request_id"]
+        self.service.submit(selection)
+        job = self.service.job(ticket)
+        response = {"id": ticket, "state": "preflight_failed", "message": "Worker tools changed.",
+                    "request_sha256": sha256(canonical(job["request"]))}
+        with patch.object(self.service, "rpc", return_value=response) as rpc:
+            self.service.advance(ticket)
+            self.service.advance(ticket)
+        rpc.assert_called_once()
+        self.assertEqual(self.service.job(ticket)["state"], "preflight_failed")
+        self.assertIsNotNone(self.service.recent()[0]["results"])
+        catalog = Catalog(self.store)
+        attempt, = catalog.items["attempt"].values()
+        self.assertEqual(attempt["status"], "unrun")
+        entries = {entry["path"] for entry in catalog.manifests[attempt["id"]]["entries"]}
+        self.assertIn("preflight.json", entries)
+        self.assertEqual(self.source.records(), self.original)
 
     def test_demo_includes_all_retained_identities_but_does_not_grant_execution(self):
         launch=TestLauncher(self.root,self.store,[self.source],{},demo=True,riscv=self.service);self.addCleanup(launch.close)

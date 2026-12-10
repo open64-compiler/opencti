@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+from cti.backends.docker import WorkerError
 from cti.serve import make_server
 from cti.store import Store
 from validation.package_a.fixture import populate
@@ -32,5 +34,23 @@ class CatalogTests(HTTPHarness,unittest.TestCase):
             self.assertEqual(self.call(server,'POST','/v1/riscv/probe',headers,'{}')[2]['data']['state'],'not_configured')
             selection={'request_id':'a'*32,'machine':'riscv-ssh','compiler':'absent','tests':['missing'],'preset':'Suite defaults'}
             self.assertEqual(self.call(server,'POST','/v1/riscv/submissions',headers,json.dumps(selection))[0],409)
+
+    def test_docker_engine_response_does_not_make_missing_image_ready(self):
+        image = "sha256:" + "a" * 64
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        store = Store.create(Path(directory.name) / "state")
+        server = self.start_server(make_server(0, store.root, enable_launcher=True))
+        policy = server.intent_policy
+        headers = {"Authorization": "Bearer " + policy.browser_token, "Origin": policy.origin,
+                   "X-CTI-Intent": policy.browser_intent, "Content-Type": "application/json"}
+        with patch("cti.test_launcher.TestLauncher.available", return_value=({("local", image): "Fixture"}, {}, {})), patch(
+                "cti.test_launcher.DockerWorker.verify_runtime",
+                side_effect=WorkerError("image_unavailable", "The pinned image is missing.")):
+            status, _, result = self.call(server, "POST", "/v1/test-launch/probe", headers,
+                                          json.dumps({"compiler": image}))
+        self.assertEqual(status, 200)
+        self.assertEqual(result["data"]["connection"]["state"], "connected")
+        self.assertEqual(result["data"]["status"]["code"], "image_unavailable")
 
 if __name__=='__main__':unittest.main()

@@ -45,6 +45,7 @@ messages beneath the name. The filter searches both labels and stable IDs.
 Select **RISC-V verification computer**. Until SSH is configured, its cases show
 **SSH worker not configured**. Configure the two private files below, restart the
 service with the additional option, and check prerequisites before submitting.
+See [Worker readiness and preflight](worker-readiness.md) for status and recovery steps.
 Do not substitute local execution on a MacBook for remote verification.
 
 ## Configure after SSH setup
@@ -99,13 +100,12 @@ are copied into imported evidence or checked into Git.
 ## Submit and collect
 
 1. Open Submit tests. Unavailable tests stay listed. Select the RISC-V target.
-2. Check prerequisites; choose the fixed coverage/ISA/ABI/optimization profile.
+2. Choose the fixed coverage/ISA/ABI/optimization profile, then click **Check worker prerequisites**. OpenCTI enables cases whose source and profile checks pass.
 3. Select up to 40 cases and submit. Generic flag/optimization overrides are
    disabled because the captured case descriptor owns these settings.
 4. A durable local request records original-attempt IDs, exact descriptors and
    source hashes. The remote gateway pins the preflight tool hashes and compares source snapshot bytes before
-   execution. A mismatch blocks execution rather than silently testing a changed
-   source suite.
+   execution. A mismatch creates a preflight diagnostic with no compiler verdict.
 5. The worker starts a persistent, separate job directory and copies the installed suite into a private, hashed source snapshot before compiling. Repeated SSH requests
    with the same ID return the same job. Different contents cannot reuse an ID.
    SSH loss marks the local job unknown; polling resumes against that same ID.
