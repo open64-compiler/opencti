@@ -69,7 +69,46 @@ function FailureList({failures, knownColumn = false, full = false}: {failures: F
     </li>)}</ul>;
 }
 
-function Matrix({data, ascii}: {data: Data; ascii: string}) {
+type FailureGroup = {code: string; comment: string; count: number};
+type KnownGroups = {overall: FailureGroup[]; options: {name: string; groups: FailureGroup[]}[]};
+
+function GroupedFailures({endpoint}: {endpoint: string}) {
+    const [open, setOpen] = useState(false);
+    const [scope, setScope] = useState("");
+    const [groups, setGroups] = useState<KnownGroups | null>(null);
+    const [error, setError] = useState("");
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        setError("");
+        setGroups(null);
+        setScope("");
+        get<KnownGroups>(endpoint, controller.signal).then(result => {
+            if (!controller.signal.aborted) setGroups(result);
+        }).catch(failure => {
+            if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Groups unavailable.");
+        });
+        return () => controller.abort();
+    }, [endpoint, open]);
+    const rows = scope ? groups?.options.find(item => item.name === scope)?.groups ?? [] : groups?.overall ?? [];
+    return <details className="classic-known-groups" onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary>Group known failures</summary>
+        {open && (error ? <p role="alert">{error}</p> : groups ? <>
+            <label>Options file <select value={scope} onChange={event => setScope(event.target.value)}>
+                <option value="">All options files</option>
+                {groups.options.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+            </select></label>
+            {rows.length > 0 ? <div className="table-scroll"><table>
+                <thead><tr><th>Occurrences</th><th>Failure code</th><th>Comment</th></tr></thead>
+                <tbody>{rows.map(row => <tr key={row.code + "\0" + row.comment}>
+                    <td>{row.count}</td><td>{row.code}</td><td>{row.comment}</td>
+                </tr>)}</tbody>
+            </table></div> : <p>No matching annotations with comments.</p>}
+        </> : <p role="status">Loading grouped failures…</p>)}
+    </details>;
+}
+
+function Matrix({data, ascii, grouped}: {data: Data; ascii: string; grouped: string}) {
     const {filters} = data;
     return <section className="panel" aria-labelledby="classic-failure-title">
         <div className="panel-head"><div>
@@ -85,6 +124,7 @@ function Matrix({data, ascii}: {data: Data; ascii: string}) {
             <Action href={data.links.registry}>Failure codes</Action>
             <a href={ascii} download="known-failures.txt">Download known failures</a>
         </nav>
+        <GroupedFailures endpoint={grouped}/>
         <div className="table-scroll">
             <table className="schedule-table classic-failure-table">
                 <thead><tr><th scope="col">Options file / view</th>
@@ -210,7 +250,8 @@ function ClassicFailures() {
             </fieldset>}
         </form>
         {error && <p role="status" className="notice">{error}</p>}
-        {data && !error ? <Matrix data={data} ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}/>
+        {data && !error ? <Matrix data={data} ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}
+            grouped={endpoint + "/groups?" + new URLSearchParams(query)}/>
             : !error && <p role="status" className="notice">Loading Classic failures…</p>}
     </>;
 }

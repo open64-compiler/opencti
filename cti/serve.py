@@ -18,6 +18,7 @@ from .classic_annotations import ClassicAnnotations
 from .classic_details import ClassicDetails
 from .classic_failures import ClassicFailures
 from .classic_files import ClassicFiles
+from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
 from .classic_schedules import ClassicSchedules
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
@@ -160,7 +161,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
-                classic_details=(), classic_artifact_roots=()):
+                classic_details=(), classic_artifact_roots=(), classic_launch=()):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
@@ -176,7 +177,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         raise ValueError("Choose live submission or demo submission for this dashboard.")
     if open_replay_in_terminal and not enable_replay:
         raise ValueError("Opening replay in Terminal requires --enable-replay")
-    if (launch_presets or h20_launch_config) and not enable_launcher:
+    if (launch_presets or h20_launch_config or classic_launch) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
     if state_dir is None:
         if schedules.schedules:
@@ -252,9 +253,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         sources.append(("Example results", snapshot_loader(demo_root)))
 
     retention = Retention(Store(root))
+    classic_dispatch = ClassicLaunch(classic_launch, schedules.schedules, Store(root))
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
     def resolve(path, query, headers):
+        if classic_launch:
+            route = classic_dispatch.resolve(path, query, launcher)
+            if route:
+                return route
         if files:
             route = files.resolve(path, query)
             if route:
@@ -272,7 +278,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if route:
                 return route
         if schedules.schedules:
-            route = schedules.resolve(path, query, failures.paths, files.href if files else None)
+            route = schedules.resolve(path, query, failures.paths, files.href if files else None,
+                                      classic_dispatch.href if classic_launch else None)
             if route:
                 return route
         if path == "/all-tests":
@@ -403,9 +410,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             for option in launch_presets:
                 preset, equals, plan = option.partition("=")
                 preset = preset.strip()
-                if not equals or not re.fullmatch(r"[a-f0-9]{64}", plan) or not preset or preset == DEFAULT_PRESET or len(preset) > 64:
+                if (not equals or not re.fullmatch(r"[a-f0-9]{64}", plan) or not preset or preset == DEFAULT_PRESET
+                        or len(preset) > 64 or preset.startswith(CLASSIC_PRESET_PREFIX)):
                     raise ValueError("Use --launch-preset 'NAME=PLAN_ID'")
                 presets.setdefault(plan, set()).add(preset)
+            classic_dispatch.add_presets(presets)
             h20 = None
             if h20_launch_config is not None:
                 config = h20_launch_config.absolute()
@@ -471,6 +480,8 @@ def main():
                         help="register a failure-cache export for a Classic schedule, repeatable")
     parser.add_argument("--classic-artifact-root", action="append", default=[], metavar="PATH",
                         help="permit native reads of registered Classic files below an absolute directory, repeatable")
+    parser.add_argument("--classic-launch", action="append", default=[], metavar="NAME=PLAN_ID",
+                        help="bind a registered Classic schedule to a local native plan, repeatable")
     parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
                         help="register a read-only Classic per-test details archive, repeatable")
     parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
@@ -502,7 +513,7 @@ def main():
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
-                             classic_artifact_roots=args.classic_artifact_root)
+                             classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

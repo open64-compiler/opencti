@@ -1,5 +1,6 @@
 """Filter read-only Classic failure exports and preserve case identity for triage."""
 
+from collections import Counter, defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
@@ -159,6 +160,34 @@ def accepted_code(entry, include, exclude):
     return code is None or ((not include or code in include) and code not in exclude)
 
 
+def selected_bucket(row, bucket, include, exclude):
+    keys = {Path(row["options"]).name, row["view"], *bucket["keywords"]}
+    return (not include or bool(keys & include)) and not bool(keys & exclude)
+
+
+def grouped_known(schedule, data, filters):
+    chosen = {key: set(filters[key].split(",")) if filters[key] else set() for key in LISTS}
+    overall, by_options = Counter(), defaultdict(Counter)
+    for row, bucket in zip(schedule["rows"], data["buckets"]):
+        if not selected_bucket(row, bucket, chosen["bucketin"], chosen["bucketout"]):
+            continue
+        options = Path(row["options"]).name
+        for item in bucket["known"]:
+            comment = " ".join(item["comment"].split())
+            if not item["code"] or not comment or not accepted_code(item, chosen["filterin"], chosen["filterout"]):
+                continue
+            key = item["code"], comment
+            overall[key] += 1
+            by_options[options][key] += 1
+
+    def entries(counts):
+        return [{"code": code, "comment": comment, "count": count}
+                for (code, comment), count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+    return {"overall": entries(overall),
+            "options": [{"name": option, "groups": entries(counts)} for option, counts in sorted(by_options.items())]}
+
+
 def sort_failures(entries, selection):
     if selection == "ALPHABETIC":
         return sorted(entries, key=lambda item: item["test"])
@@ -227,8 +256,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         pairs.sort(key=lambda item: (item[1][0][first], item[1][0][second]))
     rows, filtered, suppressed = [], 0, 0
     for index, (row, bucket) in pairs:
-        keys = {Path(row["options"]).name, row["view"], *bucket["keywords"]}
-        if (chosen["bucketin"] and not keys & chosen["bucketin"]) or keys & chosen["bucketout"]:
+        if not selected_bucket(row, bucket, chosen["bucketin"], chosen["bucketout"]):
             filtered += 1
             continue
         opts = {"opt": row["options"], "view": row["view"], "cache_dir": cache_dir, "sched": schedule_path}
@@ -351,10 +379,10 @@ class ClassicFailures:
         if path == "/v1/classic-failures":
             return Route(read=lambda: {"schedules": [{"id": name, "title": self.schedules.schedules[name]["title"]}
                                                      for name in self.paths]})
-        match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})", path)
+        match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})(/groups)?", path)
         if not match or match[1] not in self.paths:
             return None
-        name = match[1]
+        name, groups = match.groups()
         schedule = self.schedules.schedules[name]
 
         def read():
@@ -362,11 +390,13 @@ class ClassicFailures:
             editable = self.editor is not None and name in self.editor.paths
             if editable:
                 self.editor.overlay(name, data)
+            filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
+            if groups:
+                return grouped_known(schedule, data, filters)
             try:
                 bindings = load_links(self.catalog, self.schedules.classic_url) if self.catalog else {}
             except (OSError, ValueError):
                 bindings = {}
-            filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
             result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,

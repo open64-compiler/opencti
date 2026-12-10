@@ -1,0 +1,16 @@
+{
+  "grouping_by_options_and_bucket_filter": true,
+  "approved_selection_reviewed": true,
+  "get_did_not_submit": true,
+  "unregistered_or_query_plan_denied": true,
+  "local_application_totals": [
+    1,
+    1,
+    0
+  ],
+  "platform": "linux/arm64",
+  "legacy_bucket_counts_matched": true,
+  "native_binding_pins_approved_plan": true,
+  "preserved_original_plan": true,
+  "retained_application_artifact_bytes": 9437184
+}

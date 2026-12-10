@@ -81,7 +81,7 @@ Use the same registration name for the schedule and its failure export. Run the 
   --legacy-dashboard-url https://cti.example.org/CTI
 ```
 
-Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
+Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. **Group known failures** counts matching failure codes and comments across all visible options files or for a selected options file. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
 
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
@@ -106,6 +106,20 @@ The exporter checks the summary log digest and the failure type before copying f
 Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
 
 A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
+
+## Start a native campaign from a Classic schedule
+
+Bind the schedule name to a retained local Docker plan when starting the live dashboard. Use a resolved plan ID from the primary results store. The binding points to one full campaign plan, including its pinned compiler image, inputs, and test selection.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-launch local=PLAN_ID
+```
+
+Use the live launcher started with `--enable-launcher`. Choose **Start tests** on the React schedule page, review the approved plan and selected tests in **Submit tests**, then select **Submit run**. The first click opens the review and leaves the queue untouched. Large selections can be submitted in batches. Use the regular Submit tests controls to narrow the selection. If the registered campaign is unavailable, the review shows its current availability.
+
+The schedule link uses the native submission provider and its durable run receipt. Existing schedules without a native binding can keep their Classic start link during cutover. Scheduled launch, Classic launch-user and mail controls, and other site administration still belong to the configured deployment. [Isolated campaign and grouping check](../../validation/classic-native-actions/README.md)
 
 ## Browse Classic logs and options in React
 

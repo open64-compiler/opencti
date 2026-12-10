@@ -286,7 +286,7 @@ class ClassicSchedules:
                     rules.append(f".schedule-table tr.classic-{name}-{index} > * {{ background: {row['color']}; }}")
         return "\n".join(rules)
 
-    def resolve(self, path, query, failure_views=(), files=None):
+    def resolve(self, path, query, failure_views=(), files=None, start=None):
         if path == "/v1/classic-schedules":
             return Route(read=lambda: {"schedules": [{"id": name, "title": record["title"]}
                                                      for name, record in self.schedules.items()]})
@@ -303,6 +303,8 @@ class ClassicSchedules:
                     view["links"]["failures"] = "/classic-failures?" + urlencode({
                         "schedule": name, "old_log": int(options["old_log"]),
                     })
+                if start and (launch := start(name)):
+                    view["links"]["start"] = launch
                 return view
 
             return Route(read=read)
