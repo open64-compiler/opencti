@@ -214,7 +214,7 @@ This first release targets local native Linux Docker execution with an opt-in ma
 
 ## Private files and original paths
 
-Input archives are copied and verified in the native session cache. They are mounted read-only only for initialization. Source/work trees are materialized inside separate named Linux volumes, preserving case-distinct filenames, executable bits and declared symlinks. The live checkout, home directory, original evidence tree and Docker socket are never mounted into the debugging container.
+Input archives are copied and verified in the native session cache. They are mounted read-only only for initialization. Source/work trees are materialized inside separate named Linux volumes, preserving case-distinct filenames, executable bits and declared symlinks. The live checkout, home directory, original evidence tree and Docker socket are never mounted into the debugging container. OpenCTI verifies the actual mounts again when reconnecting, including read-only baseline mounts. See [preserving evidence](immutable-evidence.md).
 
 The original container-visible paths are restored. That lets absolute source links and saved recipes keep working even if the evidence moved on the Mac. Baseline volumes are mounted read-only, including `Masters` overlays beneath private writable source trees. Captured dependencies such as FT13's mounted tool/runtime tree remain read-only. Changing another session's source/work files cannot affect yours.
 

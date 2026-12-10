@@ -12,8 +12,8 @@ import uuid
 from .adoption import load_config as load_adoption_config
 from .adapters import native_dsl
 from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
-from .adapters.native_regression import Options, helper, regression_recipe
-from .adapters.native_wrappers import application_recipe, script_recipe
+from .adapters.native_recipe import build_recipe
+from .adapters.native_regression import Options, helper
 from .backends.docker import DockerWorker, PLATFORM, WorkerError
 from .catalog import identity
 from .distribution import NATIVE_RELEASE
@@ -210,9 +210,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
 
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve()
     if native_only:
-        adapters = {"regression": regression_recipe, "application": application_recipe, "script": script_recipe}
         for test in catalog["tests"]:
-            adapters[test.get("driver", "regression")](test, entries, native_only=True)
+            build_recipe(test, entries, native_only=True)
         worker.preflight(uuid.uuid4().hex, native_only=True)
     if any(test.get("driver") == "application" for test in catalog["tests"]):
         code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/make" if native_only else "/usr/bin/gmake", "--version"], [], timeout=5)

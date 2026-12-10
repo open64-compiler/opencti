@@ -72,13 +72,15 @@ class Sessions:
         labels = metadata.get('Labels') if volume else metadata.get('Config', {}).get('Labels')
         if not labels or any(labels.get(key) != value for key, value in self.labels(session).items()):
             raise SessionError('Refusing to operate on Docker resources not owned by this session/store')
+        if volume and (metadata.get('Driver') != 'local' or metadata.get('Options')):
+            raise SessionError('Session volumes must be private local Docker volumes without host bindings')
         if not volume and metadata['Image'] != session['image']['id']:
             raise SessionError('Session container image differs from captured immutable image')
 
     @contextmanager
     def locked(self, session_id):
         directory = self.root / identifier(session_id)
-        if not directory.is_dir():
+        if directory.is_symlink() or not directory.is_dir():
             raise SessionError('Unknown session ID in this state directory: ' + session_id)
         with (directory / 'lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -106,6 +108,8 @@ class Sessions:
             image = self.docker.inspect('image', spec['image']['id'])
         if image is None or image['Id'] != spec['image']['id']:
             raise SessionError('Verified archive did not provision the required image ID')
+        if (image.get('Config') or {}).get('Volumes'):
+            raise SessionError('The captured image declares an extra volume outside the session layout')
         if image['Os'] + '/' + image['Architecture'] != spec['platform']:
             raise SessionError('Captured image platform mismatch')
 
@@ -126,9 +130,33 @@ class Sessions:
             if metadata is None:
                 raise SessionError('Private workspace volume is missing; refusing to overwrite session edits. Open a new session from the original capture.')
             self.verify_owner(metadata, session, volume=True)
-            args += ['--mount', f'type=volume,src={tree["volume"]},dst={tree["destination"]}' + (',readonly' if tree['read_only'] else '')]
+            args += ['--mount', f'type=volume,src={tree["volume"]},dst={tree["destination"]},volume-nocopy' + (',readonly' if tree['read_only'] else '')]
         args += [session['image']['id'], '/cti-launch/runtime.py', 'serve']
         self.docker.call(*args)
+
+    def verify_mounts(self, directory, session, container):
+        if container is None:
+            raise SessionError("Session container disappeared before mount verification")
+        self.verify_owner(container, session)
+        expected = {tree["destination"]: tree for tree in session["trees"]}
+        launch_path = str(directory / "launch")
+        launch_sources = {launch_path, "/host_mnt" + launch_path, "/run/desktop/mnt/host" + launch_path}
+        mounts = container.get("Mounts", [])
+        by_target = {mount.get("Destination"): mount for mount in mounts}
+        if len(by_target) != len(mounts) or by_target.keys() != {*expected, "/cti-launch"}:
+            raise SessionError("Session container mount layout differs from its private workspace")
+        launcher = by_target["/cti-launch"]
+        if launcher.get("Type") != "bind" or launcher.get("RW") is not False or launcher.get("Source") not in launch_sources:
+            raise SessionError("Session launcher must be mounted read-only from its private directory")
+        for target, tree in expected.items():
+            mount = by_target[target]
+            if (mount.get("Type") != "volume" or mount.get("Name") != tree["volume"]
+                    or mount.get("RW") is not (not tree["read_only"])):
+                raise SessionError("Session container has an unexpected volume or write mode at " + target)
+            volume = self.docker.inspect("volume", tree["volume"])
+            if volume is None:
+                raise SessionError("Private session volume disappeared")
+            self.verify_owner(volume, session, volume=True)
 
     def running(self, directory, session):
         if not session.get('initialized'):
@@ -141,9 +169,10 @@ class Sessions:
             self.image(session)
             self.create_container(directory, session)
             container = self.docker.inspect('container', session['container'])
-        self.verify_owner(container, session)
+        self.verify_mounts(directory, session, container)
         if not container['State']['Running']:
-            self.docker.call('start', session['container'])
+            self.docker.call('start', container['Id'])
+        return container['Id']
 
     def cleanup(self, session):
         container = self.docker.inspect('container', session['container'])
@@ -225,13 +254,17 @@ class Sessions:
                 for key, value in self.labels(session).items():
                     argv += ['--label', key + '=' + value]
                 self.docker.call(*argv, tree['volume'])
+                metadata = self.docker.inspect('volume', tree['volume'])
+                if metadata is None:
+                    raise SessionError('Private session volume was not created')
+                self.verify_owner(metadata, session, volume=True)
             init_name = session['container'] + '-initialize'
             argv = ['run', '--rm', '--pull=never', '--name', init_name, '--platform', session['platform'], *self.profile(), '--entrypoint', '/usr/bin/python3',
                     *self.launch_mounts(directory, session), '--mount', f'type=bind,src={payload},dst=/cti-input,readonly']
             for key, value in self.labels(session).items():
                 argv += ['--label', key + '=' + value]
             for tree in session['trees']:
-                argv += ['--mount', f'type=volume,src={tree["volume"]},dst=/cti-init/{tree["id"]}']
+                argv += ['--mount', f'type=volume,src={tree["volume"]},dst=/cti-init/{tree["id"]},volume-nocopy']
             argv += [session['image']['id'], '/cti-launch/runtime.py', 'initialize']
             try:
                 self.docker.call(*argv)
@@ -242,8 +275,10 @@ class Sessions:
                     self.verify_owner(initializer, session)
                     self.docker.call('container', 'rm', '-f', init_name)
             self.create_container(directory, session)
-            self.docker.call('start', session['container'])
-            result = self.docker.call('exec', session['container'], '/usr/bin/python3', '/cti-launch/runtime.py', 'check', '--initial', check=False)
+            container = self.docker.inspect('container', session['container'])
+            self.verify_mounts(directory, session, container)
+            self.docker.call('start', container['Id'])
+            result = self.docker.call('exec', container['Id'], '/usr/bin/python3', '/cti-launch/runtime.py', 'check', '--initial', check=False)
             status = json.loads(result.stdout) if result.stdout.strip().startswith('{') else {'accepted': False, 'problems': result.stderr}
             write(directory / 'readiness.json', status)
             if not status['accepted']:
@@ -264,10 +299,9 @@ class Sessions:
         if command is None and (not sys.stdin.isatty() or not sys.stdout.isatty()):
             raise SessionError('attach requires an interactive terminal; use exec SESSION -- COMMAND for automation')
         with self.locked(session_id) as (directory, session):
-            self.running(directory, session)
-            name = session['container']
+            container_id = self.running(directory, session)
         argv = ['docker', 'exec'] + (['-it'] if command is None else [])
-        argv += [name, '/usr/bin/python3', '/cti-launch/runtime.py', 'entry']
+        argv += [container_id, '/usr/bin/python3', '/cti-launch/runtime.py', 'entry']
         if bare:
             argv += ['--bare']
         argv += ['shell'] if command is None else ['exec', *command]
@@ -297,19 +331,19 @@ class Sessions:
                 raise SessionError('This session does not have a captured ' + phase + ' recipe')
             if not load(directory / 'readiness.json')['replay_ready']:
                 raise SessionError('This session is available for inspection only')
-            self.running(directory, session)
-            argv = ['docker', 'exec', session['container'], '/usr/bin/timeout', '--kill-after=2s', '30s',
+            container_id = self.running(directory, session)
+            argv = ['docker', 'exec', container_id, '/usr/bin/timeout', '--kill-after=2s', '30s',
                     '/usr/bin/python3', '/cti-launch/runtime.py', 'entry', 'phase', phase]
             return subprocess.run(argv, timeout=40).returncode
 
     def export(self, session_id, output):
         with self.locked(session_id) as (directory, session):
-            self.running(directory, session)
+            container_id = self.running(directory, session)
             archives = {}
             for tree in session['trees']:
                 if tree['read_only']:
                     continue
-                result = subprocess.run(['docker', 'exec', session['container'], '/usr/bin/timeout', '--kill-after=2s', '30s',
+                result = subprocess.run(['docker', 'exec', container_id, '/usr/bin/timeout', '--kill-after=2s', '30s',
                                          '/usr/bin/python3', '/cti-launch/runtime.py', 'export', tree['id'],
                                          str(BUNDLE_LIMIT - sum(map(len, archives.values())))],
                                         capture_output=True, timeout=40)

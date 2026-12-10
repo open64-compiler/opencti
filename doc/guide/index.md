@@ -6,6 +6,10 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Native harness contracts](harness-contracts.md): regression, application, script and DSL semantics and qualification checks.
+
+- [Preserve evidence during reruns, baseline promotion, and debugging](immutable-evidence.md).
+
 - [Remote submission trust boundaries](remote-submission.md): approved recipes, site configuration, SSH account scope and execution evidence.
 
 - [Worker readiness and preflight](worker-readiness.md): check connection, profile and case eligibility, and recover diagnostics from an unrun attempt.

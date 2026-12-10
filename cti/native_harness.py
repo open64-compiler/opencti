@@ -11,8 +11,7 @@ import tarfile
 import time
 
 from .adapters import native_dsl
-from .adapters.native_regression import regression_recipe
-from .adapters.native_wrappers import application_recipe, script_recipe
+from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import fail
 from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
@@ -27,7 +26,6 @@ EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
            f'tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}\n'
            'exec /usr/bin/python3 /cti-input/worker.py')
 VERDICTS = {"passed", "failed", "incomplete", "cancelled"}
-ADAPTERS = {"regression": regression_recipe, "application": application_recipe, "script": script_recipe, "dsl": native_dsl.dsl_recipe}
 
 
 def dispatch_boundary(name):
@@ -338,11 +336,9 @@ class NativeHarness:
 
     def run(self, run_key):
         run = get_run(self.store.records(), run_key)
-        if self.plan.get("options_reader") == NATIVE_OPTIONS:
-            recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries, native_only=True))
-                       for test in self.plan["tests"]]
-        else:
-            recipes = [(test, ADAPTERS[test.get("driver", "regression")](test, self.entries)) for test in self.plan["tests"]]
+        native_only = self.plan.get("options_reader") == NATIVE_OPTIONS
+        recipes = [(test, build_recipe(test, self.entries, native_only=native_only))
+                   for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":
             precision = "microseconds" if self.plan.get("launch_settings") else "seconds"
             started_at = datetime.now(timezone.utc).isoformat(timespec=precision)

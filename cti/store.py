@@ -278,7 +278,7 @@ class Store:
                 digest = sha256(raw)
                 with db:
                     # Validate all metadata and project changes in an uncommitted SQLite transaction.
-                    projection.project(db, entry, digest)
+                    projection.project(db, entry, digest, protect_evidence=True)
                     for reference in sorted(needed):
                         path = self.object_file(reference)
                         if not path.exists() and not path.is_symlink() and reference in objects:

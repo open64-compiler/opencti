@@ -10,6 +10,7 @@ from .catalog import Catalog
 from .ingest import row
 from .known_failures import PREFIX as KNOWN_FAILURE
 from .records import SHA256, StoreError, canonical, identity, references
+from .riscv_jobs import PREFIX as RISCV_JOB, TERMINAL as RISCV_TERMINAL
 from .run_matrix import started_at
 from .store import CHECKPOINT, TRANSACTION, atomic_write, decode, sha256, sync_dir
 from .test_launcher import TICKET, TestLauncher
@@ -34,6 +35,7 @@ def eligible_runs(store, latest, before):
     runs = {key: value["data"] for (kind, key), value in latest.items() if kind == "run"}
     run_ids = {identity("run", list(key)): key for key in runs}
     attempt_runs = {}
+    attempt_parents = []
     protected = set()
     parents = defaultdict(set)
     for key, run in runs.items():
@@ -51,18 +53,29 @@ def eligible_runs(store, latest, before):
     for (kind, key), record in latest.items():
         if kind == "attempt":
             attempt_runs[identity("attempt", list(key))] = key[:2]
+            ancestor = record["data"].get("rerun_of_attempt")
+            if ancestor:
+                attempt_parents.append((key[:2], ancestor))
             remote = record["data"].get("remote_status")
             if remote and remote.get("remote_ack") != "acknowledged":
                 protected.add(key[:2])
         elif kind == "session":
             protected.add(key[:2])
 
+    for child, ancestor in attempt_parents:
+        if ancestor in attempt_runs:
+            parents[child].add(attempt_runs[ancestor])
+
     for (kind, key), record in latest.items():
         if kind != "annotation":
             continue
         name = key[0]
         data = record["data"]
-        if name.startswith("open64-revisions:") and data.get("revision"):
+        if name.startswith(RISCV_JOB) and data["state"] not in RISCV_TERMINAL:
+            items = data.get("descriptors", data["request"]["cases"])
+            protected.update(attempt_runs[item["original_attempt"]] for item in items
+                             if item["original_attempt"] in attempt_runs)
+        elif name.startswith("open64-revisions:") and data.get("revision"):
             protected.add((name, data["revision"]))
         elif name.startswith(KNOWN_FAILURE):
             attempt = name.removeprefix(KNOWN_FAILURE)
