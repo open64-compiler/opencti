@@ -24,7 +24,7 @@ from .native_harness import execute
 from .records import StoreError
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
-from .submission_inventory import retained_tests
+from .test_inventory import TestInventory
 from .worker_checks import check
 
 TICKET = "web-test-launch:"
@@ -110,9 +110,10 @@ class TestLauncher:
     __test__ = False
 
     def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
-                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=()):
+                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=(), inventory_sources=None):
         self.store = store
         self.sources = sources
+        self.inventory_sources = inventory_sources
         self.labels = labels
         self.docker_checks = {}
         self.presets = presets or {}
@@ -140,21 +141,16 @@ class TestLauncher:
         for event in self.wake.values():
             event.set()
 
-    def available(self, queued_catalog=None):
+    def available(self, queued_catalog=None, inventory=None):
         if self.demo:
             machine = demo_launch.MACHINE["id"]
             compilers = {(machine, key): label for key, label in demo_launch.COMPILERS.items()}
             choices = {(test, machine, compiler, DEFAULT_PRESET): ("demo", None, None, False)
                        for test in demo_launch.TESTS for compiler in demo_launch.COMPILERS}
-            observed, _ = retained_tests(self.sources)
-            tests = {key: item['group'] for key, item in observed.items()}
-            tests.update(demo_launch.TESTS)
-            return compilers, tests, choices
+            return compilers, demo_launch.TESTS, choices
         compilers, tests, bindings = {}, {}, {}
         seen = set()
-        for store in self.sources:
-            try: records = store.records()
-            except (OSError, StoreError): continue
+        for store, records in self.plan_sources(inventory):
             prefix = "native-plan:"
             plan_ids = [record["key"][0].removeprefix(prefix) for record in records
                         if record["kind"] == "pin" and record["key"][0].startswith(prefix)]
@@ -169,20 +165,20 @@ class TestLauncher:
                 seen.add(plan_id)
                 for test in plan["tests"]:
                     tests[test["id"]] = test["unit"]
-                try:
-                    require_runnable(plan)
-                except ResolutionError:
-                    continue
                 image = plan["image_id"]
                 compilers[LOCAL, image] = self.labels.get(image, "Worker image · " + image[7:19])
+                try:
+                    require_runnable(plan)
+                except ResolutionError as exc:
+                    if inventory is not None:
+                        for test in plan["tests"]:
+                            inventory.checks.setdefault(test["id"], []).append(
+                                {"machine": LOCAL, "compiler": image, **check("blocked", exc.code, str(exc))})
+                    continue
                 for test in plan["tests"]:
                     test_id = test["id"]
                     for preset in (DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ()))):
                         bindings.setdefault((test_id, LOCAL, image, preset), ("local", store, plan, can_override(test)))
-            for entry in records:
-                if entry["kind"] == "test":
-                    case = entry["key"][1]
-                    tests.setdefault(case, case.rpartition("/")[0] or "Retained tests")
         if queued_catalog is None and self.h20 is not None:
             queued_catalog = self.h20.catalog()
         if queued_catalog is not None:
@@ -193,23 +189,44 @@ class TestLauncher:
                 for choice in offered:
                     key = (test, choice["machine"], choice["compiler"], choice["preset"])
                     bindings[key] = (QUEUE, None, None, choice["editable"])
-        observed, _ = retained_tests(self.sources)
-        return compilers, {**self.repository, **{key: item['group'] for key, item in observed.items()}, **tests}, bindings
+        return compilers, {**self.repository, **tests}, bindings
+
+    def plan_sources(self, inventory):
+        if inventory is not None:
+            for _, _, catalog in inventory.views:
+                yield catalog.store, catalog.records
+            return
+        for store in self.sources:
+            try:
+                yield store, store.records()
+            except (OSError, StoreError):
+                continue
 
     def catalog(self):
+        return self.browse()[0]
+
+    def browse(self):
+        inventory = (TestInventory(self.inventory_sources) if self.inventory_sources is not None
+                     else TestInventory.for_stores(self.sources))
         queued_catalog = self.h20.catalog() if self.h20 is not None else None
-        compilers, tests, bindings = self.available(queued_catalog)
-        observed, inventory_problems = retained_tests(self.sources)
+        compilers, tests, bindings = self.available(queued_catalog, inventory)
+        inventory.register(tests)
         choices = defaultdict(list)
-        for (test, machine, compiler, preset), (_, _, _, editable) in bindings.items():
-            choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
+        for (test, machine, compiler, preset), (target, _, _, editable) in bindings.items():
+            status = self.binding_status(target, compiler)
+            inventory.checks.setdefault(test, []).append(
+                {"machine": machine, "compiler": compiler, "preset": preset, **status})
+            if status["state"] == "eligible":
+                choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
         default_machine = LOCAL
         if self.demo:
-            machines = [{**demo_launch.MACHINE, "simulated": True}]
+            machines = [{**demo_launch.MACHINE, "simulated": True,
+                         "unavailable": "This test has no registered demo recipe."}]
             default_machine = demo_launch.MACHINE["id"]
         else:
             machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": PLATFORM,
                          "flags_hint": "Examples include -g and -fno-inline.",
+                         "unavailable": "No qualified local Docker plan for this test and selection.",
                          "status": check("unchecked", "docker_not_checked", "Docker engine and image are checked before launch."),
                          **({} if self.catalog_only else {"probe_url": "/v1/test-launch/probe"})}]
             if queued_catalog:
@@ -219,7 +236,7 @@ class TestLauncher:
         labels = [{"machine": machine, "id": key, "label": label,
                    **(self.docker_checks[key] if machine == LOCAL and key in self.docker_checks else {})}
                   for (machine, key), label in compilers.items()]
-        availability, case_checks, statuses = {}, {}, []
+        availability, statuses = {}, []
         for provider in self.external_providers:
             offered = provider.catalog()
             for machine in offered["machines"]:
@@ -227,25 +244,50 @@ class TestLauncher:
                 if "status" in machine:
                     statuses.append(machine["status"])
             labels.extend(offered["compilers"])
+            inventory.register(offered.get("tests", {}))
             availability.update(offered.get("availability", {}))
             for test, checks in offered.get("case_checks", {}).items():
-                case_checks.setdefault(test, []).extend(checks)
+                inventory.add(test)
+                inventory.checks.setdefault(test, []).extend(checks)
             for test, options in offered["choices"].items():
+                inventory.add(test)
                 choices[test].extend(options)
         if self.catalog_only:
             choices.clear()
 
+        entries = []
+        for entry in inventory.ordered():
+            test = entry["id"]
+            options = choices[test]
+            if self.catalog_only:
+                reason = "Submission disabled for this results-only service."
+                checks = []
+            else:
+                checks = inventory.checks.get(test, [])
+                reason = ("Runnable with matching configuration" if options else
+                          availability.get(test, "No qualified execution plan. Retained results remain available."))
+            entries.append({**entry, "choices": options, "checks": checks, "availability": reason})
+
         return {"machines": machines, "default_machine": default_machine, "demo": self.demo,
-                "worker_status": statuses[0] if len(statuses) == 1 else None,
-                "inventory_problems": inventory_problems, "compilers": labels,
-                "default_preset": DEFAULT_PRESET,
-                "tests": [{"id": test, "label": observed.get(test, {}).get("label", test), "group": unit, "choices": choices[test],
-                           "histories": observed.get(test, {}).get('histories', []),
-                           **({"checks": case_checks[test]} if test in case_checks else {}),
-                           "availability": ('Runnable with matching configuration' if choices[test] else
-                             'Submission disabled for this results-only service.' if self.catalog_only else
-                             availability.get(test, 'No qualified execution plan. Retained results remain available.'))}
-                          for test, unit in sorted(tests.items(), key=lambda item: (item[1].casefold(), item[0].casefold(), item[0]))]}
+                "catalog_only": self.catalog_only, "worker_status": statuses[0] if len(statuses) == 1 else None,
+                "inventory_problems": [f"{label} is unavailable. Its retained inventory could not be verified."
+                                       for _, label, _ in inventory.unavailable],
+                "compilers": labels, "default_preset": DEFAULT_PRESET, "tests": entries}, inventory
+
+    def binding_status(self, target, compiler):
+        if target == LOCAL:
+            observation = self.docker_checks.get(compiler, {})
+            connection = observation.get("connection", {})
+            profile = observation.get("status", {})
+            if connection.get("state") == "unreachable":
+                return {**connection, "state": "blocked"}
+            if profile.get("state") == "blocked":
+                return profile
+            return check("eligible", "local_plan", "Registered plan. Docker and compiler checks run before execution.")
+        if target == QUEUE:
+            return check("eligible", "registered_slurm_recipe",
+                         "Eligible to queue. The worker checks GPU and CUDA prerequisites after allocation.")
+        return check("eligible", "demo_recipe", "Registered demo recipe. Results are simulated.")
 
     @staticmethod
     def saved_groups(records):
@@ -352,6 +394,9 @@ class TestLauncher:
             if binding is None:
                 raise APIError(409, "test_unavailable", f"{test} has no plan for this machine, compiler and options preset.")
             target, source, plan, editable = binding
+            status = self.binding_status(target, compiler)
+            if status["state"] != "eligible":
+                raise APIError(409, status["code"], status["message"])
             if (optimization or flags) and not editable:
                 raise APIError(400, "options_unavailable", f"{test} uses fixed compiler options. Choose its preset defaults.")
             if target in self.queued_providers:

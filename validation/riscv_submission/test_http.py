@@ -44,11 +44,18 @@ class CatalogTests(HTTPHarness,unittest.TestCase):
         policy = server.intent_policy
         headers = {"Authorization": "Bearer " + policy.browser_token, "Origin": policy.origin,
                    "X-CTI-Intent": policy.browser_intent, "Content-Type": "application/json"}
-        with patch("cti.test_launcher.TestLauncher.available", return_value=({("local", image): "Fixture"}, {}, {})), patch(
+        test = "Regression/Fixture/local.c"
+        registered = ({("local", image): "Fixture"}, {test: "Regression/Fixture"},
+                      {(test, "local", image, "Suite defaults"): ("local", store, {}, True)})
+        with patch("cti.test_launcher.TestLauncher.available", return_value=registered), patch(
                 "cti.test_launcher.DockerWorker.verify_runtime",
                 side_effect=WorkerError("image_unavailable", "The pinned image is missing.")):
             status, _, result = self.call(server, "POST", "/v1/test-launch/probe", headers,
                                           json.dumps({"compiler": image}))
+            _, _, response = self.call(server, "GET", "/v1/test-launch/catalog")
+            entry = next(item for item in response["data"]["tests"] if item["id"] == test)
+        self.assertEqual(entry["choices"], [])
+        self.assertEqual(entry["checks"][0]["code"], "image_unavailable")
         self.assertEqual(status, 200)
         self.assertEqual(result["data"]["connection"]["state"], "connected")
         self.assertEqual(result["data"]["status"]["code"], "image_unavailable")

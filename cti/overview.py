@@ -49,11 +49,10 @@ def comparison_snapshot(catalog):
         attempt = attempts[attempt_id]
         run = runs[attempt["run_id"]]
         campaign = attempt["campaign_id"]
-        test = attempt["test"]
-        scope, remote_case = catalog.comparison_scopes.get(run["id"], ((), None))
-        if remote_case and remote_case != test:
-            tests.pop((campaign, test), None)
-            test = remote_case
+        test = catalog.logical_test(attempt)
+        scope, _ = catalog.comparison_scopes.get(run["id"], ((), None))
+        if test != attempt["test"]:
+            tests.pop((campaign, attempt["test"]), None)
         key = campaign, test
         tests.setdefault(key, test)
         if attempt.get("launch_comparison"):
@@ -89,7 +88,7 @@ def comparison_snapshot(catalog):
                 trend = "recorded"
             else:
                 trend = "incomplete"
-        rows.append((label, campaign["label"], trend, latest, previous))
+        rows.append((key[1], label, campaign["label"], trend, latest, previous))
     return rows, regressions, regression_predecessors
 
 
@@ -102,7 +101,7 @@ def query_options(query, source_count):
         search = values.get("q", "").strip()
         source, trend = values.get("source", ""), values.get("trend", "")
         page = int(values.get("page", "1"))
-        if (len(search) > 200 or (source and source not in map(str, range(source_count)))
+        if (len(search) > 200 or (source and source != "catalog" and source not in map(str, range(source_count)))
                 or (trend and trend not in TRENDS) or page < 1):
             raise ValueError
         return search, source, trend, page
@@ -124,7 +123,7 @@ def attempt_cell(attempt, catalog, prefix):
     return f'<td><a href="{link}" title="{title}">{verdict}</a><small>{escape(run["label"])}</small></td>'
 
 
-def render(template, sources, options):
+def render(template, sources, options, inventory, tests):
     search, source, trend, page = options
 
     def href(**changes):
@@ -136,56 +135,74 @@ def render(template, sources, options):
         return f'<option value="{value}"{selection}>{escape(label)}</option>'
 
     rows = []
-    unavailable = []
+    matched = set()
+    with_history = set()
+    unavailable = [(label, reason) for index, label, reason in inventory.unavailable
+                   if not source or source == str(index)]
     totals = dict.fromkeys(TRENDS, 0)
     priority = {key: index for index, key in enumerate(TRENDS)}
-    for index, (label, load) in enumerate(sources):
-        if source and source != str(index):
-            continue
-        try:
-            catalog = load()
-        except APIError as exc:
-            unavailable.append((label, str(exc)))
-            continue
-        for test, campaign, change, latest, prior in catalog.test_overview:
-            if search.casefold() not in f"{test} {campaign} {label}".casefold():
+    folded = search.casefold()
+    by_id = {test["id"]: test for test in tests}
+
+    for index, label, catalog in inventory.views:
+        for test, title, campaign, change, latest, prior in catalog.test_history:
+            with_history.add(test)
+            if source and source != str(index):
                 continue
+            entry = by_id[test]
+            if folded not in f"{test} {entry['label']} {entry['group']} {title} {campaign} {label}".casefold():
+                continue
+            matched.add(test)
             totals[change] += 1
             if not trend or trend == change:
-                rows.append((test, campaign, change, latest, prior, label, index, catalog))
-    rows.sort(key=lambda row: (priority[row[2]], row[0].casefold(), row[1].casefold(), row[6]))
+                rows.append((entry, title, campaign, change, latest, prior, label, index, catalog))
+
+    if source in ("", "catalog"):
+        for test, entry in by_id.items():
+            if test in with_history or folded not in f"{test} {entry['label']} {entry['group']}".casefold():
+                continue
+            matched.add(test)
+            totals["unrun"] += 1
+            if not trend or trend == "unrun":
+                rows.append((entry, entry["label"], entry["group"], "unrun", None, None, "Catalog", None, None))
+
+    rows.sort(key=lambda row: (priority[row[3]], row[1].casefold(), row[0]["id"], row[2].casefold(), row[7] or 0))
     pages = max(1, (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
     start = (page - 1) * PAGE_SIZE
     table = []
-    for test, campaign, change, latest, prior, label, index, catalog in rows[start:start + PAGE_SIZE]:
+    for entry, title, campaign, change, latest, prior, label, index, catalog in rows[start:start + PAGE_SIZE]:
         prefix = f"/sources/{index}" if index else ""
-        table.append(f'<tr><th scope="row">{escape(test)}<small>{escape(campaign)} · {escape(label)}</small></th>'
+        submit = "/launch?" + escape(urlencode({"test": entry["id"]}))
+        status = "Selectable plans available" if entry["choices"] else "No selectable plan"
+        table.append(f'<tr data-test-id="{escape(entry["id"], quote=True)}"><th scope="row">{escape(title)}'
+                     f'<small>{escape(campaign)} · {escape(label)} · {status} · <a href="{submit}">Submission options</a></small></th>'
                      + attempt_cell(latest, catalog, prefix) + attempt_cell(prior, catalog, prefix)
                      + f'<td><span class="trend {change}">{TRENDS[change]}</span></td></tr>')
     if not table:
-        message = "Results unavailable for the selected stores." if unavailable else "No test results match these filters."
+        message = "Results unavailable for the selected stores." if unavailable else "No tests match these filters."
         table.append(f'<tr><td colspan="4">{message}</td></tr>')
     links = []
     if page > 1:
         links.append(f'<a href="{href(page=page - 1)}">Previous page</a>')
     if page < pages:
         links.append(f'<a href="{href(page=page + 1)}">Next page</a>')
-    summary = [("", "Tests", sum(totals.values())), ("regression", "Regressions", totals["regression"]),
+    summary = [("", "Tests", len(matched)), ("regression", "Regressions", totals["regression"]),
                ("fixed", "Fixed", totals["fixed"]), ("changed", "Changed failures", totals["changed"])]
     return template.replace("<!-- overview -->", "".join((
         *(f'<p class="notice" role="alert">{escape(label)} is unavailable: {escape(message)}. '
-          'Counts cover available stores only.</p>' for label, message in unavailable),
+          'Unavailable history is omitted. Catalog registrations remain visible.</p>' for label, message in unavailable),
         '<div class="overview-stats" aria-label="Test totals">',
         *(f'<a class="overview-stat {key}" href="{href(trend=key)}"><strong>{count:,}</strong>{title}</a>'
           for key, title, count in summary),
         '</div><section class="panel" aria-labelledby="overview-heading">',
-        f'<div class="panel-head"><h2 id="overview-heading">Tests</h2><span>{len(rows):,} matching</span></div>',
+        f'<div class="panel-head"><h2 id="overview-heading">Tests</h2><span>{len(rows):,} catalog or history rows</span></div>',
         '<form class="filters" action="/all-tests" method="get">',
         '<div class="field search"><label for="test-search">Search tests or campaigns</label>',
         f'<input id="test-search" name="q" type="search" maxlength="200" value="{escape(search)}"></div>',
         '<div class="field"><label for="test-source">Results store</label><select id="test-source" name="source">',
-        option("", "All stores", source),
+        option("", "All stores and registrations", source),
+        option("catalog", "Registrations outside result stores", source),
         *(option(str(index), label, source) for index, (label, _) in enumerate(sources)),
         '</select></div><div class="field"><label for="test-trend">Change</label><select id="test-trend" name="trend">',
         option("", "All changes", trend),

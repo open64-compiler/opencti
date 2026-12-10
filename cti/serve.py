@@ -227,7 +227,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
-            return Route(read=lambda: html_page(render_overview(template, sources, options)))
+            def all_tests():
+                listing, inventory = launcher.browse()
+                return html_page(render_overview(template, sources, options, inventory, listing["tests"]))
+
+            return Route(read=all_tests)
         if path == "/run-matrix":
             by_time, submission = matrix_query(query)
             template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
@@ -309,9 +313,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if h20.machines.keys() & {provider.machine_id for provider in providers}:
                     raise ValueError("Execution providers must have distinct target machine IDs")
             if demo_launch_state is not None:
-                launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers)
+                launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers, inventory_sources=sources)
             else:
-                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only)
+                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only, inventory_sources=sources)
             previous_close = server.on_close
 
             def close():

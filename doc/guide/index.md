@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Browse and submit tests from the shared catalog](test-catalog.md).
+
 - [Native harness contracts](harness-contracts.md): regression, application, script and DSL semantics and qualification checks.
 
 - [Preserve evidence during reruns, baseline promotion, and debugging](immutable-evidence.md).

@@ -105,6 +105,7 @@ class Catalog:
         self.replay = Replay(store, session_state)
         if records is None:
             records = store.records()
+        self.records = records
         self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
         approved_runs = {}
         remote_cases = {}
@@ -195,9 +196,17 @@ class Catalog:
     def run_comparisons(self):
         return comparison_snapshot(self)
 
+    def logical_test(self, attempt):
+        _, remote_case = self.comparison_scopes.get(attempt["run_id"], ((), None))
+        return remote_case or attempt["test"]
+
+    @property
+    def test_history(self):
+        return self.run_comparisons[0]
+
     @property
     def test_overview(self):
-        return self.run_comparisons[0]
+        return [row[1:] for row in self.test_history]
 
     @property
     def run_regressions(self):

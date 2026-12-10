@@ -132,6 +132,12 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertEqual({choice["machine"] for choice in test["choices"]}, {"east", "west"})
         alternate = next(item for item in catalog["tests"] if item["id"] == SECOND_TEST)
         self.assertEqual({choice["machine"] for choice in alternate["choices"]}, {"east", "west"})
+        self.assertEqual({item["code"] for item in alternate["checks"]}, {"registered_slurm_recipe"})
+        with urlopen(self.origin + "/all-tests?source=catalog&q=softmax", timeout=10) as response:
+            overview = response.read().decode()
+        self.assertIn(f'data-test-id="{SECOND_TEST}"', overview)
+        self.assertIn("No result", overview)
+
         route = "/v1/test-launch/submissions"
         ticket = "2" * 32
         payload = {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [TEST],

@@ -155,12 +155,13 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
             item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
                 checked => selectTests([test.id], checked)), caption);
-            if (!enabled) {
-                const status = test.checks?.find(check => check.machine === machine.value && check.compiler === compiler.value);
-                const message = status?.message || (test.choices.length
-                    ? "Unavailable for this worker, compiler or preset." : test.availability || "No matching plan");
-                caption.append(element("small", message, "launch-case-status"));
-            }
+            const checks = (test.checks || []).filter(check => check.machine === machine.value);
+            const status = checks.find(check => check.compiler === compiler.value && check.preset === preset.value)
+                || checks.find(check => check.compiler === compiler.value && !check.preset)
+                || (!compiler.value && checks.length === 1 ? checks[0] : undefined);
+            const message = catalog.catalog_only ? test.availability : status?.message ||
+                (!enabled && (currentTarget()?.unavailable || test.availability || "No matching plan."));
+            if (message) caption.append(element("small", message, "launch-case-status"));
             list.append(item);
         }
     }
@@ -197,8 +198,7 @@ function render() {
         [...focusedPanel.querySelectorAll("[aria-label]")].find(control => control.getAttribute("aria-label") === label)?.focus();
     }
     find("empty").hidden = Boolean(groups.size);
-    find("empty").textContent = compiler.value ? "No tests match this machine, compiler and options preset."
-        : "This machine has no configured compiler plans.";
+    find("empty").textContent = "No tests match the current filters.";
     find("pager").hidden = groups.size <= groupLimit;
     find("previous").disabled = offset === 0;
     find("next").disabled = offset + groupLimit >= groups.size;
@@ -211,7 +211,7 @@ function reset() { offset = 0; render(); }
 function updateFilters() {
     find("submit").textContent = submitLabel();
     const target = currentTarget();
-    find("check-worker").hidden = !target?.probe_url;
+    find("check-worker").hidden = catalog.catalog_only || !target?.probe_url;
     find("optimization-field").hidden = Boolean(target?.simulated);
     find("flags-field").hidden = Boolean(target?.simulated);
     find("platform").textContent = target?.platform || "";
@@ -363,6 +363,13 @@ api("/v1/test-launch/catalog").then(data => {
         find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests and configured workers are also listed.";
     }
     testsById = new Map(data.tests.map(test => [test.id, test]));
+    const requested = new URLSearchParams(location.search).get("test");
+    if (requested && testsById.has(requested)) {
+        find("search").value = requested;
+        find("show-all").checked = true;
+        find("search").closest("details").open = true;
+        groupExpansion.set(testsById.get(requested).group, true);
+    }
     optionList(machine, data.machines, "No target machine configured");
     if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
         machine.value = data.default_machine;
@@ -381,7 +388,7 @@ api("/v1/test-launch/groups").then(data => {
 }).catch(failure => groupStatus("Saved test groups are unavailable. " + failure.message));
 
 find("check-worker").addEventListener("click", async () => {
-    const endpoint = currentTarget()?.probe_url;
+    const endpoint = catalog?.catalog_only ? undefined : currentTarget()?.probe_url;
     if (!endpoint) return;
     find("check-worker").disabled = true;
     try {
