@@ -26,10 +26,12 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&getScriptInterp &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe);
+@EXPORT = qw(&getScriptInterp &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
+             &invokePythonOrPerl);
 $VERSION = "1.00";
 
 use FindBin;
+use File::Spec;
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use cti_error;
@@ -106,6 +108,22 @@ sub invokeScript {
   return $? >> 8;
 }
 
+# Prefer the Python implementation of a migrated utility when both it and
+# Python 3 are installed. Older workers can still run the historical script.
+sub invokePythonOrPerl {
+  my ($python_script, $perl_script, @args) = @_;
+  if (-x $python_script) {
+    for my $directory (File::Spec->path()) {
+      my $python = File::Spec->catfile($directory, "python3");
+      if (-f $python && -x $python) {
+        return invokeScript($python, $python_script, @args);
+      }
+    }
+  }
+  return invokeScript($perl_script, @args);
+}
+
+#------------------------------------------------
 # Subroutine: invokeScriptRedirectOut
 #
 # Usage: $rc = invokeScriptRedirectOut("file.out", "foo.pl", $arg1, ... $argn);

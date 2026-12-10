@@ -104,9 +104,8 @@ if (! -f "${new_file}.Result") {
 }
 
 #
-# Now invoke outDiff.pl to do the remainder of the compare.
+# Compare the retrieved output against the master.
 #
-my $outdiff = "$FindBin::Bin/../diffCompare.pl";
-my $rc = invokeScript($outdiff, $test, $newf, $master_file, $fail);
-exit $rc;
-
+exit invokePythonOrPerl("$FindBin::Bin/../diffCompare.py",
+                        "$FindBin::Bin/../diffCompare.pl",
+                        $test, $newf, $master_file, $fail);

@@ -36,9 +36,6 @@ use lib "$FindBin::Bin/../drivers/lib";
 use invokeScript;
 
 use FindBin;
-my @command = @ARGV;
-unshift @command, "$FindBin::Bin/diffCompare.pl";
-push @command, "DiffCcLdMsg";
-my $rc = invokeScript(@command);
-exit $rc;
-
+exit invokePythonOrPerl("$FindBin::Bin/diffCompare.py",
+                        "$FindBin::Bin/diffCompare.pl",
+                        @ARGV, "DiffCcLdMsg");
