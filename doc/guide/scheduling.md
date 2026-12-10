@@ -38,6 +38,26 @@ The scheduler filters records by day, view/work-root tag, and optional key. `-no
 
 Evidence: [tm-schedule.pl](../../bin/tm-schedule.pl), [TestInfo.pm](../../lib/TestInfo.pm).
 
+## View Classic schedules in the React dashboard
+
+On the Classic deployment, export a schedule you already trust and operate. Run the export in the same environment that normally loads the schedule so its site settings and paths resolve correctly.
+
+```sh
+./tools/export-classic-schedule /absolute/path/local.sched > /absolute/path/private/local-schedule.json
+```
+
+Start the dashboard with the exported file. Repeat `--classic-schedule NAME=PATH` to add other schedules. Set `TZ` to the Classic deployment's timezone when its local time differs from the dashboard host.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --legacy-dashboard-url https://cti.example.org/CTI
+```
+
+Open **Classic schedules** from the Run matrix or campaign dashboard. Choose a schedule and use **Display** to show older logs, setup gaps, compiler versions, run durations, the Actions column, or Classic row colors. You can bookmark the selected schedule and display settings. The matrix refreshes from the registered log files, which must be readable on the dashboard host. Run the export again and restart the dashboard when the schedule definition changes.
+
+The export command is the only new step that evaluates the trusted Perl schedule. The React view uses its JSON and the registered logs. When a Classic base URL is configured, options, summary logs, TM output, failure reports, and Start tests link to the existing Classic pages. [Isolated parity check](../../validation/classic-schedule/README.md)
+
 ## Web reports
 
 On a configured web deployment, open `cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched` or `cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched`. The schedule must be readable by the web execution account, as must the relevant logs and cached results.

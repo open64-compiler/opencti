@@ -1,0 +1,15 @@
+.schedule-controls { align-items: center; }
+.schedule-options { display: flex; gap: .45rem 1.25rem; flex-wrap: wrap; padding: 0; border: 0; }
+.schedule-options legend { font-weight: 650; font-size: .9rem; }
+.schedule-options label { font-size: .9rem; }
+.schedule-links { padding: 0 1rem .75rem; display: flex; gap: .5rem 1rem; flex-wrap: wrap; }
+.schedule-table td:nth-child(n+2), .schedule-table th:nth-child(n+2) { text-align: center; }
+.schedule-table .schedule-actions { text-align: left; white-space: normal; min-width: 8rem; }
+.schedule-table small { display: block; color: var(--muted); }
+.schedule-state { font-size: .88rem; font-weight: 700; }
+.schedule-state[data-state="passed"] { color: #186647; }
+.schedule-state[data-state="failed"], .schedule-state[data-state="setup"], .schedule-state[data-state="outdated"],
+.schedule-state[data-state="unavailable"] { color: #8a2c31; }
+.schedule-state[data-state="running"] { color: #8a4309; }
+.schedule-table tfoot { background: #eaf1f5; }
+.schedule-percent { min-height: 1.5em; }

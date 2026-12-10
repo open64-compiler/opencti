@@ -18,6 +18,7 @@ from cti.test_launcher import repository_tests
 DIRS = ("cti", "tools/cti_session", "tools/cti_reservation")
 FILES = (
     "bin/TM.py",
+    "lib/cti_dashboard_metadata.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
     "tools/native-worker.Dockerfile", "tools/cti_reservation/README.md",
     "conf/TestLevelCustomizableOptions.conf", "conf/TestResultTypes.conf",
