@@ -144,7 +144,12 @@ def activity_row(job):
     if job["slurm_job"]:
         target += " · Slurm " + job["slurm_job"]
     text = ", ".join(job["tests"])
-    results = f'<a href="{escape(job["results"], quote=True)}">Results</a>' if job["results"] else "—"
+    results = "—"
+    if job["results"]:
+        url = job["results"]
+        progress = url.replace("/?run=", "/run-progress?run=", 1)
+        results = (f'<a href="{escape(url, quote=True)}">Results</a> '
+                   f'<a href="{escape(progress, quote=True)}">Run progress</a>')
     error = f'<small>{escape(job["error"])}</small>' if job["error"] else ""
     return (f'<tr><th scope="row">{escape(job["compiler"])}<small>{escape(text)}</small></th>'
             f'<td>{escape(target)}</td><td>{escape(status)}{error}</td><td>{results}</td></tr>')

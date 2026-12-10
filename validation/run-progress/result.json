@@ -1,0 +1,19 @@
+{
+  "worker_image": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+  "platform": "linux/arm64",
+  "selected_tests": [
+    "Regression/Progress/a_failure.c",
+    "Regression/Progress/b_slow.c"
+  ],
+  "active_counts_when_replayed": {
+    "failed": 1,
+    "running": 1
+  },
+  "replay_compare_exit": 1,
+  "unchanged_baseline_sha256": "7b6d886dbc7af846faf2a8744910ac9f0bd8b6071dee3c6cb6d987b6d0ca4e3e",
+  "recovered_after_interruption": true,
+  "completed_counts": {
+    "failed": 1,
+    "passed": 1
+  }
+}
