@@ -6,7 +6,8 @@ const licenses = await Promise.all(
         `${name}\n${(await readFile(new URL(`./node_modules/${name}/LICENSE`, import.meta.url), "utf8")).trim()}`),
 );
 const entry = process.argv[2];
-const scripts = {"run-progress": "build:progress", "classic-schedule": "build:schedule", "classic-failures": "build:failures"};
+const scripts = {"run-progress": "build:progress", "classic-schedule": "build:schedule", "classic-failures": "build:failures",
+                 "classic-known-failures": "build:classic-annotations"};
 if (!Object.hasOwn(scripts, entry)) throw new Error("Choose a supported React entry point.");
 await build({
     entryPoints: [`${entry}.tsx`],

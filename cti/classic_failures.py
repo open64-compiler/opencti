@@ -52,25 +52,41 @@ def read_filters(query, defaults):
     return filters
 
 
-def validate_entry(entry, daily):
+def validate_entry(entry, daily=False, *, annotation=False, editable=False):
     fields = {"test", "type", "code", "message", "comment", "date"}
     if daily:
         fields.add("known")
+    if annotation:
+        fields.add("log")
+    if editable:
+        fields.add("has_message")
     if (not isinstance(entry, dict) or set(entry) != fields
-            or any(not isinstance(entry[key], str) for key in fields - {"code", "known"})
+            or any(not isinstance(entry[key], str) for key in fields - {"code", "known", "has_message"})
             or (entry["code"] is not None and not isinstance(entry["code"], str))
+            or (editable and type(entry["has_message"]) is not bool)
             or (daily and type(entry["known"]) is not bool)):
         raise ValueError("Invalid Classic failure entry")
+    if annotation:
+        absolute(entry["log"])
 
 
 def load_snapshot(path, schedule):
     data = json.loads(read_regular(path))
-    if (not isinstance(data, dict) or set(data) != {"schema", "schedule", "cache_dir", "known_failures", "hide_known", "buckets"}
-            or data["schema"] != "opencti.classic-failures/v1" or data["schedule"] != schedule["schedule"]
+    schema = data.get("schema") if isinstance(data, dict) else None
+    editable = schema == "opencti.classic-failures/v2"
+    fields = {"schema", "schedule", "cache_dir", "known_failures", "hide_known", "buckets"}
+    if editable:
+        fields.update(("annotations", "codes"))
+    if (schema not in ("opencti.classic-failures/v1", "opencti.classic-failures/v2") or set(data) != fields
+            or data["schedule"] != schedule["schedule"]
             or any(type(data[key]) is not bool for key in ("known_failures", "hide_known"))
             or not isinstance(data["buckets"], list) or len(data["buckets"]) != len(schedule["rows"])):
         raise ValueError("Expected a failure export for the registered Classic schedule")
     absolute(data["cache_dir"])
+    if editable:
+        validate_annotations(data["annotations"])
+        if (not isinstance(data["codes"], dict) or any(not isinstance(code, str) for code in data["codes"].values())):
+            raise ValueError("Expected a Classic result-code map")
     for row, bucket in zip(schedule["rows"], data["buckets"]):
         if (not isinstance(bucket, dict) or set(bucket) != {"options", "view", "days", "keywords", "known", "cells"}
                 or bucket["options"] != row["options"] or bucket["view"] != row["view"]
@@ -90,8 +106,27 @@ def load_snapshot(path, schedule):
             for path_name in cell["reruns"]:
                 absolute(path_name)
             for entry in cell["failures"]:
-                validate_entry(entry, daily=True)
+                validate_entry(entry, daily=True, editable=editable)
     return data
+
+
+def validate_annotations(entries):
+    if not isinstance(entries, list):
+        raise ValueError("Expected an array of Classic annotations")
+    keys = set()
+    for entry in entries:
+        validate_entry(entry, annotation=True, editable=True)
+        key = entry["log"], entry["test"]
+        if key in keys:
+            raise ValueError("Duplicate Classic annotation")
+        keys.add(key)
+
+
+def read_snapshot(path, schedule):
+    try:
+        return load_snapshot(path, schedule)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise APIError(503, "classic_export_unavailable", "The Classic failure export could not be read.") from exc
 
 
 def valid_digest(value):
@@ -136,7 +171,7 @@ def sort_failures(entries, selection):
     return sorted(entries, key=classic_key, reverse=True)
 
 
-def page_data(name, schedule, data, filters, classic_url, bindings, now):
+def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False):
     headers = week(now)["headers"]
     today = headers[0][:3].lower()
     parsed = {}
@@ -160,6 +195,10 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now):
     first_day = days[0]
     if filters["only_known_failures"]:
         headers, days = [], []
+
+    def editor(**params):
+        filters_for_editor = {key: filters[key] for key in ("filterin", "filterout") if filters[key]}
+        return "/classic-known-failures?" + urlencode({"schedule": name, **params, **filters_for_editor})
 
     def failure_cache(day):
         return f"{cache_dir}/errors.{day}.cache"
@@ -243,7 +282,8 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now):
                           "known_count": known_count, "passed": observed.passed, "total": observed.counts[1],
                           "stamp": observed.stamp if filters["old_log"] else "",
                           "log": classic("get-log-file", log=path) if status != "setup" or filters["show_setup"] else None,
-                          "update": classic("update_known_failures", **opts, **previous_params, day=day, log=path)
+                          "update": (editor(bucket=index, day=day) if editable else
+                                     classic("update_known_failures", **opts, **previous_params, day=day, log=path))
                           if exact_log and not stale and observed.counts[0] else None,
                           "reruns": [{"label": Path(rerun).name, "href": classic("get-log-file", log=rerun)}
                                      for rerun in cell["reruns"]] if filters["show_rerun"] and exact_log else []})
@@ -256,16 +296,18 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now):
         rows.append({"id": index, "options": Path(row["options"]).name, "tag": row["tag"], "keywords": bucket["keywords"],
                      "option_href": classic("get-options-file", **params), "color_class": f"classic-{name}-{index}",
                      "known": known[:filters["limit"]], "known_total": len(known),
-                     "known_update": classic("update_known_failures", **opts) if known else None, "cells": cells})
+                     "known_update": (editor(bucket=index) if editable else classic("update_known_failures", **opts))
+                     if known else None, "cells": cells})
     return {"title": schedule["title"], "columns": columns, "rows": rows, "filters": filters,
             "filtered": filtered, "suppressed": suppressed,
             "links": {"schedule": "/classic-schedule?" + urlencode({"schedule": name}),
                       "classic": classic("show-failures", sched=schedule_path),
                       "known_cache": classic("get-options-file", day="known_failures", file=failure_cache("known_failures"),
                                              sched=schedule_path),
-                      "known_edit": classic("update_all_known_failures", day=first_day, file=failure_cache("known_failures"),
-                                            sched=schedule_path),
-                      "known_import": classic("show-failures", sched=schedule_path, import_known_failures=1),
+                      "known_edit": editor(day=first_day) if editable else classic(
+                          "update_all_known_failures", day=first_day, file=failure_cache("known_failures"), sched=schedule_path),
+                      "known_import": editor(mode="import") if editable else classic(
+                          "show-failures", sched=schedule_path, import_known_failures=1),
                       "registry": classic("describe-test-results")},
             "as_of": datetime.fromtimestamp(now).astimezone().isoformat()}
 
@@ -273,6 +315,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now):
 class ClassicFailures:
     def __init__(self, registrations, catalog, schedules, checkout):
         self.paths = {}
+        self.editor = None
         self.schedules = schedules
         self.catalog = self.outside(catalog, checkout) if catalog else None
         for registration in registrations:
@@ -302,10 +345,10 @@ class ClassicFailures:
         schedule = self.schedules.schedules[name]
 
         def read():
-            try:
-                data = load_snapshot(self.paths[name], schedule)
-            except (OSError, ValueError) as exc:
-                raise APIError(503, "classic_export_unavailable", "The Classic failure export could not be read.") from exc
+            data = read_snapshot(self.paths[name], schedule)
+            editable = self.editor is not None and name in self.editor.paths
+            if editable:
+                self.editor.overlay(name, data)
             try:
                 bindings = load_links(self.catalog, self.schedules.classic_url) if self.catalog else {}
             except (OSError, ValueError):
@@ -313,7 +356,7 @@ class ClassicFailures:
             filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
-            result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()))
+            result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable)
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

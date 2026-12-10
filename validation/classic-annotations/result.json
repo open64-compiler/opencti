@@ -1,0 +1,28 @@
+{
+  "classic_baseline": "c8ebc59fbe61e6868a36c2f08cd9a8e94a9de7f6",
+  "matched_classic_writes": [
+    "selected_add",
+    "same_message_add",
+    "same_message_delete",
+    "pattern_add",
+    "same_comment_delete",
+    "missing_diagnostic_add",
+    "selected_delete",
+    "bulk_add",
+    "bulk_delete",
+    "import"
+  ],
+  "preview_and_apply_required": true,
+  "stale_preview_rejected": true,
+  "stale_failure_log_rejected": true,
+  "invalid_regex_rejected": true,
+  "unauthenticated_and_cross_origin_rejected": true,
+  "debug_link_identity_preserved": true,
+  "failure_matrix_reflects_local_annotations": true,
+  "import_preserves_prior_destination": true,
+  "editor_code_filter": true,
+  "isolated_originals_unchanged": true,
+  "annotation_state_survives_restart": true,
+  "classic_fallback_without_opt_in": true,
+  "diagnostic_pairs_matched": 6
+}

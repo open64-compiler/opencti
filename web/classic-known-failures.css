@@ -1,0 +1,19 @@
+.annotation-scope, .annotation-actions { padding: .85rem 1rem; align-items: end; }
+.annotation-scope select, .annotation-scope input, .annotation-actions select, .annotation-actions input { max-width: 100%; }
+.annotation-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr)); gap: 1rem; }
+.annotation-panel, .annotation-review { margin: 1rem 0; }
+.annotation-panel .table-scroll, .annotation-review .table-scroll { max-height: 34rem; }
+.annotation-panel table, .annotation-review table { width: 100%; }
+.annotation-panel th, .annotation-panel td, .annotation-review td { text-align: left; vertical-align: top; white-space: normal; }
+.annotation-panel thead { position: sticky; top: 0; }
+.annotation-panel td:first-child, .annotation-review td { overflow-wrap: anywhere; }
+.annotation-panel td:first-child { min-width: 10rem; }
+.annotation-panel small { display: block; margin-top: .15rem; color: var(--muted); }
+.annotation-panel details { margin-top: .3rem; }
+.annotation-panel details p { white-space: pre-wrap; }
+.annotation-panel input[type="text"] { width: 100%; min-width: 8rem; box-sizing: border-box; }
+.annotation-review .notice { margin: .5rem 1rem; }
+.annotation-actions label { display: flex; flex-direction: column; gap: .25rem; }
+.annotation-actions { display: flex; flex-wrap: wrap; gap: .7rem; }
+.annotation-case-links { display: flex; gap: .65rem; margin-top: .2rem; }
+.annotation-empty { margin: .8rem 1rem; }
