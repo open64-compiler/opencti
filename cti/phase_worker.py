@@ -106,6 +106,13 @@ def decide(phase, steps, actual, work, stderr=b""):
             or b'### Assertion failure' in stderr or b'Segmentation fault in ' in stderr
             or b'Signal: Illegal instruction in ' in stderr):
         return 'failed', 'CompilerCrash'
+    if mode == 'diagnostic_baseline':
+        expected = phase['diagnostic']
+        if not rejected:
+            return 'failed', 'CompileBadPass'
+        if last['returncode'] == expected['exit_code'] and stderr == (work / expected['baseline']).read_bytes():
+            return 'expected_rejection', 'SuccessExec'
+        return 'failed', 'DiagnosticMismatch'
     if mode == 'diagnostic':
         expected = phase['diagnostic']
         if not rejected:
@@ -113,7 +120,9 @@ def decide(phase, steps, actual, work, stderr=b""):
         if expected['stderr_contains'].encode() in stderr and last['returncode'] == expected.get('exit_code', last['returncode']):
             return 'expected_rejection', 'SuccessExec'
         return 'failed', 'DiagnosticMismatch'
-    if mode == 'exit_compare' and rejected:
+    if mode == 'filtered_compare' and rejected and len(steps) < len(phase['argv']):
+        return 'failed', 'FilterInternalError'
+    if mode in ('exit_compare', 'filtered_compare') and rejected:
         mismatch = len(steps) == len(phase['argv']) and last['returncode'] == 1
         return 'failed', 'DiffPgmOut' if mismatch else 'CompareInternalError'
     if mode == 'negative':
@@ -159,6 +168,13 @@ def recipe(work, stem, phase):
     if phase.get('marker'):
         marker = shlex.quote(phase['marker'])
         lines.append(f'test -f {marker} && ! test -L {marker} && ! test -s {marker}')
+    if phase['mode'] == 'diagnostic_baseline':
+        command = lines.pop()
+        diagnostic = phase['diagnostic']
+        err = shlex.quote(stem + '.err')
+        master = shlex.quote(diagnostic['baseline'])
+        lines += ['set +e', f'{command} 2> {err}', 'status=$?', 'set -e',
+                  f'test "$status" -eq {diagnostic["exit_code"]}', f'/usr/bin/cmp -s -- {err} {master}']
     if phase['mode'] == 'compare':
         command = lines.pop()
         result = shlex.quote(stem + '.compare.result')
@@ -281,9 +297,9 @@ def main(cancellation=None, base_environment=None):
             (work / phase['output']).write_bytes(output)
         if name in ('compile', 'link'):
             with (work / f'{stem}.err').open('ab') as diagnostics:
-                diagnostics.write(out + err)
+                diagnostics.write(err if phase['mode'] == 'diagnostic_baseline' else out + err)
         disposition, tag = decide(phase, steps, out, work, err)
-        if (not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic'})
+        if (not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic', 'diagnostic_baseline'})
                 and disposition != 'cancelled' and not steps[-1]['timed_out']):
             disposition, tag = 'incomplete', 'OutputLimit'
         observed = {'phase': name, 'steps': steps, 'disposition': disposition, 'tag': tag,

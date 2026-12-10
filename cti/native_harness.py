@@ -21,7 +21,7 @@ from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable,
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
 from .store import Store, atomic_write, canonical, sha256
-from .worker_profiles import application_preflight, build_preflight, worker_for
+from .worker_profiles import application_preflight, build_preflight, regression_preflight, worker_for
 
 WORKER_SOURCE = Path(__file__).with_name("phase_worker.py")
 EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
@@ -155,9 +155,16 @@ class NativeHarness:
         details = {}
         if raw is not None:
             roles["results.tar"] = batch.data(raw)
-        master = recipe["stem"] + ".out.master"
+        masters = recipe.get("baseline", {})
+        master = recipe["stem"] + ".err.master"
+        if master not in masters:
+            master = recipe["stem"] + ".out.master"
         commands = {argv[0] for phase in recipe["phases"] for argv in phase["argv"]}
         compilers = {recipe["environment"].get(key, "") for key in ("CC", "CXX", "FC")}
+        if self.plan.get("regression_worker"):
+            shell_tools = {"diagnostic_baseline": "/usr/bin/cmp", "filtered_compare": "/usr/bin/diff",
+                           "exit_compare": "/usr/bin/diff"}
+            commands.update(shell_tools[phase["mode"]] for phase in recipe["phases"] if phase["mode"] in shell_tools)
         tools = sorted(path for path in commands | compilers if path.startswith("/"))
         replay = {"test": key[2], "unit": recipe["unit"], "stem": recipe["stem"], "image_id": self.worker.image,
                   "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"],
@@ -166,8 +173,8 @@ class NativeHarness:
             replay["capture_limit"] = self.capture_limit
         if acknowledge:
             details["native_replay"] = {**replay, "application": True} if recipe.get("application") else replay
-        if acknowledge and master in recipe.get("baseline", {}):
-            source = recipe["baseline"][master]
+        if acknowledge and master in masters:
+            source = masters[master]
             expected = self.entries[source].data if source is not None else b""
             if files.get(master) != expected:
                 raise StoreError("native return does not match the pinned comparison master")
@@ -175,7 +182,8 @@ class NativeHarness:
             baseline_id = "native-master:" + digest
             batch.add("baseline", [baseline_id], {"label": "Original native comparison master", "sha256": digest}, [digest])
             details = {"native_baseline_id": baseline_id,
-                       "native_replay": {**replay, "baseline_path": source, "baseline_sha256": digest}}
+                       "native_replay": {**replay, "baseline_path": source, "baseline_sha256": digest,
+                                         **({"baseline_workfile": master} if master.endswith(".err.master") else {})}}
         if recipe.get("dsl"):
             metadata = recipe["dsl"]
             details.update(target=metadata["target"], test_scope=metadata["scope"])
@@ -283,6 +291,8 @@ class NativeHarness:
                 return
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
+            elif self.plan.get("regression_worker"):
+                regression_preflight(self.worker, self.plan["regression_worker"], identifier[:12])
             elif self.plan.get("compile_profile"):
                 build_preflight(self.worker, self.plan["compile_profile"], identifier[:12])
             elif recipe.get("application") and self.plan.get("resources"):

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import uuid
 
 from .adoption import capture_git_inputs, load_config as load_adoption_config
-from .adapters import native_dsl
+from .adapters import native_dsl, regression_suite
 from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
 from .adapters.native_recipe import build_recipe
 from .adapters.native_regression import Options, helper
@@ -22,7 +22,7 @@ from .records import SHA256, StoreError
 from .registries import registry
 from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regular
 from .store import Store, canonical, sha256
-from .worker_profiles import application_preflight, build_preflight, cross_build, load_profile, resources
+from .worker_profiles import application_preflight, build_preflight, cross_build, load_profile, regression_preflight, resources
 
 PLAN = "opencti.native-regression-plan/v1"
 LOCAL_PLAN = "opencti.native-local-plan/v1"
@@ -184,6 +184,11 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     native_only = native_only or NATIVE_RELEASE
     if native_only:
         reject_perl_inputs(entries)
+    qualification = None
+    if regression_suite.MANIFEST in entries:
+        if not native_only or compile_profile is not None or resource_profile is not None:
+            fail("incompatible_regression_suite", "Use native-only options and the registered regression worker")
+        qualification = regression_suite.registration(entries)
     file_bytes(entries, "run.opt")
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
@@ -194,6 +199,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         worker_args["platform"] = resource_profile.get("platform", PLATFORM)
     if compile_profile is not None:
         worker_args["platform"] = cross_build(compile_profile)["platform"]
+    if qualification is not None:
+        worker_args["platform"] = qualification["worker"]["platform"]
     worker = DockerWorker(image, **worker_args)
     if not trusted_legacy_options:
         primary = opt_assignments(entries, "run.opt")
@@ -222,6 +229,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve()
+    if qualification is not None:
+        regression_suite.attach(catalog, qualification)
     if resource_profile is not None:
         for test in catalog["tests"]:
             test["phase_timeout_seconds"] = resource_profile["phase_timeout_seconds"]
@@ -237,7 +246,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if native_only:
         for test in catalog["tests"]:
             build_recipe(test, entries, native_only=True)
-        if compile_profile is None and resource_profile and all(
+        if qualification is not None:
+            regression_preflight(worker, qualification["worker"], uuid.uuid4().hex)
+        elif compile_profile is None and resource_profile and all(
                 test.get("driver") == "application" for test in catalog["tests"]):
             application_preflight(worker, uuid.uuid4().hex)
         elif compile_profile is None:
@@ -252,6 +263,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
+    if qualification is not None:
+        plan.update(regression_worker=qualification["worker"], platform=qualification["worker"]["platform"])
     if compile_profile is not None:
         plan.update(compile_profile=compile_profile, platform=compile_profile["platform"])
     if resource_profile is not None:

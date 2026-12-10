@@ -77,6 +77,18 @@ def application_preflight(worker, owner):
         raise ValueError("The pinned application worker needs Python, Bash, tar and GNU Make")
 
 
+def regression_preflight(worker, profile, owner):
+    worker.verify_runtime()
+    for argv in (
+        ["/bin/sh", "-ec", "test -x /usr/bin/python3 && test -x /bin/bash && "
+         "test -x /usr/bin/diff && test -x /usr/bin/cmp && command -v tar >/dev/null"],
+        [profile["compiler"], "--version"],
+    ):
+        code, _, state = worker.run(owner, "regression-profile", argv, [], timeout=10)
+        if code or state != "exited":
+            raise ValueError("The pinned regression worker needs Python, Bash, tar, diff, cmp and its declared C compiler")
+
+
 def worker_for(plan, factory=DockerWorker):
     options = {}
     if "resources" in plan:
@@ -84,4 +96,6 @@ def worker_for(plan, factory=DockerWorker):
         options["platform"] = plan["resources"].get("platform", PLATFORM)
     if "compile_profile" in plan:
         options["platform"] = cross_build(plan["compile_profile"])["platform"]
+    if "regression_worker" in plan:
+        options["platform"] = plan["regression_worker"]["platform"]
     return factory(plan["image_id"], **options)

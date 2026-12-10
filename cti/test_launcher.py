@@ -81,7 +81,8 @@ CANCELLED_BEFORE_REMOTE = "web-test-launch:cancelled:"
 
 
 def can_override(test):
-    return not test.get("compile_only") and test.get("driver", "regression") in {"regression", "application"}
+    return (not test.get("compile_only") and not test.get("regression_extension")
+            and test.get("driver", "regression") in {"regression", "application"})
 
 
 def selected_native_plan(store, original, selected, compiler, preset, optimization, flags):

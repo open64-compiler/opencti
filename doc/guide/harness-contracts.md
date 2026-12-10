@@ -63,3 +63,55 @@ collection. They cover a regression mismatch and missing master, an
 application's stale marker, a scripted failure with raw exit status, and a
 DSL expected diagnostic. Live compiler, wrapper and debugger qualification
 still uses the appropriate worker and suite acceptance fixtures.
+
+## Register a Perl-free C regression suite
+
+B06 qualifies one C regression suite on native Linux Docker. The operator puts
+a reviewed **regression-suite.json** at the root of the input packet and resolves
+the packet with **cti.native_catalog resolve --native-only --archive … --image …**.
+Use the worker's full Docker image ID. Keep ordinary suite discovery and
+selection in **run.opt** and **tmconfig**. The selected cases must all belong to
+the one declared unit. The registered worker supplies Python, a shell, tar,
+diff, cmp and the named C compiler. Dashboard submissions use that pinned
+compiler and the suite's preset options.
+
+~~~json
+{
+  "schema": "opencti.regression-suite/v1",
+  "unit": "Regression/DeclaredC",
+  "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
+  "cases": {
+    "run.c": {
+      "pre_compile": {"script": "generate", "outputs": ["generated.h"]},
+      "auxiliary": ["helper.c"],
+      "post_run": {"script": "note-result", "outputs": ["post-run.txt"]},
+      "output_filters": ["strip-prefix", "normalize-value"]
+    },
+    "diagnostic.c": {"diagnostic": {"baseline": "diagnostic.err", "exit_code": 1}}
+  }
+}
+~~~
+
+- Put hook scripts, filters, and auxiliary C sources in the unit's **Src**
+  directory. Helpers are executable regular files with a supported shebang
+  (**/bin/sh**, **/bin/bash**, or **/usr/bin/python3**). Hooks run in the case
+  directory and must create the declared nonempty files. Pre-compile hooks
+  declare generated headers. The auxiliary build follows the pre-compile
+  hook and its objects are linked into the test. The post-run hook executes
+  before output comparison.
+- Each filter receives the filename from the previous stage and writes the
+  next stage to standard output. The raw output, intermediate files and diff
+  are retained. Native diff compares the last stage against the pinned master.
+- Put a diagnostic baseline in the unit's **Masters** directory. A diagnostic
+  case has one primary compile. The expected nonzero exit and exact stderr
+  bytes must both match. A successful compile, a different diagnostic and a
+  compiler crash have distinct result tags. Pin the compiler version and locale
+  so the exact stderr expectation is reproducible.
+- Missing declared inputs block resolution. Archive each helper's inputs and
+  choose an image that supplies its interpreter and tools. Suite helpers
+  execute as trusted suite code inside the isolated Docker worker.
+
+The saved replay scripts preserve the preparation and auxiliary build in the
+compile sequence and the post-run hook in the run sequence. The original
+output or diagnostic baseline is mounted read-only. The [B06 fixture and result](../../validation/regression-suite/README.md)
+show the test cases and reproduction commands.

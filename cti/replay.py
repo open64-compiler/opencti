@@ -55,7 +55,7 @@ def portable_sources(records):
             yield key, plan, roles
 
 
-def work_packet(raw, unit, stem, sources, *, master=True, dsl=False, capture_limit=BINARY_LIMIT):
+def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None, dsl=False, capture_limit=BINARY_LIMIT):
     prefix = f"work/{unit}/"
     links = work_links(raw)
     entries = {name: data for name, data in archive_files(raw, links, max_bytes=capture_limit).items() if name.startswith(prefix) or name == "work/TMEnv"}
@@ -64,7 +64,8 @@ def work_packet(raw, unit, stem, sources, *, master=True, dsl=False, capture_lim
         raise SessionError("The original Test Manager environment is unavailable")
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
         modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
-    entries.pop(prefix + stem + ".out.master", None)
+    baseline_workfile = baseline_workfile or stem + ".out.master"
+    entries.pop(prefix + baseline_workfile, None)
     for filename, source in sources.items():
         name = prefix + filename
         if source.link is not None:
@@ -84,13 +85,13 @@ def work_packet(raw, unit, stem, sources, *, master=True, dsl=False, capture_lim
     work = BytesIO(pack(records))
     if master:
         with tarfile.open(fileobj=work, mode="a") as archive:
-            alias = tarfile.TarInfo(prefix + stem + ".out.master")
+            alias = tarfile.TarInfo(prefix + baseline_workfile)
             alias.type = tarfile.SYMTYPE
             alias.linkname = BASELINE + "/expected.out"
             archive.addfile(alias)
     phases = {}
     candidates = ((name, (name,)) for name in native_dsl.PHASES) if dsl else (
-        ("compile", ("setup", "compile", "link")), ("run", ("run",)), ("compare", ("compare-out",)))
+        ("compile", ("setup", "aux-build", "compile", "link")), ("run", ("run", "post-run")), ("compare", ("compare-out",)))
     for phase, suffixes in candidates:
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
         if scripts:
@@ -123,7 +124,8 @@ def payload(store, attempt_id, plan, roles):
     capture_limit = plan.get("capture_limit", BINARY_LIMIT)
     raw = store.read_object(roles["results.tar"], max_bytes=capture_limit)
     dsl = plan.get("dsl")
-    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None, dsl=dsl is not None,
+    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None,
+                               baseline_workfile=plan.get("baseline_workfile"), dsl=dsl is not None,
                                capture_limit=capture_limit)
     blobs = {}
     trees = []

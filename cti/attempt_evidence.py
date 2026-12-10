@@ -24,7 +24,7 @@ def evidence_context(store, attempt, manifest, run, native_plan, baseline, *, po
         "commands": [artifact(name) for name in files if name == "recipe.json" or name.endswith(".sh")],
         "environment": [artifact(name) for name in files if name == "TMEnv" or name.endswith(".env")],
         "baseline": [artifact(name) for name in files if name in {"expected.out", "oracle-manifest.json"}
-                     or name.endswith(".out.master")],
+                     or name.endswith((".out.master", ".err.master"))],
         "dependencies": [artifact(name) for name in files if name in {"worker-provenance.json", "toolchain.json"}],
     }
     if baseline and not roles["baseline"]:

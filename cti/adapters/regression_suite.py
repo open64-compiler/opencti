@@ -1,0 +1,142 @@
+"""Opt-in Perl-free extensions for one registered C regression suite."""
+
+import json
+from pathlib import PurePosixPath
+import re
+
+from .regression_catalog import fail, path_name
+from ..worker_profiles import PLATFORMS
+
+MANIFEST = "regression-suite.json"
+CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic"}
+
+
+def registration(entries):
+    entry = entries[MANIFEST]
+    try:
+        if entry.data is None or len(entry.data) > 16384:
+            raise ValueError("expected a regular file of at most 16 KiB")
+        value = json.loads(entry.data)
+        if (not isinstance(value, dict) or set(value) != {"schema", "unit", "worker", "cases"}
+                or value["schema"] != "opencti.regression-suite/v1"):
+            raise ValueError("expected opencti.regression-suite/v1")
+        path_name(value["unit"])
+        worker = value["worker"]
+        if (not isinstance(worker, dict) or set(worker) != {"platform", "compiler"}
+                or not isinstance(worker["platform"], str) or worker["platform"] not in PLATFORMS):
+            raise ValueError("expected a Linux worker platform and image compiler")
+        compiler = worker["compiler"]
+        if (not isinstance(compiler, str) or not re.fullmatch(r"/(?:usr/bin|usr/local/bin|opt)/[A-Za-z0-9_./+-]+", compiler)
+                or str(PurePosixPath(compiler)) != compiler or ".." in PurePosixPath(compiler).parts):
+            raise ValueError("compiler must be a canonical executable path inside the image")
+        cases = value["cases"]
+        if not isinstance(cases, dict) or not cases:
+            raise ValueError("expected at least one registered case")
+        for name, spec in cases.items():
+            basename(name)
+            if not isinstance(spec, dict) or not spec or set(spec) - CASE_KEYS:
+                raise ValueError(f"{name}: unsupported or empty case declaration")
+        return value
+    except ValueError as exc:
+        fail("invalid_regression_suite", f"{MANIFEST}: {exc}")
+
+
+def basename(name):
+    path = path_name(name)
+    if "/" in path or path.startswith("-"):
+        fail("invalid_regression_suite", f"Expected a filename, got {path}")
+    return path
+
+
+def attach(catalog, manifest):
+    for test in catalog["tests"]:
+        case = manifest["cases"].get(test["name"])
+        if (test["unit"] != manifest["unit"] or case is None or test.get("driver", "regression") != "regression"
+                or any(source["frontend"] != "CC" for source in test["sources"])):
+            fail("unqualified_regression_case", f'{test["id"]}: select only registered C regression cases')
+        test["regression_extension"] = case
+        worker = manifest["worker"]
+        for key, value in {"CC": worker["compiler"],
+                           "CTI_TARGET_ARCH": {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}[worker["platform"]]}.items():
+            test["options"][key] = {"value": value, "origin": MANIFEST}
+
+
+class Extension:
+    def __init__(self, test, entries, files):
+        self.test = test
+        self.entries = entries
+        self.files = files
+        self.spec = test["regression_extension"]
+
+    def invalid(self, message):
+        fail("invalid_regression_suite", f'{self.test["id"]}: {message}')
+
+    def entry(self, folder, name):
+        path = f'groups/{self.test["unit"]}/{folder}/{basename(name)}'
+        entry = self.entries.get(path)
+        if entry is None or entry.data is None:
+            fail("missing_regression_dependency", f'{self.test["id"]}: required regular file {path}')
+        return path, entry
+
+    def stage(self, path, name):
+        if any(destination == name and source != path for source, destination in self.files):
+            self.invalid(f"staged dependency collides with {name}")
+        if [path, name] not in self.files:
+            self.files.append([path, name])
+
+    def helper(self, name):
+        path, entry = self.entry("Src", name)
+        shebang = entry.data.partition(b"\n")[0]
+        if not entry.mode & 0o111 or shebang not in (b"#!/bin/sh", b"#!/bin/bash", b"#!/usr/bin/python3"):
+            self.invalid(f"{name}: expected an executable with a supported non-Perl shebang")
+        self.stage(path, name)
+        return "./" + name
+
+    def hook(self, name):
+        if name not in self.spec:
+            return None
+        hook = self.spec[name]
+        if not isinstance(hook, dict) or set(hook) != {"script", "outputs"}:
+            self.invalid(f"{name}: expected a script and generated outputs")
+        outputs = self.names(hook["outputs"], name)
+        if name == "pre_compile" and any(not output.endswith(".h") for output in outputs):
+            self.invalid("pre_compile outputs must be headers")
+        return [self.helper(hook["script"])], outputs
+
+    def names(self, value, role):
+        if not isinstance(value, list) or not 1 <= len(value) <= 8:
+            self.invalid(f"{role}: expected one to eight filenames")
+        names = [basename(name) for name in value]
+        if len(set(names)) != len(names):
+            self.invalid(f"{role}: duplicate filename")
+        return names
+
+    def auxiliary(self):
+        if "auxiliary" not in self.spec:
+            return []
+        names = self.names(self.spec["auxiliary"], "auxiliary")
+        for name in names:
+            if not name.endswith(".c"):
+                self.invalid(f"{name}: auxiliary sources must be C")
+            path, _ = self.entry("Src", name)
+            if [path, name] in self.files:
+                self.invalid(f"{name}: auxiliary source is already part of the primary test")
+            self.stage(path, name)
+        return names
+
+    def filters(self):
+        if "output_filters" not in self.spec:
+            return []
+        return [self.helper(name) for name in self.names(self.spec["output_filters"], "output_filters")]
+
+    def diagnostic(self):
+        if "diagnostic" not in self.spec:
+            return None
+        spec = self.spec["diagnostic"]
+        if (not isinstance(spec, dict) or set(spec) != {"baseline", "exit_code"}
+                or type(spec["exit_code"]) is not int or not 1 <= spec["exit_code"] <= 125):
+            self.invalid("diagnostic requires a baseline and an exit_code from 1 to 125")
+        path, entry = self.entry("Masters", spec["baseline"])
+        if not entry.data:
+            self.invalid("diagnostic baseline is empty")
+        return path, spec["exit_code"]
