@@ -180,13 +180,35 @@ def recipe(work, stem, phase):
     script.chmod(0o755)
 
 
-def finish(root, report):
+def finish(root, report, capture_limit=8 * 1024 * 1024):
     temporary = OUT / 'evidence.tar.tmp'
+    regular = {file for file in root.rglob('*')
+               if not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1}
+    if sum(file.stat().st_size for file in regular) > capture_limit:
+        report.update(verdict="incomplete", tag="ArtifactLimit")
+        publish("trace.json", report)
+        return
     with tarfile.open(temporary, 'w') as archive:
+        for file in sorted(regular):
+            archive.add(file, arcname=file.relative_to(WORK.parent), recursive=False)
         for file in sorted(root.rglob('*')):
-            if not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1:
-                archive.add(file, arcname=file.relative_to(WORK.parent), recursive=False)
-    report['archive_sha256'] = hashlib.sha256(temporary.read_bytes()).hexdigest()
+            if file.is_symlink():
+                link = os.readlink(file)
+                target = Path(os.path.normpath(file.parent / link))
+                if not os.path.isabs(link) and target in regular:
+                    archive.add(file, arcname=file.relative_to(WORK.parent), recursive=False)
+                else:
+                    report.setdefault("omitted_links", []).append(file.relative_to(root).as_posix())
+    if temporary.stat().st_size > capture_limit:
+        temporary.unlink()
+        report.update(verdict="incomplete", tag="ArtifactLimit")
+        publish("trace.json", report)
+        return
+    checksum = hashlib.sha256()
+    with temporary.open("rb") as stream:
+        for block in iter(lambda: stream.read(256 * 1024), b""):
+            checksum.update(block)
+    report['archive_sha256'] = checksum.hexdigest()
     temporary.replace(OUT / 'evidence.tar')
     publish('result.json', report)
 
@@ -199,14 +221,21 @@ def main(cancellation=None, base_environment=None):
               'phases': [], 'verdict': 'incomplete', 'tag': None}
     work = WORK / spec['unit']
     work.mkdir(parents=True)
-    for source, destination in spec['files']:
-        target = work / destination
+    staged = {INPUT / source: work / destination for source, destination in spec['files']}
+    links = []
+    for incoming, target in staged.items():
         target.parent.mkdir(parents=True, exist_ok=True)
-        incoming = INPUT / source
-        if incoming.is_dir():
+        if incoming.is_symlink():
+            dependency = staged.get(incoming.resolve(strict=True))
+            if dependency is None or not dependency.resolve().is_relative_to(work):
+                raise ValueError(f"Missing staged link dependency: {incoming}")
+            links.append((target, dependency))
+        elif incoming.is_dir():
             target.mkdir(exist_ok=True)
         else:
             shutil.copy2(incoming, target)
+    for target, dependency in links:
+        target.symlink_to(os.path.relpath(dependency, target.parent))
     stem = spec['stem']
     baseline = spec.get('baseline')
     if baseline:
@@ -281,7 +310,7 @@ def main(cancellation=None, base_environment=None):
             break
     else:
         report.update(verdict='passed', tag='SuccessExec')
-    finish(work, report)
+    finish(work, report, spec.get("capture_limit", 8 * 1024 * 1024))
 
 
 if __name__ == '__main__':

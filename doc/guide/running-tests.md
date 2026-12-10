@@ -2,6 +2,8 @@
 
 [Documentation home](index.md)
 
+For the approved RISC-V build fallback, portable Git inputs, application resource profiles and cutover checks, see [the cutover validation guide](../../validation/cutover/README.md).
+
 ## First local run
 
 Start on a configured Linux deployment with a small regression unit. The following option file uses Open64 compilers supplied by the site; replace `/opt/open64/bin` with the actual installation. Save it outside the source tree as `local.opt`:

@@ -21,6 +21,7 @@ from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable,
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
 from .store import Store, atomic_write, canonical, sha256
+from .worker_profiles import application_preflight, build_preflight, worker_for
 
 WORKER_SOURCE = Path(__file__).with_name("phase_worker.py")
 EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
@@ -74,7 +75,7 @@ def optional(path, limit=BINARY_LIMIT):
         return None
 
 
-def observation(root, recipe, recipe_digest, stopped_reason):
+def observation(root, recipe, recipe_digest, stopped_reason, *, capture_limit=BINARY_LIMIT):
     """A completed launcher is only evidence once its complete return has been verified."""
     files = {}
     for phase in recipe["phases"]:
@@ -85,15 +86,18 @@ def observation(root, recipe, recipe_digest, stopped_reason):
                     files[name] = sample
     try:
         tail = optional(root / "trace.json")
-        phases = json.loads(tail)["phases"] if tail is not None else []
-    except (ValueError, KeyError, TypeError):
+        trace = json.loads(tail) if tail is not None else {}
+        phases = trace.get("phases", [])
+        if not stopped_reason and trace.get("recipe_sha256") == recipe_digest and trace.get("tag") == "ArtifactLimit":
+            stopped_reason = "ArtifactLimit"
+    except (ValueError, KeyError, TypeError, AttributeError):
         phases = []
     try:
-        raw = optional(root / "evidence.tar")
+        raw = optional(root / "evidence.tar", capture_limit)
         result = optional(root / "result.json")
         if result is None or raw is None:
             raise ValueError("missing worker result")
-        report, returned = verify_return(recipe, recipe_digest, result, raw)
+        report, returned = verify_return(recipe, recipe_digest, result, raw, max_bytes=capture_limit)
         files["observation.json"] = result
         files.update(returned)
         return report, files, raw
@@ -108,10 +112,11 @@ class NativeHarness:
         self.store = store
         self.plan = plan
         self.dsl = plan["schema"] == native_dsl.PLAN
-        self.worker = native_dsl.worker_for(plan["image_id"]) if self.dsl else DockerWorker(plan["image_id"])
+        self.worker = native_dsl.worker_for(plan["image_id"]) if self.dsl else worker_for(plan, DockerWorker)
         self.packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
-        self.entries = archive_entries(self.packet)
+        self.entries = archive_entries(self.packet, allow_links=True)
         self.scope = sha256(canonical(str(store.root.resolve())))
+        self.capture_limit = plan.get("resources", {}).get("capture_mib", 8) * 1024 * 1024
 
     def workspace(self, identifier):
         base = self.store.root / "native-work"
@@ -157,6 +162,8 @@ class NativeHarness:
         replay = {"test": key[2], "unit": recipe["unit"], "stem": recipe["stem"], "image_id": self.worker.image,
                   "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"],
                   "files": recipe["files"], "tools": tools}
+        if self.capture_limit != BINARY_LIMIT:
+            replay["capture_limit"] = self.capture_limit
         if acknowledge:
             details["native_replay"] = {**replay, "application": True} if recipe.get("application") else replay
         if acknowledge and master in recipe.get("baseline", {}):
@@ -187,6 +194,8 @@ class NativeHarness:
                 step = failed["steps"][-1]
                 details.update(process_signal=failed.get("process_signal_name"), diagnostic_signal=failed.get("diagnostic_signal"),
                                process_returncode=step["returncode"])
+        if profile := self.plan.get("compile_profile"):
+            details.update(target=f"{profile['march']}/{profile['abi']}", test_scope="compile-only")
         for index, observation in enumerate(report["phases"], 1):
             name = observation["phase"]
             step = observation["steps"][-1]
@@ -238,15 +247,21 @@ class NativeHarness:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if not path.resolve().is_relative_to(directory.resolve()):
                 raise StoreError("the native dependency spool is outside its workspace")
-            atomic_write(path, entry.data, mode=0o500 if entry.mode & 0o111 else 0o400)
+            if entry.link is not None:
+                if path.is_symlink() and path.readlink().as_posix() == entry.link:
+                    continue
+                path.symlink_to(entry.link)
+            else:
+                atomic_write(path, entry.data, mode=0o500 if entry.mode & 0o111 else 0o400)
 
     def verify_dependencies(self, directory):
         expected = self.dependencies()
         if (directory.is_symlink() or not directory.is_dir()
-                or any(path.is_symlink() for path in directory.rglob("*"))
-                or {item.relative_to(directory).as_posix() for item in directory.rglob("*") if item.is_file()}
-                   != set(expected)
-                or any(read_regular(directory / name) != entry.data for name, entry in expected.items())):
+                or {item.relative_to(directory).as_posix() for item in directory.rglob("*")
+                    if item.is_file() or item.is_symlink()} != set(expected)
+                or any((not (directory / name).is_symlink()
+                        or (directory / name).readlink().as_posix() != entry.link) if entry.link is not None
+                       else read_regular(directory / name) != entry.data for name, entry in expected.items())):
             raise StoreError("the mounted DSL dependencies do not match the pinned packet")
 
     def attempt(self, key, recipe, harness):
@@ -268,6 +283,10 @@ class NativeHarness:
                 return
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
+            elif self.plan.get("compile_profile"):
+                build_preflight(self.worker, self.plan["compile_profile"], identifier[:12])
+            elif recipe.get("application") and self.plan.get("resources"):
+                application_preflight(self.worker, identifier[:12])
             elif self.plan.get("options_reader") == NATIVE_OPTIONS:
                 self.worker.preflight(identifier[:12], native_only=True)
             else:
@@ -325,7 +344,8 @@ class NativeHarness:
         else:
             stopped_reason = stopped_reason or "cancelled"
         dispatch_boundary("before_collection")
-        report, files, raw = observation(root / "output", recipe, digest, stopped_reason)
+        report, files, raw = observation(root / "output", recipe, digest, stopped_reason,
+                                         capture_limit=self.capture_limit)
         records = self.install(attempt, report, files, raw, recipe, harness)
         self.cleanup(key, identifier, records)
 
@@ -341,6 +361,8 @@ class NativeHarness:
                                "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])
         for test, recipe in recipes:
+            if self.capture_limit != BINARY_LIMIT:
+                recipe["capture_limit"] = self.capture_limit
             self.attempt([*run["key"], test["id"], "original"], recipe, test.get("driver", "regression"))
         records = self.store.records()
         attempts = [latest(records, "attempt", [*run["key"], test["id"], "original"]) for test, _ in recipes]

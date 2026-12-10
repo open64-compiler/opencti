@@ -2,13 +2,14 @@
 
 import json
 
-from .ingest import archive_files
+from .ingest import BINARY_LIMIT, archive_files
 from .store import sha256
+from .snapshots import work_links
 
 VERDICTS = {"passed", "failed", "incomplete", "cancelled"}
 
 
-def verify_return(recipe, digest, result, archive, *, cooperative_cancellation=False):
+def verify_return(recipe, digest, result, archive, *, cooperative_cancellation=False, max_bytes=BINARY_LIMIT):
     """Bind the phase observation and evidence to the exact dispatched recipe."""
     report = json.loads(result)
     verdicts = VERDICTS if cooperative_cancellation else VERDICTS - {"cancelled"}
@@ -18,7 +19,7 @@ def verify_return(recipe, digest, result, archive, *, cooperative_cancellation=F
     if (report.get("recipe_sha256") != digest or report.get("archive_sha256") != sha256(archive)
             or not archive.endswith(bytes(1024)) or not isinstance(verdict, str) or verdict not in verdicts):
         raise ValueError("unverified worker result")
-    returned = archive_files(archive)
+    returned = archive_files(archive, work_links(archive), max_bytes=max_bytes)
     phases = report["phases"]
     dispatched = [phase for phase in recipe["phases"] if phase["argv"]]
     expected = [phase["name"] for phase in dispatched]

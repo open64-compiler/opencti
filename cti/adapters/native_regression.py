@@ -24,6 +24,7 @@ class Options:
         self.values = test['options']
         self.identity = test['id']
         self.compiler_flags = test.get('launch_flags', ())
+        self.timeout_cap = test.get('phase_timeout_seconds', 25)
 
     def value(self, name, default=''):
         return raw_option(self.values, name, default)
@@ -43,11 +44,11 @@ class Options:
             match = re.fullmatch(r'-s\s*(\d+)', limit)
             if not match or int(match[1]) <= 0:
                 fail('unsupported_timeout', f'{self.identity}: unsupported LIMIT_OPTIONS')
-            return min(25, int(match[1]))
+            return min(self.timeout_cap, int(match[1]))
         minutes = self.value('TIME_LIMIT', '1')
         if not minutes.isdigit() or not int(minutes):
             fail('invalid_timeout', f'{self.identity}: expected a positive integer TIME_LIMIT')
-        return min(25, int(minutes) * 60)
+        return min(self.timeout_cap, int(minutes) * 60)
 
     def flags(self):
         data = self.value('DATA_MODE')
@@ -164,7 +165,9 @@ def regression_recipe(test, entries, *, native_only=False):
     if not opts.yes('CT_CHECK_EXIT', True):
         fail('unsupported_regression', f'{test["id"]}: disabled compile exit checks require the legacy route')
     phases = [stage('compile', compile_commands, timeout, mode, unexpected='CompileBadPass')]
-    if mode == 'negative':
+    if test.get('compile_only') and mode == 'checked':
+        phases[0]['outputs'] = objects
+    if mode == 'negative' or test.get('compile_only'):
         return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases}
     baseline = {}
     run = opts.yes('RUN_TESTS', True)

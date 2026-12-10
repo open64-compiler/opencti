@@ -36,20 +36,24 @@ class Container:
 
 
 class DockerWorker:
-    def __init__(self, image, *, limits=None):
+    def __init__(self, image, *, limits=None, platform=PLATFORM):
         if not isinstance(image, str) or not IMAGE_ID.fullmatch(image):
             raise ValueError("Docker worker image must be a full sha256 image ID")
         self.image = image
+        if platform not in {"linux/amd64", "linux/arm64"}:
+            raise ValueError("Unsupported Docker worker platform")
+        self.platform = platform
         self.limits = LIMITS if limits is None else limits
 
     def options(self, name, owner):
         return [
-            "--pull=never", "--platform", PLATFORM,
+            "--pull=never", "--platform", self.platform,
             "--name", name, "--label", f"{OWNER_LABEL}={owner}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", f'/tmp:rw,exec,nosuid,nodev,size={self.limits.get("tmpfs_mib", 64)}m', "--shm-size", "16m",
             "--cpus", str(self.limits["cpus"]), "--memory", f'{self.limits["memory_mib"]}m',
-            "--pids-limit", str(self.limits["pids"]), "--ulimit", "fsize=8388608:8388608", "--ulimit", "core=0:0",
+            "--pids-limit", str(self.limits["pids"]), "--ulimit",
+            "fsize={0}:{0}".format(self.limits.get("file_mib", 8) * 1024 * 1024), "--ulimit", "core=0:0",
         ]
 
     @staticmethod
@@ -75,8 +79,8 @@ class DockerWorker:
             ).strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise WorkerError("docker_unavailable", "The local Docker engine is unavailable") from exc
-        if engine != PLATFORM:
-            raise WorkerError("unsupported_engine", f"The control requires a native {PLATFORM} Docker engine")
+        if engine != self.platform:
+            raise WorkerError("unsupported_engine", f"The control requires a native {self.platform} Docker engine")
         try:
             metadata = subprocess.check_output(
                 ["docker", "image", "inspect", self.image], stderr=subprocess.PIPE, timeout=5,
@@ -87,9 +91,9 @@ class DockerWorker:
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise WorkerError("image_unavailable", "Cannot verify the pinned local worker image") from exc
         if not isinstance(image, dict) or (image.get("Id"), image.get("Os"), image.get("Architecture")) != (
-            self.image, *PLATFORM.split("/"),
+            self.image, *self.platform.split("/"),
         ):
-            raise WorkerError("incompatible_image", f"The pinned worker must be a {PLATFORM} image")
+            raise WorkerError("incompatible_image", f"The pinned worker must be a {self.platform} image")
         if (image.get("Config") or {}).get("Volumes"):
             raise WorkerError("incompatible_image", "Worker declares an unapproved image volume")
 

@@ -78,6 +78,8 @@ function selectionControls() {
         + groups.size + (groups.size === 1 ? " group" : " groups") : "0 tests selected";
     find("clear").disabled = busy || !count;
     find("submit").disabled = busy || savingGroup || !count || !compiler.value;
+    if (!busy) find("submit").textContent = preset.value.startsWith("Compile only · ")
+        ? "Submit compile-only run" : submitLabel();
     find("name-selection").disabled = !groupsReady || busy || savingGroup || !count;
     find("save-group").disabled = savingGroup || !count || !find("group-name").value.trim();
     machine.disabled = busy || !machine.value;
@@ -162,6 +164,26 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const message = catalog.catalog_only ? test.availability : status?.message ||
                 (!enabled && (currentTarget()?.unavailable || test.availability || "No matching plan."));
             if (message) caption.append(element("small", message, "launch-case-status"));
+            const build = !enabled && !busy && (test.choices || []).find(choice => choice.scope === "compile-only");
+            if (build) {
+                const button = element("button", "Use compile only");
+                button.type = "button";
+                button.setAttribute("aria-label", "Use compile only for " + test.id);
+                button.addEventListener("click", event => {
+                    event.preventDefault();
+                    machine.value = build.machine;
+                    updateFilters();
+                    compiler.value = build.compiler;
+                    updateFilters();
+                    preset.value = build.preset;
+                    selected.clear();
+                    selected.add(test.id);
+                    optimization.value = "";
+                    flags.value = "";
+                    reset();
+                });
+                caption.append(button);
+            }
             list.append(item);
         }
     }

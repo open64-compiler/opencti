@@ -26,7 +26,7 @@ def started_at(run):
     return recorded.astimezone().replace(tzinfo=None) if recorded.tzinfo else recorded
 
 
-def matrix_rows(sources, by_time=False, unavailable=None):
+def matrix_rows(sources, by_time=False, unavailable=None, degraded=None):
     dates = set()
     undated = False
     rows = []
@@ -38,6 +38,8 @@ def matrix_rows(sources, by_time=False, unavailable=None):
                 raise
             unavailable.append((source, str(exc)))
             continue
+        if degraded is not None and catalog.unavailable_objects:
+            degraded.append(source)
         campaigns = defaultdict(dict)
         attempts = defaultdict(list)
         for attempt_id in catalog.original_attempts:
@@ -168,11 +170,13 @@ def render_activity(jobs, submission):
 
 
 def render_matrix(template, sources, by_time=False, submission=""):
-    unavailable = []
-    columns, rows = matrix_rows(sources, by_time, unavailable)
+    unavailable, degraded = [], []
+    columns, rows = matrix_rows(sources, by_time, unavailable, degraded)
     notices = "".join('<p class="notice" role="alert">' + escape(label)
                       + " is unavailable: " + escape(message) + ". Other retained results remain accessible.</p>"
                       for label, message in unavailable)
+    notices += "".join('<p class="notice" role="alert">' + escape(label)
+                       + " is read-only until unavailable evidence is restored.</p>" for label in degraded)
     dates = "" if by_time else ' aria-current="page"'
     times = ' aria-current="page"' if by_time else ""
     date_url = f"/run-matrix?submission={submission}" if submission else "/run-matrix"

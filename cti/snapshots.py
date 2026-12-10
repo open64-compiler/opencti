@@ -2,7 +2,8 @@
 
 from io import BytesIO
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import stat
 import tarfile
@@ -89,6 +90,7 @@ exit "$status"
 class Entry(NamedTuple):
     mode: int
     data: Optional[bytes]
+    link: Optional[str] = None
 
 
 def test_paths(test):
@@ -118,7 +120,17 @@ def read_regular(path, limit=BINARY_LIMIT):
         return data
 
 
-def archive_entries(raw):
+def link_destination(name, link):
+    if (not link or len(link.encode()) > 200 or link.startswith("/") or
+            any(not NAME.fullmatch(part) for part in link.split("/"))):
+        raise ValueError(f"Undeclared snapshot link target: {name} -> {link}")
+    destination = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+    if destination.split("/")[0] != name.split("/")[0]:
+        raise ValueError(f"Undeclared snapshot link target: {name} -> {link}")
+    return destination
+
+
+def archive_entries(raw, *, allow_links=False):
     """Read only normalized relative directories and regular files. Keep case in the keys."""
     entries = {}
     size = 0
@@ -134,6 +146,9 @@ def archive_entries(raw):
             if member.isdir() and parts[0] in ROOTS and member.size == 0:
                 entries[name] = Entry(member.mode & 0o777, None)
                 continue
+            if allow_links and member.issym() and parts[0] in ROOTS and len(parts) > 1:
+                entries[name] = Entry(0o777, None, member.linkname)
+                continue
             if not member.isfile() or member.issparse() or (len(parts) == 1 and name in ROOTS):
                 raise ValueError("Input archives may contain regular files and directories only")
             size += member.size
@@ -143,10 +158,32 @@ def archive_entries(raw):
     for name in entries:
         path = name.rpartition("/")[0]
         while path:
-            if path in entries and entries[path].data is not None:
+            if path in entries and (entries[path].data is not None or entries[path].link is not None):
                 raise ValueError("Input archive path is nested below a regular file")
             path = path.rpartition("/")[0]
+    for name, entry in entries.items():
+        if entry.link is None:
+            continue
+        target = entries.get(link_destination(name, entry.link))
+        if target is None or target.data is None or target.link is not None:
+            raise ValueError(f"Missing regular dependency for snapshot link: {name} -> {entry.link}")
+        entries[name] = Entry(target.mode, target.data, entry.link)
     return entries
+
+
+def work_links(raw):
+    """Return archived work links whose targets are retained regular files."""
+    with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
+        members = archive.getmembers()
+    links = {item.name: item.linkname for item in members if item.issym()}
+    regular = {item.name for item in members if item.isfile() and not item.issparse()}
+    for name, link in links.items():
+        if (not name.startswith("work/") or link_destination(name, link) not in regular
+                or any(parent.as_posix() in links for parent in PurePosixPath(name).parents)):
+            raise ValueError(f"Missing regular dependency for work link: {name} -> {link}")
+    if any(parent.as_posix() in links for name in regular for parent in PurePosixPath(name).parents):
+        raise ValueError("Work archive contains a file beneath a symbolic link")
+    return links
 
 
 def pack(entries):
@@ -156,7 +193,11 @@ def pack(entries):
         for name, entry in sorted(entries.items()):
             item = tarfile.TarInfo(name)
             item.mode = entry.mode
-            if entry.data is None:
+            if entry.link is not None:
+                item.type = tarfile.SYMTYPE
+                item.linkname = entry.link
+                archive.addfile(item)
+            elif entry.data is None:
                 item.type = tarfile.DIRTYPE
                 archive.addfile(item)
             else:
