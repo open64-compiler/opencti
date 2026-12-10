@@ -10,6 +10,8 @@ The CLI attaches in the terminal where you run it. The opt-in dashboard adapter 
 
 `tools/cti-dashboard` connects the existing dashboard to the session CLI. The failed-case name opens a fresh private Docker session; an adjacent **[details]** link retains the original artifact page. The case-details page also gains **Open preserved failure in Terminal**. The [FT18 browser check](phase0-ft18-results.md) also finds that the current adapter rewrites in-page working/source-file anchors into Terminal links. Expanded file sections and their adjacent **[details]** links remain available; file-list scrolling parity needs a future adapter correction. Unregistered cases and unavailable or stale bindings keep their existing details links.
 
+The [React per-test details view](scheduling.md#view-saved-classic-failure-details-in-react) keeps its file anchors as preview links and offers a separate **Open in Terminal** action for matching native registrations. Bookmarked details point to the saved artifact archive.
+
 Install the native URL handler once on your Mac, from the checkout you intend to keep using:
 
 ```sh

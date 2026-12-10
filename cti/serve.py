@@ -15,6 +15,7 @@ from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .classic_annotations import ClassicAnnotations
+from .classic_details import ClassicDetails
 from .classic_failures import ClassicFailures
 from .classic_schedules import ClassicSchedules
 from .distribution import NATIVE_RELEASE
@@ -172,11 +173,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
-                classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False):
+                classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
+                classic_details=()):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
     failures = ClassicFailures(classic_failures, classic_failure_links, schedules, ROOT)
+    details = ClassicDetails(classic_details, failures, ROOT) if classic_details else None
+    failures.details = details
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -261,6 +265,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
     def resolve(path, query, headers):
+        if details:
+            route = details.resolve(path, query)
+            if route:
+                return route
         if classic_editor:
             route = classic_editor.resolve(path, query)
             if route:
@@ -368,6 +376,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                                                                     "text/javascript")),
             "/classic-known-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-known-failures.css").read_bytes(), "text/css")),
         })
+    if details:
+        static.update({
+            "/classic-failure-details": Route(read=lambda: browser_page("classic-failure-details.html", None)),
+            "/classic-failure-details.js": Route(read=lambda: Payload(
+                (ROOT / "web/classic-failure-details.js").read_bytes(), "text/javascript")),
+            "/classic-failure-details.css": Route(read=lambda: Payload(
+                (ROOT / "web/classic-failure-details.css").read_bytes(), "text/css")),
+        })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
@@ -454,6 +470,8 @@ def main():
                         help="register an exported Classic schedule JSON, repeatable")
     parser.add_argument("--classic-failures", action="append", default=[], metavar="NAME=PATH",
                         help="register a failure-cache export for a Classic schedule, repeatable")
+    parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
+                        help="register a read-only Classic per-test details archive, repeatable")
     parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
@@ -482,7 +500,7 @@ def main():
                              args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
-                             enable_classic_annotations=args.enable_classic_annotations)
+                             enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

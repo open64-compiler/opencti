@@ -83,9 +83,29 @@ Use the same registration name for the schedule and its failure export. Run the 
 
 Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
 
-With a Classic base URL configured, **Details** opens the original per-test debugger page. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
+For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
 The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. Re-export after Classic cache refresh or a known-failure edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. Automate that export on the Classic host if you want regular updates. [Isolated parity check](../../validation/classic-failures/README.md)
+
+## View saved Classic failure details in React
+
+After a failed run, capture its details while the original work directory is available. Use the same schedule and failure JSON files you register for the React failure matrix. Give the exporter the specific directories it may read for working files and linked sources, options, or masters. The flags can be repeated for several roots or cases.
+
+```sh
+python3 -m cti.classic_details \
+  --schedule /absolute/path/private/local-schedule.json \
+  --failures /absolute/path/private/local-failures.json \
+  --output /absolute/path/private/local-details \
+  --work-root /absolute/path/results \
+  --source-root /absolute/path/test-sources \
+  --day fri --test Regression/Example/broken.c
+```
+
+The exporter checks the summary log digest and the failure type before copying files. Rerun it after a cache refresh to add new failures. Repeat captures keep the original archive entry for the same log digest and test. Keep the archive outside the original evidence roots. It may contain private test scripts, environment values, diagnostics, and baseline files, so keep it with your private dashboard data. The archive is for viewing and downloading artifacts. For runnable evidence, follow [the debugging-session guide](debugging-sessions.md).
+
+Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
+
+A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
 ## Web reports
 

@@ -377,13 +377,13 @@ class ClassicAnnotations:
             "title": schedule["title"], "revision": revision, "day": ctx.day, "bucket": ctx.index,
             "buckets": [{"id": index, "options": Path(row["options"]).name, "tag": row["tag"]}
                         for index, row in enumerate(schedule["rows"])],
-            "daily": self.reference_rows(ctx),
+            "daily": self.reference_rows(name, ctx),
             "known": [self.label(entry, schedule) for entry in sorted(ctx.known.values(), key=entry_key)],
             "sources": [{"id": source, "title": self.schedule(source)["title"]} for source in self.paths if source != name],
             "back": "/classic-failures?" + urlencode({"schedule": name, "known_failures": 1}),
         }
 
-    def reference_rows(self, ctx):
+    def reference_rows(self, name, ctx):
         classic_url = self.failures.schedules.classic_url
         try:
             bindings = load_links(self.failures.catalog, classic_url) if self.failures.catalog else {}
@@ -397,11 +397,14 @@ class ClassicAnnotations:
             valid = bool(live.digest and live.digest == ctx.cells[path]["sha256"]
                          and (live.failures or {}).get(test) == entry["type"])
             binding = bindings.get((path, test)) if valid else None
+            details = self.failures.details
+            detail = details.href(name, path, live.digest, test) if valid and details else None
+            if not detail and valid and classic_url:
+                detail = classic_url.rstrip("/") + "/cgi-bin/chk_test_errors.cgi?" + urlencode({"log": path, "arg": test})
             annotation = self.label(entry, ctx.schedule)
             annotation.update(
                 verified=valid,
-                detail=classic_url.rstrip("/") + "/cgi-bin/chk_test_errors.cgi?" + urlencode(
-                    {"log": path, "arg": test}) if valid and classic_url else None,
+                detail=detail,
                 terminal=terminal_link(binding[1]) if binding and binding[0] == live.digest else None,
                 known=known_failure(entry, ctx.annotations, ctx.related(path)),
             )
