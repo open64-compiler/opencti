@@ -1,0 +1,56 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native harness contracts — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="native-harness-contracts">Native harness contracts</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>Keep the harness that defines the test separate from the worker that executes it. OpenCTI preserves the existing regression, application, script and DSL adapters. Their phase sequences and success criteria differ. The common boundary is the retained recipe and the evidence it produces.</p>
+<h2 id="what-each-adapter-owns">What each adapter owns</h2>
+<table><thead><tr><th>Adapter</th><th>Inputs and phase contract</th><th>How OpenCTI interprets the result</th></tr></thead><tbody>
+<tr><td>Compiler regression</td><td>A resolved case, sources, auxiliary files, options, and any pinned output master. The adapter selects compile, link, run and compare according to the case. Early retained plans without a driver still select regression.</td><td>The configured exit policy and comparator determine the verdict. Native diff exit 1 means output mismatch. A required missing master reports an incomplete comparison.</td></tr>
+<tr><td>Application</td><td>Application source and its make wrapper. The adapter invokes compile and validate, or the registered run hook, with the existing make values.</td><td>Validation must return zero and create a fresh empty <code>compare.results</code>. An absent or nonempty marker fails validation. A marker left by compile cannot satisfy validate.</td></tr>
+<tr><td>External script</td><td>The registered case, invoker, auxiliary files, and optional master. Enumeration and invocation use the suite&#x27;s script contract.</td><td>The invoker&#x27;s raw return code and streams are retained. The configured exit policy and optional output comparison determine the verdict.</td></tr>
+<tr><td>Open64 DSL</td><td>The versioned DSL manifest declares ordered phases, allowed tools, outputs, and any required oracle. Target capability determines which phases are available.</td><td>Declared diagnostics, output requirements and oracle checks determine the verdict. A matching expected diagnostic can pass with a nonzero compiler exit.</td></tr>
+</tbody></table>
+<p>See <a href="adding-tests.html">adding tests</a> for suite layouts and <a href="worker-readiness.html">worker readiness</a> for differences between a qualified harness and an available worker. The RISC-V GCC screen and H20 Slurm recipe use their own remote contracts.</p>
+<h2 id="what-the-shared-worker-owns">What the shared worker owns</h2>
+<ul>
+<li>The plan pins the input archive and worker image. The adapter constructs the</li>
+</ul>
+<p>  ordered argument vectors, effective environment, time limits and comparator   policy. Native plan validation and dispatch use the same adapter lookup.</p>
+<ul>
+<li>The worker materializes inputs in the attempt&#x27;s workspace and records step</li>
+</ul>
+<p>  status, streams and observations. The controller checks the recipe and archive   digests and the observed phase order before acknowledging a captured return.</p>
+<ul>
+<li>The dashboard shows the recorded verdict. For an attempt with replay</li>
+</ul>
+<p>  prerequisites satisfied, the session opens private copies of the captured   inputs, commands and environment. A manual phase command is useful for   debugging. The saved verdict also includes the harness&#x27;s output and   expected-failure rules.</p>
+<p>Missing outputs, unsupported drivers and unavailable dependencies must be reported explicitly. Reuse the existing <a href="immutable-evidence.html">evidence preservation rules</a> for each adapter. An unqualified dependency closure leaves the evidence available for inspection.</p>
+<h2 id="qualifying-a-new-adapter-or-moving-an-existing-suite">Qualifying a new adapter or moving an existing suite</h2>
+<p>For each suite, choose representative passing and failing cases before changing its harness or routing. Compare phase ordering, effective options, raw exit and signal behavior, expected rejections, and the actual comparison oracle. Check missing dependencies and partial results as separate cases. Then open a captured failure in a fresh session and confirm the source, commands and original baseline are usable. Verify both the dashboard and standalone inspection workflows. Keep the existing route for suites whose replacement has not passed those checks.</p>
+<p>Use the contract fixtures for the current adapters:</p>
+<pre><code>python3 -B -m unittest discover -s validation/harness-contracts -p &#x27;test_*.py&#x27;</code></pre>
+<p>The fixtures simulate compiler and invoker responses while exercising actual local recipe generation, staging, verdict interpretation and artifact collection. They cover a regression mismatch and missing master, an application&#x27;s stale marker, a scripted failure with raw exit status, and a DSL expected diagnostic. Live compiler, wrapper and debugger qualification still uses the appropriate worker and suite acceptance fixtures.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>
