@@ -17,6 +17,7 @@ from .catalog import Catalog
 from .classic_annotations import ClassicAnnotations
 from .classic_details import ClassicDetails
 from .classic_failures import ClassicFailures
+from .classic_files import ClassicFiles
 from .classic_schedules import ClassicSchedules
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
@@ -159,13 +160,17 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
-                classic_details=()):
+                classic_details=(), classic_artifact_roots=()):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
     failures = ClassicFailures(classic_failures, classic_failure_links, schedules, ROOT)
     details = ClassicDetails(classic_details, failures, ROOT) if classic_details else None
     failures.details = details
+    if classic_artifact_roots and not schedules.schedules:
+        raise ValueError("Classic artifact roots require a registered Classic schedule")
+    files = ClassicFiles(classic_artifact_roots, schedules, failures) if classic_artifact_roots else None
+    failures.files = files
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -250,6 +255,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
     def resolve(path, query, headers):
+        if files:
+            route = files.resolve(path, query)
+            if route:
+                return route
         if details:
             route = details.resolve(path, query)
             if route:
@@ -263,7 +272,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if route:
                 return route
         if schedules.schedules:
-            route = schedules.resolve(path, query, failures.paths)
+            route = schedules.resolve(path, query, failures.paths, files.href if files else None)
             if route:
                 return route
         if path == "/all-tests":
@@ -369,6 +378,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             "/classic-failure-details.css": Route(read=lambda: Payload(
                 (ROOT / "web/classic-failure-details.css").read_bytes(), "text/css")),
         })
+    if files:
+        static.update({
+            "/classic-file": Route(read=lambda: browser_page("classic-file.html", None)),
+            "/classic-file.js": Route(read=lambda: Payload((ROOT / "web/classic-file.js").read_bytes(), "text/javascript")),
+        })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
@@ -455,6 +469,8 @@ def main():
                         help="register an exported Classic schedule JSON, repeatable")
     parser.add_argument("--classic-failures", action="append", default=[], metavar="NAME=PATH",
                         help="register a failure-cache export for a Classic schedule, repeatable")
+    parser.add_argument("--classic-artifact-root", action="append", default=[], metavar="PATH",
+                        help="permit native reads of registered Classic files below an absolute directory, repeatable")
     parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
                         help="register a read-only Classic per-test details archive, repeatable")
     parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
@@ -485,7 +501,8 @@ def main():
                              args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
-                             enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details)
+                             enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
+                             classic_artifact_roots=args.classic_artifact_root)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

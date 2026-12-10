@@ -394,6 +394,7 @@ class ClassicDetails:
             "download": prefix + str(index) + "/download" if item["status"] == "saved" else None,
         } for index, item in enumerate(record["artifacts"])]
         return {**record, "current_log": current, "classic": classic, "classic_log": classic_log,
+                "native_log": self.failures.files.href(name, "log", log) if current and self.failures.files else None,
                 "terminal": terminal_link(saved[1]) if saved and saved[0] == expected else None,
                 "back": "/classic-failures?" + urlencode({"schedule": name, "known_failures": 1})}
 

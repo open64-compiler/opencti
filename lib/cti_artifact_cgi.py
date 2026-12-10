@@ -32,7 +32,7 @@ def opened(stack, name, flags, parent=None):
     return fd
 
 
-def read_artifact(path, roots):
+def read_artifact_bytes(path, roots):
     if not path.is_absolute() or ".." in path.parts:
         raise PermissionError
     for configured in roots:
@@ -57,8 +57,17 @@ def read_artifact(path, roots):
                 data = stream.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise OverflowError
-            return data.decode("utf-8", errors="replace"), info
+            after = os.fstat(fd)
+            if (len(data) != info.st_size or info.st_mtime_ns != after.st_mtime_ns
+                    or info.st_ctime_ns != after.st_ctime_ns):
+                raise OSError("Artifact changed while it was being read")
+            return data, info
     raise PermissionError
+
+
+def read_artifact(path, roots):
+    data, info = read_artifact_bytes(path, roots)
+    return data.decode("utf-8", errors="replace"), info
 
 
 def request_options():
@@ -104,11 +113,11 @@ def literal(value, variables):
     return expanded
 
 
-def option_lines(path, text, roots, variables, ancestors, budget):
+def option_lines(path, text, roots, variables, ancestors, budget, render=escape):
     budget[0] -= len(text.encode("utf-8"))
     result = []
     for line in text.splitlines(keepends=True):
-        result.append(escape(line))
+        result.append(render(line))
         try:
             words = shlex.split(line, comments=True)
         except ValueError:
@@ -123,7 +132,7 @@ def option_lines(path, text, roots, variables, ancestors, budget):
                     raise ValueError
                 child = path.parent / literal(words[1], variables)
                 if child in ancestors:
-                    result.append(f"\n[Include cycle: {escape(str(child))}]\n")
+                    result.append(f"\n[Include cycle: {render(str(child))}]\n")
                     continue
                 data, _ = read_artifact(child, roots)
                 if len(data.encode("utf-8")) > budget[0]:
@@ -131,8 +140,8 @@ def option_lines(path, text, roots, variables, ancestors, budget):
             except (OSError, ValueError, OverflowError):
                 result.append("\n[Include unavailable or requires shell evaluation]\n")
             else:
-                result.append(f"\n[Include: {escape(str(child))}]\n")
-                result.extend(option_lines(child, data, roots, variables, (*ancestors, child), budget))
+                result.append(f"\n[Include: {render(str(child))}]\n")
+                result.extend(option_lines(child, data, roots, variables, (*ancestors, child), budget, render))
         else:
             if words[:1] == ["export"]:
                 words = words[1:]

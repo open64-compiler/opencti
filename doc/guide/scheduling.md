@@ -107,6 +107,55 @@ Add `--classic-details local=/absolute/path/private/local-details` to the launch
 
 A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
+## Browse Classic logs and options in React
+
+Pass `--classic-artifact-root /absolute/path/results` and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides literal line filtering, a tail preview, refresh, literal options includes, and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.
+
+## Refresh a Classic failure snapshot with Python
+
+An existing Classic site can perform its trusted `--editable-failures` export once and keep that JSON as the seed. Run this command on the dashboard host or wherever the registered paths are readable.
+
+```sh
+python3 -m cti.classic_refresh \
+  --schedule /absolute/path/private/local-schedule.json \
+  --seed /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results \
+  --output /absolute/path/private/local-failures.json
+```
+
+The command binds each failure to its summary log, keeps existing diagnostics for the same log digest, and reads fresh diagnostics for changed runs from the approved work roots. It preserves exported annotations. Edits made in the React editor still come from the dashboard's local annotation store. Schedule the Python refresh on the site after runs complete. The dashboard reads the updated JSON without running a Classic CGI refresh. Sites that still maintain the old caches can continue using the original tooling and re-export where needed.
+
+## Define a new schedule as JSON
+
+Create a private `local-definition.json`. This example uses the Classic `DAY` placeholder in the summary log path. Use absolute paths. Native schedule definitions describe the dashboard's rows and weekdays. For execution and periodic launch, use your existing native test plans and scheduler.
+
+```json
+{
+  "schema": "opencti.classic-definition/v1",
+  "title": "Local regression",
+  "rows": [
+    {
+      "options": "/absolute/path/suites/local.opt",
+      "view": "local",
+      "log": "/absolute/path/results/DAY/summary.log",
+      "days": ["mon", "wed", "fri"]
+    }
+  ]
+}
+```
+
+Generate the two registered JSON files. Choose new output paths.
+
+```sh
+python3 -m cti.classic_refresh \
+  --definition /absolute/path/private/local-definition.json \
+  --schedule /absolute/path/private/local-schedule.json \
+  --output /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results
+```
+
+Register both outputs using the same name with `--classic-schedule` and `--classic-failures`. Add `--classic-artifact-root` for local file navigation and `--enable-classic-annotations` to edit known failures. Subsequent refreshes use the `--seed` command above. [Isolated navigation and cache parity check](../../validation/classic-native-navigation/README.md)
+
 ## Web reports
 
 On a configured web deployment, open `cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched` or `cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched`. The schedule must be readable by the web execution account, as must the relevant logs and cached results.

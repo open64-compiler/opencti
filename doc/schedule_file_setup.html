@@ -84,6 +84,37 @@ fi</code></pre>
 <p>The exporter checks the summary log digest and the failure type before copying files. Rerun it after a cache refresh to add new failures. Repeat captures keep the original archive entry for the same log digest and test. Keep the archive outside the original evidence roots. It may contain private test scripts, environment values, diagnostics, and baseline files, so keep it with your private dashboard data. The archive is for viewing and downloading artifacts. For runnable evidence, follow <a href="guide/debugging-sessions.html">the debugging-session guide</a>.</p>
 <p>Add <code>--classic-details local=/absolute/path/private/local-details</code> to the launcher, using the same registration name as <code>--classic-schedule</code> and <code>--classic-failures</code>. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.</p>
 <p>A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. <a href="../validation/classic-details/README.md">Isolated per-test parity check</a></p>
+<h2 id="browse-classic-logs-and-options-in-react">Browse Classic logs and options in React</h2>
+<p>Pass <code>--classic-artifact-root /absolute/path/results</code> and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides literal line filtering, a tail preview, refresh, literal options includes, and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.</p>
+<h2 id="refresh-a-classic-failure-snapshot-with-python">Refresh a Classic failure snapshot with Python</h2>
+<p>An existing Classic site can perform its trusted <code>--editable-failures</code> export once and keep that JSON as the seed. Run this command on the dashboard host or wherever the registered paths are readable.</p>
+<pre><code>python3 -m cti.classic_refresh \
+  --schedule /absolute/path/private/local-schedule.json \
+  --seed /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results \
+  --output /absolute/path/private/local-failures.json</code></pre>
+<p>The command binds each failure to its summary log, keeps existing diagnostics for the same log digest, and reads fresh diagnostics for changed runs from the approved work roots. It preserves exported annotations. Edits made in the React editor still come from the dashboard&#x27;s local annotation store. Schedule the Python refresh on the site after runs complete. The dashboard reads the updated JSON without running a Classic CGI refresh. Sites that still maintain the old caches can continue using the original tooling and re-export where needed.</p>
+<h2 id="define-a-new-schedule-as-json">Define a new schedule as JSON</h2>
+<p>Create a private <code>local-definition.json</code>. This example uses the Classic <code>DAY</code> placeholder in the summary log path. Use absolute paths. Native schedule definitions describe the dashboard&#x27;s rows and weekdays. For execution and periodic launch, use your existing native test plans and scheduler.</p>
+<pre><code>{
+  &quot;schema&quot;: &quot;opencti.classic-definition/v1&quot;,
+  &quot;title&quot;: &quot;Local regression&quot;,
+  &quot;rows&quot;: [
+    {
+      &quot;options&quot;: &quot;/absolute/path/suites/local.opt&quot;,
+      &quot;view&quot;: &quot;local&quot;,
+      &quot;log&quot;: &quot;/absolute/path/results/DAY/summary.log&quot;,
+      &quot;days&quot;: [&quot;mon&quot;, &quot;wed&quot;, &quot;fri&quot;]
+    }
+  ]
+}</code></pre>
+<p>Generate the two registered JSON files. Choose new output paths.</p>
+<pre><code>python3 -m cti.classic_refresh \
+  --definition /absolute/path/private/local-definition.json \
+  --schedule /absolute/path/private/local-schedule.json \
+  --output /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results</code></pre>
+<p>Register both outputs using the same name with <code>--classic-schedule</code> and <code>--classic-failures</code>. Add <code>--classic-artifact-root</code> for local file navigation and <code>--enable-classic-annotations</code> to edit known failures. Subsequent refreshes use the <code>--seed</code> command above. <a href="../validation/classic-native-navigation/README.md">Isolated navigation and cache parity check</a></p>
 <h2 id="web-reports">Web reports</h2>
 <p>On a configured web deployment, open <code>cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched</code> or <code>cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched</code>. The schedule must be readable by the web execution account, as must the relevant logs and cached results.</p>
 <p>Report controls include <code>%SCHED_Menu</code>, <code>$SCHED_known_failures</code>, <code>$SCHED_old_log</code>, and <code>$SCHED_Cache_dir</code>. They customize reports; a schedule file does not by itself register a periodic operating-system job. Invoke <code>tm-schedule.pl</code> from your site&#x27;s scheduler when recurring execution is required.</p>
