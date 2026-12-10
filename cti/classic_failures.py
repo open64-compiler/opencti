@@ -378,6 +378,8 @@ class ClassicFailures:
     def resolve(self, path, query):
         if path == "/v1/classic-failures":
             return Route(read=lambda: {"schedules": [{"id": name, "title": self.schedules.schedules[name]["title"]}
+                                                     | ({"baseline_promotions": True}
+                                                        if self.details and self.details.batch_promotion_enabled(name) else {})
                                                      for name in self.paths]})
         match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})(/groups)?", path)
         if not match or match[1] not in self.paths:

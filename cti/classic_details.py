@@ -413,7 +413,31 @@ class ClassicDetails:
                 return "/classic-failure-details?" + urlencode({"schedule": name, "case": identifier})
         return None
 
+    def batch_promotion_enabled(self, name):
+        return bool(self.promotion and sum(schedule == name for schedule, _ in self.reruns.attempts) >= 2)
+
+    def captured_case(self, name, identifier):
+        schedule = self.failures.schedules.schedules[name]
+        try:
+            return manifest_for(self.paths[name], identifier, schedule)
+        except FileNotFoundError as exc:
+            raise APIError(404, "classic_case_not_found", "This Classic case was not captured in the registered archive.") from exc
+        except (OSError, ValueError, RecursionError) as exc:
+            raise APIError(503, "classic_case_unavailable", "The Classic case archive could not be verified.") from exc
+
     def resolve(self, path, query):
+        batch = re.fullmatch(r"/v1/classic-details/([a-zA-Z0-9_-]{1,64})/baseline-promotions", path)
+        if batch and self.promotion and batch[1] in self.paths:
+            if query:
+                raise APIError(400, "invalid_classic_details_request",
+                               "This route accepts only a registered schedule identifier.")
+            name = batch[1]
+            pack = self.paths[name]
+            schedule = self.failures.schedules.schedules[name]
+            return Route(read=lambda: self.promotion.candidates(name, pack, schedule),
+                         write=lambda request: self.promotion.preview_batch(
+                             name, pack, lambda identifier: self.captured_case(name, identifier), request),
+                         json_body=True)
         match = re.fullmatch(r"/v1/classic-details/([a-zA-Z0-9_-]{1,64})/([0-9a-f]{64})"
                              r"(?:/artifacts/([0-9]{1,3})(/download)?|(/baseline-promotion))?", path)
         if not match or match[1] not in self.paths:
@@ -423,23 +447,15 @@ class ClassicDetails:
         name, identifier, index, download, promote = match.groups()
         pack = self.paths[name]
 
-        def captured_case():
-            schedule = self.failures.schedules.schedules[name]
-            try:
-                return manifest_for(pack, identifier, schedule)
-            except FileNotFoundError as exc:
-                raise APIError(404, "classic_case_not_found", "This Classic case was not captured in the registered archive.") from exc
-            except (OSError, ValueError, RecursionError) as exc:
-                raise APIError(503, "classic_case_unavailable", "The Classic case archive could not be verified.") from exc
-
         if promote:
             if self.promotion is None:
                 return None
-            return Route(write=lambda request: self.promotion.preview(name, identifier, pack, captured_case(), request),
+            return Route(write=lambda request: self.promotion.preview(name, identifier, pack,
+                                                                      self.captured_case(name, identifier), request),
                          json_body=True)
 
         def read():
-            record = captured_case()
+            record = self.captured_case(name, identifier)
             if index is not None:
                 return self.artifact(pack, record, int(index), bool(download))
             return self.view(name, identifier, pack, record)
@@ -487,6 +503,7 @@ class ClassicDetails:
                 "native_log": self.failures.files.href(name, "log", log) if current and self.failures.files else None,
                 "terminal": terminal_link(saved[1]) if saved and saved[0] == expected else None,
                 "rerun": rerun, "baseline_promotion": bool(self.promotion and rerun and rerun["href"]),
+                "batch_promotion": self.batch_promotion_enabled(name),
                 "back": "/classic-failures?" + urlencode({"schedule": name, "known_failures": 1})}
 
 

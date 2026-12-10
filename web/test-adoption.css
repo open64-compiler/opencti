@@ -45,3 +45,4 @@
 .adoption-actions {
     padding: .75rem 0 0;
 }
+.promotion-provenance dl + dl { border-top: 1px solid var(--line); padding-top: .7rem; }

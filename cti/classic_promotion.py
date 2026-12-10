@@ -7,14 +7,15 @@ from tarfile import TarError
 
 from .adoption import MAX_FILE, checked_path, conflict, invalid
 from .api import APIError
-from .classic_details import artifact_bytes
+from .classic_details import artifact_bytes, case_id, manifest_for
+from .classic_failures import valid_digest
 from .harness_result import verify_return
 from .ingest import BINARY_LIMIT
 from .store import sha256
 
 
-def review_text(request):
-    if set(request) != {"reviewer", "reason"}:
+def review_text(request, extra=()):
+    if set(request) != {"reviewer", "reason", *extra}:
         invalid("Enter a reviewer and a reason for baseline promotion.")
     values = []
     for field, limit in (("reviewer", 100), ("reason", 500)):
@@ -71,14 +72,79 @@ class ClassicPromotion:
         self.reruns = reruns
         self.adoption = adoption
 
+    def records(self):
+        try:
+            return self.reruns.store.records()
+        except (OSError, ValueError) as exc:
+            raise APIError(503, "store_read_only", "Restore unavailable native promotion evidence.") from exc
+
     def preview(self, schedule, case, pack, record, request):
         reviewer, reason = review_text(request)
+        unit, change, provenance = self.candidate(schedule, case, pack, record, self.records())
+        draft = {"backend": "git", "family": "regression", "unit": unit, "base_revision": self.adoption.head(),
+                 "changes": [change]}
+        return self.adoption.prepare(draft, promotion={**provenance, "reviewer": reviewer, "reason": reason})
+
+    def candidates(self, schedule, pack, definition):
+        runs = {}
+        for name, identifier in self.reruns.attempts:
+            if name != schedule:
+                continue
+            try:
+                record = manifest_for(pack, identifier, definition)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if record["type"] != "OUTPUT DIFFERENCE FAILURES":
+                continue
+            log, digest = record["log"], record["log_sha256"]
+            key = log, digest
+            if key not in runs:
+                path = PurePosixPath(log)
+                label = " · ".join(value for value in (record["view"], PurePosixPath(record["options"]).name,
+                                                       "/".join(path.parts[-2:]), digest[:12]) if value)
+                runs[key] = {"id": case_id(log, digest, ""), "label": label, "cases": []}
+            runs[key]["cases"].append({"id": identifier, "test": record["test"]})
+        result = []
+        for run in sorted(runs.values(), key=lambda run: run["label"]):
+            if len(run["cases"]) >= 2:
+                run["cases"].sort(key=lambda item: item["test"])
+                result.append(run)
+        return {"runs": result}
+
+    def preview_batch(self, schedule, pack, load_case, request):
+        reviewer, reason = review_text(request, ("cases",))
+        selected = request["cases"]
+        if (not isinstance(selected, list) or not 2 <= len(selected) <= 32
+                or not all(valid_digest(identifier) for identifier in selected)
+                or len(set(selected)) != len(selected)):
+            invalid("Select 2–32 distinct saved failures from one Classic run.")
+        records = [(identifier, load_case(identifier)) for identifier in selected]
+        if len({(record["log"], record["log_sha256"]) for _, record in records}) != 1:
+            conflict("classic_promotion_run", "Select failures from the same saved Classic summary.")
+        revision = self.adoption.head()
+        rows = self.records()
+        candidates = []
+        for identifier, record in records:
+            try:
+                _, change, provenance = self.candidate(schedule, identifier, pack, record, rows)
+            except APIError as exc:
+                raise APIError(exc.status, exc.code, f'{record["test"]}: {exc}') from exc
+            candidates.append((change, {**provenance, "master_path": change["path"]}))
+        candidates.sort(key=lambda pair: pair[0]["path"])
+        changes = [change for change, _ in candidates]
+        if len({change["path"].casefold() for change in changes}) != len(changes):
+            conflict("classic_promotion_duplicate_master", "Two selected failures target the same output master.")
+        draft = {"backend": "git", "family": "regression", "unit": "Regression", "base_revision": revision,
+                 "changes": changes}
+        promotion = {"reviewer": reviewer, "reason": reason, "cases": [item for _, item in candidates]}
+        return self.adoption.prepare(draft, promotion=promotion)
+
+    def candidate(self, schedule, case, pack, record, rows):
         native = self.reruns.attempts.get((schedule, case))
         if native is None:
             raise APIError(404, "classic_promotion_unlinked", "Register a corresponding retained native attempt first.")
         store = self.reruns.store
         try:
-            rows = store.records()
             attempt, test, entries, baseline = self.reruns.verify(pack, record, native, rows)
             unit, filename = test["id"].rsplit("/", 1)
             stem = PurePosixPath(filename).stem
@@ -107,10 +173,8 @@ class ClassicPromotion:
         provenance = {"schedule": schedule, "case": case, "native_attempt": native, "test": test["id"],
                       "before_sha256": before_sha256, "candidate_sha256": sha256(candidate),
                       "source_path": str(checked_path("cti_" + source_path)),
-                      "source_before": {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644},
-                      "reviewer": reviewer, "reason": reason}
-        draft = {"backend": "git", "family": "regression", "unit": unit, "base_revision": self.adoption.head(),
-                 "changes": [{"role": "master", "path": "cti_" + master_path, "before_sha256": before_sha256,
-                              "mode": 0o755 if entries[master_path].mode & 0o100 else 0o644,
-                              "content_base64": base64.b64encode(candidate).decode("ascii")}]}
-        return self.adoption.prepare(draft, promotion=provenance)
+                      "source_before": {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644}}
+        change = {"role": "master", "path": "cti_" + master_path, "before_sha256": before_sha256,
+                  "mode": 0o755 if entries[master_path].mode & 0o100 else 0o644,
+                  "content_base64": base64.b64encode(candidate).decode("ascii")}
+        return unit, change, provenance

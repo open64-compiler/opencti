@@ -62,7 +62,7 @@ For multi-source tests, create `Src/<name>.list` listing source files, or a unit
 joined: first.c second.c
 ```
 
-Inspect [readListFile.pm](../../Scripts/drivers/lib/readListFile.pm) for list syntax. [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) prevents these component sources from also running as independent tests.
+For Classic `Src/*.list` files, separate filenames with spaces and start comments with `#` in the first column. Tabs within a field do not introduce another filename. The driver prefers the [Python list reader](../../Scripts/drivers/lib/read_list_file.py) and retains the Perl fallback on older installations. [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) prevents listed components from also running as independent tests. [Isolated verification](../../validation/classic-multisource-list/README.md)
 
 Master names start with the test base name and the configured suffix (`out` or `err` by default). `RUNTIME_OUTPUT_QUALIFIERS` and `ERROR_OUTPUT_QUALIFIERS` can insert option values into the name. [locateMaster.pm](../../Scripts/drivers/lib/locateMaster.pm) defines the lookup order and the special Fortran handling of the `COMPILER_VERSION` qualifier.
 

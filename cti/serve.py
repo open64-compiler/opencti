@@ -404,7 +404,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         })
     if failures.paths:
         static.update({
-            "/classic-failures": Route(read=lambda: browser_page("classic-failures.html", None)),
+            "/classic-failures": Route(read=lambda: browser_page("classic-failures.html", server.intent_policy
+                                                                  if details and details.promotion else None)),
             "/classic-failures.js": Route(read=lambda: Payload((ROOT / "web/classic-failures.js").read_bytes(), "text/javascript")),
             "/classic-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-failures.css").read_bytes(), "text/css")),
         })

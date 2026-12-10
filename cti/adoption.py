@@ -144,7 +144,7 @@ def after(change):
     return {"sha256": change["after_sha256"], "mode": change["mode"]}
 
 
-def reviewed_changes(root, draft):
+def reviewed_changes(root, draft, *, promotion=None):
     if not isinstance(draft, dict) or set(draft) != {"backend", "family", "unit", "base_revision", "changes"}:
         invalid("Drafts require backend, family, unit, base_revision and changes")
     if draft["backend"] == "svn":
@@ -152,22 +152,29 @@ def reviewed_changes(root, draft):
     if draft["backend"] != "git" or not isinstance(draft["family"], str) or draft["family"] not in FAMILY:
         invalid("Expected Git authority and a supported test family")
     unit = checked_path(draft["unit"])
-    if len(unit.parts) < 2 or unit.parts[0] != FAMILY[draft["family"]]:
+    batch = promotion is not None and "cases" in promotion
+    if (batch and (draft["family"] != "regression" or str(unit) != FAMILY["regression"])
+            or not batch and (len(unit.parts) < 2 or unit.parts[0] != FAMILY[draft["family"]])):
         invalid("The unit must be within its Git-owned test family")
     if not isinstance(draft["base_revision"], str) or not REV.fullmatch(draft["base_revision"]):
         invalid("Pin the full reviewed Git revision")
     if not isinstance(draft["changes"], list) or not 1 <= len(draft["changes"]) <= 32:
         invalid("Review 1–32 owned files per transaction")
     base = PurePosixPath("cti_groups") / unit
+    masters = {case["master_path"] for case in promotion["cases"]} if batch else None
+    if batch and (len(masters) != len(draft["changes"])
+                  or masters != {row.get("path") for row in draft["changes"] if isinstance(row, dict)}):
+        invalid("Every batch change must match one verified promotion master")
     changes, seen = [], set()
     for row in draft["changes"]:
         if not isinstance(row, dict) or set(row) != {"role", "path", "before_sha256", "mode", "content_base64"}:
             invalid("Each change requires role, path, before_sha256, mode and content_base64")
         dest = checked_path(row["path"])
         role = row["role"]
-        allowed = {"source": base / "Src" in dest.parents, "master": base / "Masters" in dest.parents,
-                   "settings": dest == base / "tmconfig", "parent_enrollment": dest == base.parent / "tmconfig"}
-        if not isinstance(role, str) or role not in ORDER or not allowed[role] or str(dest).casefold() in seen:
+        allowed = ({"master": str(dest) in masters} if batch else
+                   {"source": base / "Src" in dest.parents, "master": base / "Masters" in dest.parents,
+                    "settings": dest == base / "tmconfig", "parent_enrollment": dest == base.parent / "tmconfig"})
+        if not isinstance(role, str) or not allowed.get(role) or str(dest).casefold() in seen:
             invalid(f"The {role!r} change does not own {dest} or aliases another path")
         seen.add(str(dest).casefold())
         mode = row["mode"]
@@ -197,6 +204,11 @@ def reviewed_changes(root, draft):
 
 def owned_hashes(plan):
     return [{"path": row["path"], "before": row["before"], "after": after(row)} for row in plan["changes"]]
+
+
+def promotion_cases(plan):
+    promotion = plan.get("promotion")
+    return promotion.get("cases", [promotion]) if promotion else ()
 
 
 def public_review(plan_id, plan, state):
@@ -272,10 +284,10 @@ class Adoption:
         for change in plan["changes"]:
             if current(self.checkout, change["path"]) != change["before"]:
                 conflict("precondition_changed", f"Active checkout changed at {change['path']}")
-        if promotion := plan.get("promotion"):
-            path = promotion["source_path"]
+        for case in promotion_cases(plan):
+            path = case["source_path"]
             actual, _ = git_file(self.checkout, plan["base_revision"], path)
-            if actual != promotion["source_before"] or current(self.checkout, path) != actual:
+            if actual != case["source_before"] or current(self.checkout, path) != actual:
                 conflict("precondition_changed", f"Git source differs from the captured test at {path}")
 
     def preview(self, request):
@@ -295,10 +307,11 @@ class Adoption:
             if draft.get("base_revision") != self.head():
                 conflict("precondition_changed", "The draft is pinned to a different Git HEAD")
             plan = {"schema": SCHEMA, "backend": "git", "family": draft.get("family"), "unit": draft.get("unit"),
-                    "base_revision": draft["base_revision"], "changes": reviewed_changes(self.checkout, draft)}
+                    "base_revision": draft["base_revision"],
+                    "changes": reviewed_changes(self.checkout, draft, promotion=promotion)}
             if promotion is not None:
-                entry, = plan["changes"]
-                if entry["before"]["mode"] != entry["mode"]:
+                if any(entry["before"] is None or entry["before"]["mode"] != entry["mode"]
+                       for entry in plan["changes"]):
                     conflict("precondition_changed", "The Git master mode differs from the captured master.")
                 plan["promotion"] = promotion
                 self.check_active(plan)
@@ -430,6 +443,13 @@ class Adoption:
         stage = self.select(plan_id)
         path, _, _, _ = self.paths(plan_id)
         plan = stored(path, plan_id)
+        for case in promotion_cases(plan):
+            name = "groups/" + case["source_path"].removeprefix("cti_groups/")
+            source = entries.get(name)
+            if (source is None or source.data is None or source.link is not None
+                    or {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644}
+                    != case["source_before"]):
+                conflict("precondition_changed", f"The packet source differs from the captured test at {name}")
         output = dict(entries)
         for change in plan["changes"]:
             name = change["path"]

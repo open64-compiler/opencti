@@ -1,8 +1,10 @@
 export type State = "prepared" | "staging" | "ready" | "rolling_back" | "aborted";
 type Change = {path: string; role: string; diff: string[] | null; before: {mode: number; sha256: string} | null;
     mode: number; after_sha256: string};
-type Promotion = {reviewer: string; reason: string; schedule: string; case: string; native_attempt: string;
-    test: string; before_sha256: string; candidate_sha256: string};
+type PromotionCase = {schedule: string; case: string; native_attempt: string; test: string;
+    before_sha256: string; candidate_sha256: string};
+type Promotion = {reviewer: string; reason: string} &
+    (PromotionCase | {cases: (PromotionCase & {master_path: string})[]});
 export type Review = {id: string; unit: string; base_revision: string; state: State; changes: Change[];
     promotion?: Promotion};
 
@@ -40,14 +42,25 @@ export function ChangeDiff({change}: {change: Change}) {
     </details>;
 }
 
-export function PromotionProvenance({promotion}: {promotion: Promotion}) {
-    const classic = "/classic-failure-details?" + new URLSearchParams({schedule: promotion.schedule, case: promotion.case});
+function CaseProvenance({item}: {item: PromotionCase}) {
+    const classic = "/classic-failure-details?" + new URLSearchParams({schedule: item.schedule, case: item.case});
     return <>
-        <dt>Saved failure</dt><dd><a href={classic}>{promotion.test}</a></dd>
-        <dt>Native attempt ID</dt><dd><code>{promotion.native_attempt}</code></dd>
+        <dt>Saved failure</dt><dd><a href={classic}>{item.test}</a></dd>
+        <dt>Native attempt ID</dt><dd><code>{item.native_attempt}</code></dd>
+        <dt>Original SHA-256</dt><dd><code>{item.before_sha256}</code></dd>
+        <dt>Proposed SHA-256</dt><dd><code>{item.candidate_sha256}</code></dd>
+    </>;
+}
+
+export function PromotionProvenance({promotion}: {promotion: Promotion}) {
+    return <>
         <dt>Reviewer</dt><dd>{promotion.reviewer}</dd>
         <dt>Reason</dt><dd>{promotion.reason}</dd>
-        <dt>Original SHA-256</dt><dd><code>{promotion.before_sha256}</code></dd>
-        <dt>Proposed SHA-256</dt><dd><code>{promotion.candidate_sha256}</code></dd>
+        {"cases" in promotion ? <><dt>Failures</dt><dd className="promotion-provenance">
+            {promotion.cases.map(item => <dl key={item.case}>
+                <CaseProvenance item={item}/>
+                <dt>Git master</dt><dd><code>{item.master_path}</code></dd>
+            </dl>)}
+        </dd></> : <CaseProvenance item={promotion}/>}
     </>;
 }

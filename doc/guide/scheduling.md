@@ -139,9 +139,17 @@ Configure a [Git adoption checkout](adding-tests.md#review-git-enrollment-in-the
 
 On the saved Classic failure page, select **Review baseline promotion**. Enter your name and reason and select **Preview promotion**. The name is operator-entered provenance. The local dashboard's authorization controls access to the action. Review the exact Git master path and revision, both output digests, and the diff. Select **Stage baseline generation** to create a ready Git generation in the adoption staging checkout.
 
-**Open saved generation review** opens the durable review in **Add tests**. Copy the review ID from that page and select it with `--adoption-config` and `--generation` when resolving a fresh native plan. The input packet for that plan must still contain the reviewed before-image. **Withdraw generation** removes it from future selection. Earlier plans and failures keep the master they originally recorded. The active Git checkout is left as it was, so Git publication remains a separate operation.
+**Open saved generation review** opens the durable review in **Add tests**. Copy the review ID from that page and select it with `--adoption-config` and `--generation` when resolving a fresh native plan. The input packet for that plan must contain the reviewed source and original master. **Withdraw generation** removes it from future selection. Earlier plans and failures keep the master they originally recorded. The active Git checkout is left as it was, so Git publication remains a separate operation.
 
 This workflow handles a linked, single-source output-difference failure with a standard unfiltered native comparison and a tracked `Masters/<test>.out` master. The native return must contain the verified bytes supplied to the comparator, and the Classic archive must contain those same actual bytes. The saved Classic and native source and original master must match. Changes to the tracked source, master, file modes or Git revision block staging. Filtered output, custom comparators, diagnostic masters and non-Git repositories remain outside this workflow. [Isolated promotion qualification](../../validation/classic-baseline-promotion/README.md)
+
+## Promote several baselines from a saved Classic run
+
+Register each failure with its own `--classic-rerun` binding. In **Classic failures**, select a schedule and open **Review baseline promotions**. You can also choose **Review multiple baselines** on a saved details page to start with that case selected. Choose a **Saved run** and select 2–32 linked output failures. The cases can span regression units. They must come from the same saved summary, and each case must target a distinct Git master. The saved links still work after the original log and work directories are gone.
+
+Enter the reviewer and reason once, then select **Preview promotion**. The review shows each failure, its native attempt, the original and proposed baseline hashes, and the diff for each master. A failed verification blocks the entire review and identifies the case to investigate. After reviewing all diffs, **Stage baseline generation** creates one ready generation. If staging is interrupted, reopen the saved review and resume it. Plans can select the generation only after every verified change is in place.
+
+Resolve a fresh plan with the generation ID and an input packet containing all the reviewed sources and original masters. A resolved plan pins its own baseline bytes and still runs after the generation is withdrawn. The original attempts keep their evidence and baselines. [Isolated multi-case qualification](../../validation/classic-batch-promotion/README.md)
 
 ## Start a native campaign from a Classic schedule
 

@@ -1,14 +1,13 @@
 import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {adoptionRequest, ChangeDiff, labels, plans, PromotionProvenance} from "./adoption-review";
-import type {Review, State} from "./adoption-review";
+import {BaselinePromotionReview} from "./classic-promotion";
 
 type Artifact = {name: string; role: string; status: string; size: number; preview: string | null; download: string | null};
 type CaseDetails = {test: string; type: string; diagnostic: string; log: string; log_sha256: string;
                     view: string; work_dir: string; options: string; host: string; cores: string[];
                     core_limit: boolean; notice: string; artifacts: Artifact[]; classic: string | null; terminal: string | null;
                     current_log: boolean; classic_log: string | null; native_log: string | null; back: string;
-                    rerun: {href: string | null; error: string | null} | null; baseline_promotion: boolean};
+                    rerun: {href: string | null; error: string | null} | null; baseline_promotion: boolean; batch_promotion: boolean};
 type Preview = {binary: boolean; truncated: boolean; head: string; tail: string};
 const query = new URLSearchParams(location.search);
 const schedule = query.get("schedule") ?? "";
@@ -78,41 +77,7 @@ function ArtifactPanel({item, id, open, toggle}: {item: Artifact; id: string; op
 
 function BaselinePromotion() {
     const [opened, setOpened] = useState(false);
-    const [reviewer, setReviewer] = useState("");
-    const [reason, setReason] = useState("");
-    const [review, setReview] = useState<Review>();
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
-    const draftChanged = Boolean(review?.promotion &&
-        (reviewer.trim() !== review.promotion.reviewer || reason.trim() !== review.promotion.reason));
-
-    async function preview() {
-        setBusy(true);
-        setError("");
-        setReview(undefined);
-        try {
-            const path = `/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}/baseline-promotion`;
-            setReview(await adoptionRequest<Review>(path, {reviewer, reason}));
-        } catch (problem) {
-            setError((problem as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function stage(current: Review) {
-        setBusy(true);
-        setError("");
-        try {
-            const result = await adoptionRequest<{state: State}>(`${plans}/${current.id}/apply`);
-            setReview({...current, state: result.state});
-        } catch (problem) {
-            setError((problem as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
+    const endpoint = `/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}/baseline-promotion`;
     return <section className="panel classic-file classic-promotion" aria-label="Baseline promotion">
         <div className="panel-head">
             <button type="button" aria-expanded={opened} aria-controls="promotion-body" onClick={() => setOpened(!opened)}>
@@ -120,32 +85,7 @@ function BaselinePromotion() {
             </button>
         </div>
         {opened && <div className="classic-file-body" id="promotion-body">
-            <form onSubmit={event => {event.preventDefault(); void preview();}}>
-                <label className="field">Reviewer
-                    <input required maxLength={100} value={reviewer} disabled={busy} onChange={event => setReviewer(event.target.value)}/>
-                </label>
-                <label className="field">Reason
-                    <input required maxLength={500} value={reason} disabled={busy} onChange={event => setReason(event.target.value)}/>
-                </label>
-                <button type="submit" disabled={busy}>Preview promotion</button>
-            </form>
-            {busy && <p role="status">Working…</p>}
-            {error && <p role="alert">{error}</p>}
-            {review?.promotion && <>
-                <dl className="classic-metadata">
-                    <dt>Status</dt><dd role="status">{labels[review.state]}</dd>
-                    <dt>Git revision</dt><dd><code>{review.base_revision}</code></dd>
-                    <PromotionProvenance promotion={review.promotion}/>
-                </dl>
-                {review.changes.map(change => <ChangeDiff key={change.path} change={change}/>)}
-                <p>Staging creates a baseline generation for future plans. The saved failure keeps its original master.</p>
-                {draftChanged && <p role="status">Preview the updated reviewer or reason before staging.</p>}
-                <div className="classic-detail-links">
-                    {(review.state === "prepared" || review.state === "staging") && <button type="button" disabled={busy || draftChanged}
-                        onClick={() => void stage(review)}>Stage baseline generation</button>}
-                    <a href={`/test-adoption#${review.id}`}>Open saved generation review</a>
-                </div>
-            </>}
+            <BaselinePromotionReview endpoint={endpoint}/>
         </div>}
     </section>;
 }
@@ -179,6 +119,9 @@ function Details({data}: {data: CaseDetails}) {
                 <a href={data.back}>Back to failures</a>
                 {data.terminal && <a href={data.terminal}>Open in Terminal</a>}
                 {data.rerun?.href && <a href={data.rerun.href}>Review linked native rerun</a>}
+                {data.batch_promotion && <a href={`/classic-failures?${new URLSearchParams({schedule, promotion: identifier})}#baseline-promotions`}>
+                    Review multiple baselines
+                </a>}
                 {data.classic && <a href={data.classic}>Open Classic details</a>}
                 {data.native_log ? <a href={data.native_log}>Open run log</a>
                     : data.classic_log && <a href={data.classic_log}>Open Classic run log</a>}
