@@ -52,7 +52,7 @@ Java acknowledges the cancellation request. A running attempt reaches `cancelled
 
 ## View and cancel pilot attempts in React
 
-Run the dashboard under the same dedicated Linux account and in the same isolated loopback environment as Java. Create a separate local results store if needed. Pass the same canonical spool and Java port used by the client.
+Run the dashboard under the same dedicated Linux account and in the same isolated loopback environment as Java. Use an existing local results store, or collect the first attempt with the command above to create one. Pass the same canonical spool and Java port used by the client.
 
 ```sh
 python3 -m cti.serve --state-dir /tmp/pilot-store --port 0 \
@@ -62,6 +62,8 @@ python3 -m cti.serve --state-dir /tmp/pilot-store --port 0 \
 Open the printed dashboard URL, select **Run matrix**, then **dTM pilot**. The page reads saved tickets and refreshes every two seconds. To stop a queued or running attempt, select **Cancel** on its row and confirm. Reopening the page shows the same ticket and any recorded verdict. The browser sends the ticket and cancellation intent. The service resolves the group, task and workspace from the private spool. Continue to use the [Python CLI](#run-individual-commands) to submit, collect, and replay.
 
 Use the dashboard only within the isolated pilot environment. The pilot view has no production pool administration. To exercise it against real Java with two slots, add `--dashboard --two-slots` after the image name in the validation command above. [Compact pilot dashboard evidence](../../validation/dtm-native-pilot/dashboard-result.json)
+
+To check browser interactions separately, install the web dependencies, run `npm --prefix web run build:dtm-pilot`, and run the [browser fixture](../../validation/dtm-native-pilot/browser.cjs) with Node. Set `CTI_CHROME_PATH` to a Chromium executable. The browser fixture serves controlled job responses and checks confirmation, intent headers, live refresh, and reload. [Browser evidence](../../validation/dtm-native-pilot/dashboard-browser.json)
 
 ## Receipts and lifecycle
 
