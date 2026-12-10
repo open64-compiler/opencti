@@ -27,7 +27,7 @@ use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
 @EXPORT = qw(&getScriptInterp &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
-             &invokePythonOrPerl);
+             &invokePythonOrPerl &findPython3);
 $VERSION = "1.00";
 
 use FindBin;
@@ -110,16 +110,18 @@ sub invokeScript {
 
 # Prefer the Python implementation of a migrated utility when both it and
 # Python 3 are installed. Older workers can still run the historical script.
+sub findPython3 {
+  for my $directory (File::Spec->path()) {
+    my $python = File::Spec->catfile($directory, "python3");
+    return $python if -f $python && -x $python;
+  }
+  return undef;
+}
+
 sub invokePythonOrPerl {
   my ($python_script, $perl_script, @args) = @_;
-  if (-x $python_script) {
-    for my $directory (File::Spec->path()) {
-      my $python = File::Spec->catfile($directory, "python3");
-      if (-f $python && -x $python) {
-        return invokeScript($python, $python_script, @args);
-      }
-    }
-  }
+  my $python = -x $python_script ? findPython3() : undef;
+  return invokeScript($python, $python_script, @args) if defined($python);
   return invokeScript($perl_script, @args);
 }
 

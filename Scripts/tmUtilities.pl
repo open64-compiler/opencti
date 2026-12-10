@@ -22,8 +22,25 @@
 # ====================================================================
 use strict;
 use FindBin;
+use File::Basename qw(dirname);
+use lib dirname(__FILE__) . "/drivers/lib";
+use invokeScript qw(findPython3);
 use lib "$FindBin::Bin/../lib";
 use CTI_lib;
+
+# A successful helper writes a single byte string. Otherwise run the stock
+# code to preserve its diagnostics and keep older Perl-only workers usable.
+sub readPythonUtility
+{
+   my $python = findPython3();
+   my $helper = dirname(__FILE__) . "/tmUtilities.py";
+   return undef if !defined($python) || !-f $helper;
+   open(my $output, "-|", $python, "-B", $helper, @_) or return undef;
+   local $/;
+   my $result = <$output>;
+   return undef unless close($output);
+   return defined($result) ? $result : "";
+}
 
 ##############################################################################
 #
@@ -39,6 +56,8 @@ use CTI_lib;
 sub singleLine
 {
    my $file = shift;
+   my $converted = readPythonUtility("single-line", $file);
+   return $converted if defined($converted);
 
    my @result;
    open(INP, "<$file") || die("can't open $file");
@@ -66,8 +85,11 @@ sub singleLine
 sub countTotalTests
 {
    my $workdir = shift;
-   my $cmd = qq(cd $workdir/TMmsgs;wc -l enumfile.* |  tail -1 | awk '{print \$1}');
-   chomp(my $testCount = qx($cmd));
+   my $testCount = readPythonUtility("count-tests", $workdir);
+   if (!defined($testCount)) {
+      my $cmd = qq(cd $workdir/TMmsgs;wc -l enumfile.* |  tail -1 | awk '{print \$1}');
+      chomp($testCount = qx($cmd));
+   }
    return $testCount if ($testCount);
    print "No test found in the selections, Please double check" .
          " your settings to SELECTIONS\n";
