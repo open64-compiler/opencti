@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Plan or run a local Docker regression campaign without Perl."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cti.native_catalog import NATIVE_OPTIONS, prepare, resolve_plan, retained_plan
+from cti.native_harness import execute
+from cti.snapshots import read_regular
+from cti.store import Store
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", required=True, type=Path, help="initialized OpenCTI dashboard state directory")
+    actions = parser.add_subparsers(dest="action", required=True)
+    plan_cmd = actions.add_parser("plan", help="pin a packet and show its selected tests")
+    plan_cmd.add_argument("--archive", type=Path, required=True)
+    run_cmd = actions.add_parser("run", help="run a packet or a saved plan and publish its results")
+    source = run_cmd.add_mutually_exclusive_group(required=True)
+    source.add_argument("--archive", type=Path)
+    source.add_argument("--plan", help="full plan ID reported by plan")
+    run_cmd.add_argument("--run-key", help="reuse the same key with the same plan to resume an interrupted invocation")
+    for command in (plan_cmd, run_cmd):
+        command.add_argument("--image", required=command is plan_cmd, help="local Docker image ID")
+        command.add_argument("-px", "--early", action="append", default=[], metavar="NAME=VALUE",
+                             help="override defaults before loading packet options")
+        command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
+                             help="override packet options after loading them")
+    args = parser.parse_args(argv)
+    if args.archive and not args.image:
+        run_cmd.error("--archive requires --image")
+    if not args.archive and (args.image or args.early or args.set):
+        run_cmd.error("--image, --early and --set require --archive")
+
+    try:
+        store = Store(args.state_dir)
+        if args.archive:
+            plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
+                                native_only=True, regression_only=True)
+        else:
+            plan = retained_plan(store, args.plan)
+            if (plan.get("options_reader") != NATIVE_OPTIONS
+                    or any(test.get("driver", "regression") != "regression" for test in plan["tests"])):
+                raise ValueError("TM.py requires a local regression plan with literal native options")
+        if args.action == "plan":
+            result = {"plan_id": plan["id"], "image_id": plan["image_id"], "platform": plan["platform"],
+                      "tests": [test["id"] for test in plan["tests"]]}
+            status = 0
+        else:
+            prepared = prepare(store, plan["id"], args.run_key)
+            result = {"plan_id": plan["id"], **execute(store, prepared["run_key"])}
+            result["dashboard_path"] = "/?run=" + result["run_id"]
+            if result["state"] != "completed":
+                status = 2
+            else:
+                status = int(result["totals"][2] > 0)
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        print(json.dumps({"error": {"code": getattr(exc, "code", "tm_unavailable"), "message": str(exc)}}),
+              file=sys.stderr)
+        return 2
+
+    print(json.dumps(result, indent=2))
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

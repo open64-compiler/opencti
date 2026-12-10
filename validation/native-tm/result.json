@@ -1,0 +1,141 @@
+{
+  "fixture_revision": "79f85ccd376211bbe679e638960be5849176d704",
+  "platform": "linux/arm64",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "stock_worker": "sha256:a119c5e4a42dedbb5cdce10d448efce31b4054018bde56a4e476bc2c529fa62c",
+  "native_worker": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+  "native_release_without_perl": true,
+  "all_pass": {
+    "selected": [
+      "Regression/lno/bug15841.c",
+      "Regression/lno/bug16160.c"
+    ],
+    "tm_py_exit": 0,
+    "same_run_key_is_idempotent": true,
+    "cases": {
+      "Regression/lno/bug15841.c": {
+        "verdict": "SuccessExec",
+        "baseline_sha256": "b0f1b3c0f41c041af603c6642710cf8443f46ce4e31ddee5a6f9415350725b91",
+        "output_sha256": "b0f1b3c0f41c041af603c6642710cf8443f46ce4e31ddee5a6f9415350725b91",
+        "argv": {
+          "compile": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-c",
+            "-I/tmp/opencti/input/groups/Regression/lno/Src/.",
+            "bug15841.c"
+          ],
+          "link": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-o",
+            "./bug15841",
+            "bug15841.o"
+          ],
+          "run": [
+            "./bug15841"
+          ],
+          "compare": [
+            "/bin/bash",
+            "-c",
+            "LC_ALL=C /usr/bin/diff -w -- \"$1\" \"$2\" > \"$1.diff\"",
+            "opencti-diff",
+            "bug15841.out",
+            "bug15841.out.master"
+          ]
+        }
+      },
+      "Regression/lno/bug16160.c": {
+        "verdict": "SuccessExec",
+        "baseline_sha256": "6af1eea3975ad33115bee43c1222e91349ddcff7db7f7335f1dcc0ddc22b240a",
+        "output_sha256": "6af1eea3975ad33115bee43c1222e91349ddcff7db7f7335f1dcc0ddc22b240a",
+        "argv": {
+          "compile": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-c",
+            "-I/tmp/opencti/input/groups/Regression/lno/Src/.",
+            "bug16160.c"
+          ],
+          "link": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-o",
+            "./bug16160",
+            "bug16160.o"
+          ],
+          "run": [
+            "./bug16160"
+          ],
+          "compare": [
+            "/bin/bash",
+            "-c",
+            "LC_ALL=C /usr/bin/diff -w -- \"$1\" \"$2\" > \"$1.diff\"",
+            "opencti-diff",
+            "bug16160.out",
+            "bug16160.out.master"
+          ]
+        }
+      }
+    }
+  },
+  "skip_and_compare_failure": {
+    "selected": [
+      "Regression/lno/bug15841.c"
+    ],
+    "tm_py_exit": 1,
+    "same_run_key_is_idempotent": true,
+    "cases": {
+      "Regression/lno/bug15841.c": {
+        "verdict": "DiffPgmOut",
+        "baseline_sha256": "4954f72356131fc76fe5301ad38cb8c6bf153bcc4e9d984e2880391da9534994",
+        "output_sha256": "b0f1b3c0f41c041af603c6642710cf8443f46ce4e31ddee5a6f9415350725b91",
+        "argv": {
+          "compile": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-c",
+            "-I/tmp/opencti/input/groups/Regression/lno/Src/.",
+            "bug15841.c"
+          ],
+          "link": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-o",
+            "./bug15841",
+            "bug15841.o"
+          ],
+          "run": [
+            "./bug15841"
+          ],
+          "compare": [
+            "/bin/bash",
+            "-c",
+            "LC_ALL=C /usr/bin/diff -w -- \"$1\" \"$2\" > \"$1.diff\"",
+            "opencti-diff",
+            "bug15841.out",
+            "bug15841.out.master"
+          ]
+        }
+      }
+    },
+    "private_replay_exit_codes": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1
+    }
+  },
+  "fixture_archive_sha256": "c025855545bf743a50ad892b0a72a638fcb503661bd2f4c5d0c89379817e7292"
+}
