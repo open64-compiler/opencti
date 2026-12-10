@@ -13,9 +13,10 @@ use File::Basename qw(basename);
 
 our (@Test_Schedule, %SCHED_Menu, $SCHED_Title, $SCHED_old_log, $SCHED_show_setup,
      $SCHED_Cache_dir, $SCHED_known_failures, $SCHED_filterout_KF);
-my $failures = @ARGV && $ARGV[0] eq '--failures';
+my $editable = @ARGV && $ARGV[0] eq '--editable-failures';
+my $failures = $editable || (@ARGV && $ARGV[0] eq '--failures');
 shift @ARGV if $failures;
-die "Usage: export-classic-schedule [--failures] /absolute/path/site.sched\n"
+die "Usage: export-classic-schedule [--failures|--editable-failures] /absolute/path/site.sched\n"
     unless @ARGV == 1 && $ARGV[0] =~ m{^/} && -f $ARGV[0];
 my $schedule = abs_path($ARGV[0]);
 my $status = do $schedule;
@@ -77,6 +78,7 @@ sub failure_snapshot {
             for my $name (sort keys %$result) {
                 next unless ref($result->{$name}) eq 'HASH';
                 my $entry = failure_entry($name, $result->{$name}, \%codes);
+                $entry->{has_message} = defined $result->{$name}->{ERR_MSG} ? JSON::PP::true : JSON::PP::false if $editable;
                 $entry->{known} = CTI_lib::is_known_failure($test, $name, $result->{$name}, $known)
                     ? JSON::PP::true : JSON::PP::false;
                 push @entries, $entry;
@@ -104,8 +106,26 @@ sub failure_snapshot {
             cells => \%cells,
         };
     }
+    my %extra;
+    if ($editable) {
+        my @annotations;
+        for my $log (sort keys %$known) {
+            next unless ref($known->{$log}) eq 'HASH';
+            for my $name (sort keys %{$known->{$log}}) {
+                my $raw = $known->{$log}->{$name};
+                next unless ref($raw) eq 'HASH';
+                my $entry = failure_entry($name, $raw, \%codes);
+                $entry->{has_message} = defined $raw->{ERR_MSG} ? JSON::PP::true : JSON::PP::false;
+                $entry->{log} = $log;
+                push @annotations, $entry;
+            }
+        }
+        $extra{annotations} = \@annotations;
+        $extra{codes} = \%codes;
+    }
     return {
-        schema => 'opencti.classic-failures/v1', schedule => $schedule, cache_dir => $cache_dir,
+        %extra,
+        schema => $editable ? 'opencti.classic-failures/v2' : 'opencti.classic-failures/v1', schedule => $schedule, cache_dir => $cache_dir,
         known_failures => $SCHED_known_failures ? JSON::PP::true : JSON::PP::false,
         hide_known => $SCHED_filterout_KF ? JSON::PP::true : JSON::PP::false,
         buckets => \@buckets,

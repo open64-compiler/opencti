@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
+from .classic_annotations import ClassicAnnotations
 from .classic_failures import ClassicFailures
 from .classic_schedules import ClassicSchedules
 from .distribution import NATIVE_RELEASE
@@ -171,7 +172,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
-                classic_schedules=(), classic_failures=(), classic_failure_links=None):
+                classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
@@ -257,8 +258,13 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         sources.append(("Example results", snapshot_loader(demo_root)))
 
     retention = Retention(Store(root))
+    classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
     def resolve(path, query, headers):
+        if classic_editor:
+            route = classic_editor.resolve(path, query)
+            if route:
+                return route
         if failures.paths:
             route = failures.resolve(path, query)
             if route:
@@ -355,6 +361,13 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             "/classic-failures.js": Route(read=lambda: Payload((ROOT / "web/classic-failures.js").read_bytes(), "text/javascript")),
             "/classic-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-failures.css").read_bytes(), "text/css")),
         })
+    if classic_editor:
+        static.update({
+            "/classic-known-failures": Route(read=lambda: browser_page("classic-known-failures.html", server.intent_policy)),
+            "/classic-known-failures.js": Route(read=lambda: Payload((ROOT / "web/classic-known-failures.js").read_bytes(),
+                                                                    "text/javascript")),
+            "/classic-known-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-known-failures.css").read_bytes(), "text/css")),
+        })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
@@ -445,6 +458,8 @@ def main():
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
+    parser.add_argument("--enable-classic-annotations", action="store_true",
+                        help="enable local Classic annotations and imports for editable failure exports")
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
     parser.add_argument("--enable-replay", action="store_true", help="open verified debugging sessions from configured stores")
     parser.add_argument("--open-replay-in-terminal", action="store_true", help="attach new replay sessions in macOS Terminal")
@@ -466,7 +481,8 @@ def main():
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
                              args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
-                             classic_failure_links=args.classic_failure_links)
+                             classic_failure_links=args.classic_failure_links,
+                             enable_classic_annotations=args.enable_classic_annotations)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
