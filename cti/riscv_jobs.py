@@ -13,7 +13,8 @@ from .adoption import private_json
 from .api import APIError, Route
 from .catalog import Catalog
 from .ingest import Batch, row, BINARY_LIMIT
-from .launch_h20 import valid_host
+from .launch_options import DEFAULT_PRESET
+from .ssh_hosts import valid_host
 from .records import canonical, identity
 from .riscv_import import relative
 from .store import sha256
@@ -24,6 +25,8 @@ LIMIT = 64 * 1024 * 1024
 
 
 class RiscvJobs:
+    machine_id = "riscv-ssh"
+
     def __init__(self, store, sources, config=None):
         self.store, self.sources = store, sources
         self.config = private_json(Path(config), 16384) if config else None
@@ -31,6 +34,9 @@ class RiscvJobs:
             if set(self.config) != {'schema', 'host', 'worker', 'worker_config', 'label'} or self.config['schema'] != 'opencti.riscv-ssh/v1':
                 raise ValueError('Invalid RISC-V SSH configuration')
             if not valid_host(self.config['host']): raise ValueError('Invalid authorized SSH alias')
+            label = self.config["label"]
+            if not isinstance(label, str) or not label.strip() or len(label) > 100:
+                raise ValueError("Configure a RISC-V worker display label of 1–100 characters")
             for key in ('worker', 'worker_config'):
                 if not isinstance(self.config[key], str) or not self.config[key].startswith('/') or any(c in self.config[key] for c in '\n\r\0'):
                     raise ValueError('Worker and configuration paths must be absolute')
@@ -98,17 +104,33 @@ class RiscvJobs:
         for (test, profile), spec in descriptors.items():
             if not spec['source_sha256']: continue
             compilers[profile] = 'Verification candidate · ' + ' / '.join(str(spec['case'].get(k,'')) for k in ('coverage','march','abi','optimization'))
-            if fresh: choices.setdefault(test, []).append({'machine':'riscv-ssh','compiler':profile,'preset':'Suite defaults','editable':False})
+            if fresh: choices.setdefault(test, []).append({'machine':self.machine_id,'compiler':profile,'preset':DEFAULT_PRESET,'editable':False})
         worker = self.worker if fresh or self.worker['state']!='ready' else {'state':'stale','message':'Worker prerequisite check expired; check again before submitting.'}
-        return {'choices':choices,'compilers':[{'machine':'riscv-ssh','id':key,'label':label} for key,label in compilers.items()], 'worker':worker}
+        availability = {}
+        for (test, _), spec in descriptors.items():
+            if spec["source_sha256"]:
+                availability[test] = worker["message"]
+            else:
+                availability.setdefault(test, "The retained case has no source snapshot. Reimport it with the matching suite.")
+        return {
+            "machines": [{"id": self.machine_id,
+                          "label": (self.config or {}).get("label", "RISC-V verification computer"),
+                          "platform": "RISC-V GCC verification", "status": worker,
+                          "probe_url": "/v1/riscv/probe", "submission_url": "/v1/riscv/submissions"}],
+            "choices": choices,
+            "compilers": [{"machine": self.machine_id, "id": key, "label": label}
+                          for key, label in compilers.items()],
+            "availability": availability,
+            "worker": worker,
+        }
 
     def submit(self, body):
         if set(body)-{'request_id','machine','compiler','tests','preset','optimization','flags'}: raise APIError(400,'invalid_job','Unexpected job fields')
         ticket, tests, profile = body.get('request_id'), body.get('tests'), body.get('compiler')
         if (not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket) or not isinstance(tests,list)
                 or not 1<=len(tests)<=40 or any(not isinstance(t,str) for t in tests) or len(set(tests))!=len(tests)
-                or not isinstance(profile,str) or body.get('machine')!='riscv-ssh' or body.get('optimization') or body.get('flags')
-                or body.get('preset','Suite defaults')!='Suite defaults'): raise APIError(400,'invalid_job','Choose 1–40 RISC-V cases with their fixed profile')
+                or not isinstance(profile,str) or body.get('machine')!=self.machine_id or body.get('optimization') or body.get('flags')
+                or body.get('preset',DEFAULT_PRESET)!=DEFAULT_PRESET): raise APIError(400,'invalid_job','Choose 1–40 RISC-V cases with their fixed profile')
         with self.lock:
             previous = self.job(ticket)
             selection = {'tests':sorted(tests),'profile':profile}

@@ -197,7 +197,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
-    jobs = launcher = riscv = None
+    jobs = launcher = None
+    providers = []
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
     primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
     sources = [(state_label, primary)]
@@ -237,7 +238,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
                     try:
-                        activity = render_activity(launcher.recent() + (riscv.recent() if riscv else []), submission)
+                        recent = launcher.recent()
+                        for provider in providers:
+                            recent.extend(provider.recent())
+                        activity = render_activity(recent, submission)
                     except (OSError, StoreError):
                         activity = '<p class="notice">Submission status unavailable; healthy results stores remain accessible.</p>'
                     content = content.replace("<!-- activity -->", activity)
@@ -257,7 +261,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption, riscv, launcher, retention):
+        for service in (jobs, adoption, *providers, launcher, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
@@ -281,7 +285,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if launch_enabled:
             if riscv_worker_config is not None and ROOT in riscv_worker_config.resolve().parents:
                 raise ValueError('RISC-V worker configuration must be outside the checkout')
-            riscv = RiscvJobs(Store(root), [load().store for _, load in sources], riscv_worker_config)
+            stores = [load().store for _, load in sources]
+            providers.append(RiscvJobs(Store(root), stores, riscv_worker_config))
             labels = {}
             for option in compiler_labels:
                 image, equals, label = option.partition("=")
@@ -301,15 +306,18 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if ROOT in config.resolve().parents:
                     raise ValueError("H20 launch configuration must be outside the checkout")
                 h20 = H20Launch(config)
+                if h20.machines.keys() & {provider.machine_id for provider in providers}:
+                    raise ValueError("Execution providers must have distinct target machine IDs")
             if demo_launch_state is not None:
-                launcher = TestLauncher(ROOT, Store(demo_root), [load().store for _, load in sources], {}, demo=True, result_prefix=demo_prefix, riscv=riscv)
+                launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers)
             else:
-                launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels, presets, h20, riscv=riscv, catalog_only=catalog_only)
+                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only)
             previous_close = server.on_close
 
             def close():
                 launcher.close()
-                riscv.close()
+                for provider in providers:
+                    provider.close()
                 if previous_close:
                     previous_close()
 
@@ -324,7 +332,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                             client_token or token_urlsafe(32))
     except (OSError, ValueError):
-        if riscv is not None: riscv.close()
+        for provider in providers:
+            provider.close()
         server.server_close()
         raise
     server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled, legacy_url))

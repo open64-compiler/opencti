@@ -5,20 +5,18 @@ from pathlib import Path
 import re
 
 from .adoption import private_json
-from .backends.h20_worker import logical
-from .remote_gpu import absolute, make_packet
+from .backends.h20_worker import LIMIT, PROFILE, logical
+from .launch_options import DEFAULT_PRESET, check_flags
+from .remote_gpu import CAMPAIGN, RemoteGpu, absolute, make_packet
+from .ssh_hosts import valid_host
 from .store import canonical, sha256
 from tools.cti_reservation.protocol import NAME
 
+QUEUE = "h20"
+POLL_SECONDS = 5
+CUDA_FLAGS = {"-g", "-G", "-lineinfo", "--generate-line-info", "--use_fast_math", "--fmad=true", "--fmad=false"}
 SCHEMA = "opencti.h20-launch/v1"
 COMPILER = re.compile(r"(?:sha256:[a-f0-9]{64}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63})")
-SSH_NAME = r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*"
-SSH = re.compile(rf"(?:{SSH_NAME}|ssh://{SSH_NAME}(?::([0-9]{{1,5}}))?)")
-
-
-def valid_host(host):
-    match = SSH.fullmatch(host) if isinstance(host, str) and len(host) <= 255 else None
-    return match and (not match[1] or 1 <= int(match[1]) <= 65535)
 
 
 def fields(value, required, optional=()):
@@ -47,8 +45,8 @@ class H20Launch:
         for test, case in config["tests"].items():
             fields(case, ("source", "entry", "inputs", "targets"), ("argv", "artifacts", "allow_overrides"))
             logical(test)
-            if len(test.split("/")) < 3 or not test.startswith(("CUDA/", "H20/")):
-                raise ValueError("H20 test IDs must start with CUDA/ or H20/ and include a unit and case.")
+            if len(test.split("/")) < 3:
+                raise ValueError("Test IDs must include a suite, unit and case.")
             inputs = [logical(item) for item in array(case["inputs"], 128, "inputs")]
             artifacts = [logical(item) for item in array(case.get("artifacts", []), 32, "artifacts", required=False)]
             argv = array(case.get("argv", []), 32, "argv", required=False)
@@ -75,6 +73,27 @@ class H20Launch:
                 or not any(self.default_machine in test["targets"] for test in self.tests.values())):
             raise ValueError("The default H20 machine must have at least one registered test.")
 
+    def catalog(self):
+        tests = {key: recipe["group"] for key, recipe in self.tests.items()}
+        compilers, choices = {}, {}
+        for test, recipe in self.tests.items():
+            choices[test] = []
+            for machine, toolchains in recipe["targets"].items():
+                for compiler in toolchains:
+                    compilers[machine, compiler] = self.machines[machine]["toolchains"][compiler]["label"]
+                    choices[test].append({"machine": machine, "compiler": compiler,
+                                          "preset": DEFAULT_PRESET, "editable": recipe["allow_overrides"]})
+        return {
+            "machines": [{"id": key, "label": site["label"], "platform": PROFILE["label"],
+                          "flags_hint": "Examples include -lineinfo and --use_fast_math."}
+                         for key, site in self.machines.items()],
+            "default_machine": self.default_machine,
+            "tests": tests,
+            "compilers": [{"machine": machine, "id": compiler, "label": label}
+                          for (machine, compiler), label in compilers.items()],
+            "choices": choices,
+        }
+
     @staticmethod
     def machine(machine, spec):
         fields(spec, ("label", "host", "node", "profile", "staging", "minutes", "toolchains"))
@@ -98,6 +117,13 @@ class H20Launch:
             absolute(toolchain["nvcc"])
         return spec
 
+    def queue_job(self, test, machine, compiler, optimization, flags):
+        check_flags(flags, CUDA_FLAGS.__contains__, "CUDA")
+        raw, route = self.packet(test, machine, compiler, optimization, flags)
+        digest = sha256(raw)
+        return {"target": QUEUE, "campaign": CAMPAIGN, "packet": digest,
+                "route": route, "tests": [test]}, {digest: raw}
+
     def packet(self, test, machine, compiler, optimization, flags):
         case = self.tests[test]
         spec = self.machines[machine]
@@ -113,3 +139,20 @@ class H20Launch:
                      options={"Optimization": "-O" + optimization if optimization else "Launcher default",
                               "Compiler flags": " ".join(flags)}, comparison=scope)
         return raw, route
+
+
+class H20Queue:
+    """Execute previously pinned Slurm jobs even after a recipe is removed."""
+
+    def __init__(self, store, remote=None):
+        self.store = store
+        self.remote = remote if remote is not None else RemoteGpu(store)
+
+    def advance(self, job, attempt):
+        run = job["run_key"]
+        if not attempt:
+            raw = self.store.read_object(job["packet"], LIMIT)
+            self.remote.prepare(run, raw, job["route"])
+        remote = attempt.get("remote_status", {})
+        operation = "poll" if remote.get("submission_started") or remote.get("reservation") else "submit"
+        self.remote.advance(run, operation)

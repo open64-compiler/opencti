@@ -13,15 +13,15 @@ from . import demo_launch
 from .adapters import native_dsl
 from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
-from .backends import h20_worker
+from .backends.docker import PLATFORM, WORKER_LABEL as LOCAL_LABEL
 from .catalog import identity
 from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
-from .launch_options import LEVELS, check_flags, flags_from_text
+from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
+from .launch_options import DEFAULT_PRESET, LEVELS, check_flags, flags_from_text
 from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
 from .native_harness import execute
 from .records import StoreError
-from .remote_gpu import CAMPAIGN as H20_CAMPAIGN, RemoteGpu
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
 from .submission_inventory import retained_tests
@@ -73,9 +73,7 @@ def repository_tests(root):
     return rows
 
 
-DEFAULT_PRESET = "Suite defaults"
 LOCAL = "local"
-LOCAL_LABEL = "Local Linux worker"
 ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown"}
 
 
@@ -111,19 +109,19 @@ class TestLauncher:
     __test__ = False
 
     def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
-                 demo=False, result_prefix="", riscv=None, catalog_only=False):
+                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=()):
         self.store = store
         self.sources = sources
         self.labels = labels
         self.presets = presets or {}
         self.h20 = h20
         self.demo = demo
-        self.riscv = riscv
+        self.external_providers = (*providers, riscv) if riscv is not None else tuple(providers)
         self.catalog_only = catalog_only
         self.result_prefix = result_prefix
-        self.remote = None if demo else (remote if remote is not None else RemoteGpu(store))
+        self.queued_providers = {} if demo else {QUEUE: H20Queue(store, remote)}
         self.repository = {} if demo else repository_tests(root)
-        kinds = () if catalog_only else ("demo",) if demo else ("local", "h20")
+        kinds = () if catalog_only else ("demo",) if demo else (LOCAL, *self.queued_providers)
         self.wake = {kind: Event() for kind in kinds}
         self.stop = Event()
         if self.demo:
@@ -140,7 +138,7 @@ class TestLauncher:
         for event in self.wake.values():
             event.set()
 
-    def available(self):
+    def available(self, queued_catalog=None):
         if self.demo:
             machine = demo_launch.MACHINE["id"]
             compilers = {(machine, key): label for key, label in demo_launch.COMPILERS.items()}
@@ -174,7 +172,7 @@ class TestLauncher:
                 except ResolutionError:
                     continue
                 image = plan["image_id"]
-                compilers[LOCAL, image] = self.labels.get(image, "Open64 · " + image[7:19])
+                compilers[LOCAL, image] = self.labels.get(image, "Worker image · " + image[7:19])
                 for test in plan["tests"]:
                     test_id = test["id"]
                     for preset in (DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ()))):
@@ -182,44 +180,63 @@ class TestLauncher:
             for entry in records:
                 if entry["kind"] == "test":
                     case = entry["key"][1]
-                    tests.setdefault(case, case.rpartition("/")[0] or "CUDA/H20")
-        if self.h20 is not None:
-            for test_id, test in self.h20.tests.items():
-                tests[test_id] = test["group"]
-                for machine, offered in test["targets"].items():
-                    for compiler in offered:
-                        compilers[machine, compiler] = self.h20.machines[machine]["toolchains"][compiler]["label"]
-                        bindings[test_id, machine, compiler, DEFAULT_PRESET] = ("h20", None, None, test["allow_overrides"])
+                    tests.setdefault(case, case.rpartition("/")[0] or "Retained tests")
+        if queued_catalog is None and self.h20 is not None:
+            queued_catalog = self.h20.catalog()
+        if queued_catalog is not None:
+            tests.update(queued_catalog["tests"])
+            compilers.update({(entry["machine"], entry["id"]): entry["label"]
+                              for entry in queued_catalog["compilers"]})
+            for test, offered in queued_catalog["choices"].items():
+                for choice in offered:
+                    key = (test, choice["machine"], choice["compiler"], choice["preset"])
+                    bindings[key] = (QUEUE, None, None, choice["editable"])
         observed, _ = retained_tests(self.sources)
         return compilers, {**self.repository, **{key: item['group'] for key, item in observed.items()}, **tests}, bindings
 
     def catalog(self):
-        compilers, tests, bindings = self.available()
+        queued_catalog = self.h20.catalog() if self.h20 is not None else None
+        compilers, tests, bindings = self.available(queued_catalog)
         observed, inventory_problems = retained_tests(self.sources)
-        remote_catalog = self.riscv.catalog() if self.riscv else {'choices': {}, 'compilers': [], 'worker': {'state': 'not_configured', 'message': 'Verification computer SSH connection is not configured.'}}
         choices = defaultdict(list)
         for (test, machine, compiler, preset), (_, _, _, editable) in bindings.items():
             choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
-        if self.catalog_only: choices.clear()
-        machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": "Linux / amd64"}]
-        if self.h20 is not None:
-            machines.extend({"id": key, "label": spec["label"], "platform": "NVIDIA H20 / sm_90"}
-                            for key, spec in self.h20.machines.items())
-        machines.append({'id': 'riscv-ssh', 'label': 'RISC-V verification computer', 'platform': remote_catalog['worker']['message']})
-        for key, offered in remote_catalog['choices'].items(): choices[key].extend(offered)
-        default_machine = self.h20.default_machine if self.h20 is not None else None
+        default_machine = LOCAL
         if self.demo:
-            machines = [demo_launch.MACHINE, machines[-1]]
+            machines = [{**demo_launch.MACHINE, "simulated": True}]
             default_machine = demo_launch.MACHINE["id"]
-        return {"machines": machines, "default_machine": default_machine or LOCAL, "demo": self.demo,
-                "worker_status": remote_catalog["worker"], "inventory_problems": inventory_problems,
-                "compilers": [{"machine": machine, "id": key, "label": label} for (machine, key), label in compilers.items()] + remote_catalog["compilers"],
+        else:
+            machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": PLATFORM,
+                         "flags_hint": "Examples include -g and -fno-inline."}]
+            if queued_catalog:
+                machines.extend(queued_catalog["machines"])
+                default_machine = queued_catalog["default_machine"] or LOCAL
+
+        labels = [{"machine": machine, "id": key, "label": label}
+                  for (machine, key), label in compilers.items()]
+        availability, statuses = {}, []
+        for provider in self.external_providers:
+            offered = provider.catalog()
+            for machine in offered["machines"]:
+                machines.append(machine)
+                if "status" in machine:
+                    statuses.append(machine["status"])
+            labels.extend(offered["compilers"])
+            availability.update(offered.get("availability", {}))
+            for test, options in offered["choices"].items():
+                choices[test].extend(options)
+        if self.catalog_only:
+            choices.clear()
+
+        return {"machines": machines, "default_machine": default_machine, "demo": self.demo,
+                "worker_status": statuses[0] if len(statuses) == 1 else None,
+                "inventory_problems": inventory_problems, "compilers": labels,
                 "default_preset": DEFAULT_PRESET,
                 "tests": [{"id": test, "label": observed.get(test, {}).get("label", test), "group": unit, "choices": choices[test],
                            "histories": observed.get(test, {}).get('histories', []),
                            "availability": ('Runnable with matching configuration' if choices[test] else
-                             remote_catalog['worker']['message'] if test.startswith('Regression/riscv-gcc-regression/') else
-                             'Submission disabled for this results-only service.' if self.catalog_only else 'No qualified execution plan. Retained results remain available.')}
+                             'Submission disabled for this results-only service.' if self.catalog_only else
+                             availability.get(test, 'No qualified execution plan. Retained results remain available.'))}
                           for test, unit in sorted(tests.items(), key=lambda item: (item[1].casefold(), item[0].casefold(), item[0]))]}
 
     @staticmethod
@@ -257,7 +274,8 @@ class TestLauncher:
                     raise APIError(409, "group_exists", "A saved test group already uses that name.")
             _, _, bindings = self.available()
             registered = {test for test, _, _, _ in bindings}
-            if self.riscv: registered.update(self.riscv.catalog()["choices"])
+            for provider in self.external_providers:
+                registered.update(provider.catalog()["choices"])
             if set(tests) - registered:
                 raise APIError(409, "test_unavailable", "Some selected tests no longer have a registered launch plan.")
             key = SAVED_GROUP + request
@@ -328,10 +346,10 @@ class TestLauncher:
             target, source, plan, editable = binding
             if (optimization or flags) and not editable:
                 raise APIError(400, "options_unavailable", f"{test} uses fixed compiler options. Choose its preset defaults.")
-            check_flags(flags, target)
-            if target == "h20":
+            if target in self.queued_providers:
                 remote.append(test)
             else:
+                check_flags(flags)
                 native[plan["id"]].add(test)
                 plans[plan["id"]] = source, plan
         # Snapshot every recipe before publishing the durable ticket.
@@ -344,10 +362,9 @@ class TestLauncher:
             jobs.append({"target": "local", "campaign": campaign, "plan_id": pinned["id"],
                          "tests": [test["id"] for test in plan["tests"]]})
         for test in remote:
-            raw, route = self.h20.packet(test, machine, compiler, optimization, flags)
-            digest = sha256(raw)
-            objects[digest] = raw
-            jobs.append({"target": "h20", "campaign": H20_CAMPAIGN, "packet": digest, "route": route, "tests": [test]})
+            job, captured = self.h20.queue_job(test, machine, compiler, optimization, flags)
+            jobs.append(job)
+            objects.update(captured)
         self.write_ticket(ticket, selection, compiler_label, machine_label, jobs, objects)
 
     def write_ticket(self, ticket, selection, compiler_label, machine_label, jobs, objects=None):
@@ -435,13 +452,9 @@ class TestLauncher:
                 demo_launch.start(self.store, job)
             if not self.stop.wait(4):
                 demo_launch.complete(self.store, job)
-        elif job.get("target") == "h20":
-            attempt = index[1].get(job["run_key"], {})
-            remote = attempt.get("remote_status", {})
-            if not attempt:
-                raw = self.store.read_object(job["packet"], h20_worker.LIMIT)
-                self.remote.prepare(job["run_key"], raw, job["route"])
-            self.remote.advance(job["run_key"], "poll" if remote.get("submission_started") or remote.get("reservation") else "submit")
+        elif job.get("target") in self.queued_providers:
+            provider = self.queued_providers[job["target"]]
+            provider.advance(job, index[1].get(job["run_key"], {}))
         else:
             if job["run_id"] not in index[0]:
                 prepare(self.store, job["plan_id"], job["run_key"])
@@ -461,7 +474,7 @@ class TestLauncher:
                     self.work_once(kind)
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
-                wake.wait(5 if kind == "h20" else 3)
+                wake.wait(POLL_SECONDS if kind in self.queued_providers else 3)
 
     def work_once(self, kind):
         records = self.store.records()

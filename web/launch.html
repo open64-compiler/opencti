@@ -60,8 +60,6 @@
         </div>
       </details>
     </section>
-    <p id="worker-status" role="status"></p>
-    <button id="check-worker" type="button">Check RISC-V worker prerequisites</button>
     <section class="panel" aria-labelledby="settings-title">
       <div class="panel-head"><h2 id="settings-title">Run settings</h2></div>
       <div class="launch-settings">
@@ -69,6 +67,8 @@
           <label for="target">Target machine</label>
           <select id="target" required></select>
           <small id="platform"></small>
+          <p id="worker-status" role="status"></p>
+          <button id="check-worker" type="button" hidden>Check worker prerequisites</button>
         </div>
         <div class="field">
           <label for="compiler">Compiler version</label>

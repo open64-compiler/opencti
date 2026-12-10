@@ -19,7 +19,7 @@ from cti.test_launcher import ACTIVE
 from validation.phase5.test_remote_gpu import Backend
 
 TEST = "CUDA/h20/gemm"
-SECOND_TEST = "CUDA/smoke/softmax"
+SECOND_TEST = "DSL/smoke/softmax"
 COMPILER = "cuda-12.8"
 
 
@@ -78,10 +78,10 @@ class WebSubmissionTests(unittest.TestCase):
 
     def use_server(self, *, demo_state=None):
         if demo_state is None:
-            with patch("cti.test_launcher.RemoteGpu", return_value=RemoteGpu(self.store, self.backends.__getitem__)):
+            with patch("cti.launch_h20.RemoteGpu", return_value=RemoteGpu(self.store, self.backends.__getitem__)):
                 self.server = make_server(0, self.store.root, enable_launcher=True, h20_launch_config=self.configuration)
         else:
-            with patch("cti.test_launcher.RemoteGpu", side_effect=AssertionError("demo must not initialize a remote runner")):
+            with patch("cti.launch_h20.RemoteGpu", side_effect=AssertionError("demo must not initialize a remote runner")):
                 self.server = make_server(0, self.store.root, demo_launch_state=demo_state)
         self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
         server = self.server
@@ -127,9 +127,11 @@ class WebSubmissionTests(unittest.TestCase):
 
     def test_machine_selection_pins_route_and_reports_slurm_results(self):
         catalog = self.request("/v1/test-launch/catalog")
-        self.assertEqual([target["id"] for target in catalog["machines"]], ["local", "east", "west"])
+        self.assertEqual([target["id"] for target in catalog["machines"]], ["local", "east", "west", "riscv-ssh"])
         test, = [item for item in catalog["tests"] if item["id"] == TEST]
         self.assertEqual({choice["machine"] for choice in test["choices"]}, {"east", "west"})
+        alternate = next(item for item in catalog["tests"] if item["id"] == SECOND_TEST)
+        self.assertEqual({choice["machine"] for choice in alternate["choices"]}, {"east", "west"})
         route = "/v1/test-launch/submissions"
         ticket = "2" * 32
         payload = {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [TEST],
@@ -196,7 +198,7 @@ class WebSubmissionTests(unittest.TestCase):
         catalog = self.request("/v1/test-launch/catalog")
         self.assertTrue(catalog["demo"])
         self.assertEqual(catalog["default_machine"], "demo")
-        self.assertEqual([machine["id"] for machine in catalog["machines"]], ["demo"])
+        self.assertEqual([machine["id"] for machine in catalog["machines"]], ["demo", "riscv-ssh"])
         self.assertGreaterEqual(len(catalog["tests"]), 3)
 
         groups = "/v1/test-launch/groups"

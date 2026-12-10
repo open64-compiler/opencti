@@ -90,8 +90,8 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=
         files[name] = {"data": base64.b64encode(raw).decode(), "executable": bool(path.stat().st_mode & 0o100)}
     if not files[entry]["executable"]:
         raise ValueError("the selected launcher must be executable")
-    settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": 8,
-                "nvcc": absolute(nvcc), "target": "cuda/sm_90"}
+    settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": worker.PROFILE["gpu_count"],
+                "nvcc": absolute(nvcc), "target": worker.PROFILE["target"]}
     if compiler_flags is not None:
         if len(compiler_flags) > 17 or any(not re.fullmatch(r"-[A-Za-z0-9_=.-]{1,79}", flag) for flag in compiler_flags):
             raise ValueError("expected bounded nvcc flags")
@@ -154,7 +154,7 @@ class RemoteGpu:
         batch.add("run", [CAMPAIGN, key], {"label": test if details else key, "state": "planned", "totals": None,
                                         "started_at": started, "remote_plan": plan, **details}, digests)
         batch.add("attempt", [CAMPAIGN, key, test, "original"], {
-            "label": test if details else key, "status": "planned", "category": "planned", "target": "cuda/sm_90",
+            "label": test if details else key, "status": "planned", "category": "planned", "target": worker.PROFILE["target"],
             "test_scope": "remote GPU correctness", "preservation": "pending",
             "remote_status": {"connection": "not contacted", "collection": "pending"},
         })
