@@ -1,0 +1,16 @@
+{
+  "perl_baseline": "2b9071863eaa4c92ec01fd582dbd4c95cc0cb69d",
+  "matching_views": [
+    "get-build-log.cgi",
+    "get-file.cgi",
+    "get-triage-log-file.cgi"
+  ],
+  "filter_tail_and_event_links": true,
+  "encoded_names_and_legacy_plus_links": true,
+  "artifacts_escaped_and_noncacheable": true,
+  "outside_root_and_special_file_reads_refused": true,
+  "size_limit": true,
+  "nested_local_options_parity": true,
+  "cycles_and_dynamic_includes_handled": true,
+  "remote_options_require_local_artifact": true
+}
