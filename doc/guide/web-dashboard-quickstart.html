@@ -68,6 +68,7 @@ python3 -B -m cti.native_catalog --state-dir &quot;$state&quot; resolve \
   &quot;source&quot;: &quot;/home/you/compiler-tests/h20-smoke&quot;,
   &quot;entry&quot;: &quot;run.sh&quot;,
   &quot;inputs&quot;: [&quot;run.sh&quot;, &quot;smoke.cu&quot;],
+  &quot;baseline_inputs&quot;: [&quot;smoke.cu&quot;],
   &quot;targets&quot;: {&quot;h20-lab&quot;: [&quot;cuda-13&quot;]}
 }</code></pre>
 <p>Make <code>run.sh</code> executable and list all files it needs under <code>inputs</code>. The script runs on the GPU worker and creates an empty <code>compare.results</code> after successful validation. Run <code>chmod 600 &quot;$opencti/h20.json&quot;</code> after saving the configuration.</p>

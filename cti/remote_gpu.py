@@ -68,7 +68,15 @@ def absolute(value):
     return value
 
 
-def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=None, expected_node=None):
+def check_baseline_inputs(baselines, inputs):
+    names = [worker.logical(name) for name in baselines]
+    if len(set(names)) != len(names) or not set(names) <= set(inputs):
+        raise ValueError("H20 baseline inputs must be distinct and included in the declared inputs")
+    return names
+
+
+def make_packet(source, inputs, entry, argv, artifacts, nvcc, *,
+                compiler_flags=None, expected_node=None, baseline_inputs=()):
     if not 1 <= len(inputs) <= 128 or len(set(inputs)) != len(inputs):
         raise ValueError("select 1–128 distinct input files")
     if len(argv) > 32 or any(len(arg) > 1024 or "\0" in arg for arg in argv):
@@ -79,15 +87,19 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=
     if (len(artifacts) > 32 or entry not in inputs or "compare.results" in inputs
             or set(artifacts) & (set(inputs) | reserved)):
         raise ValueError("declare the entry and separate fresh output artifacts")
+    baselines = check_baseline_inputs(baseline_inputs, inputs)
     source = source.resolve(strict=True)
-    files, size = {}, 0
+    files, required, size = {}, {}, 0
     for name in inputs:
         path = worker.within(source, name)
         raw = worker.read(path)
         size += len(raw)
         if size > worker.LIMIT:
             raise ValueError("input files exceed the packet size limit")
-        files[name] = {"data": base64.b64encode(raw).decode(), "executable": bool(path.stat().st_mode & 0o100)}
+        executable = bool(path.stat().st_mode & 0o100)
+        files[name] = {"data": base64.b64encode(raw).decode(), "executable": executable}
+        if baselines:
+            required[name] = {"sha256": sha256(raw), "executable": executable}
     if not files[entry]["executable"]:
         raise ValueError("the selected launcher must be executable")
     settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": worker.PROFILE["gpu_count"],
@@ -98,10 +110,52 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=
         if not NAME.fullmatch(expected_node):
             raise ValueError("expected a configured Slurm node name")
         settings["expected_node"] = expected_node
-    raw = canonical({"schema": worker.PACKET, "files": files, "settings": settings})
+    packet = {"schema": worker.PACKET, "files": files, "settings": settings}
+    if baselines:
+        packet["replay"] = {"baselines": sorted(baselines), "required": required}
+    raw = canonical(packet)
     if len(raw) > worker.LIMIT:
         raise ValueError("encoded packet exceeds the 2 MiB size limit")
     return raw
+
+
+def verify_replay_packet(raw):
+    """Verify the capture-time input inventory, including the original oracle."""
+    packet = json.loads(raw)
+    if not isinstance(packet, dict) or packet.get("schema") != worker.PACKET:
+        raise ValueError("invalid retained H20 input packet")
+    declaration = packet.get("replay")
+    if declaration is None:
+        raise ValueError("H20 replay requires an original baseline declaration captured with the run")
+    if not isinstance(declaration, dict) or set(declaration) != {"baselines", "required"}:
+        raise ValueError("invalid retained H20 replay input declaration")
+    baselines, required = declaration["baselines"], declaration["required"]
+    files, settings = packet.get("files"), packet.get("settings")
+    if (not isinstance(baselines, list) or not baselines or not isinstance(required, dict)
+            or not 1 <= len(required) <= 128 or not isinstance(files, dict) or not isinstance(settings, dict)):
+        raise ValueError("invalid retained H20 replay input inventory")
+    check_baseline_inputs(baselines, required)
+    for name in sorted(required):
+        worker.logical(name)
+        role = "baseline" if name in baselines else "required input"
+        if name not in files:
+            raise ValueError(f"retained H20 packet is missing {role}: {name}")
+        item, expected = files[name], required[name]
+        if (not isinstance(item, dict) or set(item) != {"data", "executable"}
+                or not isinstance(expected, dict) or set(expected) != {"sha256", "executable"}
+                or not isinstance(item["data"], str) or type(item["executable"]) is not bool
+                or type(expected["executable"]) is not bool):
+            raise ValueError(f"retained H20 packet has invalid metadata for {role}: {name}")
+        try:
+            data = base64.b64decode(item["data"], validate=True)
+        except ValueError as exc:
+            raise ValueError(f"retained H20 packet has invalid bytes for {role}: {name}") from exc
+        if sha256(data) != expected["sha256"] or item["executable"] != expected["executable"]:
+            raise ValueError(f"retained H20 packet failed integrity verification for {role}: {name}")
+    entry = settings.get("entry")
+    if (set(files) != set(required) or not isinstance(entry, str)
+            or entry not in required or not required[entry]["executable"]):
+        raise ValueError("retained H20 packet differs from its required inputs or executable launcher")
 
 
 @contextmanager
@@ -172,6 +226,12 @@ class RemoteGpu:
         attempt = lookup(records, "attempt", [CAMPAIGN, key, plan.get("test", "CUDA/H20"), "original"])
         return run, attempt, plan
 
+    def replay_payload(self, plan):
+        raw = self.store.read_object(plan["packet_sha256"], worker.LIMIT)
+        verify_replay_packet(raw)
+        launcher = self.store.read_object(plan["launcher_sha256"], worker.FILE_LIMIT)
+        return raw, launcher
+
     def replay(self, original, key, host=None, profile=None, staging=None):
         with exclusive(self.store):
             _, attempt, plan = self.records_for(original)
@@ -183,8 +243,8 @@ class RemoteGpu:
                           {"host": host, "profile": profile, "staging": staging}.items() if value is not None})
             if "comparison" in route and any(route[name] != plan[name] for name in ("host", "profile")):
                 route["comparison"] = sha256(canonical([route["comparison"], route["host"], route["profile"]]))
-            return self._prepare(key, self.store.read_object(plan["packet_sha256"], worker.LIMIT),
-                                 self.store.read_object(plan["launcher_sha256"]), route, original)
+            raw, launcher = self.replay_payload(plan)
+            return self._prepare(key, raw, launcher, route, original)
 
     def summary(self, run, attempt, plan):
         return {"run_id": identity("run", run["key"]), "attempt_id": identity("attempt", attempt["key"]),
@@ -375,9 +435,13 @@ class RemoteGpu:
     def advance(self, key, operation):
         with exclusive(self.store):
             run, attempt, plan = self.records_for(key)
+            remote = attempt["data"]["remote_status"]
+            # Recheck before contacting the gateway with a new replay. Use the
+            # verified bytes for staging, and leave reconciliation of existing jobs intact.
+            replay = (self.replay_payload(plan) if operation == "submit" and plan["replay_of"]
+                      and not (remote.get("submission_started") or remote.get("reservation")) else None)
             backend = self.backend_factory(plan["host"])
             try:
-                remote = attempt["data"]["remote_status"]
                 if remote["collection"] == "acknowledged":
                     self._ack(backend, attempt, plan)
                 else:
@@ -385,8 +449,10 @@ class RemoteGpu:
                     if snapshot is None and (remote.get("submission_started") or remote.get("reservation")):
                         raise TransportError("saved reservation is absent from the remote journal; submission outcome is unknown")
                     if snapshot is None and operation == "submit":
-                        inputs = self.store.read_object(plan["packet_sha256"], worker.LIMIT)
-                        launcher = self.store.read_object(plan["launcher_sha256"])
+                        inputs, launcher = replay if replay is not None else (
+                            self.store.read_object(plan["packet_sha256"], worker.LIMIT),
+                            self.store.read_object(plan["launcher_sha256"]),
+                        )
                         backend.transfer(plan, "stage", plan["packet_sha256"], base64.b64encode(launcher).decode(),
                                          data=inputs)
                         intent = revise(attempt, remote_status={**remote, "submission_started": True})
@@ -440,6 +506,8 @@ def main():
     prepare.add_argument("--source", type=Path, required=True)
     prepare.add_argument("--entry", required=True)
     prepare.add_argument("--input", action="append", default=[])
+    prepare.add_argument("--baseline-input", action="append", default=[],
+                         help="Declare a captured entry or --input as part of the original comparison baseline")
     prepare.add_argument("--arg", action="append", default=[])
     prepare.add_argument("--artifact", action="append", default=[])
     for action in ("submit", "poll", "wait", "cancel", "status", "cleanup"):
@@ -458,7 +526,8 @@ def main():
         store = Store(state) if state.exists() or args.action != "prepare" else Store.create(state)
         service = RemoteGpu(store)
         if args.action == "prepare":
-            source = make_packet(args.source, [args.entry, *args.input], args.entry, args.arg, args.artifact, args.nvcc)
+            source = make_packet(args.source, [args.entry, *args.input], args.entry, args.arg, args.artifact,
+                                 args.nvcc, baseline_inputs=args.baseline_input)
             service.prepare(args.key, source, {name: getattr(args, name) for name in
                                                ("host", "profile", "staging", "minutes")})
         elif args.action == "replay":

@@ -157,7 +157,8 @@ diff -u -L expected.out -L available.out expected.out available.out > compare.re
                                      "staging": str(self.staging), "minutes": 2,
                                      "toolchains": {"fixture": {"label": "Fixture CUDA", "nvcc": str(bin_dir / "nvcc")}}}},
             "tests": {test: {"source": str(self.source), "entry": "run.sh",
-                              "inputs": ["run.sh", "expected.out"], "argv": [test.rsplit("/", 1)[-1]],
+                              "inputs": ["run.sh", "expected.out"], "baseline_inputs": ["expected.out"],
+                              "argv": [test.rsplit("/", 1)[-1]],
                               "artifacts": ["available.out"], "targets": {"fixture": ["fixture"]}}
                       for test in (CANCEL, MISMATCH, PASS)},
         }), mode=0o600)
@@ -287,6 +288,8 @@ diff -u -L expected.out -L available.out expected.out available.out > compare.re
         packet_bytes = self.store.read_object(plan["packet_sha256"])
         packet = json.loads(packet_bytes)
         self.assertEqual(base64.b64decode(packet["files"]["expected.out"]["data"]), MASTER)
+        self.assertEqual(packet["replay"]["baselines"], ["expected.out"])
+        self.assertEqual(packet["replay"]["required"]["expected.out"]["sha256"], sha256(MASTER))
         self.assertTrue(packet["files"]["run.sh"]["executable"])
         self.assertEqual(original["data"]["raw_tag"], "DiffPgmOut")
         self.assertEqual(files["available.out"], b"observed output\n")

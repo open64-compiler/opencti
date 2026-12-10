@@ -7,7 +7,7 @@ import re
 from .adoption import private_json
 from .backends.h20_worker import CUDA_FLAGS, LIMIT, PROFILE, logical
 from .launch_options import DEFAULT_PRESET, check_flags
-from .remote_gpu import CAMPAIGN, RemoteGpu, absolute, make_packet
+from .remote_gpu import CAMPAIGN, RemoteGpu, absolute, check_baseline_inputs, make_packet
 from .ssh_hosts import valid_host
 from .worker_checks import check
 from .store import canonical, sha256
@@ -43,11 +43,13 @@ class H20Launch:
         if not isinstance(config["tests"], dict) or not 1 <= len(config["tests"]) <= 200:
             raise ValueError("Configure 1–200 H20 test recipes.")
         for test, case in config["tests"].items():
-            fields(case, ("source", "entry", "inputs", "targets"), ("argv", "artifacts", "allow_overrides"))
+            fields(case, ("source", "entry", "inputs", "targets"), ("argv", "artifacts", "allow_overrides", "baseline_inputs"))
             logical(test)
             if len(test.split("/")) < 3:
                 raise ValueError("Test IDs must include a suite, unit and case.")
             inputs = [logical(item) for item in array(case["inputs"], 128, "inputs")]
+            baselines = check_baseline_inputs(array(case.get("baseline_inputs", []), 128, "baseline inputs",
+                                                    required=False), inputs)
             artifacts = [logical(item) for item in array(case.get("artifacts", []), 32, "artifacts", required=False)]
             argv = array(case.get("argv", []), 32, "argv", required=False)
             targets = case["targets"]
@@ -66,7 +68,7 @@ class H20Launch:
             if type(editable) is not bool:
                 raise ValueError(f"{test} allow_overrides must be true or false.")
             self.tests[test] = {**case, "allow_overrides": editable, "source": source, "entry": logical(case["entry"]),
-                                "inputs": inputs, "artifacts": artifacts, "argv": argv,
+                                "inputs": inputs, "baseline_inputs": baselines, "artifacts": artifacts, "argv": argv,
                                 "group": test.rsplit("/", 1)[0]}
         self.default_machine = config.get("default_machine")
         if self.default_machine is not None and (not isinstance(self.default_machine, str)
@@ -133,8 +135,10 @@ class H20Launch:
         toolchain = spec["toolchains"][compiler]
         options = (["-O" + optimization] if optimization else []) + flags
         raw = make_packet(case["source"], case["inputs"], case["entry"], case["argv"], case["artifacts"],
-                          toolchain["nvcc"], compiler_flags=options, expected_node=spec["node"])
+                          toolchain["nvcc"], compiler_flags=options, expected_node=spec["node"],
+                          baseline_inputs=case["baseline_inputs"])
         comparable = json.loads(raw)
+        comparable.pop("replay", None)  # Capture metadata does not change the comparison scope.
         del comparable["settings"]["nvcc"]
         scope = sha256(canonical([comparable, spec["host"], spec["profile"]]))
         route = {key: spec[key] for key in ("host", "profile", "staging", "minutes")}
