@@ -276,7 +276,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     return pin_plan(store, packet, plan)
 
 
-def pin_plan(store, packet, plan):
+def pin_plan(store, packet, plan, *, records=()):
     encoded = canonical(plan)
     if len(encoded) > BINARY_LIMIT:
         fail("plan_too_large", "The resolved plan exceeds the local object limit")
@@ -285,7 +285,7 @@ def pin_plan(store, packet, plan):
     batch.data(encoded)
     packet_id = batch.data(packet)
     batch.add("pin", ["native-plan:" + plan_id], {"sha256": plan_id, "inputs_sha256": packet_id}, [packet_id])
-    store.commit("native-plan:" + plan_id, batch.records, batch.objects)
+    store.commit("native-plan:" + plan_id, [*batch.records, *records], batch.objects)
     return {"id": plan_id, **plan}
 
 
@@ -326,6 +326,9 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
         if run_key == rerun_of or original is None or original.get("native_plan_id") != plan_id:
             fail("rerun_plan_mismatch", "Rerun a different run key using its original pinned plan")
         parent = identity("run", parent_path)
+    origin = plan.get("rerun_origin")
+    if origin and rerun_of is None:
+        parent = origin["run"]
     batch = Batch()
     label = "Native Open64 DSL" if campaign == native_dsl.CAMPAIGN else "Native regression plans"
     batch.add("campaign", [campaign], {"label": label, "group": "local-execution"})
@@ -339,6 +342,7 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
         batch.add("attempt", key, {"label": test["id"], "status": "planned", "category": "planned",
                                    "preservation": "unavailable", "native_plan_id": plan_id,
                                    "resolved_options": test["options"],
+                                   **({"rerun_of_attempt": origin["attempt"]} if origin else {}),
                                    **({"launch_comparison": test["launch_comparison"]} if "launch_comparison" in test else {})},
                   [plan_id])
         attempts.append({"id": identity("attempt", key), "test": test["id"]})

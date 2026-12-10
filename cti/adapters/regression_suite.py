@@ -8,7 +8,7 @@ from .regression_catalog import fail, path_name
 from ..worker_profiles import PLATFORMS
 
 MANIFEST = "regression-suite.json"
-CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic"}
+CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides"}
 
 
 def registration(entries):
@@ -22,9 +22,11 @@ def registration(entries):
             raise ValueError("expected opencti.regression-suite/v1")
         path_name(value["unit"])
         worker = value["worker"]
-        if (not isinstance(worker, dict) or set(worker) != {"platform", "compiler"}
+        if (not isinstance(worker, dict) or not {"platform", "compiler"} <= set(worker) <= {"platform", "compiler", "core_mib"}
                 or not isinstance(worker["platform"], str) or worker["platform"] not in PLATFORMS):
             raise ValueError("expected a Linux worker platform and image compiler")
+        if "core_mib" in worker and (type(worker["core_mib"]) is not int or not 1 <= worker["core_mib"] <= 2):
+            raise ValueError("core_mib must be 1 or 2")
         compiler = worker["compiler"]
         if (not isinstance(compiler, str) or not re.fullmatch(r"/(?:usr/bin|usr/local/bin|opt)/[A-Za-z0-9_./+-]+", compiler)
                 or str(PurePosixPath(compiler)) != compiler or ".." in PurePosixPath(compiler).parts):
@@ -36,6 +38,9 @@ def registration(entries):
             basename(name)
             if not isinstance(spec, dict) or not spec or set(spec) - CASE_KEYS:
                 raise ValueError(f"{name}: unsupported or empty case declaration")
+            if "allow_overrides" in spec and (type(spec["allow_overrides"]) is not bool
+                                               or (spec["allow_overrides"] and "diagnostic" in spec)):
+                raise ValueError(f"{name}: only non-diagnostic cases can enable compiler overrides")
         return value
     except ValueError as exc:
         fail("invalid_regression_suite", f"{MANIFEST}: {exc}")

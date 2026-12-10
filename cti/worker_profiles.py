@@ -3,7 +3,7 @@ import json
 from pathlib import PurePosixPath
 import re
 
-from .backends.docker import DockerWorker, PLATFORM
+from .backends.docker import DockerWorker, LIMITS, PLATFORM
 
 PLATFORMS = {PLATFORM, "linux/arm64"}
 RISCV_ABIS = {"lp64", "lp64f", "lp64d"}
@@ -97,5 +97,8 @@ def worker_for(plan, factory=DockerWorker):
     if "compile_profile" in plan:
         options["platform"] = cross_build(plan["compile_profile"])["platform"]
     if "regression_worker" in plan:
-        options["platform"] = plan["regression_worker"]["platform"]
+        profile = plan["regression_worker"]
+        options["platform"] = profile["platform"]
+        if profile.get("core_mib"):
+            options["limits"] = {**LIMITS, "core_mib": profile["core_mib"]}
     return factory(plan["image_id"], **options)

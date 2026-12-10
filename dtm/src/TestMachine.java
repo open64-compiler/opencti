@@ -518,7 +518,7 @@ public class TestMachine implements Comparable
    {
       int activeTasks = theCurrentTaskList.size();
       if (NativePilot.enabled())
-         return available() && activeTasks == 0;
+         return available() && activeTasks < numberCpus();
       int totalTasks = activeTasks + theInactiveTaskList.size();
       int compareThreshold = (CpuPercentage() > threshold)?
                               CpuPercentage() : threshold;

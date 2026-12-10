@@ -1,0 +1,44 @@
+{
+  "platform": "linux/arm64",
+  "B07": {
+    "stock_and_native_cases_agree": true,
+    "primary_compile_argv": [
+      "/usr/local/bin/b06-cc",
+      "-fno-diagnostics-show-caret",
+      "-fdiagnostics-color=never",
+      "-DQUALIFIED=1",
+      "-c",
+      "mismatch.c"
+    ],
+    "reviewed_override": [
+      "-O2",
+      "-g"
+    ],
+    "attempt_lineage": true,
+    "rejected_stale_preview": true,
+    "original_master_preserved": true,
+    "browser_preview_and_queue": true
+  },
+  "B08": {
+    "concurrent_proposals": 2,
+    "successful_approvals": 1,
+    "promoted_runtime": "passed",
+    "promoted_diagnostic": "passed",
+    "original_replay_master": "value=43"
+  },
+  "B10": {
+    "crash_evidence": {
+      "compiler": {
+        "path": "/usr/local/bin/b06-cc",
+        "sha256": "3e4dca4bfca5d41757d19f77cbc955ca2c9d995bc138f69711e0f6019f4e4f25"
+      },
+      "image": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+      "signal": "SIGSEGV",
+      "unavailable": "capture_limit"
+    },
+    "same_and_distinct_signatures": true,
+    "future_rule_matched": true,
+    "bulk_version_conflict": true,
+    "withdrawal_audited": true
+  }
+}

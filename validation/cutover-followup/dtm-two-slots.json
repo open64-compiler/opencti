@@ -1,0 +1,27 @@
+{
+  "architecture": "aarch64",
+  "cancelled_attempt_only": true,
+  "debug_edit_isolated": true,
+  "distinct_cases_concurrent": true,
+  "duplicate_collection_same_transaction": true,
+  "failure": "DiffPgmOut",
+  "followup": "SuccessExec",
+  "fresh_client_same_task": true,
+  "independent_replays": 2,
+  "original_capture_unchanged": true,
+  "peer_evidence_collected": true,
+  "pending_cancellation": "cancelled before launch",
+  "perl_available": false,
+  "repeat_submission_same_task": true,
+  "restricted_requests": true,
+  "running_cancellation": {
+    "phase": "run",
+    "signal": 15
+  },
+  "scheduler": "Java dTM, loopback",
+  "scheduler_stopped_before_replay": true,
+  "slot_released": true,
+  "slots": 2,
+  "spool_removed": true,
+  "store_objects_unchanged": true
+}

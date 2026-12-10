@@ -35,4 +35,13 @@ def verify_return(recipe, digest, result, archive, *, cooperative_cancellation=F
                 or [step.get("argv") for step in steps] != spec["argv"][:len(steps)]):
             raise ValueError("worker return contains commands outside the dispatched phase")
     prefix = f'work/{recipe["unit"]}/'
-    return report, {name.removeprefix(prefix): data for name, data in returned.items() if name.startswith(prefix)}
+    files = {name.removeprefix(prefix): data for name, data in returned.items() if name.startswith(prefix)}
+    for phase in phases:
+        crash = phase.get("crash")
+        if crash and "artifact" in crash:
+            name = crash["artifact"]
+            core = files.get(name) if isinstance(name, str) else None
+            if (not core or len(core) != crash.get("size") or len(core) > recipe.get("core_bytes", 0)
+                    or not core.startswith(bytes.fromhex("7f454c46"))):
+                raise ValueError("worker returned an unverified compiler core")
+    return report, files

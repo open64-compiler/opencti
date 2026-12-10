@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import resource
 import shlex
 import shutil
 import signal
@@ -38,16 +39,62 @@ def terminate(child):
     child.wait()
 
 
-def run_command(step, stage, work, environment, timeout, index, cancellation=None):
+def core_policy(limit, work):
+    if not limit:
+        return None, "disabled"
+    try:
+        pattern = Path("/proc/sys/kernel/core_pattern").read_text().strip()
+        suffix = Path("/proc/sys/kernel/core_uses_pid").read_text().strip()
+    except OSError:
+        return None, "kernel_policy_unavailable"
+    if pattern not in {"core", "core.%p"}:
+        return None, "kernel_pattern_not_private"
+    if resource.getrlimit(resource.RLIMIT_CORE)[1] < limit:
+        return None, "worker_limit_unavailable"
+    if any(work.glob("core*")):
+        return None, "existing_core_path"
+    return pattern == "core.%p" or suffix == "1", None
+
+
+def crash_evidence(step, work, child, limit, pid_suffix, unavailable):
+    compiler = Path(step[0])
+    identity = {"path": str(compiler)}
+    if compiler.is_absolute() and compiler.is_file() and compiler.stat().st_size <= 64 * 1024 * 1024:
+        with compiler.open("rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(256 * 1024), b""):
+                digest.update(block)
+        identity["sha256"] = digest.hexdigest()
+    result = {"compiler": identity, "signal": signal.Signals(-child.returncode).name}
+    if unavailable:
+        return {**result, "unavailable": unavailable}
+    path = work / (f"core.{child.pid}" if pid_suffix else "core")
+    if not valid_output(work, path.name):
+        return {**result, "unavailable": "kernel_did_not_write_a_regular_core"}
+    if path.stat().st_size > limit:
+        path.unlink()
+        return {**result, "unavailable": "capture_limit"}
+    with path.open("rb") as stream:
+        header = stream.read(18)
+    order = "little" if len(header) > 5 and header[5] == 1 else "big"
+    if not header.startswith(b"\x7fELF") or int.from_bytes(header[16:18], order) != 4:
+        path.unlink()
+        return {**result, "unavailable": "invalid_core_header"}
+    return {**result, "artifact": path.name, "size": path.stat().st_size}
+
+
+def run_command(step, stage, work, environment, timeout, index, cancellation=None, *, compiler_phase=False, core_bytes=0):
     stdout = OUT / f'{stage}.{index}.stdout'
     stderr = OUT / f'{stage}.{index}.stderr'
     info = {'argv': step, 'stdout': stdout.name, 'stderr': stderr.name,
             'returncode': None, 'signal': None, 'timed_out': False, 'launch_error': None}
     infile = work / environment['OPENCTI_STDIN'] if stage == 'run' and environment.get('OPENCTI_STDIN') else Path('/dev/null')
+    pid_suffix, unavailable = core_policy(core_bytes, work)
+    limits = {"preexec_fn": lambda: resource.setrlimit(resource.RLIMIT_CORE, (core_bytes, core_bytes))} if unavailable is None else {}
     with stdout.open('wb') as out, stderr.open('wb') as err, infile.open('rb') as incoming:
         try:
             child = subprocess.Popen(step, stdout=out, stderr=err, stdin=incoming, cwd=work,
-                                     env=environment, start_new_session=True)
+                                     env=environment, start_new_session=True, **limits)
         except OSError as exc:
             info['launch_error'] = exc.strerror
             return info
@@ -75,6 +122,8 @@ def run_command(step, stage, work, environment, timeout, index, cancellation=Non
     info['returncode'] = child.returncode
     if child.returncode < 0:
         info['signal'] = -child.returncode
+        if compiler_phase and not (info.get('cancelled') or info['timed_out']):
+            info['crash'] = crash_evidence(step, work, child, core_bytes, pid_suffix, unavailable)
     return info
 
 
@@ -103,6 +152,7 @@ def decide(phase, steps, actual, work, stderr=b""):
         return 'incomplete', 'PhaseUnavailable'
     rejected = last['returncode'] != 0
     if phase.get('compiler_phase') and rejected and (last['signal'] is not None
+            or b'internal compiler error:' in stderr.lower()
             or b'### Assertion failure' in stderr or b'Segmentation fault in ' in stderr
             or b'Signal: Illegal instruction in ' in stderr):
         return 'failed', 'CompilerCrash'
@@ -281,8 +331,11 @@ def main(cancellation=None, base_environment=None):
             (work / output).parent.mkdir(parents=True, exist_ok=True)
             (work / output).unlink(missing_ok=True)
         steps = []
+        settings = dict(extra)
+        if phase.get('compiler_phase') and spec.get('core_bytes'):
+            settings.update(compiler_phase=True, core_bytes=spec['core_bytes'])
         for index, argv in enumerate(phase['argv']):
-            steps.append(run_command(argv, name, work, env, phase['timeout'], index, **extra))
+            steps.append(run_command(argv, name, work, env, phase['timeout'], index, **settings))
             if steps[-1]['returncode'] != 0 or steps[-1]['timed_out'] or steps[-1].get('cancelled'):
                 break
         out = b''.join(tail(OUT / step['stdout']) for step in steps)
@@ -305,6 +358,8 @@ def main(cancellation=None, base_environment=None):
         observed = {'phase': name, 'steps': steps, 'disposition': disposition, 'tag': tag,
                     'exit_check': phase['mode'] != 'unchecked'}
         if phase.get('compiler_phase'):
+            if steps[-1].get('crash'):
+                observed['crash'] = steps[-1]['crash']
             if steps[-1]['signal'] is not None:
                 observed['process_signal_name'] = signal.Signals(steps[-1]['signal']).name
             if b'Segmentation fault in ' in err:

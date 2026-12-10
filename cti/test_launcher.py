@@ -5,12 +5,14 @@ from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import PurePosixPath
+import shlex
 import re
 import subprocess
 from threading import Event, Thread
 
 from . import demo_launch
 from .adapters import native_dsl
+from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
 from .backends.docker import DockerWorker, PLATFORM, WorkerError, WORKER_LABEL as LOCAL_LABEL
@@ -19,7 +21,7 @@ from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
 from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
 from .launch_options import DEFAULT_PRESET, LEVELS, check_flags, flags_from_text
-from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
+from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, pin_plan, prepare, require_runnable, retained_plan
 from .native_harness import CANCEL_PREFIX as NATIVE_CANCEL, execute
 from .records import StoreError
 from .snapshots import archive_entries, pack
@@ -81,7 +83,8 @@ CANCELLED_BEFORE_REMOTE = "web-test-launch:cancelled:"
 
 
 def can_override(test):
-    return (not test.get("compile_only") and not test.get("regression_extension")
+    extension = test.get("regression_extension")
+    return (not test.get("compile_only") and (not extension or extension.get("allow_overrides", False))
             and test.get("driver", "regression") in {"regression", "application"})
 
 
@@ -106,6 +109,8 @@ def selected_native_plan(store, original, selected, compiler, preset, optimizati
         scope = sha256(canonical(scope_inputs))
         tests.append({**test, "options": options, "launch_flags": flags, "launch_comparison": scope})
     plan.update(tests=tests, units=sorted({test["unit"] for test in tests}), launch_parent_plan=original["id"],
+                baseline_root=original.get("baseline_root", original["id"]),
+                baseline_generation=original.get("baseline_generation", original["id"]),
                 launch_settings={"compiler": compiler, "target_machine": LOCAL_LABEL, "target_id": LOCAL, "options": {"Preset": preset,
                                  "Optimization": "-O" + optimization if optimization else "Preset default",
                                  "Compiler flags": " ".join(flags)}})
@@ -693,7 +698,75 @@ class TestLauncher:
         self.wake[QUEUE].set()
         return self.status(ticket)
 
+    def native_rerun(self, identifier, body=None):
+        if self.demo or self.catalog_only:
+            raise APIError(404, "not_found", "Selected-case reruns require an enabled local launcher.")
+        records = self.store.records()
+        attempt = next((row for row in reversed(records) if row["kind"] == "attempt"
+                        and identity("attempt", row["key"]) == identifier), None)
+        if (not attempt or attempt["data"].get("status") not in {"failed", "passed"}
+                or not attempt["data"].get("native_plan_id")):
+            raise APIError(404, "not_found", "No completed native attempt can be rerun from this store.")
+        original = retained_plan(self.store, attempt["data"]["native_plan_id"], records)
+        require_runnable(original)
+        test_id = attempt["key"][2]
+        test = next(test for test in original["tests"] if test["id"] == test_id)
+        editable = can_override(test)
+        body = {} if body is None else body
+        action = body.get("action", "preview")
+        ticket = body.get("request_id")
+        optimization = body.get("optimization", "")
+        if (set(body) - {"action", "optimization", "flags", "review", "request_id"}
+                or action not in ("preview", "submit") or optimization not in LEVELS
+                or (action == "submit" and (not isinstance(ticket, str) or not REQUEST.fullmatch(ticket)))):
+            raise APIError(400, "invalid_rerun", "Choose valid compiler overrides and review the resulting recipe.")
+        flag_text = body.get("flags", shlex.join(test.get("launch_flags", ())))
+        try:
+            flags = flags_from_text(flag_text)
+            check_flags(flags)
+            if not editable and (optimization or flags != test.get("launch_flags", [])):
+                raise ValueError("This suite uses fixed compiler options.")
+            settings = original.get("launch_settings", {})
+            label = settings.get("compiler") or self.labels.get(original["image_id"], original["image_id"])
+            preset = settings.get("options", {}).get("Preset", DEFAULT_PRESET)
+            packet, plan = selected_native_plan(self.store, original, {test_id}, label, preset, optimization, flags)
+            entries = archive_entries(packet, allow_links=True)
+            recipe = build_recipe(plan["tests"][0], entries, native_only=original.get("options_reader") == NATIVE_OPTIONS)
+        except (ResolutionError, ValueError) as exc:
+            raise APIError(400, "invalid_rerun", str(exc)) from exc
+        parent = identity("run", attempt["key"][:2])
+        plan["rerun_origin"] = {"run": parent, "attempt": identifier}
+        review = sha256(canonical(plan))
+        preview = {"test": test_id, "parent": parent, "attempt": identifier, "compiler": label,
+                   "image": original["image_id"], "editable": editable, "flags": flag_text, "review": review,
+                   "baseline": attempt["data"].get("native_replay", {}).get("baseline_sha256"),
+                   "phases": [{"name": phase["name"], "argv": phase["argv"]} for phase in recipe["phases"]]}
+        if action == "preview":
+            return preview
+        if body.get("review") != review:
+            raise APIError(409, "review_changed", "The rerun recipe changed. Preview it again.")
+        selection = {"machine": LOCAL, "compiler": original["image_id"], "preset": preset,
+                     "tests": [test_id], "optimization": optimization, "flags": flags,
+                     "rerun_of_attempt": identifier, "review": review}
+        with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            previous = self.ticket(ticket, self.store.records())
+            if previous:
+                if previous["selection"] != selection:
+                    raise APIError(409, "request_changed", "This ticket already names another submission.")
+            else:
+                pinned = pin_plan(self.store, packet, plan)
+                campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
+                job = {"target": LOCAL, "campaign": campaign, "plan_id": pinned["id"], "tests": [test_id]}
+                self.write_ticket(ticket, selection, label, LOCAL_LABEL, [job])
+        self.wake[LOCAL].set()
+        return self.status(ticket)
+
     def resolve(self, path):
+        rerun = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/native-rerun", path)
+        if rerun:
+            return Route(read=lambda: self.native_rerun(rerun[1]),
+                         write=lambda body: self.native_rerun(rerun[1], body), json_body=True)
         match = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
         if match:
             identifier = match[1]

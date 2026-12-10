@@ -45,7 +45,8 @@ class DockerWorker:
         self.platform = platform
         self.limits = LIMITS if limits is None else limits
 
-    def options(self, name, owner):
+    def options(self, name, owner, *, capture_core=False):
+        core_limit = self.limits.get("core_mib", 0) * 1024 * 1024 if capture_core else 0
         return [
             "--pull=never", "--platform", self.platform,
             "--name", name, "--label", f"{OWNER_LABEL}={owner}",
@@ -53,7 +54,7 @@ class DockerWorker:
             "--read-only", "--tmpfs", f'/tmp:rw,exec,nosuid,nodev,size={self.limits.get("tmpfs_mib", 64)}m', "--shm-size", "16m",
             "--cpus", str(self.limits["cpus"]), "--memory", f'{self.limits["memory_mib"]}m',
             "--pids-limit", str(self.limits["pids"]), "--ulimit",
-            "fsize={0}:{0}".format(self.limits.get("file_mib", 8) * 1024 * 1024), "--ulimit", "core=0:0",
+            "fsize={0}:{0}".format(self.limits.get("file_mib", 8) * 1024 * 1024), "--ulimit", f"core=0:{core_limit}",
         ]
 
     @staticmethod
@@ -185,7 +186,7 @@ class DockerWorker:
 
     def create(self, name, owner, scope, command, mounts, timeout):
         self.cli(
-            "create", *self.options(name, owner), "--label", f"{STORE_LABEL}={scope}",
+            "create", *self.options(name, owner, **({"capture_core": True} if self.limits.get("core_mib") else {})), "--label", f"{STORE_LABEL}={scope}",
             "--init", "--stop-timeout", "1",
             "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1",
             "--log-opt", "compress=false",

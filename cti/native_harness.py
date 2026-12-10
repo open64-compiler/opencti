@@ -15,6 +15,7 @@ from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import fail
 from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
+from .failure_analysis import signature
 from .harness_result import VERDICTS, verify_return
 from .ingest import BINARY_LIMIT, Batch, row
 from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable, retained_plan
@@ -184,6 +185,12 @@ class NativeHarness:
             details = {"native_baseline_id": baseline_id,
                        "native_replay": {**replay, "baseline_path": source, "baseline_sha256": digest,
                                          **({"baseline_workfile": master} if master.endswith(".err.master") else {})}}
+        if acknowledge and state == "failed":
+            failure = next((phase for phase in report["phases"] if phase["disposition"] == "failed"), None)
+            if failure:
+                details["failure_signature"] = signature(report["tag"], failure, files)
+                if "crash" in failure:
+                    details["crash"] = {**failure["crash"], "image": self.worker.image}
         if recipe.get("dsl"):
             metadata = recipe["dsl"]
             details.update(target=metadata["target"], test_scope=metadata["scope"])
@@ -365,12 +372,13 @@ class NativeHarness:
         recipes = [(test, build_recipe(test, self.entries, native_only=native_only))
                    for test in self.plan["tests"]]
         if run["data"]["state"] == "planned":
-            precision = "microseconds" if self.plan.get("launch_settings") else "seconds"
-            started_at = datetime.now(timezone.utc).isoformat(timespec=precision)
+            started_at = datetime.now(timezone.utc).isoformat()
             run = update(run, {"state": "running", "started_at": started_at, "test_groups": sorted(self.plan.get("units", [])),
                                "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])
         for test, recipe in recipes:
+            if core_mib := self.plan.get("regression_worker", {}).get("core_mib"):
+                recipe["core_bytes"] = core_mib * 1024 * 1024
             if self.capture_limit != BINARY_LIMIT:
                 recipe["capture_limit"] = self.capture_limit
             self.attempt([*run["key"], test["id"], "original"], recipe, test.get("driver", "regression"))

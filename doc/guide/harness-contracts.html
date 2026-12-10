@@ -55,7 +55,20 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>The fixtures simulate compiler and invoker responses while exercising actual local recipe generation, staging, verdict interpretation and artifact collection. They cover a regression mismatch and missing master, an application&#x27;s stale marker, a scripted failure with raw exit status, and a DSL expected diagnostic. Live compiler, wrapper and debugger qualification still uses the appropriate worker and suite acceptance fixtures.</p>
 <h2 id="register-a-perl-free-c-regression-suite">Register a Perl-free C regression suite</h2>
 <p>B06 qualifies one C regression suite on native Linux Docker. The operator puts a reviewed **regression-suite.json** at the root of the input packet and resolves the packet with **cti.native_catalog resolve --native-only --archive … --image …**. Use the worker&#x27;s full Docker image ID. Keep ordinary suite discovery and selection in **run.opt** and **tmconfig**. The selected cases must all belong to the one declared unit. The registered worker supplies Python, a shell, tar, diff, cmp and the named C compiler. Dashboard submissions use that pinned compiler and the suite&#x27;s preset options.</p>
-<p>~~~json {   &quot;schema&quot;: &quot;opencti.regression-suite/v1&quot;,   &quot;unit&quot;: &quot;Regression/DeclaredC&quot;,   &quot;worker&quot;: {&quot;platform&quot;: &quot;linux/arm64&quot;, &quot;compiler&quot;: &quot;/usr/bin/gcc&quot;},   &quot;cases&quot;: {     &quot;run.c&quot;: {       &quot;pre_compile&quot;: {&quot;script&quot;: &quot;generate&quot;, &quot;outputs&quot;: [&quot;generated.h&quot;]},       &quot;auxiliary&quot;: [&quot;helper.c&quot;],       &quot;post_run&quot;: {&quot;script&quot;: &quot;note-result&quot;, &quot;outputs&quot;: [&quot;post-run.txt&quot;]},       &quot;output_filters&quot;: [&quot;strip-prefix&quot;, &quot;normalize-value&quot;]     },     &quot;diagnostic.c&quot;: {&quot;diagnostic&quot;: {&quot;baseline&quot;: &quot;diagnostic.err&quot;, &quot;exit_code&quot;: 1}}   } } ~~~</p>
+<pre><code>{
+  &quot;schema&quot;: &quot;opencti.regression-suite/v1&quot;,
+  &quot;unit&quot;: &quot;Regression/DeclaredC&quot;,
+  &quot;worker&quot;: {&quot;platform&quot;: &quot;linux/arm64&quot;, &quot;compiler&quot;: &quot;/usr/bin/gcc&quot;},
+  &quot;cases&quot;: {
+    &quot;run.c&quot;: {
+      &quot;pre_compile&quot;: {&quot;script&quot;: &quot;generate&quot;, &quot;outputs&quot;: [&quot;generated.h&quot;]},
+      &quot;auxiliary&quot;: [&quot;helper.c&quot;],
+      &quot;post_run&quot;: {&quot;script&quot;: &quot;note-result&quot;, &quot;outputs&quot;: [&quot;post-run.txt&quot;]},
+      &quot;output_filters&quot;: [&quot;strip-prefix&quot;, &quot;normalize-value&quot;]
+    },
+    &quot;diagnostic.c&quot;: {&quot;diagnostic&quot;: {&quot;baseline&quot;: &quot;diagnostic.err&quot;, &quot;exit_code&quot;: 1}}
+  }
+}</code></pre>
 <ul>
 <li>Put hook scripts, filters, and auxiliary C sources in the unit&#x27;s **Src**</li>
 </ul>
@@ -73,5 +86,14 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </ul>
 <p>  choose an image that supplies its interpreter and tools. Suite helpers   execute as trusted suite code inside the isolated Docker worker.</p>
 <p>The saved replay scripts preserve the preparation and auxiliary build in the compile sequence and the post-run hook in the run sequence. The original output or diagnostic baseline is mounted read-only. The <a href="../../validation/regression-suite/README.md">B06 fixture and result</a> show the test cases and reproduction commands.</p>
+<h3 id="review-a-baseline-proposal">Review a baseline proposal</h3>
+<p>Use the local store containing a verified native output or diagnostic mismatch. The proposal reports the observed artifact and candidate digest, the original master and digest, and the attempt and plan IDs. Inspect the raw or filtered output or the diagnostic in Results before approving. For an ordered filter chain, the candidate is the final filtered output. A diagnostic proposal requires the existing expected compiler exit.</p>
+<pre><code>python3 -m cti.baseline_review --state-dir STATE propose ATTEMPT --author AUTHOR
+python3 -m cti.baseline_review --state-dir STATE approve PROPOSAL \
+  --expected-old OLD_DIGEST --reviewer REVIEWER
+python3 -m cti.native_catalog --state-dir STATE prepare APPROVED_PLAN_ID</code></pre>
+<p>Run the returned run key with the native harness. Approval checks the reviewed old digest and source-plan revision before publishing a new pinned plan. A competing approval requires review from the new plan. The original Results entry and replay still use the original master. In a registered regression suite, a non-diagnostic case can explicitly set **allow_overrides** to **true** to enable the dashboard&#x27;s bounded compiler options.</p>
+<h3 id="capture-compiler-crashes">Capture compiler crashes</h3>
+<p>For an approved isolated regression worker, set **core_mib** to **1** or **2** in the suite&#x27;s worker declaration. The worker checks whether Linux is configured to write the core locally before enabling the bounded limit for compiler phases. Results show the signal, compiler executable fingerprint and pinned image, plus an artifact name or the reason the core is unavailable. The core may be incomplete if the kernel&#x27;s write reaches the bound. Precise symbolization requires debug symbols for the matching executable and libraries. Treat cores as private artifacts because they may include process memory.</p>
 <footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
 </main></body></html>

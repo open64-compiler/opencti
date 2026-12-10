@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from .api import APIError, Payload, Route, header
 from .attempt_evidence import evidence_context
 from .ingest import BINARY_LIMIT
+from .failure_analysis import active_rules, match_rule
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
 from .overview import comparison_snapshot
@@ -26,10 +27,10 @@ PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
             "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression",
-            "test_groups", "worker_image", "target_machine", "target_id"),
+            "test_groups", "worker_image", "target_machine", "target_id", "rerun_of"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
-                "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness"),
+                "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness", "failure_signature", "crash"),
     "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
 }
 
@@ -112,6 +113,7 @@ class Catalog:
         self.pins = {row["key"][0]: row["data"] for row in records if row["kind"] == "pin"}
         self.portable = ({identity("attempt", source[0]): source for source in portable_sources(records)}
                          if not self.unavailable_objects else {})
+        future_failure_rules = active_rules(records)
         approved_runs = {}
         remote_cases = {}
         for row in records:
@@ -165,6 +167,12 @@ class Catalog:
                         "last_observed": reservation.get("last_observed_at"),
                         "missing": remote.get("missing", []),
                     }
+                if value.get("native_plan_id") and value.get("status") in {"failed", "passed"}:
+                    view["native_rerun"] = True
+                if view.get("failure_signature") and future_failure_rules:
+                    rule = match_rule(future_failure_rules, view, self.run_records.get(view["run_id"], {}))
+                    if rule:
+                        view["matched_failure_rule"] = rule
                 view["baseline_id"] = value.get("baseline_id") or value.get("native_baseline_id")
                 if value.get("launch_comparison"):
                     view["launch_comparison"] = value["launch_comparison"]

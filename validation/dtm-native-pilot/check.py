@@ -12,7 +12,7 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
-MISMATCH, ACTIVE, PENDING, PASS = (digit * 32 for digit in '1234')
+MISMATCH, ACTIVE, PENDING, PASS, PEER = (digit * 32 for digit in '12345')
 
 
 def port():
@@ -21,7 +21,7 @@ def port():
         return listener.getsockname()[1]
 
 
-def configuration(directory, spool, server_port, aux_port):
+def configuration(directory, spool, server_port, aux_port, slots=1):
     template = (REPO / 'dtm/conf/dTM_conf.xml').read_text()
     config = directory / 'pilot.xml'
     config.write_text(template.split('\n<dTM>', 1)[0] + f'''
@@ -47,7 +47,7 @@ def configuration(directory, spool, server_port, aux_port):
   </server>
   <machine>
     <host>127.0.0.1</host><os>Linux</os><arch>{platform.machine()}</arch>
-    <cpus>1</cpus><service>native</service>
+    <cpus>{slots}</cpus><service>native</service>
   </machine>
   <pool><name>Default</name><host>127.0.0.1</host></pool>
   <user><name>opencti-pilot</name><mpool>Default</mpool><priority>2</priority></user>
@@ -78,7 +78,7 @@ def fingerprint(directory):
             for p in directory.rglob('*') if p.is_file()}
 
 
-def exercise(directory, spool, server_port, stop_scheduler):
+def exercise(directory, spool, server_port, stop_scheduler, slots):
     store = directory / 'store'
     commands = [sys.executable, '-B', '-m', 'cti.dtm_pilot', '--root', str(spool),
                 '--port', str(server_port)]
@@ -122,6 +122,17 @@ def exercise(directory, spool, server_port, stop_scheduler):
                runtime.is_file() and b'ready for cancellation\n' in runtime.read_bytes())
     assert cli('status', ACTIVE)['state'] == 'running'
 
+    if slots == 2:
+        peer = cli('submit', PEER, 'peer')
+        peer_output = spool / ('job-' + PEER) / 'output' / 'run.0.stdout'
+        wait_until('second slot active', lambda: peer_output.is_file()
+                   and b'ready for cancellation' in peer_output.read_bytes())
+        assert peer['task'] != active['task']
+        assert cli('status', ACTIVE)['state'] == cli('status', PEER)['state'] == 'running'
+        # Each call uses a new process. Tear down the original submitter and
+        # rediscover the running task from its durable ticket on a fresh client.
+        assert cli('submit', PEER, 'peer')['task'] == peer['task']
+
     pending = cli('submit', PENDING, 'pass')
     assert pending['state'] == 'queued'
     assert cli('cancel', PENDING)['tag'] == 'CancelledBeforeLaunch'
@@ -142,6 +153,11 @@ def exercise(directory, spool, server_port, stop_scheduler):
     assert run['phase'] == 'run' and run['steps'][-1]['cancelled']
     assert run['steps'][-1]['signal'] in {9, 15}
     cli('collect', ACTIVE, '--store', store)
+    if slots == 2:
+        assert state(PEER, 'passed')['tag'] == 'SuccessExec'
+        peer_capture = cli('collect', PEER, '--store', store)
+        assert peer_capture['attempt'][2].endswith('/peer.c')
+        assert cli('collect', PEER, '--store', store) == peer_capture
     assert state(PASS, 'passed')['tag'] == 'SuccessExec'
     cli('collect', PASS, '--store', store)
     assert not (spool / ('job-' + PENDING) / 'output').exists()
@@ -169,7 +185,9 @@ def exercise(directory, spool, server_port, stop_scheduler):
     assert fingerprint(objects) == before
     return {
         'architecture': platform.machine(), 'perl_available': False,
-        'scheduler': 'Java dTM, one loopback slot',
+        'scheduler': 'Java dTM, loopback', 'slots': slots,
+        **({'distinct_cases_concurrent': True, 'cancelled_attempt_only': True,
+            'fresh_client_same_task': True, 'peer_evidence_collected': True} if slots == 2 else {}),
         'restricted_requests': True, 'repeat_submission_same_task': True,
         'failure': mismatch['tag'], 'duplicate_collection_same_transaction': True,
         'pending_cancellation': 'cancelled before launch',
@@ -181,6 +199,7 @@ def exercise(directory, spool, server_port, stop_scheduler):
 
 
 def main():
+    slots = 2 if sys.argv[1:] == ['--two-slots'] else 1
     if platform.system() != 'Linux' or shutil.which('perl') is not None:
         raise SystemExit('Run in the isolated Linux image without a Perl interpreter')
     with tempfile.TemporaryDirectory(prefix='opencti-dtm-') as scratch:
@@ -194,7 +213,7 @@ def main():
         server_port, aux_port = port(), port()
         while aux_port == server_port:
             aux_port = port()
-        config = configuration(directory, spool, server_port, aux_port)
+        config = configuration(directory, spool, server_port, aux_port, slots)
         with (directory / 'console.log').open('w') as console:
             service = subprocess.Popen(['java', '-cp', str(classes), 'dTMServer', f'-config={config}',
                                         f'-native-pilot-root={spool}'], cwd=directory,
@@ -214,7 +233,7 @@ def main():
                     return False
             try:
                 wait_until('Java scheduler', ready)
-                evidence = exercise(directory, spool, server_port, stop_scheduler)
+                evidence = exercise(directory, spool, server_port, stop_scheduler, slots)
             except Exception:
                 for name in ('console.log', 'scheduler.log', 'scheduler.err'):
                     path = directory / name
