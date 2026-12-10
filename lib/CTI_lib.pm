@@ -168,6 +168,10 @@ use Carp;
 use Fcntl qw/:flock/;
 use Socket;
 use POSIX qw(uname strftime);
+use JSON::PP qw(decode_json);
+
+my $dashboard_metadata = dirname(abs_path(__FILE__)) . '/cti_dashboard_metadata.py';
+my ($dashboard_week_epoch, $dashboard_week);
 
 require Exporter;
 @ISA = qw(Exporter);
@@ -289,18 +293,30 @@ sub load_definitions
 }
 
 #------------------------------------------------------------------------
-sub get_week_dates  # get the last 8 days' date [Wday, Month Mday] starting from today
-{ my @week_dates = ();
-  # my $prev_time = time - (60 * 60 * 24);
-  my $prev_time = time;
-  my ($month, $mday, $wday);
+sub read_dashboard_metadata
+{
+    open(my $child, '-|', 'python3', $dashboard_metadata, @_)
+        or die "Unable to start dashboard metadata helper: $!";
+    local $/;
+    my $payload = <$child>;
+    close($child) or die "Dashboard metadata helper failed";
+    return decode_json($payload);
+}
 
-  do { (undef, undef, undef, $mday, $month, undef, $wday) = localtime($prev_time);
-       push @week_dates, "$Weekdays[$wday] $Num2month{$month} $mday";
-       $prev_time -= (60 * 60 * 24);
-     } until $#week_dates == 7;
+sub dashboard_week
+{
+    my $now = time;
+    if (!defined($dashboard_week_epoch) || $dashboard_week_epoch != $now)
+    {
+        $dashboard_week = read_dashboard_metadata('week', $now);
+        $dashboard_week_epoch = $now;
+    }
+    return $dashboard_week;
+}
 
-  return @week_dates;
+sub get_week_dates
+{
+    return @{dashboard_week()->{headers}};
 }
 #------------------------------------------------------------------------
 sub cgi_err
@@ -325,34 +341,17 @@ sub get_schedule
 }
 #------------------------------------------------------------------------
 sub get_failcodes
-{ my $conf = shift;
-
-  my %failcodes;
-  open(CONF, $conf) or die "Can't open conf file: $conf, $!";
-  while (<CONF>)
-    { next if(/^\s*\#|^\s*$/);           # skip comments and empty lines
-      my $log_desc = (split '@')[1];     # format: <TM TAG>@<log description>@<web description>
-      my @tokens = split ' ', $log_desc;
-      if ($#tokens)
-	{ $failbrv = "";
-          my $count = 0;
-          for my $tok (@tokens)
-            { my $first_ch = substr($tok, 0,1);
-              if ($first_ch eq uc($first_ch))
-                { $failbrv .= $first_ch;
-                  last if (++$count == 3);
-                }
-           }
-	}
-      else { $failbrv = substr($tokens[0], 0, 3); }
-
-      # if ($failbrv eq "NMO" || $failbrv eq "NME" || $failbrv eq "LEF" || $failbrv eq "LCF")
-      #      { $failcodes{$log_desc} = ''; }
-      # else { $failcodes{$log_desc} = $failbrv; }
-
-      $failcodes{$log_desc} = $failbrv;
-     }
-  return %failcodes;
+{
+    my $conf = shift;
+    my $entries = read_dashboard_metadata('failure-codes', $conf);
+    my %failcodes;
+    while (my ($label, $code) = each %$entries)
+    {
+        utf8::downgrade($label);
+        utf8::downgrade($code);
+        $failcodes{$label} = $code;
+    }
+    return %failcodes;
 }
 #------------------------------------------------------------------------
 sub retrieve_cache
@@ -1330,14 +1329,11 @@ $Usage_javascript = qq|
 #--------------------------------------------------
 sub get_prevdate
 {
-   my $day = shift;
-   my $prev_time = time;
-   while (lc($Weekdays[(localtime($prev_time))[6]]) ne $day)
-     {
-         $prev_time -= 24*60*60;
-     }
-   my ($mday,$mon,$year) = (localtime($prev_time))[3..5];
-   return sprintf("%02d/%02d/%02d", ++$mon, $mday, $year-100);
+    my $day = shift;
+    my $prior = dashboard_week()->{prior};
+    die "Unknown weekday for known failure date"
+        unless defined($day) && exists($prior->{$day});
+    return $prior->{$day};
 }
 
 #--------------------------------------------------

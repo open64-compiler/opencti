@@ -121,4 +121,6 @@ The legacy dashboard's options and result reference pages still use `describe-ct
 
 The legacy log and options viewers use `lib/cti_artifact_cgi.py`. Set `CTI_LEGACY_ARTIFACT_ROOTS` in the CGI service to a colon-separated list of absolute directories containing the logs, schedules and options you publish. With no configured roots, the viewers return HTTP 403. The viewers require Python 3.9 or newer, and the general file viewer uses `/usr/bin/grep` for its optional log filter. See the [artifact migration notes](../../validation/artifact-cgi/README.md) for nested options, local staging of remote files, and cutover checks.
 
+The legacy schedule, failure and known-failure pages, and `bin/www/update_cache.pl`, use `lib/cti_dashboard_metadata.py` for week headings, failure abbreviations and annotation dates. Deploy it beside `lib/CTI_lib.pm`. Both the CGI service and any scheduled cache-refresh jobs need `python3` on PATH. See the [dashboard metadata checks](../../validation/dashboard-metadata/README.md) for the isolated comparison and rollback.
+
 For dTM worker definitions, native load monitors, Java rebuilding, and the web document root, continue with [distributed testing](distributed.md). For application dependencies, inspect the selected unit's `tmconfig`, `Src/Makefile.CTI`, and upstream installation notes.
