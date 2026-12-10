@@ -10,6 +10,7 @@ from urllib.parse import parse_qs
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from .api import APIError, Payload, Route, header
+from .attempt_evidence import evidence_context
 from .ingest import BINARY_LIMIT
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
@@ -28,7 +29,7 @@ PUBLIC_FIELDS = {
             "test_groups", "worker_image", "target_machine", "target_id"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
-                "process_returncode", "target", "test_scope", "rerun_of_attempt"),
+                "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness"),
     "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
 }
 
@@ -106,6 +107,8 @@ class Catalog:
         if records is None:
             records = store.records()
         self.records = records
+        self.run_records = {identity("run", row["key"]): row["data"] for row in records if row["kind"] == "run"}
+        self.pins = {row["key"][0]: row["data"] for row in records if row["kind"] == "pin"}
         self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
         approved_runs = {}
         remote_cases = {}
@@ -148,6 +151,8 @@ class Catalog:
                     self.original_attempts.add(item_id)
                 remote = value.get("remote_status")
                 if remote:
+                    if key[0] == "native-remote-h20" and value.get("status") == "failed":
+                        view["h20_replay"] = True
                     reservation = remote.get("reservation", {})
                     view["remote"] = {
                         "connection": remote["connection"], "last_contact": remote.get("last_contact"),
@@ -298,6 +303,13 @@ class Catalog:
                                   session_available=self.replay.session_state is not None, portable_bundle=True,
                                   mounts=[{field: tree[field] for field in ("id", "destination", "read_only")}
                                           for tree in spec["trees"]], replay_phases=list(spec["phases"]))
+            run = self.run_records.get(attempt["run_id"], {})
+            plan = self.pins.get("native-plan:" + run.get("native_plan_id", ""))
+            result["evidence"] = evidence_context(
+                self.store, attempt, manifest, run, plan, self.baselines.get(attempt.get("baseline_id")),
+                portable=result.get("portable_bundle", False), session_plan=source[1] if source else None,
+                registered_session=result["session_available"],
+            )
             return result
         if detail == "baseline":
             return {"id": attempt.get("baseline_id"), "original": self.baselines.get(attempt.get("baseline_id"))}

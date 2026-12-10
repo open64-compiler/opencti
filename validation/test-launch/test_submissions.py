@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from cti.backends import h20_worker
 from cti.catalog import Catalog
+from cti.launch_h20 import H20Launch
 from cti.remote_gpu import RemoteGpu
 from cti.serve import make_server
 from cti.store import Store, atomic_write, canonical
@@ -38,6 +39,9 @@ class FixtureGateway(Backend):
         if request["operation"] == "submit":
             self.snapshot.update(state="queued", allocation="unconfirmed")
             reply["reservation"] = self.snapshot.copy()
+        elif request["operation"] == "cancel":
+            self.snapshot.update(state="cancelled", allocation="released", cancel_requested=True)
+            reply["reservation"] = self.snapshot.copy()
         return reply
 
     def transfer(self, plan, action, *args, data=b""):
@@ -58,6 +62,8 @@ class WebSubmissionTests(unittest.TestCase):
         entry = self.root / "run.sh"
         entry.write_text("#!/bin/sh\n: > compare.results\n")
         entry.chmod(0o700)
+        baseline = self.root / "expected.out"
+        baseline.write_bytes(b"original expected result\n")
         self.configuration = self.root / "h20.json"
         self.spec = {
             "schema": "opencti.h20-launch/v1",
@@ -68,7 +74,8 @@ class WebSubmissionTests(unittest.TestCase):
                        "minutes": 2, "toolchains": {COMPILER: {"label": "CUDA 12.8", "nvcc": "/cuda/bin/nvcc"}}}
                 for name in ("east", "west")
             },
-            "tests": {test: {"source": str(self.root), "entry": entry.name, "inputs": [entry.name],
+            "tests": {test: {"source": str(self.root), "entry": entry.name, "inputs": [entry.name, baseline.name],
+                             **({"baseline_inputs": [baseline.name]} if test == TEST else {}),
                              "targets": {name: [COMPILER] for name in ("east", "west")}}
                       for test in (TEST, SECOND_TEST)},
         }
@@ -173,6 +180,17 @@ class WebSubmissionTests(unittest.TestCase):
         west.snapshot.update(state="completed", allocation="released", slurm={"job_id": "41", "exit_code": 0})
         finished = self.wait_job(status, lambda job: job["state"] not in ACTIVE)
         self.assertEqual(finished["totals"], [1, 1, 0])
+        common = "/v1/execution-providers/slurm/jobs/" + ticket
+        job = self.request(common)
+        self.assertEqual(job["state"], "completed")
+        slurm, = job["children"]
+        self.assertEqual(slurm["lifecycle"], {"submission": "accepted", "execution": "completed",
+                                               "transfer": "verified", "publication": "verified",
+                                               "reservation_id": west.snapshot["reservation_id"]})
+        received = self.request(common + "/results")
+        self.assertEqual(received["state"], "verified")
+        self.assertEqual(received["children"][0]["attempts"][0]["verdict"], "passed")
+
         self.assertEqual(west.calls.count("submit"), 1)
         page = self.request(matrix)
         self.assertIn("1 / 1 passed", page)
@@ -197,6 +215,107 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertIn('<td class="regressed">', history)
         self.assertIn("?run=" + failed["run_id"] + "&amp;include=failed#attempts", history)
 
+
+    def test_common_slurm_operations_cancel_and_collect_the_original_reservation(self):
+        base = "/v1/execution-providers/slurm"
+        self.assertEqual(set(self.request("/v1/execution-providers")["providers"]), {"local-docker", "ssh", "slurm"})
+        self.assertTrue(self.request(base + "/capabilities")["operations"]["cancel"])
+        check = self.request(base + "/check", {"machine": "west", "compiler": COMPILER})
+        self.assertEqual(check["status"]["code"], "allocation_required")
+        ticket = "7" * 32
+        selection = {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [TEST]}
+        denied = self.request(base + "/jobs", selection, origin="https://outside.invalid", expected=403)
+        self.assertEqual(denied["code"], "invalid_origin")
+        started = self.request(base + "/jobs", selection)
+        old_url = "/v1/test-launch/submissions/" + ticket
+        self.wait_job(old_url, lambda job: job["slurm_job"] == "41")
+
+        job_url = base + "/jobs/" + ticket
+        self.assertEqual(self.request(job_url)["children"][0]["run_id"], started["children"][0]["run_id"])
+        self.assertEqual(self.request(job_url + "/results")["state"], "pending")
+        self.request("/v1/execution-providers/local-docker/jobs/" + ticket, expected=404)
+        self.request(job_url + "/cancel", {})
+        self.wait_job(old_url, lambda job: job["state"] == "cancelled")
+        self.assertEqual(self.request(job_url)["state"], "cancelled")
+        self.assertEqual(self.request(job_url + "/results")["children"][0]["attempts"][0]["verdict"], "cancelled")
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 1)
+        self.assertIn("cancel", self.backends["ssh-west"].calls)
+
+    def failed_h20_attempt(self, test, ticket):
+        submissions = "/v1/test-launch/submissions"
+        self.request(submissions, {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [test]})
+        url = submissions + "/" + ticket
+        self.wait_job(url, lambda job: job["slurm_job"] == "41")
+        backend = self.backends["ssh-west"]
+        observation = json.loads(backend.files["result.json"])
+        backend.files["result.json"] = canonical({**observation, "verdict": "failed", "tag": "DiffPgmOut", "returncode": 1})
+        backend.files["payload/compare.results"] = b"numerical mismatch"
+        backend.snapshot.update(state="failed", allocation="released", slurm={"job_id": "41", "exit_code": 1})
+        finished = self.wait_job(url, lambda job: job["state"] == "completed")
+        catalog = Catalog(self.store)
+        capture, = [attempt for attempt in catalog.items["attempt"].values() if attempt["run_id"] == finished["run_id"]]
+        self.assertEqual(capture["status"], "failed")
+        self.assertTrue(capture["h20_replay"])
+        return capture["id"], finished["run_key"]
+
+    def test_h20_replay_diagnostics_name_missing_baseline_and_required_files(self):
+        legacy, _ = self.failed_h20_attempt(SECOND_TEST, "8" * 32)
+        legacy_url = f"/v1/attempts/{legacy}/h20-replay"
+        self.assertIn("original baseline declaration", self.request(legacy_url)["problems"][0])
+        blocked = self.request(legacy_url, {"request_id": "9" * 32}, expected=409)
+        self.assertEqual(blocked["code"], "h20_replay_blocked")
+
+        capture, key = self.failed_h20_attempt(TEST, "a" * 32)
+        url = f"/v1/attempts/{capture}/h20-replay"
+        self.assertEqual(self.request(url), {"ready": True, "problems": []})
+        _, _, plan = RemoteGpu(self.store).records_for(key)
+        packet = self.store.object_file(plan["packet_sha256"])
+        raw = packet.read_bytes()
+        packet.unlink()
+        try:
+            blocked = self.request(url)
+            self.assertFalse(blocked["ready"])
+            self.assertIn("Unavailable baseline: expected.out", blocked["problems"])
+            self.assertIn("Unavailable required input: run.sh", blocked["problems"])
+            refused = self.request(url, {"request_id": "b" * 32}, expected=409)
+            self.assertIn("Unavailable baseline: expected.out", refused["message"])
+        finally:
+            packet.write_bytes(raw)
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 2)
+
+    def test_h20_replay_button_endpoint_queues_one_new_attempt_from_retained_inputs(self):
+        original, key = self.failed_h20_attempt(TEST, "c" * 32)
+        url = f"/v1/attempts/{original}/h20-replay"
+        html = self.request("/")
+        self.assertIn('id="h20-replay-submit"', html)
+        self.assertIn('id="h20-replay-problems"', html)
+        self.assertEqual(self.request(url), {"ready": True, "problems": []})
+        context = self.request(f"/v1/attempts/{original}/preservation")["evidence"]
+        self.assertEqual(context["harness"], "registered-script")
+        self.assertEqual(context["replay"], "provider_replay")
+        self.assertEqual([item["name"] for item in context["context"]["baseline"]["references"]], ["expected.out"])
+        runner = RemoteGpu(self.store)
+        _, _, plan = runner.records_for(key)
+        (self.root / "expected.out").unlink()
+        ticket = "d" * 32
+        self.assertEqual(self.request(url, {"request_id": ticket}, origin="https://outside.invalid",
+                                      expected=403)["code"], "invalid_origin")
+        self.assertEqual(self.request(url, {"request_id": ticket, "host": "external"}, expected=400)["code"],
+                         "invalid_selection")
+        with patch.object(H20Launch, "replay_machine", return_value=None):
+            self.assertFalse(self.request(url)["ready"])
+            self.assertIn("must be approved", self.request(url, {"request_id": ticket}, expected=409)["message"])
+        submitted = self.request(url, {"request_id": ticket})
+        job, = submitted["jobs"]
+        self.assertEqual(self.request(url, {"request_id": ticket})["jobs"][0]["run_key"], job["run_key"])
+        _, _, replay = runner.records_for(job["run_key"])
+        self.assertEqual(replay["replay_of"], key)
+        self.assertNotEqual(replay["reservation_id"], plan["reservation_id"])
+        self.assertEqual(replay["packet_sha256"], plan["packet_sha256"])
+        self.assertEqual(runner.status(key)["tag"], "DiffPgmOut")
+        self.wait_job("/v1/test-launch/submissions/" + ticket, lambda job: job["slurm_job"] == "41")
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 2)
+        self.assertFalse(self.backends["ssh-east"].calls)
 
     def test_demo_submissions_use_the_example_store_and_show_regressions(self):
         self.close_server()

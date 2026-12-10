@@ -1,5 +1,7 @@
 """Durable SSH-only RISC-V submissions; original imported records are read-only."""
 import base64
+from contextlib import contextmanager
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -202,6 +204,12 @@ class RiscvJobs:
             "worker": worker,
         }
 
+    @contextmanager
+    def locked_jobs(self):
+        with self.lock, (self.store.root / ".riscv-ssh-jobs.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
     def submit(self, body):
         if set(body)-{'request_id','machine','compiler','tests','preset','optimization','flags'}: raise APIError(400,'invalid_job','Unexpected job fields')
         ticket, tests, profile = body.get('request_id'), body.get('tests'), body.get('compiler')
@@ -209,7 +217,7 @@ class RiscvJobs:
                 or not 1<=len(tests)<=40 or any(not isinstance(t,str) for t in tests) or len(set(tests))!=len(tests)
                 or not isinstance(profile,str) or body.get('machine')!=self.machine_id or body.get('optimization', '') != '' or body.get('flags', '') != ''
                 or body.get('preset',DEFAULT_PRESET)!=DEFAULT_PRESET): raise APIError(400,'invalid_job','Choose 1–40 RISC-V cases with their fixed profile')
-        with self.lock:
+        with self.locked_jobs():
             previous = self.job(ticket)
             selection = {'tests':sorted(tests),'profile':profile}
             if previous:
@@ -232,32 +240,76 @@ class RiscvJobs:
                                "worker_fingerprint": sha256(canonical(self.config)), "version": 1})
         return {'id':ticket,'state':'queued'}
 
-    def job(self, ticket):
-        return next((r['data'] for r in reversed(self.store.records()) if r['kind']=='annotation' and r['key']==[PREFIX+ticket]),None)
+    def job(self, ticket, records=None):
+        records = self.store.records() if records is None else records
+        return next((r["data"] for r in reversed(records)
+                     if r["kind"] == "annotation" and r["key"] == [PREFIX + ticket]), None)
+
+    @staticmethod
+    def job_record(ticket, value):
+        return {"kind": "annotation", "key": [PREFIX + ticket], "version": value["version"], "data": value}
 
     def save(self, ticket, value):
-        self.store.commit(PREFIX+ticket+':'+str(value['version']), [{'kind':'annotation','key':[PREFIX+ticket], 'version':value['version'],'data':value}])
+        self.store.commit(PREFIX + ticket + ":" + str(value["version"]), [self.job_record(ticket, value)])
+
+    def recover_publication(self, ticket, job, records):
+        # Earlier versions committed the evidence before updating the job.
+        # A matching committed result is sufficient to repair that receipt locally.
+        run_key = [CAMPAIGN, "web-" + ticket]
+        attempts = {tuple(record["key"]): record["data"] for record in records
+                    if record["kind"] == "attempt" and record["key"][:2] == run_key}
+        manifests = {tuple(record["key"]): record["data"] for record in records
+                     if record["kind"] == "manifest" and record["key"][:2] == run_key}
+        keys = [(*run_key, test, "original") for test in job["selection"]["tests"]]
+        digest = sha256(canonical(job["request"]))
+        if not all(attempts.get(key, {}).get("provenance", {}).get("sha256") == digest
+                   and manifests.get(key, {}).get("state") == "verified" for key in keys):
+            return False
+        preflight = all(attempts[key]["status"] == "unrun" for key in keys)
+        final = "preflight_failed" if preflight else "completed"
+        self.save(ticket, {**job, "state": final, "remote_execution": final,
+                           "transfer": "verified", "version": job["version"] + 1})
+        return True
 
     def advance(self, ticket):
-        with self.lock:
-            job = self.job(ticket)
-            if not job or job['state'] in TERMINAL: return
+        with self.locked_jobs():
+            records = self.store.records()
+            job = self.job(ticket, records)
+            if not job or job['state'] in TERMINAL:
+                return
+            if self.recover_publication(ticket, job, records):
+                return
             try:
                 if job.get('worker_fingerprint') != sha256(canonical(self.config)):
                     raise ValueError('Worker configuration changed; reconcile the original job before selecting a new worker')
                 response = self.rpc({'action':'submit','job':job['request']})
-                if response.get('state')=='completed':
-                    self.collect(ticket, job, response)
+                state = response.get("state")
+                previous = job.get("remote_execution")
+                if previous in {"completed", "preflight_failed"} and state != previous:
+                    raise ValueError("Worker response disagrees with the retained terminal observation")
+                if state in {"completed", "preflight_failed"}:
+                    if response.get("id") != ticket or response.get("request_sha256") != sha256(canonical(job["request"])):
+                        raise ValueError("Worker response does not match submitted identity")
+                    if state == "completed" and response.get("provenance") != job["request"].get("worker_provenance"):
+                        raise ValueError("Worker tool identity changed after prerequisite check")
+                    intent = {**job, "state": "collecting", "remote_execution": state, "transfer": "verifying"}
+                    if intent != job:
+                        updated = {**intent, "version": job["version"] + 1}
+                        self.save(ticket, updated)
+                        job = updated
+                    collector = self.collect if state == "completed" else self.collect_preflight
+                    collector(ticket, job, response)
                     return
-                state = response.get('state')
-                if state == "preflight_failed":
-                    self.collect_preflight(ticket, job, response)
-                    return
-                if state not in ('preflighting','running','unknown','error'): raise ValueError('Invalid worker state')
-                next_job = {**job,'state':state,'error':response.get('message')}
+                if state not in {"preflighting", "running", "unknown", "error"}:
+                    raise ValueError("Invalid worker state")
+                execution = previous if state == "unknown" else state
+                next_job = {**job, "state": state, "remote_execution": execution, "error": response.get("message")}
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-                next_job = {**job,'state':'unknown','error':str(exc)}
-            self.save(ticket,{**next_job,'version':job['version']+1})
+                next_job = {**job, "state": "unknown", "error": str(exc)}
+                if job.get("remote_execution") in {"completed", "preflight_failed"}:
+                    next_job["transfer"] = "retrying"
+            if next_job != job:
+                self.save(ticket, {**next_job, "version": job["version"] + 1})
 
     def collect(self, ticket, job, response):
         if response.get('id')!=ticket or response.get('request_sha256')!=sha256(canonical(job['request'])):
@@ -282,6 +334,7 @@ class RiscvJobs:
             batch.add('test',[CAMPAIGN,test],{'label':original['case']['source']})
             batch.add('attempt',key,{'label':original['case']['source'],'status':'passed' if ok else 'failed','category':'passed' if ok else 'inspection_only',
                 'raw_tag':'SuccessExec' if ok else 'ScriptTestFailure','test_scope':original['profile'], 'preservation':'inspection_only',
+                'harness': 'riscv-regression',
                 'rerun_of_attempt': original['original_attempt'],
                 'provenance':{'source':'SSH verification worker','sha256':response['request_sha256']}})
             files={}
@@ -297,8 +350,9 @@ class RiscvJobs:
             files['submission.json']=canonical(original)
             files['worker-provenance.json']=canonical({'tools':response.get('provenance',{}),'suite_sha256':response.get('suite_sha256')})
             batch.artifact(key,files,requirements=[{'name':'Execution recorded remotely; independent replay closure not qualified'}])
-        self.store.commit('riscv-collection:'+ticket,batch.records,batch.objects)
-        self.save(ticket,{**job,'state':'completed','version':job['version']+1})
+        batch.records.append(self.job_record(ticket, {**job, "state": "completed", "transfer": "verified",
+                                                      "error": None, "version": job["version"] + 1}))
+        self.store.commit("riscv-collection:" + ticket, batch.records, batch.objects)
 
     def collect_preflight(self, ticket, job, response):
         if response.get("id") != ticket or response.get("request_sha256") != sha256(canonical(job["request"])):
@@ -317,13 +371,14 @@ class RiscvJobs:
             key = [*run, test, "original"]
             batch.add("test", [CAMPAIGN, test], {"label": label})
             batch.add("attempt", key, {"label": label, "status": "unrun", "category": "inspection_only",
-                "preservation": "inspection_only", "test_scope": item["profile"],
+                "preservation": "inspection_only", "test_scope": item["profile"], "harness": "riscv-regression",
                 "rerun_of_attempt": item["original_attempt"],
                 "provenance": {"source": "SSH worker preflight", "sha256": response["request_sha256"]}})
             batch.artifact(key, {"preflight.json": canonical(response), "submission.json": canonical(item)},
                            requirements=[{"name": "Preflight failed before the compiler started"}])
+        batch.records.append(self.job_record(ticket, {**job, "state": "preflight_failed", "transfer": "verified",
+                                                      "error": message, "version": job["version"] + 1}))
         self.store.commit("riscv-collection:" + ticket, batch.records, batch.objects)
-        self.save(ticket, {**job, "state": "preflight_failed", "error": message, "version": job["version"] + 1})
 
     def recent(self):
         jobs = {r["key"][0][len(PREFIX):]: r["data"] for r in self.store.records()

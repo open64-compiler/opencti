@@ -1,12 +1,14 @@
 """Failures at the reservation and artifact-transfer boundaries."""
+import base64
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cti.catalog import Catalog
-from cti.remote_gpu import RemoteGpu, TransportError, make_packet
-from cti.store import Store, canonical, sha256
+from cti.remote_gpu import RemoteGpu, TransportError, make_packet, verify_replay_packet
+from cti.store import Store, StoreError, canonical, sha256
 
 
 class Backend:
@@ -75,7 +77,11 @@ class RemoteGpuTests(unittest.TestCase):
         script = src / "run.sh"
         script.write_text("#!/bin/sh\n: > compare.results\n")
         script.chmod(0o700)
-        self.packet = make_packet(src, ["run.sh"], "run.sh", [], [], "/opt/cuda/bin/nvcc")
+        (src / "expected.out").write_bytes(b"original master\n")
+        (src / "input.dat").write_bytes(b"original input\n")
+        self.source = src
+        self.packet = make_packet(src, ["run.sh", "expected.out", "input.dat"], "run.sh", [], [],
+                                  "/opt/cuda/bin/nvcc", baseline_inputs=["expected.out"])
         self.backend = Backend(self.store)
         self.runner = RemoteGpu(self.store, lambda _: self.backend)
         self.plan = self.runner.prepare("one", self.packet, {
@@ -112,6 +118,85 @@ class RemoteGpuTests(unittest.TestCase):
         replay = self.runner.replay("one", "two")
         self.assertNotEqual(replay["reservation_id"], self.plan["reservation_id"])
         self.assertEqual(replay["packet_sha256"], self.plan["packet_sha256"])
+
+    def collect_attempt(self, key, raw):
+        self.backend.drop = self.backend.lose_ack = False
+        self.backend.bad_fetch = None
+        self.backend.snapshot = None
+        plan = self.runner.prepare(key, raw, {
+            "host": "local-fixture", "profile": "h20-pilot", "staging": "/fixture", "minutes": 2,
+        })
+        self.runner.advance(key, "submit")
+        self.backend.snapshot.update(state="completed", allocation="released",
+                                     slurm={"job_id": "41", "exit_code": 0})
+        self.assertEqual(self.runner.advance(key, "poll")["remote_ack"], "acknowledged")
+        return plan
+
+    def test_legacy_or_incomplete_inventory_cannot_prepare_replay(self):
+        variants = [
+            ("legacy", "original baseline declaration", lambda item: item.pop("replay")),
+            ("missing-baseline", "missing baseline: expected.out",
+             lambda item: item["files"].pop("expected.out")),
+            ("missing-input", "missing required input: input.dat",
+             lambda item: item["files"].pop("input.dat")),
+            ("wrong-baseline", "integrity verification for baseline: expected.out",
+             lambda item: item["files"]["expected.out"].update(data=base64.b64encode(b"different").decode())),
+            ("missing-launcher", "missing required input: run.sh", lambda item: item["files"].pop("run.sh")),
+        ]
+        for key, error, alter in variants:
+            with self.subTest(key=key):
+                packet = json.loads(self.packet)
+                alter(packet)
+                self.collect_attempt(key, canonical(packet))
+                calls = self.backend.calls[:]
+                with self.assertRaisesRegex(ValueError, error):
+                    self.runner.replay(key, key + "-replay")
+                with self.assertRaisesRegex(ValueError, "unknown remote run key"):
+                    self.runner.status(key + "-replay")
+                self.assertEqual(self.backend.calls, calls)
+
+    def test_previously_prepared_replay_without_baseline_cannot_dispatch(self):
+        packet = json.loads(self.packet)
+        del packet["replay"]
+        self.collect_attempt("legacy-original", canonical(packet))
+        with patch("cti.remote_gpu.verify_replay_packet"):
+            self.runner.replay("legacy-original", "legacy-pending")
+        calls = self.backend.calls[:]
+        with self.assertRaisesRegex(ValueError, "original baseline declaration"):
+            self.runner.advance("legacy-pending", "submit")
+        self.assertEqual(self.backend.calls, calls)
+        self.assertEqual(self.runner.status("legacy-pending")["verdict"], "planned")
+
+    def test_missing_or_corrupt_replay_objects_block_submit_without_contacting_gateway(self):
+        plan = self.collect_attempt("verified", self.packet)
+        self.runner.replay("verified", "pending")
+        calls = self.backend.calls[:]
+        for name in ("packet_sha256", "launcher_sha256"):
+            ref = self.store.object_file(plan[name])
+            raw = ref.read_bytes()
+            for broken in ("missing", "corrupt"):
+                with self.subTest(object=name, damage=broken):
+                    if broken == "missing":
+                        ref.unlink()
+                    else:
+                        ref.write_bytes(b"corrupt")
+                    try:
+                        with self.assertRaisesRegex(StoreError, "missing|digest mismatch"):
+                            self.runner.advance("pending", "submit")
+                        self.assertEqual(self.backend.calls, calls)
+                    finally:
+                        ref.write_bytes(raw)
+        self.assertEqual(self.runner.status("pending")["verdict"], "planned")
+
+    def test_baseline_must_be_a_distinct_captured_input(self):
+        with self.assertRaisesRegex(ValueError, "baseline inputs must be distinct and included"):
+            make_packet(self.source, ["run.sh"], "run.sh", [], [], "/opt/cuda/bin/nvcc",
+                        baseline_inputs=["expected.out"])
+        with self.assertRaisesRegex(ValueError, "baseline inputs must be distinct and included"):
+            make_packet(self.source, ["run.sh"], "run.sh", [], [], "/opt/cuda/bin/nvcc",
+                        baseline_inputs=["run.sh", "run.sh"])
+        verify_replay_packet(make_packet(self.source, ["run.sh"], "run.sh", [], [], "/opt/cuda/bin/nvcc",
+                                         baseline_inputs=["run.sh"]))
 
     def test_missing_reservation_after_contact_does_not_launch_again(self):
         self.runner.advance("one", "submit")

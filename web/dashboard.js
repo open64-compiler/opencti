@@ -4,6 +4,8 @@ const input = (name) => get(name);
 const campaign = input("campaign"), run = input("run");
 const next = get("next-page"), previous = get("previous-page");
 const launch = get("launch");
+const h20ReplayButton = get("h20-replay-submit");
+let h20ReplaySelection = null;
 const annotationEditor = get("annotation-editor");
 const markAnnotation = get("mark-annotation");
 const withdrawAnnotation = get("withdraw-annotation");
@@ -327,12 +329,40 @@ async function editAnnotation(action) {
         markAnnotation.disabled = withdrawAnnotation.disabled = false;
     }
 }
+function renderEvidence(evidence) {
+    const view = get("evidence-context");
+    view.replaceChildren();
+    view.hidden = !evidence;
+    if (!evidence)
+        return;
+    if (evidence.harness)
+        addField(view, "Harness", evidence.harness);
+    const modes = {
+        private_session: "Private debugging session", registered_session: "Registered Terminal session",
+        provider_replay: "Fresh replay on the execution provider", inspection_only: "Inspection only",
+        unavailable: "Capture unavailable",
+    };
+    addField(view, "Replay capability", modes[evidence.replay]);
+    const roles = { sources: "Source inputs", commands: "Commands", environment: "Environment",
+        baseline: "Comparison baseline", dependencies: "Dependencies" };
+    for (const [role, label] of Object.entries(roles)) {
+        const capture = evidence.context[role];
+        if (!capture)
+            continue;
+        const names = capture.references.map(reference => reference.name).join(", ");
+        addField(view, label, statusLabel(capture.state) + (names ? " · " + names : ""));
+    }
+}
 async function loadDetail(id) {
     const request = ++detailRequest;
     resetPreview();
     get("detail").hidden = true;
     launch.disabled = true;
     launchId = "";
+    h20ReplaySelection = null;
+    get("h20-replay").hidden = true;
+    h20ReplayButton.disabled = true;
+    get("h20-replay-result").replaceChildren();
     annotationSelection = null;
     annotationComment.value = "";
     get("annotation-feedback").textContent = "";
@@ -351,7 +381,7 @@ async function loadDetail(id) {
             return fallback;
         }
     }
-    const [artifacts, preservation, phases, baseline, notes, parent, owner] = await Promise.all([
+    const [artifacts, preservation, phases, baseline, notes, parent, owner, replay] = await Promise.all([
         optional(base + "/artifacts", "Artifact list", { entries: [] }),
         optional(base + "/preservation", "Preservation", { manifest_state: "unavailable", replay_state: "unavailable",
             missing: [], requirements: [], mounts: [], session_available: false }),
@@ -360,6 +390,7 @@ async function loadDetail(id) {
         optional(base + "/annotation", "Annotation history", { current: null, recent_edits: [] }),
         optional("/v1/runs/" + attempt.run_id, "Run context", null),
         optional("/v1/campaigns/" + attempt.campaign_id, "Campaign context", null),
+        attempt.h20_replay ? optional(base + "/h20-replay", "H20 replay check", null) : null,
     ]);
     if (request !== detailRequest)
         return;
@@ -409,6 +440,7 @@ async function loadDetail(id) {
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;
+    renderEvidence(preservation.evidence);
     for (const field of ["requirements", "artifacts", "phases"])
         get(field).replaceChildren();
     for (const missing of preservation.missing)
@@ -478,8 +510,53 @@ async function loadDetail(id) {
     launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
     get("launch-result").textContent = "";
+    if (attempt.h20_replay) {
+        renderH20Replay(replay ?? { ready: false, problems: ["The H20 replay check is unavailable. Reload and try again."] });
+        if (replay?.ready)
+            h20ReplaySelection = { attempt: id, ticket: crypto.randomUUID().replaceAll("-", "") };
+    }
     get("preview").hidden = true;
     get("detail").scrollIntoView();
+}
+function renderH20Replay(replay) {
+    get("h20-replay").hidden = false;
+    h20ReplayButton.disabled = !replay.ready;
+    const problems = get("h20-replay-problems");
+    problems.replaceChildren();
+    problems.hidden = !replay.problems.length;
+    for (const problem of replay.problems)
+        bullet("h20-replay-problems", problem);
+}
+async function submitH20Replay() {
+    if (!h20ReplaySelection)
+        return;
+    const { attempt, ticket } = h20ReplaySelection, request = detailRequest;
+    const url = "/v1/attempts/" + attempt + "/h20-replay";
+    const feedback = get("h20-replay-result");
+    h20ReplayButton.disabled = true;
+    feedback.textContent = "Queuing H20 replay…";
+    try {
+        const submission = await api(url, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ request_id: ticket }),
+        });
+        if (request !== detailRequest)
+            return;
+        h20ReplaySelection = null;
+        feedback.replaceChildren("H20 replay queued. ", link("View submission", "/run-matrix?submission=" + submission.id));
+    }
+    catch (error) {
+        if (request !== detailRequest)
+            return;
+        feedback.textContent = error instanceof Error ? error.message : "Could not queue the replay.";
+        const replay = await api(url).catch(() => null);
+        if (request !== detailRequest)
+            return;
+        if (replay)
+            renderH20Replay(replay);
+        else
+            h20ReplayButton.disabled = false;
+    }
 }
 async function launchSession() {
     if (!launchId)
@@ -529,6 +606,7 @@ next.addEventListener("click", () => action(async () => {
 }));
 window.addEventListener("hashchange", () => action(detailFromHash));
 launch.addEventListener("click", () => action(launchSession));
+h20ReplayButton.addEventListener("click", () => action(submitH20Replay));
 get("preview-filter").addEventListener("input", filterPreview);
 for (const [button, mode] of [["preview-head", "head"], ["preview-tail", "tail"], ["preview-refresh", "refresh"]]) {
     get(button).addEventListener("click", () => {

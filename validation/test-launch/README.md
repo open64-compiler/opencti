@@ -61,6 +61,7 @@ Write a private JSON file outside the checkout and set its permissions to `0600`
       "source": "/absolute/path/to/gpu_test/CUDA/h20/Src",
       "entry": "run-cti-test.sh",
       "inputs": ["run-cti-test.sh", "Makefile.CTI", "gemm_driver.cu", "selected.cu", "tests/gemm/case.mk"],
+      "baseline_inputs": ["gemm_driver.cu"],
       "argv": ["gemm"],
       "targets": {"h20-lab": ["cuda-13"]}
     }

@@ -7,6 +7,12 @@ inputs, captured outputs, baseline and verdict remain tied to that attempt.
 A new experiment can use different inputs or produce a different result.
 Keep that experiment under its own identity.
 
+## Read the evidence contract
+
+The **Preservation and replay** section in Results shows the harness when recorded, source inputs, commands, environment, original comparison baseline, dependencies, and replay capability. The artifact list contains the bytes captured for the attempt. The same information is available in the \`evidence\` field at \`GET /v1/attempts/{id}/preservation\` under \`opencti.attempt-evidence/v1\`. A reference with location \`packet\` names data inside a pinned packet. Its digest identifies the packet.
+
+A private debugging session restores the captured layout and saved environment into a new workspace. A provider replay submits the pinned inputs to a fresh allocation and retains a separate result. Inspection-only attempts can have verified logs and source without the dependency closure or environment required for replay. The contract marks unrecorded roles explicitly, including on older attempts. H20 records declared CUDA settings and collected GPU evidence. An SSH inspection capture can retain a source and recipe identity with the worker environment listed as unrecorded.
+
 ## Rerun with the original inputs
 
 For a native run, keep the original plan ID. Prepare a new run key with
@@ -47,7 +53,7 @@ Open the attempt's Terminal session from the dashboard or open its retained
 bundle with the [session CLI](debugging-sessions.md). Each fresh session
 restores independent writable source and work volumes as declared by the
 capture. Replay baselines and dependencies declared read-only remain read-only
-in Docker. Attach to the same session ID to continue editing, or open another
+in Docker. Native attempts retain the resolved executable prerequisites from the recipe. Application setup scripts replay before compilation, and restored source entries retain saved executable permissions. Attach to the same session ID to continue editing, or open another
 from the original capture to get a clean copy. An exported edited workspace is
 a separate derivative.
 

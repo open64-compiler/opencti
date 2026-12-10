@@ -15,7 +15,8 @@ from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import fail
 from .backends.docker import DockerWorker, WorkerError
 from .catalog import identity
-from .ingest import BINARY_LIMIT, Batch, archive_files, row
+from .harness_result import VERDICTS, verify_return
+from .ingest import BINARY_LIMIT, Batch, row
 from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable, retained_plan
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
@@ -25,7 +26,7 @@ WORKER_SOURCE = Path(__file__).with_name("phase_worker.py")
 EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
            f'tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}\n'
            'exec /usr/bin/python3 /cti-input/worker.py')
-VERDICTS = {"passed", "failed", "incomplete", "cancelled"}
+CANCEL_PREFIX = "native-cancel:"
 
 
 def dispatch_boundary(name):
@@ -57,13 +58,13 @@ def request_cancel(store, run_key):
     record = get_run(store.records(), run_key)
     if record["data"]["state"] not in ("planned", "running"):
         return {"run_key": run_key, "state": record["data"]["state"]}
-    marker = "native-cancel:" + run_key
+    marker = CANCEL_PREFIX + run_key
     store.commit(marker, [row("annotation", [marker], {"cancel_requested": True})])
     return {"run_key": run_key, "state": "cancel_requested"}
 
 
 def cancelled(records, run_key):
-    return latest(records, "annotation", ["native-cancel:" + run_key]) is not None
+    return latest(records, "annotation", [CANCEL_PREFIX + run_key]) is not None
 
 
 def optional(path, limit=BINARY_LIMIT):
@@ -92,20 +93,9 @@ def observation(root, recipe, recipe_digest, stopped_reason):
         result = optional(root / "result.json")
         if result is None or raw is None:
             raise ValueError("missing worker result")
-        report = json.loads(result)
-        if (report["recipe_sha256"] != recipe_digest or report["archive_sha256"] != sha256(raw)
-                or not raw.endswith(bytes(1024)) or report["verdict"] not in VERDICTS - {"cancelled"}):
-            raise ValueError("unverified worker result")
-        returned = archive_files(raw)
-        phases = report["phases"]
-        expected = [phase["name"] for phase in recipe["phases"] if phase["argv"]]
-        if (not isinstance(phases, list) or [phase["phase"] for phase in phases] != expected[:len(phases)]
-                or (report["verdict"] == "passed" and len(phases) != len(expected)
-                    and (not phases or phases[-1]["disposition"] != "expected_rejection"))):
-            raise ValueError("unexpected phase sequence")
+        report, returned = verify_return(recipe, recipe_digest, result, raw)
         files["observation.json"] = result
-        prefix = f'work/{recipe["unit"]}/'
-        files.update({name.removeprefix(prefix): data for name, data in returned.items() if name.startswith(prefix)})
+        files.update(returned)
         return report, files, raw
     except (KeyError, TypeError, ValueError, tarfile.TarError):
         state = "cancelled" if stopped_reason == "cancelled" else "incomplete"
@@ -147,7 +137,7 @@ class NativeHarness:
                     raise
                 time.sleep(0.2 * (retry + 1))
 
-    def install(self, attempt, report, files, raw, recipe):
+    def install(self, attempt, report, files, raw, recipe, harness):
         key = attempt["key"]
         plan_id = self.plan["id"]
         identifier = identity("attempt", key)
@@ -161,8 +151,12 @@ class NativeHarness:
         if raw is not None:
             roles["results.tar"] = batch.data(raw)
         master = recipe["stem"] + ".out.master"
+        commands = {argv[0] for phase in recipe["phases"] for argv in phase["argv"]}
+        compilers = {recipe["environment"].get(key, "") for key in ("CC", "CXX", "FC")}
+        tools = sorted(path for path in commands | compilers if path.startswith("/"))
         replay = {"test": key[2], "unit": recipe["unit"], "stem": recipe["stem"], "image_id": self.worker.image,
-                  "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"], "files": recipe["files"]}
+                  "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"],
+                  "files": recipe["files"], "tools": tools}
         if acknowledge:
             details["native_replay"] = {**replay, "application": True} if recipe.get("application") else replay
         if acknowledge and master in recipe.get("baseline", {}):
@@ -204,6 +198,7 @@ class NativeHarness:
             batch.add("event", [*key, f"phase.{name}"], {"sequence": index, **observation})
         batch.records.append(update(attempt, {**details, "status": state, "category": state, "raw_tag": report["tag"],
                                                "preservation": "inspection_only", "native_result": report,
+                                               "harness": harness,
                                                "expected_rejection": any(p["disposition"] == "expected_rejection"
                                                                          for p in report["phases"])}))
         batch.artifact(key, files, missing=() if acknowledge else ("verified-worker-return",),
@@ -254,7 +249,7 @@ class NativeHarness:
                 or any(read_regular(directory / name) != entry.data for name, entry in expected.items())):
             raise StoreError("the mounted DSL dependencies do not match the pinned packet")
 
-    def attempt(self, key, recipe):
+    def attempt(self, key, recipe, harness):
         identifier = identity("attempt", key)
         name = f"opencti-native-{self.scope[:16]}-{identifier}"
         records = self.store.records()
@@ -269,7 +264,7 @@ class NativeHarness:
         dispatch = attempt["data"].get("native_dispatch")
         if dispatch is None:
             if cancelled(records, key[1]):
-                self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "cancelled"}, {}, None, recipe)
+                self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "cancelled"}, {}, None, recipe, harness)
                 return
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
@@ -331,7 +326,7 @@ class NativeHarness:
             stopped_reason = stopped_reason or "cancelled"
         dispatch_boundary("before_collection")
         report, files, raw = observation(root / "output", recipe, digest, stopped_reason)
-        records = self.install(attempt, report, files, raw, recipe)
+        records = self.install(attempt, report, files, raw, recipe, harness)
         self.cleanup(key, identifier, records)
 
     def run(self, run_key):
@@ -346,7 +341,7 @@ class NativeHarness:
                                "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])
         for test, recipe in recipes:
-            self.attempt([*run["key"], test["id"], "original"], recipe)
+            self.attempt([*run["key"], test["id"], "original"], recipe, test.get("driver", "regression"))
         records = self.store.records()
         attempts = [latest(records, "attempt", [*run["key"], test["id"], "original"]) for test, _ in recipes]
         verdicts = [attempt["data"]["status"] for attempt in attempts]

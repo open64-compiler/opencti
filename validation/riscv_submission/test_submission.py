@@ -9,6 +9,7 @@ from unittest.mock import patch
 from cti.api import APIError
 from cti.catalog import Catalog
 from cti.ingest import Batch
+from cti.execution_providers import SshProvider
 from cti.riscv_jobs import RiscvJobs, CAMPAIGN
 from cti.store import Store, sha256
 from cti.records import canonical
@@ -115,6 +116,8 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(self.service.submit(selection)['id'],selection['request_id'])
         with patch.object(self.service,'rpc',side_effect=OSError('disconnected')):self.service.advance(selection['request_id'])
         self.assertEqual(self.service.job(selection['request_id'])['state'],'unknown')
+        child, = SshProvider(self.service, False).query(selection["request_id"])["children"]
+        self.assertEqual(child["lifecycle"]["submission"], "uncertain")
         with patch.object(self.service,'rpc',return_value={'state':'running'}) as rpc:self.service.advance(selection['request_id'])
         self.assertEqual(rpc.call_args.args[0]['job']['id'],selection['request_id'])
         self.assertEqual(self.source.records(),self.original)
@@ -132,6 +135,21 @@ class SubmissionTests(unittest.TestCase):
                          {"test", "profile", "original_attempt", "recipe_sha256"})
         self.assertEqual(stored["descriptors"][0]["case"], self.case)
 
+    def test_common_ssh_queries_are_read_only_and_cancellation_is_explicitly_unsupported(self):
+        self.ready()
+        provider = SshProvider(self.service, False)
+        selection = self.selection()
+        with patch.object(self.service, "rpc") as rpc:
+            job = provider.submit(selection)
+            self.assertEqual(provider.query(job["id"]), job)
+            self.assertEqual(provider.collect(job["id"])["state"], "pending")
+            with self.assertRaises(APIError) as rejected:
+                provider.cancel(job["id"])
+        rpc.assert_not_called()
+        self.assertEqual(rejected.exception.code, "cancellation_unsupported")
+        self.assertFalse(provider.capabilities()["operations"]["cancel"])
+        self.assertEqual(self.service.job(job["id"])["state"], "queued")
+
     def test_verified_collection_creates_new_attempt_and_retry_is_safe(self):
         self.ready();s=self.selection();self.service.submit(s)
         job=self.service.job(s['request_id']);original=job['descriptors'][0];data=b'new compiler evidence'
@@ -145,6 +163,23 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(records,self.store.records())
         self.assertEqual(self.source.records(),self.original)
         run=next(iter(Catalog(self.store).items['run'].values()));self.assertEqual(run['totals'],[1,1,0])
+        provider = SshProvider(self.service, False)
+        with patch.object(self.service, "rpc") as rpc:
+            receipt = provider.collect(s["request_id"])
+            self.assertEqual(provider.query(s["request_id"])["state"], "completed")
+        rpc.assert_not_called()
+        self.assertEqual(receipt["state"], "verified")
+        attempt = receipt["children"][0]["attempts"][0]
+        self.assertIn(attempt["attempt_id"], attempt["artifacts"])
+        evidence = Catalog(self.store).attempt_data(attempt["attempt_id"], "preservation", "")["evidence"]
+        self.assertEqual(evidence["replay"], "inspection_only")
+        self.assertEqual(evidence["context"]["sources"]["state"], "recorded")
+        self.assertEqual(evidence["context"]["environment"]["state"], "unrecorded")
+        _, history = self.store.history()
+        published, = [entry for entry, _ in history if entry["transaction_id"] == "riscv-collection:" + s["request_id"]]
+        self.assertEqual({row["kind"] for row in published["records"]} & {"manifest", "annotation"},
+                         {"manifest", "annotation"})
+
 
     def test_corrupt_collection_is_not_published(self):
         self.ready();s=self.selection();self.service.submit(s)
@@ -154,7 +189,27 @@ class SubmissionTests(unittest.TestCase):
                             'files':[{'path':'assembly.log','data':'YWJj','sha256':'0'*64}]}]}
         with patch.object(self.service,'rpc',return_value=response):self.service.advance(s['request_id'])
         self.assertEqual(self.service.job(s['request_id'])['state'],'unknown')
+        child, = SshProvider(self.service, False).query(s["request_id"])["children"]
+        self.assertEqual(child["lifecycle"], {"submission": "accepted", "execution": "completed",
+                                             "transfer": "retrying", "publication": "pending", "reservation_id": None})
         self.assertEqual(Catalog(self.store).items['run'],{})
+
+        restored = RiscvJobs(self.store, [self.source])
+        self.addCleanup(restored.close)
+        restored.config = self.service.config
+        raw = b"int main(){}"
+        response["cases"][0]["files"] = [{
+            "path": "source/" + self.case["source"], "data": base64.b64encode(raw).decode(),
+            "sha256": sha256(raw),
+        }]
+        with patch.object(restored, "rpc", return_value=response) as rpc:
+            restored.advance(s["request_id"])
+            restored.advance(s["request_id"])
+        rpc.assert_called_once_with({"action": "submit", "job": job["request"]})
+        provider = SshProvider(restored, False)
+        published, = provider.query(s["request_id"])["children"]
+        self.assertEqual(published["lifecycle"]["publication"], "verified")
+        self.assertEqual(self.source.records(), self.original)
 
     def test_self_consistent_changed_source_is_not_published(self):
         self.ready();s=self.selection();self.service.submit(s)

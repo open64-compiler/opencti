@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tarfile
+import time
 
 IN = Path('/cti-input')
 OUT = Path('/cti-output')
@@ -37,7 +38,7 @@ def terminate(child):
     child.wait()
 
 
-def run_command(step, stage, work, environment, timeout, index):
+def run_command(step, stage, work, environment, timeout, index, cancellation=None):
     stdout = OUT / f'{stage}.{index}.stdout'
     stderr = OUT / f'{stage}.{index}.stderr'
     info = {'argv': step, 'stdout': stdout.name, 'stderr': stderr.name,
@@ -51,7 +52,22 @@ def run_command(step, stage, work, environment, timeout, index):
             info['launch_error'] = exc.strerror
             return info
         try:
-            child.wait(timeout=timeout)
+            if cancellation is None:
+                child.wait(timeout=timeout)
+            else:
+                deadline = time.monotonic() + timeout
+                while child.poll() is None:
+                    if cancellation():
+                        info['cancelled'] = True
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        info['timed_out'] = True
+                        break
+                    try:
+                        child.wait(timeout=min(remaining, 0.1))
+                    except subprocess.TimeoutExpired:
+                        continue
         except subprocess.TimeoutExpired:
             info['timed_out'] = True
         finally:
@@ -77,6 +93,8 @@ def valid_output(work, name):
 def decide(phase, steps, actual, work, stderr=b""):
     last = steps[-1]
     mode = phase['mode']
+    if last.get('cancelled'):
+        return 'cancelled', 'Cancelled'
     if last['timed_out']:
         return 'failed', phase['timeout_tag']
     if last['launch_error']:
@@ -173,7 +191,7 @@ def finish(root, report):
     publish('result.json', report)
 
 
-def main():
+def main(cancellation=None, base_environment=None):
     (OUT / 'started').mkdir()
     encoded = (IN / 'recipe.json').read_bytes()
     spec = json.loads(encoded)
@@ -196,14 +214,19 @@ def main():
             target = work / destination
             target.write_bytes((INPUT / source).read_bytes() if source else b'')
             target.chmod(0o444)
-    env = {**os.environ, **spec['environment']}
+    inherited = os.environ if base_environment is None else base_environment
+    env = {**inherited, **spec['environment']}
     (work / f'{stem}.env').write_text(''.join('export ' + k + '=' + shlex.quote(v) + '\n'
                                              for k, v in sorted(spec['environment'].items())))
     for phase in spec['phases']:
         if phase['argv']:
             recipe(work, stem, phase)
+    extra = {} if cancellation is None else {'cancellation': cancellation}
     for phase in spec['phases']:
         name = phase['name']
+        if cancellation is not None and cancellation():
+            report.update(verdict='cancelled', tag='Cancelled')
+            break
         if not phase['argv']:
             report.update(verdict='incomplete', tag=phase['failure'])
             break
@@ -214,8 +237,8 @@ def main():
             (work / output).unlink(missing_ok=True)
         steps = []
         for index, argv in enumerate(phase['argv']):
-            steps.append(run_command(argv, name, work, env, phase['timeout'], index))
-            if steps[-1]['returncode'] != 0 or steps[-1]['timed_out']:
+            steps.append(run_command(argv, name, work, env, phase['timeout'], index, **extra))
+            if steps[-1]['returncode'] != 0 or steps[-1]['timed_out'] or steps[-1].get('cancelled'):
                 break
         out = b''.join(tail(OUT / step['stdout']) for step in steps)
         err = b''.join(tail(OUT / step['stderr']) for step in steps)
@@ -231,7 +254,8 @@ def main():
             with (work / f'{stem}.err').open('ab') as diagnostics:
                 diagnostics.write(out + err)
         disposition, tag = decide(phase, steps, out, work, err)
-        if not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic'}) and not steps[-1]['timed_out']:
+        if (not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic'})
+                and disposition != 'cancelled' and not steps[-1]['timed_out']):
             disposition, tag = 'incomplete', 'OutputLimit'
         observed = {'phase': name, 'steps': steps, 'disposition': disposition, 'tag': tag,
                     'exit_check': phase['mode'] != 'unchecked'}

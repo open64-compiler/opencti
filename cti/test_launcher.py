@@ -20,7 +20,7 @@ from .ingest import BINARY_LIMIT, row
 from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
 from .launch_options import DEFAULT_PRESET, LEVELS, check_flags, flags_from_text
 from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
-from .native_harness import execute
+from .native_harness import CANCEL_PREFIX as NATIVE_CANCEL, execute
 from .records import StoreError
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
@@ -75,7 +75,9 @@ def repository_tests(root):
 
 
 LOCAL = "local"
-ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown"}
+ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown", "cancelling"}
+CANCEL_REQUEST = "web-test-launch:cancel:"
+CANCELLED_BEFORE_REMOTE = "web-test-launch:cancelled:"
 
 
 def can_override(test):
@@ -445,7 +447,7 @@ class TestLauncher:
 
     @staticmethod
     def index(records):
-        runs, attempts, errors = {}, {}, {}
+        runs, attempts, errors, cancellation = {}, {}, {}, {}
         for entry in records:
             kind, key, data = (entry[field] for field in ("kind", "key", "data"))
             if kind == "run" and key[1].startswith("web-"):
@@ -454,15 +456,20 @@ class TestLauncher:
                 attempts[key[1]] = data
             elif kind == "annotation" and key[0].startswith(TICKET + "error:"):
                 errors[key[0].removeprefix(TICKET + "error:")] = data["message"]
-        return runs, attempts, errors
+            elif kind == "annotation":
+                for prefix in (CANCEL_REQUEST, CANCELLED_BEFORE_REMOTE, NATIVE_CANCEL):
+                    if key[0].startswith(prefix):
+                        cancellation.setdefault(key[0].removeprefix(prefix), set()).add(prefix)
+        return runs, attempts, errors, cancellation
 
     @staticmethod
     def job_status(job, index, result_prefix=""):
-        runs, attempts, errors = index
+        runs, attempts, errors, cancellation = index
         run = runs.get(job["run_id"])
         error = errors.get(job["run_key"])
         state = run["state"] if run else "queued"
-        remote = attempts.get(job["run_key"], {}).get("remote_status", {})
+        attempt = attempts.get(job["run_key"], {})
+        remote = attempt.get("remote_status", {})
         scheduler = remote.get("reservation", {})
         if state in ACTIVE and remote:
             if remote.get("connection") == "unknown":
@@ -471,17 +478,26 @@ class TestLauncher:
                 state = "collecting"
             elif scheduler:
                 state = scheduler["state"] if scheduler["state"] in ACTIVE else "running"
+        markers = cancellation.get(job["run_key"], ())
+        if CANCELLED_BEFORE_REMOTE in markers or attempt.get("status") == "cancelled":
+            state = "cancelled"
+        elif markers and state in ACTIVE and state != "unknown":
+            state = "cancelling"
         if error:
             state = "error"
         return {"run_key": job["run_key"], "run_id": job["run_id"], "tests": job["tests"],
                 "target": job.get("target", "local"), "machine": job.get("machine", LOCAL_LABEL),
-                "state": state, "error": error,
+                "state": state, "error": error, "cancel_requested": bool(markers or scheduler.get("cancel_requested")),
                 "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": scheduler.get("state"),
+                "reservation_id": (run or {}).get("remote_plan", {}).get("reservation_id"),
+                "submission_started": remote.get("submission_started", False),
+                "allocation": scheduler.get("allocation"), "remote_ack": remote.get("remote_ack"),
+                "connection": remote.get("connection"), "missing": remote.get("missing", []),
                 "results": result_prefix + "/?run=" + job["run_id"] if run else None,
                 "totals": run.get("totals") if run else None}
 
-    def status(self, ticket):
-        records = self.store.records()
+    def status(self, ticket, records=None):
+        records = self.store.records() if records is None else records
         data = self.ticket(ticket, records)
         if data is None:
             raise APIError(404, "launch_not_found", "This submission is unavailable.")
@@ -490,6 +506,21 @@ class TestLauncher:
         index = self.index(records)
         return {"id": ticket, "compiler": data.get("compiler_label", data["selection"]["compiler"]),
                 "jobs": [self.job_status(job, index, self.result_prefix) for job in data["jobs"]]}
+
+    def cancel_provider_ticket(self, ticket, target):
+        if self.catalog_only:
+            raise APIError(403, "submission_disabled", "This service exposes inventory only.")
+        status = self.status(ticket)
+        if not status["jobs"] or any(job["target"] != target for job in status["jobs"]):
+            raise APIError(404, "provider_job_not_found", "This submission does not belong to this provider.")
+        for job in status["jobs"]:
+            if job["state"] not in ACTIVE:
+                continue
+            prefix = NATIVE_CANCEL if target == LOCAL else CANCEL_REQUEST
+            key = prefix + job["run_key"]
+            self.store.commit(key, [row("annotation", [key], {"cancel_requested": True})])
+        self.wake[target].set()
+        return self.status(ticket)
 
     def recent(self):
         records = self.store.records()
@@ -507,7 +538,13 @@ class TestLauncher:
                 demo_launch.complete(self.store, job)
         elif job.get("target") in self.queued_providers:
             provider = self.queued_providers[job["target"]]
-            provider.advance(job, index[1].get(job["run_key"], {}))
+            markers = index[3].get(job["run_key"], ())
+            attempt = index[1].get(job["run_key"], {})
+            if CANCEL_REQUEST in markers and provider.cancel(job, attempt):
+                key = CANCELLED_BEFORE_REMOTE + job["run_key"]
+                self.store.commit(key, [row("annotation", [key], {"cancelled": True})])
+            elif CANCEL_REQUEST not in markers:
+                provider.advance(job, attempt)
         else:
             if job["run_id"] not in index[0]:
                 prepare(self.store, job["plan_id"], job["run_key"])
@@ -525,6 +562,9 @@ class TestLauncher:
                     continue
                 try:
                     self.work_once(kind)
+                except StoreError:
+                    # A restored artifact can make the next queue scan usable.
+                    pass
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
                 wake.wait(POLL_SECONDS if kind in self.queued_providers else 3)
@@ -577,7 +617,70 @@ class TestLauncher:
         self.docker_checks[compiler] = observation
         return observation
 
+    def h20_replay_check(self, identifier, remote=None):
+        inspection_only = remote is not None
+        if self.demo and not inspection_only:
+            raise APIError(404, "not_found", "No failed H20 attempt matches this ID.")
+        if remote is None:
+            remote = self.queued_providers[QUEUE].remote
+        try:
+            capture = remote.failed_replay(identifier)
+        except StoreError as exc:
+            raise APIError(503, "store_unavailable", "The original H20 attempt metadata could not be verified.") from exc
+        if capture is None:
+            raise APIError(404, "not_found", "No failed H20 attempt matches this ID.")
+        attempt, plan = capture
+        problems, settings = remote.replay_diagnostics(attempt, plan)
+        machine = None
+        if inspection_only:
+            problems.append("Open this results store as the primary store on a dashboard with live H20 submission")
+        elif self.catalog_only or self.h20 is None:
+            problems.append("Enable live submission with the original H20 target configured to replay this attempt")
+        elif settings is not None:
+            machine = self.h20.replay_machine(plan, settings)
+            if machine is None:
+                problems.append("The original Slurm profile, node, and CUDA toolchain must be approved in this dashboard")
+        return remote, attempt, plan, machine, problems
+
+    def h20_replay_status(self, identifier, remote=None):
+        _, _, _, _, problems = self.h20_replay_check(identifier, remote)
+        return {"ready": not problems, "problems": problems}
+
+    def submit_h20_replay(self, identifier, body):
+        ticket = body.get("request_id")
+        if set(body) != {"request_id"} or not isinstance(ticket, str) or not REQUEST.fullmatch(ticket):
+            raise APIError(400, "invalid_selection", "Supply only a replay request ID.")
+        if self.demo or self.catalog_only or self.h20 is None:
+            raise APIError(403, "submission_disabled", "Live H20 submission is disabled.")
+        with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            remote, attempt, plan, machine, problems = self.h20_replay_check(identifier)
+            if problems:
+                raise APIError(409, "h20_replay_blocked", ". ".join(problems))
+            selection = {"replay_attempt": identifier, "compiler": plan.get("compiler", "Captured CUDA"),
+                         "machine": machine[0], "tests": [attempt["key"][2]]}
+            try:
+                previous = self.ticket(ticket, self.store.records())
+                if previous is not None:
+                    if previous["selection"] != selection:
+                        raise APIError(409, "request_changed", "This submission already has a different selection.")
+                    return self.status(ticket)
+                remote.replay(attempt["key"][1], f"web-{ticket}-1")
+                job = {"target": QUEUE, "campaign": H20_CAMPAIGN, "tests": selection["tests"]}
+                self.write_ticket(ticket, selection, selection["compiler"], machine[1], [job])
+            except APIError:
+                raise
+            except (OSError, ValueError) as exc:
+                raise APIError(409, "h20_replay_blocked", str(exc)) from exc
+        self.wake[QUEUE].set()
+        return self.status(ticket)
+
     def resolve(self, path):
+        match = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
+        if match:
+            identifier = match[1]
+            return Route(read=lambda: self.h20_replay_status(identifier),
+                         write=lambda body: self.submit_h20_replay(identifier, body), json_body=True)
         if path == "/v1/test-launch/probe":
             return Route(write=self.probe_local, json_body=True)
         if path == "/v1/test-launch/catalog":

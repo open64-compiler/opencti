@@ -310,3 +310,41 @@ opencti="$HOME/opencti-live"
   python3 -B -m cti.serve --state-dir "$opencti/state" --port 8765 \
     --enable-launcher --enable-replay --h20-launch-config "$opencti/h20.json")
 ```
+
+## Replay a failed H20 attempt from Results
+
+Open a failed H20 attempt in **Results** and choose **Replay** under **H20 replay**. OpenCTI queues a fresh Slurm reservation against the original approved target. Follow **View submission** to track the new attempt in the Run matrix. The original attempt and its evidence stay available.
+
+If **Replay** is disabled, the checklist shows which baseline or required input files are unavailable, whether the worker launcher is missing, or whether live H20 submission is unavailable for this store or profile. Open a secondary results store as the dashboard's primary store to submit from it. If the capture predates baseline declarations and has no saved declaration, register the baseline and capture a new original attempt. Restore damaged artifacts from a verified copy of the same store before retrying.
+
+The dashboard accepts only a replay request ID. It uses the stored launcher, packet, and original configured route. Live submission requires an enabled H20 launch configuration on the primary store.
+
+## Verify cancellation and failure replay
+
+Run the offline acceptance checks from the checkout on your MacBook:
+
+```sh
+python3 -B -m unittest -v validation.phase5.test_slurm_acceptance
+```
+
+The checks exercise the OpenCTI provider, reservation journal, Slurm adapter, staging worker, and result store. Requests and transfers stay local. The fixture supplies Slurm command and CUDA tool responses while the worker starts real local processes. The suite verifies cancellation before dispatch, a cancellation request against a running job, collection of its available output after terminal accounting, and a subsequent passing submission. It also verifies separate case results for a multi-test selection and two independent replays of a comparison failure after the original staging directory and source are removed. An edit in the first replay leaves the second replay and the original evidence intact.
+
+The checks use the same per-test attempt and digest-backed artifact manifest as the [dTM pilot](dtm-native-pilot.md). The Slurm manifest includes the reservation, available logs, and workload artifacts. The plan associated with that attempt pins the staged input packet and worker launcher by digest. Include every file the launcher requires under `inputs`. Mark the original comparison reference files with `baseline_inputs`, or use `--baseline-input` when preparing a case with the CLI. If the reference is embedded in a captured source or script, declare that file as a baseline input. OpenCTI checks every declared file's bytes and executable flag against the captured inventory and verifies both stored object digests when preparing a replay and before contacting Slurm to submit it. A cancelled attempt can have verified logs and partial output without a result or comparison file.
+
+From the GPU-connected computer, use the same OpenCTI result store that received the H20 submission, or a copy containing its verified attempt and pinned objects. Use an approved H20 profile, a test that remains active long enough to cancel, and a separate approved case that produces a repeatable comparison failure. Use **Submit tests** or the [Slurm provider](execution-providers.md#lifecycle-operations) to submit. Use separate tickets when you want to cancel one case independently. Read each child's `run_key` from the `jobs` array at `/v1/test-launch/submissions/<ticket>`.
+
+```sh
+python3 -B -m cti.remote_gpu --state-dir "$state" cancel "$cancel_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" poll "$cancel_key"
+```
+
+Poll until the reservation is cancelled, its allocation is released, and collection has retained the available evidence. If the case completed before cancellation took effect, use another deliberate long-running attempt. On the same approved H20 profile, collect the separate failure, then prepare and submit a fresh reservation from its retained inputs. An older attempt with no captured baseline declaration remains available for inspection. To qualify a replay, run a new original attempt with the baseline declared. Restore missing or corrupt objects from a verified copy of the same store before retrying. Use a new replay key each time.
+
+```sh
+python3 -B -m cti.remote_gpu --state-dir "$state" wait "$failure_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" replay "$failure_key" "$replay_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" submit "$replay_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" wait "$replay_key"
+```
+
+For the deliberate mismatch, a collected result of `failed` with `DiffPgmOut` makes `wait` exit 1. Compare the verdict and retained comparison artifacts for the original and replay in **Results**. The offline check covers the controller and evidence behavior. Live Slurm allocation, GPU execution, and hardware replay remain for the GPU-connected computer.

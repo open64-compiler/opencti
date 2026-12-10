@@ -15,9 +15,11 @@ from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .distribution import NATIVE_RELEASE
+from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
+from .remote_gpu import RemoteGpu
 from .retention import Retention
 from .riscv_jobs import RiscvJobs
 from .run_matrix import matrix_query, render_activity, render_matrix
@@ -197,7 +199,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
-    jobs = launcher = None
+    jobs = launcher = execution = None
     providers = []
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
     primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
@@ -261,11 +263,18 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if subpath == "/":
                 return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
                                                          enable_launcher=launch_enabled))
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
             route = sources[index][1]().resolve(subpath, query, headers)
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption, *providers, launcher, retention):
+        if launcher.demo:
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(Store(root))))
+        for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
                 return route
@@ -316,6 +325,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers, inventory_sources=sources)
             else:
                 launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only, inventory_sources=sources)
+            execution = ProviderRoutes([
+                WebQueueProvider("local-docker", "local", launcher),
+                SshProvider(providers[0], catalog_only),
+                WebQueueProvider("slurm", "h20", launcher),
+            ])
             previous_close = server.on_close
 
             def close():
