@@ -73,9 +73,11 @@ weeviterbi_test
 Other test scripts.
 ---------------------------------------------------------------------
 
-test1-conversion.pl
-	Makes sure that hmmconvert produces identical HMMs from
- 	byteswapped (initially different) binary HMM files.
+test1-conversion.py
+	Requires Python 3. Checks that hmmconvert produces identical HMMs
+	from byteswapped binary HMM files. The sqc runner still requires Perl
+	and its compatibility modules. To run the original conversion check
+	from this directory, use: perl test1-conversion.pl ../src/hmmconvert
 
 
  	

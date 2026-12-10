@@ -159,5 +159,5 @@
 1 exercise    weeviterbi          @weeviterbi_test@
 
 # Test scripts
-1 exercise    test1/conversion    ./test1-conversion.pl @hmmconvert@
+1 exercise    test1/conversion    ./test1-conversion.py @hmmconvert@
 
