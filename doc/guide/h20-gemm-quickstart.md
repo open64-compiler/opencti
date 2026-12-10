@@ -310,3 +310,33 @@ opencti="$HOME/opencti-live"
   python3 -B -m cti.serve --state-dir "$opencti/state" --port 8765 \
     --enable-launcher --enable-replay --h20-launch-config "$opencti/h20.json")
 ```
+
+## Verify cancellation and failure replay
+
+Run the offline acceptance checks from the checkout on your MacBook:
+
+```sh
+python3 -B -m unittest -v validation.phase5.test_slurm_acceptance
+```
+
+The checks exercise the OpenCTI provider, reservation journal, Slurm adapter, staging worker, and result store. Requests and transfers stay local. The fixture supplies Slurm command and CUDA tool responses while the worker starts real local processes. The suite verifies cancellation before dispatch, a cancellation request against a running job, collection of its available output after terminal accounting, and a subsequent passing submission. It also verifies separate case results for a multi-test selection and two independent replays of a comparison failure after the original staging directory and source are removed. An edit in the first replay leaves the second replay and the original evidence intact.
+
+The checks use the same per-test attempt and digest-backed artifact manifest as the [dTM pilot](dtm-native-pilot.md). The Slurm manifest includes the reservation, available logs, and workload artifacts. The plan associated with that attempt pins the staged input packet and worker launcher by digest. Include any external reference data and comparison scripts in a registered case's declared inputs so that a replay stages the same files. A cancelled attempt can have verified logs and partial output without a result or comparison file.
+
+From the GPU-connected computer, use the same OpenCTI result store that received the H20 submission, or a copy containing its verified attempt and pinned objects. Use an approved H20 profile, a test that remains active long enough to cancel, and a separate approved case that produces a repeatable comparison failure. Use **Submit tests** or the [Slurm provider](execution-providers.md#lifecycle-operations) to submit. Use separate tickets when you want to cancel one case independently. Read each child's `run_key` from the `jobs` array at `/v1/test-launch/submissions/<ticket>`.
+
+```sh
+python3 -B -m cti.remote_gpu --state-dir "$state" cancel "$cancel_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" poll "$cancel_key"
+```
+
+Poll until the reservation is cancelled, its allocation is released, and collection has retained the available evidence. If the case completed before cancellation took effect, use another deliberate long-running attempt. On the same approved H20 profile, collect the separate failure, then prepare and submit a fresh reservation from its retained inputs. Use a new replay key each time.
+
+```sh
+python3 -B -m cti.remote_gpu --state-dir "$state" wait "$failure_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" replay "$failure_key" "$replay_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" submit "$replay_key"
+python3 -B -m cti.remote_gpu --state-dir "$state" wait "$replay_key"
+```
+
+For the deliberate mismatch, a collected result of `failed` with `DiffPgmOut` makes `wait` exit 1. Compare the verdict and retained comparison artifacts for the original and replay in **Results**. The offline check covers the controller and evidence behavior. Live Slurm allocation, GPU execution, and hardware replay remain for the GPU-connected computer.
