@@ -177,18 +177,18 @@ grep -E &#x27;^(compile|execution)_wall_seconds=&#x27; &quot;$RESULTS/stdout.log
 <p>The compile time measures the <code>nvcc</code> invocation. The execution time covers the full GEMM program, including CUDA setup and CPU validation. One H20 validation run recorded 2.032 seconds for compilation and 3.253 seconds for execution.</p>
 <h2 id="run-tests-and-review-results-in-your-browser">Run tests and review results in your browser</h2>
 <p>If the submit host is also the compute node, you can stage, submit, and collect results in one command. Run it during the approved window instead of the manual staging and submission steps above.</p>
-<pre><code>./validation/h20-pilot/run-cti-test.sh --host opencti-h20 --profile h20-pilot \
+<pre><code>./validation/h20-pilot/run-gemm.py --host opencti-h20 --profile h20-pilot \
   --groups /absolute/local/path/to/gpu_test --node h20-01 \
   --staging /absolute/remote/staging/root --unit CUDA/h20 --open</code></pre>
 <p>To run more tests, repeat <code>--unit</code> with another path relative to your test root. Each additional unit needs a <code>tmconfig</code> beside <code>Src/</code>, and a <code>Src/run-cti-test.sh</code> launcher. The launcher runs from the staged directory and should exit nonzero on failure and create an empty <code>compare.results</code> on success. Keep build artifacts out of <code>Src/</code>. Units run sequentially and each gets its own whole-node reservation.</p>
 <p>Add <code>--case gemm</code> to run just that case within the unit.</p>
 <p>Use <code>--nvcc /absolute/path/to/nvcc</code> to override the default CUDA toolkit path. If the command is interrupted before release, use the printed resume command to finish collecting the same attempt.</p>
 <p>The staged runner saves a standalone H20 results page with verdicts, Slurm states, timings and log links. Use the post-build workflow above to publish results to the native Run matrix. Reopen the standalone page from the saved results:</p>
-<pre><code>./validation/h20-pilot/run-cti-test.sh --report-only --open</code></pre>
+<pre><code>./validation/h20-pilot/run-gemm.py --report-only --open</code></pre>
 <p>The page and logs are under <code>~/opencti-h20-results</code>. Use <code>--results DIR</code> for a different local directory.</p>
 <h2 id="view-and-refresh-h20-usage">View and refresh H20 usage</h2>
 <p>On a site where the SSH submit host is also the H20 compute node, refresh the usage snapshot and open the results page:</p>
-<pre><code>./validation/h20-pilot/run-cti-test.sh --report-only --usage \
+<pre><code>./validation/h20-pilot/run-gemm.py --report-only --usage \
   --host opencti-h20 --partition h20 --open</code></pre>
 <p>Replace <code>h20</code> with the Slurm partition for your site if it differs. Select **H20 usage** on the page to see running and queued jobs with their submitters, seven-day submission counts by user and state, and current GPU compute processes. The counts reflect the Slurm records visible to your account. The GPU table uses process cgroups to indicate Slurm association. A process with no Slurm job cgroup may be using a GPU outside Slurm.</p>
 <p>The page shows when the snapshot was collected. Rerun the command to refresh it. The command reads scheduler and GPU data without submitting jobs. Use <code>--report-only --open</code> to reopen the saved snapshot without SSH.</p>

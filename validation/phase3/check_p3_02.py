@@ -90,7 +90,7 @@ def fixture():
 
 def run_pair(output, store, worker):
     packet, original = fixture()
-    plan = resolve_plan(store, packet, worker.image)
+    plan = resolve_plan(store, packet, worker.image, stock_defaults=True)
     prepare(store, plan["id"], "ft11-native")
     native = execute(store, "ft11-native")
     raw, legacy = legacy_control(output, worker, packet)
@@ -163,8 +163,8 @@ def return_result(process):
 def run_interruption(output, store, worker):
     unit = "Regression/NativeControl"
     raw = control_packet(unit)
-    slow = resolve_plan(store, raw, worker.image)
-    timed = resolve_plan(store, control_packet(unit, b"LIMIT_OPTIONS=-s2\n"), worker.image)
+    slow = resolve_plan(store, raw, worker.image, stock_defaults=True)
+    timed = resolve_plan(store, control_packet(unit, b"LIMIT_OPTIONS=-s2\n"), worker.image, stock_defaults=True)
     prepare(store, timed["id"], "timeout")
     expired = execute(store, "timeout")
     require(expired["attempts"][0]["tag"] == "LongExec", str(expired))
@@ -195,7 +195,7 @@ def run_interruption(output, store, worker):
     require(STARTED in store.read_object(partial["sha256"]), "partial output was lost")
     worker.remove(container)  # only the stopped, unacknowledged validation container
 
-    short = resolve_plan(store, control_packet(unit, source=b"int main(void) { return 0; }\n"), worker.image)
+    short = resolve_plan(store, control_packet(unit, source=b"int main(void) { return 0; }\n"), worker.image, stock_defaults=True)
     prepare(store, short["id"], "interrupted-install")
     marker = output / "before-collection"
     process = controller(store, "interrupted-install", marker)

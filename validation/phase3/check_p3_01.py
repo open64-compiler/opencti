@@ -69,8 +69,7 @@ def assert_parity(store, worker, packet, *, late=(), trusted=False):
     argv = ["resolve", "--archive", str(packet), "--image", worker.image]
     argv += [arg for pair in (("--early", item) for item in early) for arg in pair]
     argv += [arg for pair in (("--set", item) for item in late) for arg in pair]
-    if trusted:
-        argv.append("--trusted-legacy-options")
+    argv.append("--trusted-legacy-options" if trusted else "--stock-defaults")
     native = call(store, *argv)
     tests = {item["id"]: item for item in native["tests"]}
     require(tests.keys() == observed.keys(), f"stock and native test IDs differ: {list(observed)} != {list(tests)}")

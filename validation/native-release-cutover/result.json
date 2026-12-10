@@ -1,0 +1,125 @@
+{
+  "platform": "linux/arm64",
+  "stock_worker": "sha256:a119c5e4a42dedbb5cdce10d448efce31b4054018bde56a4e476bc2c529fa62c",
+  "native_worker": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+  "campaign": {
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "legacy_and_native_cases": {
+      "Regression/lno/bug15841.c": {
+        "commands": {
+          "compile": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-c",
+            "-I/tmp/opencti/input/groups/Regression/lno/Src/.",
+            "bug15841.c"
+          ],
+          "link": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-o",
+            "./bug15841",
+            "bug15841.o"
+          ],
+          "run": [
+            "./bug15841"
+          ],
+          "compare": [
+            "/bin/bash",
+            "-c",
+            "LC_ALL=C /usr/bin/diff -w -- \"$1\" \"$2\" > \"$1.diff\"",
+            "opencti-diff",
+            "bug15841.out",
+            "bug15841.out.master"
+          ]
+        },
+        "verdict": "SuccessExec",
+        "baseline_sha256": "b0f1b3c0f41c041af603c6642710cf8443f46ce4e31ddee5a6f9415350725b91",
+        "stock_and_native_output_equal": true
+      },
+      "Regression/lno/bug16160.c": {
+        "commands": {
+          "compile": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-c",
+            "-I/tmp/opencti/input/groups/Regression/lno/Src/.",
+            "bug16160.c"
+          ],
+          "link": [
+            "/usr/bin/gcc",
+            "-include",
+            "stdio.h",
+            "-O3",
+            "-o",
+            "./bug16160",
+            "bug16160.o"
+          ],
+          "run": [
+            "./bug16160"
+          ],
+          "compare": [
+            "/bin/bash",
+            "-c",
+            "LC_ALL=C /usr/bin/diff -w -- \"$1\" \"$2\" > \"$1.diff\"",
+            "opencti-diff",
+            "bug16160.out",
+            "bug16160.out.master"
+          ]
+        },
+        "verdict": "SuccessExec",
+        "baseline_sha256": "6af1eea3975ad33115bee43c1222e91349ddcff7db7f7335f1dcc0ddc22b240a",
+        "stock_and_native_output_equal": true
+      }
+    }
+  },
+  "package": {
+    "archive_sha256": "0e106e05b2e92655fe771cb569f1eb7c35af9d50e5f64a0d82d34abcf03fb270",
+    "checksum_rejection": true,
+    "python_launcher": true,
+    "dashboard_submitted": "Regression/lno/bug15841.c",
+    "collected_verdict": "DiffPgmOut",
+    "private_session_replayed": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1
+    },
+    "controller_perl_on_path": false,
+    "original_master_preserved": true
+  },
+  "campaign_source_revision": "2204d66a9d537af16d6cbb494db25e6d2eae48ad",
+  "dtm_python_launcher": {
+    "architecture": "aarch64",
+    "cancelled_attempt_only": true,
+    "debug_edit_isolated": true,
+    "distinct_cases_concurrent": true,
+    "duplicate_collection_same_transaction": true,
+    "failure": "DiffPgmOut",
+    "followup": "SuccessExec",
+    "fresh_client_same_task": true,
+    "independent_replays": 2,
+    "original_capture_unchanged": true,
+    "peer_evidence_collected": true,
+    "pending_cancellation": "cancelled before launch",
+    "perl_available": false,
+    "repeat_submission_same_task": true,
+    "restricted_requests": true,
+    "running_cancellation": {
+      "phase": "run",
+      "signal": 15
+    },
+    "scheduler": "Java dTM, loopback",
+    "scheduler_stopped_before_replay": true,
+    "slot_released": true,
+    "slots": 2,
+    "spool_removed": true,
+    "store_objects_unchanged": true
+  },
+  "h20_python_frontend_and_compat_entry_help_match": true
+}

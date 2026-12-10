@@ -1,4 +1,8 @@
-#!/bin/sh
-set -eu
-cd "$(dirname "$0")/../.."
-exec /usr/bin/python3 -B -m cti.dtm_pilot worker "$@"
+#!/usr/bin/python3
+"""Launch the fixed native dTM worker from the checkout."""
+import os
+from pathlib import Path
+import sys
+
+os.chdir(Path(__file__).resolve().parents[2])
+os.execv(sys.executable, [sys.executable, "-B", "-m", "cti.dtm_pilot", "worker", *sys.argv[1:]])

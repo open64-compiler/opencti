@@ -64,7 +64,7 @@ def run_routing(output, image):
     archive = output / "packet.tar"
     archive.write_bytes(packet)
     shadow = Store.create(output / "native-shadow")
-    plan = resolve_plan(shadow, packet, image)
+    plan = resolve_plan(shadow, packet, image, stock_defaults=True)
     prepare(shadow, plan["id"], "shadow")
     native = execute(shadow, "shadow")
     stock, artifacts = routes.stock_run(worker, packet)

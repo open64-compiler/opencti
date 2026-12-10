@@ -14,7 +14,7 @@ export CC=/opt/open64/bin/opencc CXX=/opt/open64/bin/openCC
 export LANG_TYPE="C CXX"
 ```
 
-The pinned worker reads the stock defaults in an isolated container. Literal option assignments then follow Test Manager's order from `--early` (`-px`) through `run.opt`, `extra.opt` and `--set` (`-x`). Group settings, unit settings, `tmconfig.env` patterns, per-test `tmconfig`, and scoped environment overrides produce the effective options for each test. Each value carries its source file and line, command-line position, or stock evaluation stage.
+The historical check passes **--stock-defaults** so that the pinned worker reads the stock defaults in an isolated container. Ordinary checkout and packaged resolution use native options. Literal option assignments then follow Test Manager's order from `--early` (`-px`) through `run.opt`, `extra.opt` and `--set` (`-x`). Group settings, unit settings, `tmconfig.env` patterns, per-test `tmconfig`, and scoped environment overrides produce the effective options for each test. Each value carries its source file and line, command-line position, or stock evaluation stage.
 
 The literal adapter accepts `export NAME=value` lines, quoted values and full-line comments. Use `--trusted-legacy-options` for a trusted packet whose `.opt` files need shell evaluation. That mode uses stock Test Manager option loading with a private, read-only input mount and no network. Preprocessed `tmconfig`, advanced option modifiers, and unsupported drivers report a named reason. Route those cases through Test Manager while the native subset is being qualified.
 

@@ -67,7 +67,7 @@ def table(label, columns, rows, empty):
 
 def usage_view(snapshot):
     start = '<section id="usage"><h2>H20 usage</h2>'
-    command = '<code>./validation/h20-pilot/run-cti-test.sh --report-only --usage --host opencti-h20 --open</code>'
+    command = '<code>./validation/h20-pilot/run-gemm.py --report-only --usage --host opencti-h20 --open</code>'
     if not snapshot:
         return start + f"<p>Collect a usage snapshot with {command}.</p></section>"
     queue = snapshot["queue"]
