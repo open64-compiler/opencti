@@ -45,9 +45,6 @@ sub error {
 }
 
 use FindBin;
-my @command = @ARGV;
-unshift @command, "$FindBin::Bin/hptDiffCompare.pl";
-push @command, "DiffCcLdMsg";
-my $rc = invokeScript(@command);
-exit $rc;
-
+exit invokePythonOrPerl("$FindBin::Bin/hptDiffCompare.py",
+                        "$FindBin::Bin/hptDiffCompare.pl",
+                        @ARGV, "DiffCcLdMsg");

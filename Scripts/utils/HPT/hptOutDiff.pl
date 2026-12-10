@@ -45,9 +45,6 @@ sub error {
   exit 1;
 }
 
-my @command = @ARGV;
-unshift @command, "$FindBin::Bin/hptDiffCompare.pl";
-push @command, "DiffPgmOut";
-my $rc = invokeScript(@command);
-exit $rc;
-
+exit invokePythonOrPerl("$FindBin::Bin/hptDiffCompare.py",
+                        "$FindBin::Bin/hptDiffCompare.pl",
+                        @ARGV, "DiffPgmOut");
