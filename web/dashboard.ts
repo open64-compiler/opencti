@@ -10,9 +10,12 @@ type Run = {id: string; campaign_id: string; label: string; state: string; total
 type RemoteAttempt = {connection: string; last_contact?: string; collection: string; state?: string;
                       allocation?: string; cancel_requested?: boolean; job_id?: string; observation?: string;
                       last_observed?: string; missing?: string[]};
-type Attempt = {remote?: RemoteAttempt; h20_replay?: boolean; id: string; label: string; status: string; category: string; raw_tag?: string; expected_rejection?: boolean;
+type Attempt = {remote?: RemoteAttempt; h20_replay?: boolean; native_rerun?: boolean; rerun_of_attempt?: string; id: string; label: string; status: string; category: string; raw_tag?: string; expected_rejection?: boolean;
                 campaign_id: string; run_id: string; test: string;
                 annotated_known?: boolean; regression?: boolean;
+                failure_signature?: {version: number; sha256: string; phase: string};
+                crash?: {signal: string; artifact?: string; unavailable?: string; compiler: {path: string; sha256?: string}};
+                matched_failure_rule?: {reviewer: string; reason: string};
                 baseline_id?: string; diagnostic_signal?: string; process_signal?: string;
                 failure_returncode?: number; launcher_returncode?: number; process_returncode?: number;
                 target?: string; test_scope?: string; provenance?: {source: string; sha256: string}};
@@ -24,8 +27,14 @@ type Preservation = {manifest_state: string; replay_state: string; missing: stri
                      requirements: {name: string; sha256?: string; image_id?: string}[]; session_available: boolean;
                      evidence?: Evidence; replay_problem?: string; replay_phases?: string[]; portable_bundle?: boolean; session_kind?: string;
                      mounts: {id: string; destination: string; read_only: boolean}[]};
+type NativeRerun = {test: string; image: string; baseline: string | null; editable: boolean;
+                    flags: string; review: string; phases: {name: string; argv: string[][]}[]};
+let nativeRerun: {url: string; ticket: string; review: string} | null = null;
+const rerunForm = () => get<HTMLFormElement>("native-rerun-form");
+const rerunFlags = () => get<HTMLInputElement>("native-rerun-flags");
+const rerunSubmit = () => get<HTMLButtonElement>("native-rerun-submit");
 type H20Replay = {ready: boolean; problems: string[]};
-type Phase = {phase: string; recipe?: string; outcome?: string};
+type Phase = {phase: string; recipe?: string; outcome?: string; order?: number; elapsed_ms?: number};
 type FailureNote = {known: boolean; version: number; author: string; comment: string; recorded_at: string};
 type NoteHistory = {current: FailureNote | null; recent_edits: FailureNote[]};
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -381,6 +390,11 @@ async function loadDetail(id: string) {
     launch.disabled = true;
     launchId = "";
     h20ReplaySelection = null;
+    nativeRerun = null;
+    get("native-rerun").hidden = true;
+    rerunForm().reset();
+    clearRerunPreview();
+    get("native-rerun-status").textContent = "";
     get("h20-replay").hidden = true;
     h20ReplayButton.disabled = true;
     get("h20-replay-result").replaceChildren();
@@ -419,6 +433,8 @@ async function loadDetail(id: string) {
     addField(fields, "Run state", parent?.presentation?.label || parent?.state);
     addField(fields, "Test", attempt.test);
     addField(fields, "Attempt", id);
+    addField(fields, "Rerun of attempt", attempt.rerun_of_attempt);
+    if (attempt.native_rerun && !sourcePrefix) void openNativeRerun(id, request);
     addField(fields, "Compiler", parent?.compiler);
     addField(fields, "Worker image", parent?.worker_image);
     addField(fields, "Options", parent?.options ? Object.entries(parent.options).map(([key, value]) => `${key}=${value}`).join(" · ") : undefined);
@@ -431,6 +447,15 @@ async function loadDetail(id: string) {
         annotationEditor.hidden = true;
     }
     addField(fields, "Result tag", attempt.raw_tag);
+    if (attempt.failure_signature) addField(fields, "Failure signature", `v${attempt.failure_signature.version} · ${attempt.failure_signature.sha256}`);
+    if (attempt.crash) {
+        addField(fields, "Crash signal", attempt.crash.signal);
+        addField(fields, "Core capture", attempt.crash.artifact || attempt.crash.unavailable?.replaceAll("_", " "));
+        addField(fields, "Crash executable", [attempt.crash.compiler.path, attempt.crash.compiler.sha256].filter(Boolean).join(" · "));
+    }
+    if (attempt.matched_failure_rule) {
+        addField(fields, "Matched failure rule", attempt.matched_failure_rule.reason + " · " + attempt.matched_failure_rule.reviewer);
+    }
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
     if (attempt.remote) {
@@ -470,10 +495,11 @@ async function loadDetail(id: string) {
     if (preservation.portable_bundle && !preservation.session_available)
         bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
     else if (!preservation.session_available) bullet("requirements", "Terminal binding unavailable for this attempt.");
-    for (const phase of phases.items) {
+    for (const phase of [...phases.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
-        bullet("phases", phase.phase + recipe + outcome);
+        const elapsed = phase.elapsed_ms === undefined ? "" : " · " + (phase.elapsed_ms / 1000).toFixed(3) + " s elapsed";
+        bullet("phases", phase.phase + recipe + outcome + elapsed);
     }
     if (phases.next_offset !== null) bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");
     if (!phases.items.length) bullet("phases", "No retained phase recipe.");
@@ -532,6 +558,60 @@ function renderH20Replay(replay: H20Replay) {
     problems.hidden = !replay.problems.length;
     for (const problem of replay.problems) bullet("h20-replay-problems", problem);
 }
+
+function clearRerunPreview() {
+    if (nativeRerun) nativeRerun.review = "";
+    rerunSubmit().disabled = true;
+    get("native-rerun-preview").hidden = true;
+}
+
+async function openNativeRerun(id: string, request: number) {
+    const url = "/v1/attempts/" + id + "/native-rerun";
+    const preview = await api<NativeRerun>(url).catch(() => null);
+    if (request !== detailRequest || !preview) return;
+    nativeRerun = {url, ticket: crypto.randomUUID().replaceAll("-", ""), review: ""};
+    rerunFlags().value = preview.flags;
+    rerunFlags().disabled = !preview.editable;
+    input("native-rerun-opt").disabled = !preview.editable;
+    get("native-rerun").hidden = false;
+}
+
+async function sendNativeRerun(action: "preview" | "submit") {
+    const selected = nativeRerun, request = detailRequest;
+    if (!selected || (action === "submit" && !selected.review)) return;
+    const flags = rerunFlags().value, optimization = input("native-rerun-opt").value;
+    const status = get("native-rerun-status");
+    const review = selected.review;
+    clearRerunPreview();
+    status.textContent = action === "preview" ? "Checking recipe…" : "Queuing rerun…";
+    try {
+        const response = await api<NativeRerun & {id: string}>(selected.url, {
+            method: "POST", headers: {...browserCredentials(), "Content-Type": "application/json"},
+            body: JSON.stringify({action, optimization, flags, review, request_id: selected.ticket}),
+        });
+        if (request !== detailRequest) return;
+        if (action === "submit") {
+            status.replaceChildren("Rerun queued. ", link("View submission", "/run-matrix?submission=" + response.id));
+            selected.ticket = crypto.randomUUID().replaceAll("-", "");
+        } else if (flags === rerunFlags().value && optimization === input("native-rerun-opt").value) {
+            const output = get("native-rerun-preview");
+            output.textContent = [response.test, "Image " + response.image, "Master " + (response.baseline || "none"),
+                ...response.phases.flatMap(phase => [phase.name, ...phase.argv.map(argv => JSON.stringify(argv))])].join("\n");
+            output.hidden = false;
+            selected.review = response.review;
+            rerunSubmit().disabled = false;
+            status.textContent = "Recipe ready for review.";
+        } else {
+            status.textContent = "Options changed. Preview again.";
+        }
+    } catch (error) {
+        if (request === detailRequest) status.textContent = error instanceof Error ? error.message : "Rerun request failed.";
+    }
+}
+
+rerunForm().addEventListener("input", clearRerunPreview);
+rerunForm().addEventListener("submit", event => { event.preventDefault(); void sendNativeRerun("preview"); });
+rerunSubmit().addEventListener("click", () => { void sendNativeRerun("submit"); });
 
 async function submitH20Replay() {
     if (!h20ReplaySelection) return;

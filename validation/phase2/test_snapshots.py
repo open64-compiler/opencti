@@ -48,6 +48,18 @@ class SnapshotTests(unittest.TestCase):
             with self.subTest(items=items), self.assertRaises(ValueError):
                 archive_entries(malformed(items))
 
+    def test_declared_links_require_a_regular_target_in_the_same_namespace(self):
+        entries = {"groups/unit/Src/Header": Entry(0o644, b"upper"),
+                   "groups/unit/Src/header": Entry(0o755, b"lower"),
+                   "groups/unit/Src/alias": Entry(0o777, None, "header")}
+        returned = archive_entries(pack(entries), allow_links=True)
+        self.assertEqual(returned["groups/unit/Src/alias"], Entry(0o755, b"lower", "header"))
+        for invalid in ("missing", "../../../../etc/passwd", "/etc/passwd", "alias"):
+            with self.subTest(target=invalid):
+                entries["groups/unit/Src/alias"] = Entry(0o777, None, invalid)
+                with self.assertRaisesRegex(ValueError, "link target|dependency"):
+                    archive_entries(pack(entries), allow_links=True)
+
     def test_refuses_linked_archive_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

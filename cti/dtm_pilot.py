@@ -1,4 +1,4 @@
-"""Python client and fixed worker for the isolated, one-slot Java dTM pilot."""
+"""Python client and fixed worker for the isolated Java dTM pilot."""
 
 import argparse
 from contextlib import contextmanager
@@ -23,10 +23,9 @@ from .snapshots import Entry
 from .store import Store, atomic_write, sha256
 
 UNIT = 'Regression/NativePilot'
-TEST = UNIT + '/probe.c'
 CAMPAIGN = 'dtm-native-pilot'
 USER = 'opencti-pilot'
-VARIANTS = ('pass', 'mismatch', 'cancel')
+VARIANTS = ('pass', 'mismatch', 'cancel', 'peer')
 TICKET = re.compile(r'[0-9a-f]{32}')
 TASK = re.compile(r'([0-9]{1,9}):1:Regression/NativePilot')
 BASELINE = b'expected output\n'
@@ -48,18 +47,26 @@ int main(int argc, char **argv) {
 '''
 
 
+def case_name(variant):
+    return 'peer.c' if variant == 'peer' else 'probe.c'
+
+
 def fixture(variant):
     if variant not in VARIANTS:
         raise ValueError('Unknown native pilot variant')
-    source = f'groups/{UNIT}/Src/probe.c'
-    master = f'groups/{UNIT}/Masters/probe.out'
-    inputs = {source: SOURCE, master: BASELINE}
+    name = case_name(variant)
+    stem = Path(name).stem
+    source = f'groups/{UNIT}/Src/{name}'
+    master = f'groups/{UNIT}/Masters/{stem}.out'
+    code = SOURCE.replace(b'"cancel"', b'"peer"').replace(b'sleep(20)', b'sleep(8)') if variant == 'peer' else SOURCE
+    expected = b'ready for cancellation\n' + BASELINE if variant == 'peer' else BASELINE
+    inputs = {source: code, master: expected}
     options = {
         **ENV, 'CC': '/usr/bin/cc', 'MASTER_FILE_PATH': '../Masters',
         'RUN_OPTIONS': variant, 'RUN_TESTS_CHECK_EXIT': 'true', 'RUN_TESTS_PAD_OUTPUT': 'false',
     }
     spec = build_recipe({
-        'unit': UNIT, 'id': TEST, 'name': 'probe.c',
+        'unit': UNIT, 'id': f'{UNIT}/{name}', 'name': name,
         'sources': [{'path': source, 'frontend': 'CC'}], 'auxiliary': [],
         'options': {name: {'value': value} for name, value in options.items()},
     }, {name: Entry(0o444, data) for name, data in inputs.items()}, native_only=True)
@@ -257,8 +264,8 @@ def verified_result(work):
     return report, recipe, archive, observation, files
 
 
-def attempt_key(ticket):
-    return [CAMPAIGN, ticket_id(ticket), TEST, '1']
+def attempt_key(ticket, variant='mismatch'):
+    return [CAMPAIGN, ticket_id(ticket), f'{UNIT}/{case_name(variant)}', '1']
 
 
 def collect(work, store):
@@ -266,23 +273,26 @@ def collect(work, store):
     if not (work / 'output/result.json').is_file():
         raise ValueError(f"No worker evidence is available for the {state['state']} attempt")
     report, recipe, archive, observation, files = verified_result(work)
-    _, spec = fixture(state['variant'])
+    inputs, spec = fixture(state['variant'])
     if canonical(spec) != recipe:
         raise ValueError('Worker recipe does not match the registered pilot case')
-    key = attempt_key(state['ticket'])
-    if files.get('probe.c') != SOURCE or files.get('probe.out.master') != BASELINE:
+    key = attempt_key(state['ticket'], state['variant'])
+    test = key[2]
+    source, filename = spec['files'][0]
+    master_name = spec['stem'] + '.out.master'
+    if files.get(filename) != inputs[source] or files.get(master_name) != inputs[spec['baseline'][master_name]]:
         raise ValueError('Worker evidence is missing the registered source or master')
     batch = Batch()
-    master = batch.data(files['probe.out.master'])
+    master = batch.data(files[master_name])
     label = 'dTM native regression pilot'
     verdict = report['verdict']
     batch.add('campaign', key[:1], {'label': label})
-    batch.add('test', [CAMPAIGN, TEST], {'label': TEST})
+    batch.add('test', [CAMPAIGN, test], {'label': test})
     batch.add('run', key[:2], {'label': f"dTM {state['variant']} {state['ticket'][:8]}",
                                'state': 'completed' if verdict in {'passed', 'failed'} else verdict,
                                'totals': [1, int(verdict == 'passed'), int(verdict == 'failed')] if verdict in {'passed', 'failed'} else None})
     batch.add('baseline', [master], {'label': 'dTM pilot source master', 'sha256': master}, [master])
-    batch.add('attempt', key, {'label': TEST, 'status': verdict, 'raw_tag': report['tag'],
+    batch.add('attempt', key, {'label': test, 'status': verdict, 'raw_tag': report['tag'],
                                'baseline_id': master, 'preservation': 'inspection_only', 'harness': 'regression',
                                'provenance': {'provider': 'dtm-native-pilot', 'task': state['task'],
                                               'variant': state['variant']}})

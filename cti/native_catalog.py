@@ -9,8 +9,8 @@ import tarfile
 from tempfile import TemporaryDirectory
 import uuid
 
-from .adoption import load_config as load_adoption_config
-from .adapters import native_dsl
+from .adoption import capture_git_inputs, load_config as load_adoption_config
+from .adapters import native_dsl, regression_suite
 from .adapters.regression_catalog import CTI_HOME, GLOBAL, GROUPS, RegressionCatalog, ResolutionError, fail, opt_assignments, setting
 from .adapters.native_recipe import build_recipe
 from .adapters.native_regression import Options, helper
@@ -22,6 +22,7 @@ from .records import SHA256, StoreError
 from .registries import registry
 from .snapshots import INPUT_ROOT, archive_entries, file_bytes, pack, read_regular
 from .store import Store, canonical, sha256
+from .worker_profiles import application_preflight, build_preflight, cross_build, load_profile, regression_preflight, resources
 
 PLAN = "opencti.native-regression-plan/v1"
 LOCAL_PLAN = "opencti.native-local-plan/v1"
@@ -150,12 +151,16 @@ def reject_perl_inputs(entries):
 
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
-                 native_only=False):
+                 native_only=False, compile_profile=None, resource_profile=None):
+    if compile_profile is not None or resource_profile is not None:
+        if trusted_legacy_options:
+            fail("incompatible_profile", "Worker profiles require literal native options")
+        native_only = True
     if NATIVE_RELEASE and trusted_legacy_options:
         fail("legacy_options_unavailable", "This release requires literal native OpenCTI options")
     if native_only and trusted_legacy_options:
         fail("mixed_options_readers", "Choose either the native or the trusted legacy option reader")
-    entries = archive_entries(raw)
+    entries = archive_entries(raw, allow_links=True)
     if native_dsl.MANIFEST in entries:
         if (early or late or trusted_legacy_options or native_only or generation is not None
                 or {"run.opt", "extra.opt"} & entries.keys()):
@@ -171,17 +176,32 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 "inputs_sha256": sha256(packet), "manifest_sha256": sha256(file_bytes(entries, native_dsl.MANIFEST)),
                 **catalog}
         return pin_plan(store, packet, plan)
+    if not (native_only or NATIVE_RELEASE) and any(entry.link for entry in entries.values()):
+        fail("native_link_profile", "Resolve packets containing declared links using native-only options")
     if generation is not None:
         service, plan_id = generation
-        entries = service.overlay(plan_id, entries)
+        entries = archive_entries(pack(service.overlay(plan_id, entries)), allow_links=True)
     native_only = native_only or NATIVE_RELEASE
     if native_only:
         reject_perl_inputs(entries)
+    qualification = None
+    if regression_suite.MANIFEST in entries:
+        if not native_only or compile_profile is not None or resource_profile is not None:
+            fail("incompatible_regression_suite", "Use native-only options and the registered regression worker")
+        qualification = regression_suite.registration(entries)
     file_bytes(entries, "run.opt")
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
     after = dict(setting(value, f"-x #{number}") for number, value in enumerate(late, 1))
-    worker = DockerWorker(image)
+    worker_args = {}
+    if resource_profile is not None:
+        worker_args["limits"] = resources(resource_profile)
+        worker_args["platform"] = resource_profile.get("platform", PLATFORM)
+    if compile_profile is not None:
+        worker_args["platform"] = cross_build(compile_profile)["platform"]
+    if qualification is not None:
+        worker_args["platform"] = qualification["worker"]["platform"]
+    worker = DockerWorker(image, **worker_args)
     if not trusted_legacy_options:
         primary = opt_assignments(entries, "run.opt")
         extra = opt_assignments(entries, "extra.opt")
@@ -209,10 +229,32 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve()
-    if native_only:
+    if qualification is not None:
+        regression_suite.attach(catalog, qualification)
+    if resource_profile is not None:
         for test in catalog["tests"]:
-            build_recipe(test, entries, native_only=True)
-        worker.preflight(uuid.uuid4().hex, native_only=True)
+            test["phase_timeout_seconds"] = resource_profile["phase_timeout_seconds"]
+    if compile_profile is not None:
+        for test in catalog["tests"]:
+            if test.get("driver", "regression") != "regression" or any(
+                    source["frontend"] != "CC" for source in test.get("sources", ())):
+                fail("compile_profile_unsupported", "The compile-only profile supports C regression cases")
+            flags = f'-march={compile_profile["march"]} -mabi={compile_profile["abi"]} --sysroot={compile_profile["sysroot"]}'
+            for key, value in {"CC": compile_profile["compiler"], "CC_OPTIONS": flags, "DATA_MODE": ""}.items():
+                test["options"][key] = {"value": value, "origin": "pinned build profile"}
+            test["compile_only"] = True
+    if native_only:
+        tools = {tool for test in catalog["tests"]
+                 for tool in build_recipe(test, entries, native_only=True).get("tools", [])}
+        if qualification is not None:
+            regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
+        elif compile_profile is None and resource_profile and all(
+                test.get("driver") == "application" for test in catalog["tests"]):
+            application_preflight(worker, uuid.uuid4().hex)
+        elif compile_profile is None:
+            worker.preflight(uuid.uuid4().hex, native_only=True)
+        else:
+            build_preflight(worker, compile_profile, uuid.uuid4().hex)
     if any(test.get("driver") == "application" for test in catalog["tests"]):
         code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/make" if native_only else "/usr/bin/gmake", "--version"], [], timeout=5)
         if state != "exited" or code != 0:
@@ -221,12 +263,20 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     plan = {"schema": schema, "image_id": image, "platform": PLATFORM, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
+    if qualification is not None:
+        plan.update(regression_worker=qualification["worker"], platform=qualification["worker"]["platform"])
+    if compile_profile is not None:
+        plan.update(compile_profile=compile_profile, platform=compile_profile["platform"])
+    if resource_profile is not None:
+        plan["resources"] = resource_profile
+        if compile_profile is None:
+            plan["platform"] = resource_profile.get("platform", PLATFORM)
     if generation is not None:
         plan["adoption_generation"] = generation[1]
     return pin_plan(store, packet, plan)
 
 
-def pin_plan(store, packet, plan):
+def pin_plan(store, packet, plan, *, records=()):
     encoded = canonical(plan)
     if len(encoded) > BINARY_LIMIT:
         fail("plan_too_large", "The resolved plan exceeds the local object limit")
@@ -235,7 +285,7 @@ def pin_plan(store, packet, plan):
     batch.data(encoded)
     packet_id = batch.data(packet)
     batch.add("pin", ["native-plan:" + plan_id], {"sha256": plan_id, "inputs_sha256": packet_id}, [packet_id])
-    store.commit("native-plan:" + plan_id, batch.records, batch.objects)
+    store.commit("native-plan:" + plan_id, [*batch.records, *records], batch.objects)
     return {"id": plan_id, **plan}
 
 
@@ -276,6 +326,9 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
         if run_key == rerun_of or original is None or original.get("native_plan_id") != plan_id:
             fail("rerun_plan_mismatch", "Rerun a different run key using its original pinned plan")
         parent = identity("run", parent_path)
+    origin = plan.get("rerun_origin")
+    if origin and rerun_of is None:
+        parent = origin["run"]
     batch = Batch()
     label = "Native Open64 DSL" if campaign == native_dsl.CAMPAIGN else "Native regression plans"
     batch.add("campaign", [campaign], {"label": label, "group": "local-execution"})
@@ -289,6 +342,7 @@ def prepare(store, plan_id, run_key=None, rerun_of=None):
         batch.add("attempt", key, {"label": test["id"], "status": "planned", "category": "planned",
                                    "preservation": "unavailable", "native_plan_id": plan_id,
                                    "resolved_options": test["options"],
+                                   **({"rerun_of_attempt": origin["attempt"]} if origin else {}),
                                    **({"launch_comparison": test["launch_comparison"]} if "launch_comparison" in test else {})},
                   [plan_id])
         attempts.append({"id": identity("attempt", key), "test": test["id"]})
@@ -303,6 +357,11 @@ def main(argv=None):
     resolve = actions.add_parser("resolve", help="resolve and pin a stock or Open64 DSL packet")
     resolve.add_argument("--archive", type=Path, required=True)
     resolve.add_argument("--image", required=True)
+    resolve.add_argument("--git-input-root", type=Path)
+    resolve.add_argument("--git-revision")
+    resolve.add_argument("--git-input", action="append", default=[])
+    resolve.add_argument("--compile-profile", type=Path)
+    resolve.add_argument("--resource-profile", type=Path)
     resolve.add_argument("--early", default=[], action="append", metavar="NAME=VALUE")
     resolve.add_argument("--set", dest="late", default=[], action="append", metavar="NAME=VALUE")
     reader = resolve.add_mutually_exclusive_group()
@@ -323,9 +382,17 @@ def main(argv=None):
             if bool(args.adoption_config) != bool(args.generation):
                 fail("invalid_generation", "Provide both an adoption configuration and a ready generation ID")
             generation = (load_adoption_config(args.adoption_config)[0], args.generation) if args.generation else None
-            result = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.late,
+            raw = read_regular(args.archive)
+            if args.git_input_root or args.git_revision or args.git_input:
+                if not (args.git_input_root and args.git_revision and args.git_input):
+                    fail("invalid_git_inputs", "Supply the Git input root, exact revision and tracked input paths")
+                raw = pack(capture_git_inputs(args.git_input_root, args.git_revision, args.git_input,
+                                              archive_entries(raw, allow_links=True)))
+            result = resolve_plan(store, raw, args.image, args.early, args.late,
                                   trusted_legacy_options=args.trusted_legacy_options, generation=generation,
-                                  native_only=args.native_only)
+                                  native_only=args.native_only,
+                                  compile_profile=load_profile(args.compile_profile, "compile") if args.compile_profile else None,
+                                  resource_profile=load_profile(args.resource_profile, "resources") if args.resource_profile else None)
         elif args.action == "show":
             result = retained_plan(store, args.plan_id)
         else:

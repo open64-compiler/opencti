@@ -14,7 +14,7 @@ import subprocess
 
 from .api import APIError, Route, unique_keys
 from .records import SHA256, StoreError
-from .snapshots import Entry, NAME, read_regular
+from .snapshots import Entry, NAME, archive_entries, pack, read_regular
 from .store import atomic_write, canonical, read_file, sha256, sync_dir
 
 SCHEMA = "opencti.git-adoption/v1"
@@ -104,18 +104,39 @@ def current(root, name):
     return {"sha256": sha256(data), "mode": 0o755 if path.stat().st_mode & 0o100 else 0o644}
 
 
-def git_file(root, revision, name):
+def git_file(root, revision, name, *, allow_link=False):
     record = git(root, "ls-tree", "-z", revision, "--", name)
     if not record:
         return None, b""
     header, _, entry = record.removesuffix(b"\0").partition(b"\t")
     mode, kind, oid = header.split()
-    if entry != name.encode() or kind != b"blob" or mode not in (b"100644", b"100755"):
+    modes = (b"100644", b"100755", b"120000") if allow_link else (b"100644", b"100755")
+    if entry != name.encode() or kind != b"blob" or mode not in modes:
         conflict("path_changed", f"The Git base lacks a regular file at {name}")
     if int(git(root, "cat-file", "-s", oid.decode())) > MAX_FILE:
         invalid(f"The before-image at {name} exceeds the local review limit")
     data = git(root, "cat-file", "blob", oid.decode())
-    return {"sha256": sha256(data), "mode": int(mode[-3:], 8)}, data
+    return {"sha256": sha256(data), "mode": 0o120000 if mode == b"120000" else int(mode[-3:], 8)}, data
+
+
+def capture_git_inputs(root, revision, names, entries):
+    """Use Git blob identities so case pairs survive a case-insensitive checkout."""
+    if not REV.fullmatch(revision) or len(names) != len(set(names)):
+        invalid("Capture requires a full Git revision and distinct tracked paths")
+    output = dict(entries)
+    for name in names:
+        path = checked_path(name)
+        if path.parts[0] != "cti_groups" or len(path.parts) < 2:
+            invalid("Select tracked inputs within cti_groups")
+        descriptor, data = git_file(root, revision, name, allow_link=True)
+        if descriptor is None:
+            invalid(f"Missing tracked input: {name}")
+        packet_path = "groups/" + name.removeprefix("cti_groups/")
+        if packet_path in output:
+            invalid(f"Input already exists in the packet: {packet_path}")
+        mode = descriptor["mode"]
+        output[packet_path] = (Entry(0o777, None, data.decode()) if mode == 0o120000 else Entry(mode, data))
+    return archive_entries(pack(output), allow_links=True)
 
 
 def after(change):

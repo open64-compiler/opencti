@@ -2,6 +2,8 @@
 
 [Documentation home](index.md)
 
+For the approved RISC-V build fallback, portable Git inputs, application resource profiles and cutover checks, see [the cutover validation guide](../../validation/cutover/README.md).
+
 ## First local run
 
 Start on a configured Linux deployment with a small regression unit. The following option file uses Open64 compilers supplied by the site; replace `/opt/open64/bin` with the actual installation. Save it outside the source tree as `local.opt`:
@@ -144,3 +146,29 @@ For case-distinct failures, keep the archive or manifest/objects on the Mac and 
 The [FT18 access results](phase0-ft18-results.md) verify the browser evidence view and actual Terminal replay, then a standalone interactive shell from a relocated portable kit after the fixture dashboard and its worker are stopped. The original baseline remains read-only and the saved environment selects the captured compiler. Product bundle/mount/completeness views are still absent. The current adapter can rewrite in-page file anchors into Terminal actions; inspect the expanded sections or adjacent **[details]** links while that navigation gap remains. An explicit missing-baseline prerequisite blocks ordinary opening and permits only clearly non-replay-ready inspection when requested.
 
 For the real Open64 DSL characterization, see [FT19 results](phase0-ft19-results.md) and its [reproduction instructions](../../validation/phase0/legacy/README.md#ft19-real-open64-dsl-compiler-crash). It requires the retained Linux AMD64 image and compiler/input receipts; execution on an ARM64 Mac explicitly uses CPU emulation. Ten saved recipes preserve compiler-crash replay independently from successful host semantic controls. The original framework does not gain DSL dispatch from this validation, and a successful reproduction does not turn the failed test into a pass. No generated program from the failed compiler branch is executed.
+
+### Rerun one native test from Results
+
+On the primary Results dashboard with the launcher enabled, select a
+completed native attempt and open **Rerun selected test**. For editable suites,
+choose an optimization level or supported compiler flags. Click **Preview
+rerun** to see the selected case, worker image, saved baseline digest and
+phase commands. Click **Queue rerun** after reviewing the preview. Changing the
+options requires a new preview. The submitted run records both the original
+run and attempt. It uses a new attempt ID and retains the original input
+packet and baseline.
+
+**Open in Terminal** opens the captured workspace for debugging. **H20
+replay** requests a new reservation using the original inputs. The native
+rerun action is for deliberate option changes on a selected case. The local
+launcher handles these selected-case reruns. SSH cases use their registered
+remote submission workflow.
+
+### Read native phase timing
+
+In Results, **Retained phases** shows elapsed time for phases observed by
+the native worker. The worker measures each phase with its monotonic clock
+across its command sequence. Queue delay, transfer time and collection time
+have separate lifecycles. Older captures without a recorded duration show the
+phase and verdict without a timing value. Timing leaves test membership and
+comparison scope intact.

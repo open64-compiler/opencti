@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from .api import APIError, Payload, Route, header
 from .attempt_evidence import evidence_context
 from .ingest import BINARY_LIMIT
+from .failure_analysis import active_rules, match_rule
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
 from .overview import comparison_snapshot
@@ -26,11 +27,11 @@ PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
             "log_digest", "started_at", "compiler", "options", "provenance", "launcher_returncode", "regression",
-            "test_groups", "worker_image", "target_machine", "target_id"),
+            "test_groups", "worker_image", "target_machine", "target_id", "rerun_of"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
-                "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness"),
-    "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
+                "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness", "failure_signature", "crash"),
+    "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode", "elapsed_ms"),
 }
 
 
@@ -89,8 +90,9 @@ def bounded(rows, query):
 
 class Catalog:
     def __init__(self, store, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False,
-                 *, records=None):
+                 *, records=None, unavailable_objects=()):
         self.store = store
+        self.unavailable_objects = set(unavailable_objects)
         self.sessions = sessions
         self.enable_annotations = enable_annotations
         self.open_replay_in_terminal = open_replay_in_terminal
@@ -109,7 +111,9 @@ class Catalog:
         self.records = records
         self.run_records = {identity("run", row["key"]): row["data"] for row in records if row["kind"] == "run"}
         self.pins = {row["key"][0]: row["data"] for row in records if row["kind"] == "pin"}
-        self.portable = {identity("attempt", source[0]): source for source in portable_sources(records)}
+        self.portable = ({identity("attempt", source[0]): source for source in portable_sources(records)}
+                         if not self.unavailable_objects else {})
+        future_failure_rules = active_rules(records)
         approved_runs = {}
         remote_cases = {}
         for row in records:
@@ -163,6 +167,12 @@ class Catalog:
                         "last_observed": reservation.get("last_observed_at"),
                         "missing": remote.get("missing", []),
                     }
+                if value.get("native_plan_id") and value.get("status") in {"failed", "passed"}:
+                    view["native_rerun"] = True
+                if view.get("failure_signature") and future_failure_rules:
+                    rule = match_rule(future_failure_rules, view, self.run_records.get(view["run_id"], {}))
+                    if rule:
+                        view["matched_failure_rule"] = rule
                 view["baseline_id"] = value.get("baseline_id") or value.get("native_baseline_id")
                 if value.get("launch_comparison"):
                     view["launch_comparison"] = value["launch_comparison"]
@@ -281,8 +291,11 @@ class Catalog:
         if detail == "phases":
             phases = (row for row in self.ordered["phase"] if row["attempt_id"] == identifier)
             return bounded(phases, query)
+        available_entries = [{**entry, "sha256": None, "unavailable": True}
+                             if entry["sha256"] in self.unavailable_objects else entry
+                             for entry in manifest["entries"]]
         if detail == "artifacts":
-            return {"entries": manifest["entries"]}
+            return {"entries": available_entries}
         if detail == "preservation":
             result = {
                 "manifest_state": manifest["state"], "replay_state": attempt.get("preservation", "unavailable"),
@@ -292,6 +305,15 @@ class Catalog:
                 "session_available": bool(self.sessions and identifier in self.sessions.bindings
                                           and self.session_keys[identifier]),
             }
+            if self.unavailable_objects:
+                result["replay_problem"] = "This store is read-only until unavailable evidence is restored."
+                result["replay_state"] = "inspection_only"
+                result["missing"].extend(entry["path"] for entry in manifest["entries"]
+                                         if entry["sha256"] in self.unavailable_objects)
+                baseline = self.baselines.get(attempt.get("baseline_id"), {})
+                if baseline.get("sha256") in self.unavailable_objects:
+                    result["missing"].append(baseline.get("label", "Original baseline"))
+                result["session_available"] = False
             source = self.portable.get(identifier)
             if source:
                 try:
@@ -306,13 +328,22 @@ class Catalog:
             run = self.run_records.get(attempt["run_id"], {})
             plan = self.pins.get("native-plan:" + run.get("native_plan_id", ""))
             result["evidence"] = evidence_context(
-                self.store, attempt, manifest, run, plan, self.baselines.get(attempt.get("baseline_id")),
+                self.store, attempt, {**manifest, "entries": available_entries}, run, plan,
+                self.baselines.get(attempt.get("baseline_id")),
                 portable=result.get("portable_bundle", False), session_plan=source[1] if source else None,
                 registered_session=result["session_available"],
             )
+            if self.unavailable_objects:
+                result["evidence"]["replay"] = "inspection_only"
+                for role in result["evidence"]["context"].values():
+                    if any(ref["sha256"] in self.unavailable_objects for ref in role["references"]):
+                        role["state"] = "incomplete"
             return result
         if detail == "baseline":
-            return {"id": attempt.get("baseline_id"), "original": self.baselines.get(attempt.get("baseline_id"))}
+            baseline = self.baselines.get(attempt.get("baseline_id"))
+            if baseline and baseline.get("sha256") in self.unavailable_objects:
+                baseline = {**baseline, "unavailable": True, "sha256": None}
+            return {"id": attempt.get("baseline_id"), "original": baseline}
         if detail == "bundle":
             return self.bundle(identifier, manifest)
         if detail == "session-bundle":
@@ -325,19 +356,29 @@ class Catalog:
     def artifact(self, digest, headers):
         if digest not in self.objects:
             raise not_found()
-        data = self.read_verified(digest)
-        common = (("Accept-Ranges", "bytes"),)
-        status = HTTPStatus.OK
-        requested_range = header(headers, "Range")
-        if requested_range is not None:
-            start, end = byte_range(requested_range, len(data))
-            common += (("Content-Range", f"bytes {start}-{end}/{len(data)}"),)
-            data = data[start:end + 1]
-            status = HTTPStatus.PARTIAL_CONTENT
-        if self.objects[digest].endswith(".tar.gz"):
-            return Payload(data, "application/octet-stream", status,
-                           common + (("Content-Disposition", 'attachment; filename="captured-artifact.tar.gz"'),))
-        return Payload(data, "text/plain; charset=utf-8", status, common)
+        try:
+            stream, size = self.store.open_verified_object(digest, snapshot=True)
+        except StoreError as exc:
+            raise APIError(HTTPStatus.CONFLICT, "artifact_unavailable", "The retained object could not be verified") from exc
+        try:
+            common = (("Accept-Ranges", "bytes"),)
+            status = HTTPStatus.OK
+            length = size
+            requested_range = header(headers, "Range")
+            if requested_range is not None:
+                start, end = byte_range(requested_range, size)
+                stream.seek(start)
+                length = end - start + 1
+                common += (("Content-Range", f"bytes {start}-{end}/{size}"),)
+                status = HTTPStatus.PARTIAL_CONTENT
+            content_type = "text/plain; charset=utf-8"
+            if self.objects[digest].endswith(".tar.gz"):
+                content_type = "application/octet-stream"
+                common += (("Content-Disposition", 'attachment; filename="captured-artifact.tar.gz"'),)
+            return Payload(stream, content_type, status, common, stream_length=length)
+        except BaseException:
+            stream.close()
+            raise
 
     def read_verified(self, digest):
         try:

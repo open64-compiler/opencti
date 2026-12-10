@@ -117,10 +117,9 @@ def store_root(path):
 
 
 def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
-    # One verified snapshot per published journal head. A retry can see later commits.
+    store = Store(root)
     head_path = root / "head.json"
-    head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+    head = catalog = None
     lock = Lock()
 
     def load():
@@ -128,15 +127,37 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
         with lock:
             try:
                 current = read_file(head_path)
-                if current != head:
-                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+                if current != head or catalog is None or catalog.unavailable_objects:
+                    try:
+                        catalog = Catalog(store, sessions, session_state, enable_annotations, open_replay_in_terminal)
+                    except StoreError:
+                        records, unavailable = store.inspection_records()
+                        if not unavailable:
+                            raise
+                        catalog = Catalog(store, records=records, unavailable_objects=unavailable)
                     head = current
-            except StoreError as exc:
+            except (OSError, StoreError) as exc:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
                                "The committed results could not be verified") from exc
             return catalog
 
+    load.store = store
     return load
+
+
+def protect_write(route, store):
+    if route is None or route.write is None:
+        return route
+
+    def write(*args):
+        try:
+            store.records()
+        except (OSError, StoreError) as exc:
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_read_only",
+                           "Restore the unavailable evidence before modifying this results store.") from exc
+        return route.write(*args)
+
+    return Route(read=route.read, write=write, json_body=route.json_body)
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
@@ -268,7 +289,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
             route = sources[index][1]().resolve(subpath, query, headers)
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
-                return route
+                return protect_write(route, sources[index][1].store)
             return Route(read=route.read) if route and route.read else None
         if launcher.demo:
             replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
@@ -277,8 +298,13 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
-                return route
-        return primary().resolve(path, query, headers)
+                # The H20 handler verifies the store itself after producing
+                # diagnostics for the selected attempt's unavailable inputs.
+                if service is launcher and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/h20-replay", path):
+                    return route
+                store = launcher.store if launcher.demo and service is launcher else primary.store
+                return protect_write(route, store)
+        return protect_write(primary().resolve(path, query, headers), primary.store)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/admin/retention": Route(read=lambda: browser_page("retention.html", server.intent_policy,
@@ -298,7 +324,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if launch_enabled:
             if riscv_worker_config is not None and ROOT in riscv_worker_config.resolve().parents:
                 raise ValueError('RISC-V worker configuration must be outside the checkout')
-            stores = [load().store for _, load in sources]
+            stores = [load.store for _, load in sources]
             providers.append(RiscvJobs(Store(root), stores, riscv_worker_config))
             labels = {}
             for option in compiler_labels:

@@ -8,7 +8,7 @@ import unittest
 
 from cti.api import APIError
 from cti.catalog import Catalog
-from cti.ingest import import_phase0
+from cti.ingest import Batch, import_phase0
 from cti.presentation import run_presentation
 from cti.run_matrix import render_matrix
 from cti.serve import legacy_dashboard_url, make_server
@@ -126,6 +126,56 @@ class ContinuityTests(HTTPHarness, unittest.TestCase):
         self.assertEqual((status, body['error']['code']), (409, 'artifact_unavailable'))
         status, _, body = self.call(server, 'GET', '/v1/attempts/' + self.ids['attempts']['compare.c'])
         self.assertEqual((status, body['data']['raw_tag']), (200, 'DiffPgmOut'))
+
+    def test_large_artifact_preview_and_download_use_retained_digest(self):
+        test = ['large-evidence', 'run', 'case', 'original']
+        data = b'large fixture\n' * 700000
+        batch = Batch()
+        batch.add('campaign', test[:1], {'label': 'Large evidence'})
+        batch.add('run', test[:2], {'state': 'completed', 'totals': [1, 0, 1]})
+        batch.add('test', [test[0], test[2]], {'label': 'Large case'})
+        batch.add('attempt', test, {'status': 'failed'})
+        batch.artifact(test, {'large.log': data})
+        self.store.commit('large-fixture', batch.records, batch.objects)
+        server = self.start_server(make_server(0, self.store.root))
+        path = '/v1/artifacts/' + next(iter(batch.objects))
+        status, headers, tail = self.raw(server, path, {'Range': 'bytes=-65536'})
+        self.assertEqual((status, tail), (206, data[-65536:]))
+        self.assertEqual(headers['Content-Range'], f'bytes {len(data)-65536}-{len(data)-1}/{len(data)}')
+        self.assertEqual(self.raw(server, path)[2], data)
+
+    def test_cold_start_with_missing_baseline_keeps_metadata_and_fences_writes(self):
+        other = self.store.export(self.root / 'secondary')
+        baseline = self.store.object_file(self.ids['baseline'])
+        raw = baseline.read_bytes()
+        baseline.unlink()
+        server = self.start_server(make_server(0, self.store.root, enable_replay=True,
+                                              overview_sources=[f'Healthy={other.root}']))
+        attempt = '/v1/attempts/' + self.ids['attempts']['compare.c']
+        self.assertEqual(self.call(server, 'GET', attempt)[0], 200)
+        _, _, body = self.call(server, 'GET', attempt + '/baseline')
+        self.assertTrue(body['data']['original']['unavailable'])
+        _, _, body = self.call(server, 'GET', attempt + '/preservation')
+        self.assertFalse(body['data']['session_available'])
+        self.assertTrue(body['data']['missing'])
+        self.assertIn(b'Current store is read-only', self.raw(server, '/run-matrix')[2])
+        self.assertEqual(self.call(server, 'GET', '/sources/1' + attempt)[0], 200)
+        self.assertEqual(self.raw(server, '/all-tests')[0], 200)
+        # Simulate the next committed head arriving from a healthy replica.
+        other.commit("replica-new-head", [{"kind": "annotation", "key": ["fixture-replica"], "version": 1, "data": {}}])
+        _, history = other.history()
+        index = history[-1][0]["sequence"]
+        self.store.journal_file(index).write_bytes(other.journal_file(index).read_bytes())
+        (self.store.root / "head.json").write_bytes((other.root / "head.json").read_bytes())
+        self.assertEqual(self.call(server, 'GET', attempt)[0], 200)
+        self.assertIn(b'Current store is read-only', self.raw(server, '/run-matrix')[2])
+        headers = {'Authorization': 'Bearer ' + server.intent_policy.client_token}
+        status, _, body = self.call(server, 'POST', attempt + '/session', headers=headers)
+        self.assertEqual((status, body['error']['code']), (503, 'store_read_only'))
+        baseline.write_bytes(raw)
+        _, _, body = self.call(server, 'GET', attempt + '/baseline')
+        self.assertFalse(body['data']['original'].get('unavailable', False))
+        self.assertNotIn(b'Current store is read-only', self.raw(server, '/run-matrix')[2])
 
     def test_opt_in_legacy_link_is_explicit_and_primary_store_only(self):
         other = self.store.export(self.root / 'secondary')

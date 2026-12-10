@@ -108,6 +108,18 @@
       </div>
       <p id="session-help" class="comparison-note">Open the original captured failure in a private workspace. This does not rerun the test or change its result.</p>
       <p id="standalone-help" class="comparison-note"></p>
+      <section id="native-rerun" aria-labelledby="native-rerun-heading" hidden>
+        <h4 id="native-rerun-heading">Rerun selected test</h4>
+        <p>Review a new attempt using the saved inputs and baseline. The new result links back to this attempt.</p>
+        <form id="native-rerun-form">
+          <label>Optimization <select id="native-rerun-opt"><option value="">Saved level</option><option value="0">-O0</option><option value="1">-O1</option><option value="2">-O2</option><option value="3">-O3</option></select></label>
+          <label>Compiler flags <input id="native-rerun-flags" maxlength="180"></label>
+          <div class="actions"><button type="submit">Preview rerun</button>
+            <button id="native-rerun-submit" type="button" disabled>Queue rerun</button></div>
+        </form>
+        <pre id="native-rerun-preview" hidden></pre>
+        <p id="native-rerun-status" role="status"></p>
+      </section>
       <section id="h20-replay" aria-labelledby="h20-replay-heading" hidden>
         <h4 id="h20-replay-heading">H20 replay</h4>
         <p id="h20-replay-help">Queue a new Slurm reservation using the saved test inputs and baseline.</p>

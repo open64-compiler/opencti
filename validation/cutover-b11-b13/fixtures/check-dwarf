@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+/usr/bin/readelf --debug-dump=info -- ./debug > debug-info.txt
+/usr/bin/awk '
+    /DW_TAG_subprogram/ { function_entry = 1; next }
+    /DW_TAG_/           { function_entry = 0 }
+    function_entry && /DW_AT_name[[:space:]]*:/ && /opencti_debug_marker$/ { found = 1 }
+    END {
+        if (!found) exit 1
+        print "DWARF subprogram: opencti_debug_marker"
+    }
+' debug-info.txt > debug-report.txt

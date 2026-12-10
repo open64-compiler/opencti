@@ -1,4 +1,8 @@
 "use strict";
+let nativeRerun = null;
+const rerunForm = () => get("native-rerun-form");
+const rerunFlags = () => get("native-rerun-flags");
+const rerunSubmit = () => get("native-rerun-submit");
 const get = (id) => document.getElementById(id);
 const input = (name) => get(name);
 const campaign = input("campaign"), run = input("run");
@@ -360,6 +364,11 @@ async function loadDetail(id) {
     launch.disabled = true;
     launchId = "";
     h20ReplaySelection = null;
+    nativeRerun = null;
+    get("native-rerun").hidden = true;
+    rerunForm().reset();
+    clearRerunPreview();
+    get("native-rerun-status").textContent = "";
     get("h20-replay").hidden = true;
     h20ReplayButton.disabled = true;
     get("h20-replay-result").replaceChildren();
@@ -403,6 +412,9 @@ async function loadDetail(id) {
     addField(fields, "Run state", parent?.presentation?.label || parent?.state);
     addField(fields, "Test", attempt.test);
     addField(fields, "Attempt", id);
+    addField(fields, "Rerun of attempt", attempt.rerun_of_attempt);
+    if (attempt.native_rerun && !sourcePrefix)
+        void openNativeRerun(id, request);
     addField(fields, "Compiler", parent?.compiler);
     addField(fields, "Worker image", parent?.worker_image);
     addField(fields, "Options", parent?.options ? Object.entries(parent.options).map(([key, value]) => `${key}=${value}`).join(" · ") : undefined);
@@ -416,6 +428,16 @@ async function loadDetail(id) {
         annotationEditor.hidden = true;
     }
     addField(fields, "Result tag", attempt.raw_tag);
+    if (attempt.failure_signature)
+        addField(fields, "Failure signature", `v${attempt.failure_signature.version} · ${attempt.failure_signature.sha256}`);
+    if (attempt.crash) {
+        addField(fields, "Crash signal", attempt.crash.signal);
+        addField(fields, "Core capture", attempt.crash.artifact || attempt.crash.unavailable?.replaceAll("_", " "));
+        addField(fields, "Crash executable", [attempt.crash.compiler.path, attempt.crash.compiler.sha256].filter(Boolean).join(" · "));
+    }
+    if (attempt.matched_failure_rule) {
+        addField(fields, "Matched failure rule", attempt.matched_failure_rule.reason + " · " + attempt.matched_failure_rule.reviewer);
+    }
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
     if (attempt.remote) {
@@ -460,10 +482,11 @@ async function loadDetail(id) {
         bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
     else if (!preservation.session_available)
         bullet("requirements", "Terminal binding unavailable for this attempt.");
-    for (const phase of phases.items) {
+    for (const phase of [...phases.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
-        bullet("phases", phase.phase + recipe + outcome);
+        const elapsed = phase.elapsed_ms === undefined ? "" : " · " + (phase.elapsed_ms / 1000).toFixed(3) + " s elapsed";
+        bullet("phases", phase.phase + recipe + outcome + elapsed);
     }
     if (phases.next_offset !== null)
         bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");
@@ -527,6 +550,64 @@ function renderH20Replay(replay) {
     for (const problem of replay.problems)
         bullet("h20-replay-problems", problem);
 }
+function clearRerunPreview() {
+    if (nativeRerun)
+        nativeRerun.review = "";
+    rerunSubmit().disabled = true;
+    get("native-rerun-preview").hidden = true;
+}
+async function openNativeRerun(id, request) {
+    const url = "/v1/attempts/" + id + "/native-rerun";
+    const preview = await api(url).catch(() => null);
+    if (request !== detailRequest || !preview)
+        return;
+    nativeRerun = { url, ticket: crypto.randomUUID().replaceAll("-", ""), review: "" };
+    rerunFlags().value = preview.flags;
+    rerunFlags().disabled = !preview.editable;
+    input("native-rerun-opt").disabled = !preview.editable;
+    get("native-rerun").hidden = false;
+}
+async function sendNativeRerun(action) {
+    const selected = nativeRerun, request = detailRequest;
+    if (!selected || (action === "submit" && !selected.review))
+        return;
+    const flags = rerunFlags().value, optimization = input("native-rerun-opt").value;
+    const status = get("native-rerun-status");
+    const review = selected.review;
+    clearRerunPreview();
+    status.textContent = action === "preview" ? "Checking recipe…" : "Queuing rerun…";
+    try {
+        const response = await api(selected.url, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ action, optimization, flags, review, request_id: selected.ticket }),
+        });
+        if (request !== detailRequest)
+            return;
+        if (action === "submit") {
+            status.replaceChildren("Rerun queued. ", link("View submission", "/run-matrix?submission=" + response.id));
+            selected.ticket = crypto.randomUUID().replaceAll("-", "");
+        }
+        else if (flags === rerunFlags().value && optimization === input("native-rerun-opt").value) {
+            const output = get("native-rerun-preview");
+            output.textContent = [response.test, "Image " + response.image, "Master " + (response.baseline || "none"),
+                ...response.phases.flatMap(phase => [phase.name, ...phase.argv.map(argv => JSON.stringify(argv))])].join("\n");
+            output.hidden = false;
+            selected.review = response.review;
+            rerunSubmit().disabled = false;
+            status.textContent = "Recipe ready for review.";
+        }
+        else {
+            status.textContent = "Options changed. Preview again.";
+        }
+    }
+    catch (error) {
+        if (request === detailRequest)
+            status.textContent = error instanceof Error ? error.message : "Rerun request failed.";
+    }
+}
+rerunForm().addEventListener("input", clearRerunPreview);
+rerunForm().addEventListener("submit", event => { event.preventDefault(); void sendNativeRerun("preview"); });
+rerunSubmit().addEventListener("click", () => { void sendNativeRerun("submit"); });
 async function submitH20Replay() {
     if (!h20ReplaySelection)
         return;

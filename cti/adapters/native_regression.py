@@ -5,12 +5,17 @@ import posixpath
 import re
 import shlex
 
+from .regression_suite import Extension
 from .regression_catalog import fail, path_name, raw_option, stem_of
-from ..snapshots import INPUT_ROOT
+from ..snapshots import INPUT_ROOT, OUTPUT_ROOT
 
 FAILURES = {'compile': ('CompileErr', 'LongCompilation'), 'link': ('LinkErr', 'LongLinking'),
             'run': ('ExecErr', 'LongExec'), 'compare': ('CompareInternalError', 'LongExec'),
-            'setup': ('PreRunHookError', 'LongExec'), 'collect': ('CollectionError', 'LongExec')}
+            'setup': ('PreRunHookError', 'LongExec'), 'aux-build': ('AuxiliaryBuildError', 'LongCompilation'),
+            'post-run': ('PostRunHookError', 'LongExec'), 'collect': ('CollectionError', 'LongExec'),
+            'pgo-instrument': ('CompileErr', 'LongCompilation'), 'pgo-link': ('LinkErr', 'LongLinking'),
+            'pgo-train': ('ProfileTrainingError', 'LongExec'), 'pgo-save': ('CollectionError', 'LongExec')}
+PGO_PHASES = ('pgo-instrument', 'pgo-link', 'pgo-train', 'pgo-save')
 
 
 def stage(name, commands, seconds, mode='checked', **fields):
@@ -24,6 +29,7 @@ class Options:
         self.values = test['options']
         self.identity = test['id']
         self.compiler_flags = test.get('launch_flags', ())
+        self.timeout_cap = test.get('phase_timeout_seconds', 25)
 
     def value(self, name, default=''):
         return raw_option(self.values, name, default)
@@ -43,11 +49,11 @@ class Options:
             match = re.fullmatch(r'-s\s*(\d+)', limit)
             if not match or int(match[1]) <= 0:
                 fail('unsupported_timeout', f'{self.identity}: unsupported LIMIT_OPTIONS')
-            return min(25, int(match[1]))
+            return min(self.timeout_cap, int(match[1]))
         minutes = self.value('TIME_LIMIT', '1')
         if not minutes.isdigit() or not int(minutes):
             fail('invalid_timeout', f'{self.identity}: expected a positive integer TIME_LIMIT')
-        return min(25, int(minutes) * 60)
+        return min(self.timeout_cap, int(minutes) * 60)
 
     def flags(self):
         data = self.value('DATA_MODE')
@@ -131,6 +137,59 @@ def output_comparison(test, entries, opts, output, stem, timeout, baseline, *, n
     return stage('compare', commands, timeout, 'compare', suffix='compare-out', difference='DiffPgmOut')
 
 
+def qualified_comparison(phase, filters, output, master):
+    previous = output
+    commands = []
+    for index, helper_path in enumerate(filters, 1):
+        filtered = f'{output}.filter-{index}'
+        commands.append(['/bin/bash', '-ec', '"$1" "$2" > "$3"', 'opencti-filter', helper_path, previous, filtered])
+        previous = filtered
+    commands.append(['/bin/bash', '-c', 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$3"',
+                     'opencti-diff', previous, master, output + '.diff'])
+    return {**phase, 'argv': commands, 'mode': 'filtered_compare'}
+
+
+def gcc_pgo(test, opts, files, stem, objects, phases):
+    """A single-source GCC instrument, train and use workflow."""
+    if (objects != [stem + '.o'] or [phase['name'] for phase in phases] != ['compile', 'link', 'run', 'compare']
+            or any(phase['mode'] != 'checked' for phase in phases[:3]) or phases[2].get('stdin')
+            or opts.value('FLOW_DATA')):
+        fail('unsupported_pgo_case', f'{test["id"]}: GCC PGO needs one checked C build, run and comparison without redirected stdin')
+    compile_phase, link, run, _ = phases
+    compile_argv = compile_phase['argv'][0]
+    link_argv = link['argv'][0]
+    if any(flag.startswith(('-fprofile', '-fauto-profile', '-fbranch-probabilities', '-ftest-coverage',
+                            '-fcoverage', '-fcondition-coverage', '-fpath-coverage')) or flag == '--coverage'
+           for flag in compile_argv[1:] + link_argv[1:]):
+        fail('unsupported_pgo_case', f'{test["id"]}: profile instrumentation belongs to the declared stages')
+    directory = stem + '.pgo-data'
+    profile = f'{directory}/{stem}.gcda'
+    saved = [stem + '.pgo-instrumented', stem + '.pgo-instrumented.o']
+    generated = {directory, *saved, stem + '.pgo-training.out', *(f'{stem}.{name}.sh' for name in PGO_PHASES)}
+    if generated & {destination for _, destination in files}:
+        fail('source_collision', f'{test["id"]}: staged file overlaps PGO evidence')
+    generate = '-fprofile-generate=' + directory
+    use = '-fprofile-use=' + directory
+    path_prefix = f'-fprofile-prefix-path={OUTPUT_ROOT}/work/{test["unit"]}'
+
+    def with_flags(argv, *flags):
+        return [argv[0], *flags, *argv[1:]]
+
+    compile_phase['argv'] = [with_flags(compile_argv, use, path_prefix, '-Werror=missing-profile', '-Werror=coverage-mismatch')]
+    compile_phase['outputs'] = objects
+    link['argv'] = [with_flags(link_argv, use)]
+    link['outputs'] = [stem]
+    seconds = opts.timeout()
+    prefix = [
+        stage('pgo-instrument', [with_flags(compile_argv, generate, path_prefix)], seconds, compiler_phase=True, outputs=objects),
+        stage('pgo-link', [with_flags(link_argv, generate)], seconds, outputs=[stem]),
+        stage('pgo-train', run['argv'], seconds, output=stem + '.pgo-training.out', outputs=[profile]),
+        stage('pgo-save', [['/bin/cp', '--', stem, saved[0]], ['/bin/cp', '--', objects[0], saved[1]]],
+              seconds, outputs=saved),
+    ]
+    return prefix + phases
+
+
 def regression_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
@@ -138,6 +197,12 @@ def regression_recipe(test, entries, *, native_only=False):
     files = [[item['path'], PurePosixPath(item['path']).name] for item in test['sources'] + test['auxiliary']]
     if len({dest for _, dest in files}) != len(files):
         fail('source_collision', f'{test["id"]}: duplicate work file basename')
+    declared = Extension(test, entries, files) if test.get('regression_extension') else None
+    if declared and not native_only:
+        declared.invalid('requires native-only options')
+    if declared and (opts.value('ALT_LINK_COMPILER') or opts.value('RUN_TESTS_EXEC_EXTENSION')
+                     or opts.value('OUTPUT_MASTER_SUFFIX', 'out') != 'out'):
+        declared.invalid('use the declared compiler for linking and the standard executable and output names')
     if opts.value('SIMULATOR') or opts.value('TEST_AUXMODDIR') or any(opts.value(key) for key in (
             'PRE_RUN_HOOKS', 'POST_RUN_HOOKS', 'PRE_COMPILE_HOOKS', 'RUN_TESTS_HOOKS',
             'PRE_ITERATION_HOOKS', 'POST_ITERATION_HOOKS')):
@@ -163,11 +228,69 @@ def regression_recipe(test, entries, *, native_only=False):
     mode = 'negative' if opts.yes('CT_NEG') else 'checked'
     if not opts.yes('CT_CHECK_EXIT', True):
         fail('unsupported_regression', f'{test["id"]}: disabled compile exit checks require the legacy route')
-    phases = [stage('compile', compile_commands, timeout, mode, unexpected='CompileBadPass')]
-    if mode == 'negative':
-        return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases}
+    phases = []
     baseline = {}
+    filters = []
+    post_run = None
+    if declared:
+        pre_compile = declared.hook('pre_compile')
+        post_run = declared.hook('post_run')
+        auxiliary = declared.auxiliary()
+        filters = declared.filters()
+        diagnostic = declared.diagnostic()
+        reserved = {dest for _, dest in files} | set(objects) | {stem}
+        work_outputs = {stem + suffix for suffix in ('.env', '.err', '.err.master', '.out', '.out.master',
+                        '.out.diff', '.out.1', '.out.2')}
+        work_outputs.update(f'{stem}.{suffix}.sh' for suffix in ('setup', 'aux-build', 'compile', 'link',
+                                                                'run', 'post-run', 'compare-out'))
+        work_outputs.update(f'{stem}.out.filter-{number}' for number in range(1, len(filters) + 1))
+        if work_outputs & reserved or {stem} & {destination for _, destination in files}:
+            declared.invalid('staged files collide with generated commands or evidence')
+        for hook in (pre_compile, post_run):
+            if hook:
+                _, generated = hook
+                if any(name in reserved or name.startswith(stem + '.') for name in generated):
+                    declared.invalid('hook output collides with a captured input or reserved test file')
+                reserved.update(generated)
+        if pre_compile:
+            argv, generated = pre_compile
+            phases.append(stage('setup', [argv], timeout, outputs=generated))
+        if auxiliary:
+            targets = [stem_of(name) + '.o' for name in auxiliary]
+            if any(target in reserved for target in targets):
+                declared.invalid('auxiliary object collides with a work file')
+            compiler = compile_commands[0][0]
+            commands = [[compiler, *opts.tokens('CC_OPTIONS'), *flags, '-c', *include, './' + name, '-o', target]
+                        for name, target in zip(auxiliary, targets)]
+            phases.append(stage('aux-build', commands, timeout, outputs=targets, compiler_phase=True))
+            objects.extend(targets)
+        if diagnostic:
+            if (len(compile_commands) != 1 or post_run or filters or mode != 'checked'
+                    or test.get('compile_only') or opts.yes('CT_DIFF')):
+                declared.invalid('diagnostic comparison needs one primary compile and no runtime comparison')
+            source, exit_code = diagnostic
+            master = stem + '.err.master'
+            if master in reserved:
+                declared.invalid('diagnostic baseline collides with a work file')
+            baseline[master] = source
+            phases.append(stage('compile', compile_commands, timeout, 'diagnostic_baseline', compiler_phase=True,
+                                diagnostic={'baseline': master, 'exit_code': exit_code}))
+            return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(),
+                    'baseline': baseline, 'phases': phases}
+    phases.append(stage('compile', compile_commands, timeout, mode, unexpected='CompileBadPass',
+                        **({'compiler_phase': True} if declared else {})))
+    if test.get('compile_only') and mode == 'checked':
+        phases[-1]['outputs'] = objects
+    if mode == 'negative' or test.get('compile_only'):
+        if declared and declared.spec.get('pgo'):
+            declared.invalid('GCC PGO requires a checked runtime comparison')
+        if declared and (post_run or filters):
+            declared.invalid('runtime hooks and filters require a runnable case')
+        return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases}
     run = opts.yes('RUN_TESTS', True)
+    if declared and ((post_run and not run) or (filters and (
+            not run or not opts.yes('OUTPUT_COMPARE', True) or opts.yes('RUN_TESTS_NEG')))):
+        declared.invalid('runtime hooks and filters require their corresponding execution and comparison phases')
     extension = opts.value('RUN_TESTS_EXEC_EXTENSION')
     binary = path_name(stem + ('.' + extension if extension else ''))
     if opts.yes('LINK_TESTS', True):
@@ -197,7 +320,17 @@ def regression_recipe(test, entries, *, native_only=False):
         phases.append(stage('run', [['./' + binary, *opts.tokens('RUN_OPTIONS')]], timeout, mode,
                             output=output, stdin=bool(stdin), pad=opts.yes('RUN_TESTS_PAD_OUTPUT', True),
                             echo_exit=opts.yes('RUN_TESTS_ECHO_EXIT'), unexpected='ExecBadPass'))
+        if post_run:
+            argv, generated = post_run
+            phases.append(stage('post-run', [argv], timeout, outputs=generated))
         if opts.yes('OUTPUT_COMPARE', True) and not opts.yes('RUN_TESTS_NEG'):
-            phases.append(output_comparison(test, entries, opts, output, stem, timeout, baseline,
-                                            native_only=native_only))
+            comparison = output_comparison(test, entries, opts, output, stem, timeout, baseline,
+                                           native_only=native_only)
+            if declared and not comparison['argv']:
+                fail('missing_regression_dependency', f'{test["id"]}: required output baseline')
+            if filters:
+                comparison = qualified_comparison(comparison, filters, output, stem + ".out.master")
+            phases.append(comparison)
+    if declared and declared.spec.get('pgo'):
+        phases = gcc_pgo(test, opts, files, stem, objects, phases)
     return {'unit': unit, 'stem': stem, 'files': files, 'baseline': baseline, 'environment': environment, 'phases': phases}

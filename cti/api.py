@@ -18,6 +18,7 @@ class Payload:
     content_type: str
     status: int = HTTPStatus.OK
     headers: tuple = ()
+    stream_length: Optional[int] = None
 
 
 class APIError(ValueError):
@@ -111,18 +112,33 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_payload(Payload(raw, "application/json", status, extra))
 
     def send_payload(self, payload):
-        self.send_response(payload.status)
-        self.send_header("Content-Type", payload.content_type)
-        self.send_header("Content-Length", str(len(payload.data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in payload.headers:
-            self.send_header(name, value)
-        if payload.status == HTTPStatus.UNAUTHORIZED:
-            self.send_header("WWW-Authenticate", 'Bearer realm="OpenCTI"')
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(payload.data)
+        is_stream = payload.stream_length is not None
+        try:
+            self.send_response(payload.status)
+            self.send_header("Content-Type", payload.content_type)
+            self.send_header("Content-Length", str(payload.stream_length if is_stream else len(payload.data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in payload.headers:
+                self.send_header(name, value)
+            if payload.status == HTTPStatus.UNAUTHORIZED:
+                self.send_header("WWW-Authenticate", 'Bearer realm="OpenCTI"')
+            self.end_headers()
+            if self.command != "HEAD":
+                if is_stream:
+                    remaining = payload.stream_length
+                    while remaining:
+                        block = payload.data.read(min(remaining, 256 * 1024))
+                        if not block:
+                            self.close_connection = True
+                            break
+                        self.wfile.write(block)
+                        remaining -= len(block)
+                else:
+                    self.wfile.write(payload.data)
+        finally:
+            if is_stream:
+                payload.data.close()
 
     def problem(self, status, code, message, allow=()):
         self.send_json(status, {"version": API_VERSION, "error": {"code": code, "message": message}}, allow)

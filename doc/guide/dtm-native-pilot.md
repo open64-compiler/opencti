@@ -22,7 +22,7 @@ The check builds and starts the actual Java scheduler. It verifies a comparison 
 
 Use a dedicated Linux account and a private, canonical spool path owned by that account. Compile the Java sources in `dtm/src` into a scratch classes directory. Start `dTMServer -config=/absolute/pilot.xml -native-pilot-root=/absolute/spool` with those classes on the Java classpath. The [validation driver](../../validation/dtm-native-pilot/check.py) shows the complete XML configuration and Java command. Keep the scheduler, client and worker in the same isolated Linux environment.
 
-The configuration uses host `127.0.0.1`, one worker with one CPU in the `Default` pool, Linux and the worker's machine architecture (for example `aarch64`), and the `native` service. Set `dtmhome` to the checkout's `dtm` directory and use the fixed launcher in `dtm/bin`. Disable the Performance pool and reserve a separate port for this scheduler. The pilot uses the local worker launcher directly and skips the legacy load monitor, performance scheduler and Perl maintenance jobs. Use an isolated loopback namespace. The legacy wire protocol relies on that isolation for access control.
+The configuration uses host `127.0.0.1` and one worker with one to four configured CPU slots in the `Default` pool, Linux and the worker's machine architecture (for example `aarch64`), and the `native` service. Set `dtmhome` to the checkout's `dtm` directory and use the fixed launcher in `dtm/bin`. Disable the Performance pool and reserve a separate port for this scheduler. The pilot uses the local worker launcher directly and skips the legacy load monitor, performance scheduler and Perl maintenance jobs. Use an isolated loopback namespace. The legacy wire protocol relies on that isolation for access control.
 
 Set `spool` and `port` to your scheduler configuration. Choose a new ticket for each attempt. Run these commands from the checkout on the worker:
 
@@ -55,4 +55,16 @@ Java acknowledges the cancellation request. A running attempt reaches `cancelled
 - The client records the scheduler's group and task identity before telling Java to queue it. A repeat submission of the same ticket returns the existing attempt. If the connection drops before the queue acknowledgement, `submission_uncertain` preserves the identity for inspection and prevents automatic resubmission.
 - The worker acknowledges transport independently of the test verdict. For example, a correctly captured `DiffPgmOut` reaches Java as a successful delivery. A Java transport retry can acknowledge a completed capture but cannot rewrite an existing worker workspace.
 - Collection verifies the archive and recipe digests and creates an immutable result-store transaction. A second collection of the same attempt returns that transaction. Replay uses stored objects and a new writable directory.
-- The pilot uses the Linux system compiler and one fixed regression case. It exercises single-slot scheduling, same-worker cancellation, collection, and replay. Remote dTM workers, multiple slots, scheduler restart recovery, a provider adapter, and dashboard submission are outside this pilot's scope. A lost worker may leave an attempt without a terminal observation. The replay check compares platform and executable fingerprints within the validation image, with no promise of dependency closure across arbitrary Linux images.
+- The pilot uses the Linux system compiler and one fixed regression case. It exercises single-slot scheduling, same-worker cancellation, collection, and replay. Remote dTM workers, Java scheduler restart recovery, a provider adapter, and dashboard submission are outside this pilot's scope. A lost worker may leave an attempt without a terminal observation. The replay check compares platform and executable fingerprints within the validation image, with no promise of dependency closure across arbitrary Linux images.
+
+## Qualify concurrent CPU slots
+
+Pass **--two-slots** after the Docker validation image name. The validation
+driver admits one additional registered case, **peer.c**, checks that both
+execute concurrently, cancels only the named active ticket, and collects the
+peer result after reconnecting from a fresh Python client. The site owns
+worker enrollment, health, daemon recovery and shared-machine fairness. Use
+the site batch scheduler for general CPU workloads that need its resource
+and scheduling policies.
+
+See the [two-slot evidence](../../validation/cutover-followup/dtm-two-slots.json).

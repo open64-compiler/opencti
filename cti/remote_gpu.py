@@ -191,6 +191,45 @@ def lookup(records, kind, key):
     return next((item for item in reversed(records) if item["kind"] == kind and item["key"] == key), None)
 
 
+def fetch_artifact(backend, plan, cache, name, spec):
+    digest, size = spec["sha256"], spec["size"]
+    path = cache / digest
+    try:
+        raw = worker.read(path, worker.ARTIFACT_LIMIT)
+        if len(raw) == size and sha256(raw) == digest:
+            return raw
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    if size <= worker.FILE_LIMIT:
+        raw = backend.transfer(plan, "fetch", name, digest)
+        parts = []
+    else:
+        parts = []
+        for start in range(0, size, worker.CHUNK_SIZE):
+            length = min(worker.CHUNK_SIZE, size - start)
+            part = cache / f"{digest}.{start}"
+            try:
+                data = worker.read(part, worker.CHUNK_SIZE)
+            except FileNotFoundError:
+                data = b""
+            if len(data) != length:
+                data = backend.transfer(plan, "fetch-range", name, digest, str(start), str(length))
+                if len(data) != length:
+                    raise TransportError("Remote artifact range has the wrong length")
+                atomic_write(part, data)
+            parts.append(part)
+        raw = b"".join(worker.read(part, worker.CHUNK_SIZE) for part in parts)
+    if sha256(raw) != digest or len(raw) != size:
+        for part in parts:
+            part.unlink(missing_ok=True)
+        raise TransportError("collected artifact does not match its manifest")
+    atomic_write(path, raw)
+    for part in parts:
+        part.unlink(missing_ok=True)
+    return raw
+
+
 class RemoteGpu:
     def __init__(self, store, backend_factory=SshBackend):
         self.store = store
@@ -379,9 +418,9 @@ class RemoteGpu:
                 raise ValueError("unexpected collection members")
             available = [spec for spec in manifest.values() if spec is not None]
             if (any(not isinstance(spec, dict) or set(spec) != {"size", "sha256"}
-                    or type(spec["size"]) is not int or not 0 <= spec["size"] <= worker.FILE_LIMIT
+                    or type(spec["size"]) is not int or not 0 <= spec["size"] <= worker.ARTIFACT_LIMIT
                     or not worker.DIGEST.fullmatch(spec["sha256"]) for spec in available)
-                    or sum(spec["size"] for spec in available) > 4 * worker.FILE_LIMIT):
+                    or sum(spec["size"] for spec in available) > worker.COLLECTION_LIMIT):
                 raise ValueError("invalid artifact lengths or digests")
         except (KeyError, TypeError, ValueError) as exc:
             raise TransportError("invalid remote collection manifest") from exc
@@ -392,17 +431,7 @@ class RemoteGpu:
         for remote_name, spec in manifest.items():
             if spec is None:
                 continue
-            digest = spec["sha256"]
-            path = cache / digest
-            try:
-                raw = worker.read(path)
-            except FileNotFoundError:
-                raw = backend.transfer(plan, "fetch", remote_name, digest)
-            if sha256(raw) != digest or len(raw) != spec["size"]:
-                raise TransportError("collected artifact does not match its manifest")
-            if not path.exists():
-                atomic_write(path, raw)
-            files[names[remote_name]] = raw
+            files[names[remote_name]] = fetch_artifact(backend, plan, cache, remote_name, spec)
 
         state = snapshot["state"]
         expected = {"stdout.log", "stderr.log"} if job else set()

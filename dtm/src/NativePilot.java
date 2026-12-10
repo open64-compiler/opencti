@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Vector;
 
-/** Opt-in, loopback-only scheduler lane for the single native regression pilot. */
+/** Opt-in, loopback-only scheduler lane for the registered native regression pilot. */
 final class NativePilot
 {
    static final String UNIT = "Regression/NativePilot";
@@ -30,9 +30,9 @@ final class NativePilot
             || TestMachine.allMachines.size() != 1)
          throw new IllegalArgumentException("Native pilot requires one loopback worker and no performance pool");
       worker = TestMachine.allMachines.firstElement();
-      if (!HOST.equals(worker.name()) || worker.numberCpus() != 1 || Pool.get("Default") == null
+      if (!HOST.equals(worker.name()) || worker.numberCpus() < 1 || worker.numberCpus() > 4 || Pool.get("Default") == null
             || Pool.get("Default").getMachine(HOST) != worker)
-         throw new IllegalArgumentException("Native pilot requires one slot in the Default pool on 127.0.0.1");
+         throw new IllegalArgumentException("Native pilot requires one to four slots in the Default pool on 127.0.0.1");
       Path launcher = Paths.get(dTMConfig.dtmHomeDir(), "bin", "dtm-native-worker");
       if (!launcher.toString().matches("/[a-zA-Z0-9_./-]+") || !Files.isExecutable(launcher))
          throw new IllegalArgumentException("The installed Python worker launcher is unavailable");

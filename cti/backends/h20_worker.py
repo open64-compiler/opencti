@@ -17,6 +17,9 @@ import time
 
 LIMIT = 2 * 1024 * 1024
 FILE_LIMIT = 1024 * 1024
+ARTIFACT_LIMIT = 16 * FILE_LIMIT
+COLLECTION_LIMIT = 32 * FILE_LIMIT
+CHUNK_SIZE = 256 * 1024
 PACKET = "opencti.remote-gpu-packet/v1"
 FILE = re.compile(r"[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*")
 RID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -183,18 +186,43 @@ def execute(work, expected):
     return 0 if verdict == "passed" else 1
 
 
+def artifact_range(path, start=0, length=0):
+    """Hash a bounded regular artifact and optionally return one verified range."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > ARTIFACT_LIMIT:
+            raise ValueError("Expected a bounded regular remote artifact")
+        if start < 0 or length < 0 or length > CHUNK_SIZE or start + length > before.st_size:
+            raise ValueError("Artifact range exceeds the verified object")
+        checksum = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            block = stream.read(min(remaining, CHUNK_SIZE))
+            if not block:
+                raise ValueError("Remote artifact changed during transfer")
+            checksum.update(block)
+            remaining -= len(block)
+        stream.seek(start)
+        data = stream.read(length)
+        after = os.fstat(stream.fileno())
+        if len(data) != length or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("Remote artifact changed during transfer")
+    return {"size": before.st_size, "sha256": checksum.hexdigest()}, data
+
+
 def manifest(work, names):
     files, total = {}, 0
     for name in names:
         try:
-            data = read(within(work, name))
+            info, _ = artifact_range(within(work, name))
         except FileNotFoundError:
             files[name] = None
             continue
-        total += len(data)
-        if total > 4 * FILE_LIMIT:
+        total += info["size"]
+        if total > COLLECTION_LIMIT:
             raise ValueError("collected evidence exceeds the aggregate size limit")
-        files[name] = {"size": len(data), "sha256": digest(data)}
+        files[name] = info
     return {"files": files}
 
 
@@ -215,6 +243,14 @@ def transfer(argv):
     elif action == "fetch":
         data = read(within(work, args[0]))
         if digest(data) != args[1]:
+            raise ValueError("artifact digest changed during transfer")
+        sys.stdout.buffer.write(data)
+    elif action == "fetch-range":
+        name, expected, offset, length = args
+        if not DIGEST.fullmatch(expected) or not re.fullmatch(r"[0-9]{1,8}", offset) or not re.fullmatch(r"[0-9]{1,8}", length):
+            raise ValueError("Invalid artifact range request")
+        info, data = artifact_range(within(work, name), int(offset), int(length))
+        if info["sha256"] != expected:
             raise ValueError("artifact digest changed during transfer")
         sys.stdout.buffer.write(data)
     elif action in {"ack", "cleanup"}:

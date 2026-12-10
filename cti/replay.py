@@ -3,6 +3,7 @@
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
+import posixpath
 import shlex
 import sqlite3
 import subprocess
@@ -16,10 +17,11 @@ from tools.cti_session.dashboard import TERMINAL_SCRIPT
 from tools.cti_session.portable import bundle_bytes, document
 
 from .adapters import native_dsl
+from .adapters.native_regression import PGO_PHASES
 from .api import APIError, Payload
 from .ingest import BINARY_LIMIT, ROOT, archive_files, row
 from .records import StoreError
-from .snapshots import Entry, INPUT_ROOT, OUTPUT_ROOT, archive_entries, file_bytes, pack, test_paths
+from .snapshots import Entry, INPUT_ROOT, OUTPUT_ROOT, archive_entries, file_bytes, link_destination, pack, test_paths, work_links
 from .store import canonical, sha256
 
 BASELINE = "/tmp/opencti/replay-baseline"
@@ -54,34 +56,43 @@ def portable_sources(records):
             yield key, plan, roles
 
 
-def work_packet(raw, unit, stem, sources, *, master=True, dsl=False):
+def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None, dsl=False, capture_limit=BINARY_LIMIT):
     prefix = f"work/{unit}/"
-    entries = {name: data for name, data in archive_files(raw).items() if name.startswith(prefix) or name == "work/TMEnv"}
+    links = work_links(raw)
+    entries = {name: data for name, data in archive_files(raw, links, max_bytes=capture_limit).items() if name.startswith(prefix) or name == "work/TMEnv"}
     saved_env = f"{prefix}{stem}.env"
     if saved_env not in entries:
         raise SessionError("The original Test Manager environment is unavailable")
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
         modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
-    entries.pop(prefix + stem + ".out.master", None)
+    baseline_workfile = baseline_workfile or stem + ".out.master"
+    entries.pop(prefix + baseline_workfile, None)
     for filename, source in sources.items():
         name = prefix + filename
-        entries[name] = source.data
-        modes.setdefault(name, source.mode)
+        if source.link is not None:
+            entries.pop(name, None)
+            links[name] = source.link
+        else:
+            links.pop(name, None)
+            entries[name] = source.data
+            modes.setdefault(name, source.mode)
     entries[prefix + "opencti-replay.env"] = (
         f"export OPENCTI_DEPENDENCIES={INPUT_ROOT}/dependencies\n"
         f"export OPENCTI_INITIAL_WORK={INPUT_ROOT}/initial-work\n"
         f". ./{stem}.env\n"
     ).encode()
-    work = BytesIO(pack({name: Entry(modes.get(name, 0o644), data) for name, data in entries.items()}))
+    records = {name: Entry(modes.get(name, 0o644), data) for name, data in entries.items()}
+    records.update({name: Entry(0o777, None, link) for name, link in links.items() if name.startswith(prefix)})
+    work = BytesIO(pack(records))
     if master:
         with tarfile.open(fileobj=work, mode="a") as archive:
-            alias = tarfile.TarInfo(prefix + stem + ".out.master")
+            alias = tarfile.TarInfo(prefix + baseline_workfile)
             alias.type = tarfile.SYMTYPE
             alias.linkname = BASELINE + "/expected.out"
             archive.addfile(alias)
     phases = {}
     candidates = ((name, (name,)) for name in native_dsl.PHASES) if dsl else (
-        ("compile", ("setup", "compile", "link")), ("run", ("run",)), ("compare", ("compare-out",)))
+        ("compile", ("setup", "aux-build", *PGO_PHASES, "compile", "link")), ("run", ("run", "post-run")), ("compare", ("compare-out",)))
     for phase, suffixes in candidates:
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
         if scripts:
@@ -90,13 +101,20 @@ def work_packet(raw, unit, stem, sources, *, master=True, dsl=False):
 
 
 def payload(store, attempt_id, plan, roles):
-    inputs = archive_entries(store.read_object(roles["inputs.tar"], max_bytes=BINARY_LIMIT))
+    inputs = archive_entries(store.read_object(roles["inputs.tar"], max_bytes=BINARY_LIMIT), allow_links=True)
     baseline = store.read_object(roles["expected.out"], max_bytes=BINARY_LIMIT) if "expected.out" in roles else None
     native = "files" in plan
     if native:
         unit, stem, master = plan["unit"], plan["stem"], plan.get("baseline_path")
-        sources = {destination: inputs[source] for source, destination in plan["files"]
-                   if inputs[source].data is not None}
+        staged = dict(plan["files"])
+        sources = {}
+        for source, destination in staged.items():
+            entry = inputs[source]
+            if entry.link is not None:
+                target = staged[link_destination(source, entry.link)]
+                entry = Entry(entry.mode, entry.data, posixpath.relpath(target, posixpath.dirname(destination) or "."))
+            if entry.data is not None:
+                sources[destination] = entry
     else:
         unit, filename, source, master = test_paths(plan["test"])
         stem = Path(filename).stem
@@ -104,9 +122,12 @@ def payload(store, attempt_id, plan, roles):
     expected = file_bytes(inputs, master) if master is not None else b""
     if baseline is not None and expected != baseline:
         raise SessionError("Original replay baseline does not match the retained input packet")
-    raw = store.read_object(roles["results.tar"], max_bytes=BINARY_LIMIT)
+    capture_limit = plan.get("capture_limit", BINARY_LIMIT)
+    raw = store.read_object(roles["results.tar"], max_bytes=capture_limit)
     dsl = plan.get("dsl")
-    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None, dsl=dsl is not None)
+    work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None,
+                               baseline_workfile=plan.get("baseline_workfile"), dsl=dsl is not None,
+                               capture_limit=capture_limit)
     blobs = {}
     trees = []
 

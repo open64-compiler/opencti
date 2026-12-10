@@ -1,0 +1,54 @@
+{
+  "platform": "linux/arm64",
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "perl_on_path": false,
+  "image_id": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+  "case_results": {
+    "pass.c": [
+      "passed",
+      "SuccessExec"
+    ],
+    "mismatch.c": [
+      "failed",
+      "DiffPgmOut"
+    ],
+    "diagnostic.c": [
+      "passed",
+      "SuccessExec"
+    ],
+    "diagnostic-mismatch.c": [
+      "failed",
+      "DiagnosticMismatch"
+    ],
+    "unexpected-pass.c": [
+      "failed",
+      "CompileBadPass"
+    ],
+    "crash.c": [
+      "failed",
+      "CompilerCrash"
+    ]
+  },
+  "runtime_phase_order": [
+    "setup",
+    "aux-build",
+    "compile",
+    "link",
+    "run",
+    "post-run",
+    "compare"
+  ],
+  "filter_stages": [
+    "TRACE:VALUE=42",
+    "VALUE=42",
+    "value=42"
+  ],
+  "compiler_crash": "fixture-injected SIGSEGV",
+  "missing_helper": "blocked before worker contact",
+  "fresh_replay": {
+    "mismatch.c": 1,
+    "diagnostic.c": 0,
+    "diagnostic-mismatch.c": 1
+  },
+  "original_evidence_verified": true
+}
