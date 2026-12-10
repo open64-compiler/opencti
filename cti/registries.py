@@ -10,14 +10,16 @@ REGISTRIES = {"options": ("TestLevelCustomizableOptions.conf", ("key", "descript
 KEY = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
-def registry(name):
+def registry(name, *, conf=CONF):
     filename, fields = REGISTRIES[name]
     records, issues = [], []
     existing = set()
-    for line, raw in enumerate((CONF / filename).read_text(encoding="utf-8").splitlines(), 1):
+    for line, raw in enumerate((conf / filename).read_text(encoding="utf-8").splitlines(), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         columns = [part.strip() for part in raw.split("@", len(fields) - 1)]
+        if name == "results" and len(columns) == 3:
+            columns.insert(2, "n/a")
         key = columns[0]
         if len(columns) != len(fields) or not KEY.fullmatch(key) or key in existing:
             issues.append({"line": line, "text": raw})
@@ -27,7 +29,7 @@ def registry(name):
     data = {"file": filename, "entries": records, "issues": issues}
     if name == "options":
         for kind in ("saved", "unsaved"):
-            lines = (CONF / f"{kind.capitalize()}Options.conf").read_text(encoding="utf-8").splitlines()
+            lines = (conf / f"{kind.capitalize()}Options.conf").read_text(encoding="utf-8").splitlines()
             data[kind] = sorted(line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#"))
     return data
 

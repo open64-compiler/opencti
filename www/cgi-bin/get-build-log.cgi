@@ -1,4 +1,4 @@
-#!/usr/local/bin/perl
+#!/usr/bin/env python3
 # ====================================================================
 #
 # Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
@@ -18,45 +18,14 @@
 # along with this program; if not, write to the Free Software
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
 # MA  02110-1301, USA.
-#
-# ====================================================================
 
-# retrieve an arbitrary file & print it out
+from pathlib import Path
+import sys
 
-print "Content-type: text/html", "\n\n";
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 
-$request_method = $ENV{'REQUEST_METHOD'};
-if ( $request_method eq "GET" ) {
-   $form_info =  $ENV{'QUERY_STRING'};
-} else {
-   $size_of_form_information = $ENV{'CONTENT_LENGTH'};
-   read (STDIN, $form_info, $size_of_form_information);
-}
+from cti_artifact_cgi import main
 
-#printf("DEBUG:QUERY_STRING=$form_info\n");
-#printf("PATH=$ENV{'PATH'}\n");
 
-my @argpairs = split /&/, $form_info;
-foreach $argpair (@argpairs) { 
-   ($var, $value) = split /=/, $argpair;
-   $query{$var} = $value;
-}
-
-$file = $query{"file"};
-
-print "<H2>$file</H2><HR>\n";
-print "<PRE>";
-$ls_output = `/bin/ls -ld $file`;
-print "<H4>$ls_output</H4><HR>";
-
-open (FOO, "$file") || die("open failed for $file\n");
-@foo = <FOO>;
-close(FOO);
-
-foreach (@foo) {
-   print "$_"; 
-}
-print "</PRE>\n";
-
-exit 0;
-
+if __name__ == "__main__":
+    main("build")
