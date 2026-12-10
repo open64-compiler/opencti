@@ -25,6 +25,7 @@ WORKER_SOURCE = Path(__file__).with_name("phase_worker.py")
 EXECUTE = (f'mkdir -p {INPUT_ROOT}\n'
            f'tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}\n'
            'exec /usr/bin/python3 /cti-input/worker.py')
+CANCEL_PREFIX = "native-cancel:"
 VERDICTS = {"passed", "failed", "incomplete", "cancelled"}
 
 
@@ -57,13 +58,13 @@ def request_cancel(store, run_key):
     record = get_run(store.records(), run_key)
     if record["data"]["state"] not in ("planned", "running"):
         return {"run_key": run_key, "state": record["data"]["state"]}
-    marker = "native-cancel:" + run_key
+    marker = CANCEL_PREFIX + run_key
     store.commit(marker, [row("annotation", [marker], {"cancel_requested": True})])
     return {"run_key": run_key, "state": "cancel_requested"}
 
 
 def cancelled(records, run_key):
-    return latest(records, "annotation", ["native-cancel:" + run_key]) is not None
+    return latest(records, "annotation", [CANCEL_PREFIX + run_key]) is not None
 
 
 def optional(path, limit=BINARY_LIMIT):

@@ -151,6 +151,15 @@ class H20Queue:
         self.store = store
         self.remote = remote if remote is not None else RemoteGpu(store)
 
+    def cancel(self, job, attempt):
+        remote = attempt.get("remote_status", {})
+        if not remote.get("submission_started") and not remote.get("reservation"):
+            # The queue worker holds the same lock used to start the job.
+            return True
+        operation = "poll" if (remote.get("reservation") or {}).get("cancel_requested") else "cancel"
+        self.remote.advance(job["run_key"], operation)
+        return False
+
     def advance(self, job, attempt):
         run = job["run_key"]
         if not attempt:

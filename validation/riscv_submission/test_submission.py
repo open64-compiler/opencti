@@ -9,6 +9,7 @@ from unittest.mock import patch
 from cti.api import APIError
 from cti.catalog import Catalog
 from cti.ingest import Batch
+from cti.execution_providers import SshProvider
 from cti.riscv_jobs import RiscvJobs, CAMPAIGN
 from cti.store import Store, sha256
 from cti.records import canonical
@@ -132,6 +133,21 @@ class SubmissionTests(unittest.TestCase):
                          {"test", "profile", "original_attempt", "recipe_sha256"})
         self.assertEqual(stored["descriptors"][0]["case"], self.case)
 
+    def test_common_ssh_queries_are_read_only_and_cancellation_is_explicitly_unsupported(self):
+        self.ready()
+        provider = SshProvider(self.service, False)
+        selection = self.selection()
+        with patch.object(self.service, "rpc") as rpc:
+            job = provider.submit(selection)
+            self.assertEqual(provider.query(job["id"]), job)
+            self.assertEqual(provider.collect(job["id"])["state"], "pending")
+            with self.assertRaises(APIError) as rejected:
+                provider.cancel(job["id"])
+        rpc.assert_not_called()
+        self.assertEqual(rejected.exception.code, "cancellation_unsupported")
+        self.assertFalse(provider.capabilities()["operations"]["cancel"])
+        self.assertEqual(self.service.job(job["id"])["state"], "queued")
+
     def test_verified_collection_creates_new_attempt_and_retry_is_safe(self):
         self.ready();s=self.selection();self.service.submit(s)
         job=self.service.job(s['request_id']);original=job['descriptors'][0];data=b'new compiler evidence'
@@ -145,6 +161,15 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(records,self.store.records())
         self.assertEqual(self.source.records(),self.original)
         run=next(iter(Catalog(self.store).items['run'].values()));self.assertEqual(run['totals'],[1,1,0])
+        provider = SshProvider(self.service, False)
+        with patch.object(self.service, "rpc") as rpc:
+            receipt = provider.collect(s["request_id"])
+            self.assertEqual(provider.query(s["request_id"])["state"], "completed")
+        rpc.assert_not_called()
+        self.assertEqual(receipt["state"], "verified")
+        attempt = receipt["children"][0]["attempts"][0]
+        self.assertIn(attempt["attempt_id"], attempt["artifacts"])
+
 
     def test_corrupt_collection_is_not_published(self):
         self.ready();s=self.selection();self.service.submit(s)

@@ -1,0 +1,58 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Execution provider interface — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="execution-provider-interface">Execution provider interface</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>Local Docker, SSH and Slurm expose the same lifecycle operations through <code>/v1/execution-providers</code>. Each provider still uses its existing durable controller, job identities and retained artifacts. The shared interface presents those jobs consistently. Test discovery and the eligibility of an individual case stay in the <a href="test-catalog.html">test catalog</a>.</p>
+<p>The provider IDs are <code>local-docker</code>, <code>ssh</code> for RISC-V SSH, and <code>slurm</code> for the H20 deployment. These are interface IDs. In a submission, <code>machine</code> is the actual target ID from that provider&#x27;s capabilities, such as <code>local</code>, <code>riscv-ssh</code>, or a site-configured Slurm machine.</p>
+<h2 id="lifecycle-operations">Lifecycle operations</h2>
+<p>All paths below are relative to <code>/v1/execution-providers</code>. Use the existing local-service write intent and authorization for POST requests. The response uses the normal OpenCTI API envelope. Earlier dashboard and provider routes continue to use the same job records.</p>
+<table><thead><tr><th>Operation</th><th>Method and path</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>Discover providers</td><td>GET (base path)</td><td>List the provider IDs under the common interface version.</td></tr>
+<tr><td>Read capabilities</td><td>GET <code>/{provider}/capabilities</code></td><td>List the provider&#x27;s machines, compiler profiles and operation availability, with a reason when cancellation is unsupported. Reading this data does not contact a worker.</td></tr>
+<tr><td>Check prerequisites</td><td>POST <code>/{provider}/check</code></td><td>Send <code>{&quot;machine&quot;:&quot;…&quot;,&quot;compiler&quot;:&quot;…&quot;}</code>. Local Docker requires the registered image ID. SSH can omit the profile to check the gateway connection alone. Slurm reports checks deferred until allocation.</td></tr>
+<tr><td>Submit</td><td>POST <code>/{provider}/jobs</code></td><td>Submit a test selection with <code>request_id</code>, <code>machine</code>, <code>compiler</code>, and <code>tests</code>, plus supported preset or option fields. The controller persists a submission before acknowledging it.</td></tr>
+<tr><td>Query</td><td>GET <code>/{provider}/jobs/{id}</code></td><td>Read the durable state last observed by the controller, with separate child entries if a selection created multiple jobs.</td></tr>
+<tr><td>Cancel</td><td>POST <code>/{provider}/jobs/{id}/cancel</code></td><td>Request cancellation of the existing submission. Check capabilities first. The response distinguishes a request from its confirmed outcome.</td></tr>
+<tr><td>Collect</td><td>GET <code>/{provider}/jobs/{id}/results</code></td><td>Read what the controller has already verified and retained locally. It does not start jobs, poll workers, or trigger another transfer.</td></tr>
+</tbody></table>
+<p>Use a 32-character lowercase hexadecimal request ID. Retry with the same ID and unchanged selection after a lost response. A repeated ID and altered selection are rejected. A genuinely new run needs a new request ID. A ticket belongs to its original provider. Supplying it to another provider does not route, cancel or copy that job.</p>
+<p>Here is a Local Docker submission body. Choose the actual machine, pinned image, and registered test IDs from **Submit tests** or its catalog API.</p>
+<pre><code>{
+  &quot;request_id&quot;: &quot;11111111111111111111111111111111&quot;,
+  &quot;machine&quot;: &quot;local&quot;,
+  &quot;compiler&quot;: &quot;sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;,
+  &quot;tests&quot;: [&quot;Regression/Example/hello.c&quot;],
+  &quot;preset&quot;: &quot;Suite defaults&quot;
+}</code></pre>
+<h2 id="cancellation-and-evidence">Cancellation and evidence</h2>
+<p>**Local Docker** records a durable cancellation request for the existing native run. A queued run observes it before dispatch. An executing run stops through the native controller and may finish incomplete with partial evidence. **Slurm** withdraws an undispatched child in the queue or sends cancellation for the known reservation. The remote controller continues reconciliation and collection. A cancellation request may race with a job that finishes first. Keep querying until the controller records the outcome.</p>
+<p>**RISC-V SSH** advertises cancellation as unsupported. The current worker gateway does not acknowledge a durable cancellation request. The common cancel endpoint returns <code>cancellation_unsupported</code> for an existing SSH job, which can still be queried or collected. A disconnected worker keeps the same job identity and can show <code>unknown</code> until polling reconnects.</p>
+<p>A query summarizes child states such as <code>queued</code>, <code>running</code>, <code>cancelling</code>, <code>collecting</code>, <code>unknown</code>, or a terminal outcome. Use each child&#x27;s state and <code>cancel_requested</code> flag when a selection spans multiple runs.</p>
+<p>A collection receipt is separate from the run state. It reports <code>pending</code>, <code>partial</code>, <code>verified</code>, or <code>unavailable</code>, with available attempt IDs, artifact-index URLs, and dashboard result links. A verified receipt can contain a failed test or an unrun preflight diagnostic. A terminal job may have no evidence, for example a Slurm job withdrawn before dispatch. The collection endpoint reads the committed results store and can be retried safely. Existing provider controllers continue to own transport retries, acknowledgement, and cleanup.</p>
+<h2 id="implementing-another-provider">Implementing another provider</h2>
+<p>Implement the common <code>ExecutionProvider</code> protocol and keep provider-specific commands and ticket persistence inside the adapter. Supply capabilities without executing a test. Validate a new selection from registered configuration, create or reuse its durable ticket, and project progress and retained evidence through the common interface. Expose cancellation only when the provider can stop or reconcile its own job safely. A results-only service can expose prior status and evidence while rejecting new writes.</p>
+<p>See <a href="worker-readiness.html">worker readiness</a> for prerequisite states and <a href="immutable-evidence.html">evidence preservation</a> for immutable attempt inputs and replay. The local acceptance fixtures use simulated worker results.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

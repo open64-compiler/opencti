@@ -38,6 +38,9 @@ class FixtureGateway(Backend):
         if request["operation"] == "submit":
             self.snapshot.update(state="queued", allocation="unconfirmed")
             reply["reservation"] = self.snapshot.copy()
+        elif request["operation"] == "cancel":
+            self.snapshot.update(state="cancelled", allocation="released", cancel_requested=True)
+            reply["reservation"] = self.snapshot.copy()
         return reply
 
     def transfer(self, plan, action, *args, data=b""):
@@ -173,6 +176,12 @@ class WebSubmissionTests(unittest.TestCase):
         west.snapshot.update(state="completed", allocation="released", slurm={"job_id": "41", "exit_code": 0})
         finished = self.wait_job(status, lambda job: job["state"] not in ACTIVE)
         self.assertEqual(finished["totals"], [1, 1, 0])
+        common = "/v1/execution-providers/slurm/jobs/" + ticket
+        self.assertEqual(self.request(common)["state"], "completed")
+        received = self.request(common + "/results")
+        self.assertEqual(received["state"], "verified")
+        self.assertEqual(received["children"][0]["attempts"][0]["verdict"], "passed")
+
         self.assertEqual(west.calls.count("submit"), 1)
         page = self.request(matrix)
         self.assertIn("1 / 1 passed", page)
@@ -197,6 +206,31 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertIn('<td class="regressed">', history)
         self.assertIn("?run=" + failed["run_id"] + "&amp;include=failed#attempts", history)
 
+
+    def test_common_slurm_operations_cancel_and_collect_the_original_reservation(self):
+        base = "/v1/execution-providers/slurm"
+        self.assertEqual(set(self.request("/v1/execution-providers")["providers"]), {"local-docker", "ssh", "slurm"})
+        self.assertTrue(self.request(base + "/capabilities")["operations"]["cancel"])
+        check = self.request(base + "/check", {"machine": "west", "compiler": COMPILER})
+        self.assertEqual(check["status"]["code"], "allocation_required")
+        ticket = "7" * 32
+        selection = {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [TEST]}
+        denied = self.request(base + "/jobs", selection, origin="https://outside.invalid", expected=403)
+        self.assertEqual(denied["code"], "invalid_origin")
+        started = self.request(base + "/jobs", selection)
+        old_url = "/v1/test-launch/submissions/" + ticket
+        self.wait_job(old_url, lambda job: job["slurm_job"] == "41")
+
+        job_url = base + "/jobs/" + ticket
+        self.assertEqual(self.request(job_url)["children"][0]["run_id"], started["children"][0]["run_id"])
+        self.assertEqual(self.request(job_url + "/results")["state"], "pending")
+        self.request("/v1/execution-providers/local-docker/jobs/" + ticket, expected=404)
+        self.request(job_url + "/cancel", {})
+        self.wait_job(old_url, lambda job: job["state"] == "cancelled")
+        self.assertEqual(self.request(job_url)["state"], "cancelled")
+        self.assertEqual(self.request(job_url + "/results")["children"][0]["attempts"][0]["verdict"], "cancelled")
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 1)
+        self.assertIn("cancel", self.backends["ssh-west"].calls)
 
     def test_demo_submissions_use_the_example_store_and_show_regressions(self):
         self.close_server()
