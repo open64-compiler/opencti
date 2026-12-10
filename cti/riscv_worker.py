@@ -17,8 +17,10 @@ import sys
 import traceback
 
 from cti.adoption import private_json
+from cti.api import unique_keys
 from cti.records import canonical
 from cti.riscv_import import profile_fields, relative
+from cti.riscv_recipes import load_recipes, resolve_recipe, validate_selection
 from cti.store import sha256
 from cti.worker_checks import check
 
@@ -34,10 +36,12 @@ def publish(path,data):
 
 def configuration(path):
     config=private_json(path,65536)
-    if set(config)!={'schema','runner','spool','environment'} or config['schema']!='opencti.riscv-worker/v1':
+    required = {'schema', 'runner', 'spool', 'environment'}
+    if not required <= config.keys() <= required | {'recipes'} or config['schema'] != 'opencti.riscv-worker/v1':
         raise ValueError('Invalid worker configuration')
-    if not all(isinstance(config[k],str) and Path(config[k]).is_absolute() for k in ('runner','spool')):
-        raise ValueError('Worker runner and spool must be absolute')
+    paths = {'runner', 'spool'} | ({'recipes'} & config.keys())
+    if any(not isinstance(config[key], str) or not Path(config[key]).is_absolute() for key in paths):
+        raise ValueError('Worker runner, spool and recipe registry paths must be absolute.')
     env=config['environment']
     if not isinstance(env,dict) or any(not isinstance(k,str) or not (k.startswith('OPEN64_') or k in ('CTI_HOME','PATH','LD_LIBRARY_PATH')) or not isinstance(v,str) or '\0' in v for k,v in env.items()):
         raise ValueError('Invalid explicit toolchain environment')
@@ -115,13 +119,21 @@ def case_source(suite, item):
 
 def probe(config, request):
     connected = check("connected", "gateway_replied", "SSH gateway connected.")
-    profile = request.get("profile")
-    if profile is None:
+    if set(request) == {"action"}:
         return {"connection": connected}
-    items = request.get("cases", [])
+    if set(request) != {"action", "profile", "cases"}:
+        raise ValueError("Unexpected probe fields.")
+    profile = request["profile"]
+    if not isinstance(profile, list) or len(profile) != 4 or not all(isinstance(part, str) for part in profile):
+        raise ValueError("Expected a coverage, ISA, ABI and optimization profile.")
+    items = request["cases"]
     if not isinstance(items, list) or not 1 <= len(items) <= 128:
         raise ValueError("Probe requires 1–128 retained cases.")
+    selections = [validate_selection(item) for item in items]
+    if len({item["test"] for item in selections}) != len(selections):
+        raise ValueError("Duplicate test identity in probe.")
     try:
+        registry = load_recipes(config)
         runner = runner_for(config)
         provenance = profile_tools(config, runner, profile)
         if not runner.TESTSUITE.is_dir():
@@ -129,11 +141,14 @@ def probe(config, request):
     except (OSError, ValueError, ImportError, AttributeError) as exc:
         return {"connection": connected, "profile": check("blocked", "profile_prerequisite", str(exc))}
     cases = {}
-    for item in items:
+    for item in selections:
         try:
-            cases[item["test"]], _ = case_source(runner.TESTSUITE, item)
+            approved = resolve_recipe(registry, item)
+            if profile_fields(approved["case"]) != profile:
+                raise ValueError("Recipe does not match the requested profile.")
+            cases[item["test"]], _ = case_source(runner.TESTSUITE, approved)
         except (OSError, ValueError) as exc:
-            cases[item["test"]] = check("blocked", "source_unreadable", str(exc))
+            cases[item["test"]] = check("blocked", "recipe_unavailable", str(exc))
     return {"connection": connected, "profile": check("checked", "declared_prerequisites",
             "Declared tool and header prerequisites checked. Compiler behavior remains unverified."),
             "provenance": provenance, "cases": cases}
@@ -144,9 +159,11 @@ def execute(config, directory):
     result={'state':'completed','id':job['id'],'request_sha256':sha256(canonical(job)), 'cases':[]}
     started = False
     try:
+        registry = load_recipes(config)
+        approved = [resolve_recipe(registry, item) for item in job["cases"]]
         runner = runner_for(config)
-        fields = profile_fields(job["cases"][0]["case"])
-        if any(profile_fields(item["case"]) != fields for item in job["cases"]):
+        fields = profile_fields(approved[0]["case"])
+        if any(profile_fields(item["case"]) != fields for item in approved):
             raise ValueError("Job contains different execution profiles.")
         provenance = profile_tools(config, runner, fields)
         result["provenance"] = provenance
@@ -179,14 +196,14 @@ def execute(config, directory):
         result['suite_sha256'] = sha256(canonical(suite_inventory))
         publish(directory/'suite-manifest.json',suite_inventory)
         sources = []
-        for item in job["cases"]:
+        for item in approved:
             status, source = case_source(suite, item)
             if status["state"] != "eligible":
                 raise ValueError(f'{item["case"]["source"]}: {status["message"]}')
             sources.append(source)
         publish(directory / "execution.json", {"state": "running"})
         started = True
-        for index, (item, source) in enumerate(zip(job["cases"], sources)):
+        for index, (item, source) in enumerate(zip(approved, sources)):
             work=directory/('case-'+str(index));work.mkdir()
             case=dict(item['case'])
             try:
@@ -220,9 +237,17 @@ def gateway(config_path,config,request):
     if request.get("action") == "probe":
         return probe(config, request)
     if request.get('action')!='submit':raise ValueError('Unknown gateway operation')
-    job=request['job'];ticket=job['id']
+    if set(request) != {"action", "job"}:
+        raise ValueError("Unexpected gateway request fields.")
+    job = request["job"]
+    if not isinstance(job, dict) or set(job) != {"id", "worker_provenance", "cases"}:
+        raise ValueError("Unexpected job fields.")
+    ticket = job["id"]
     if not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket):raise ValueError('Invalid job identity')
     if not isinstance(job.get('cases'),list) or not 1<=len(job['cases'])<=40:raise ValueError('Invalid selected case set')
+    selections = [validate_selection(item) for item in job['cases']]
+    if len({item['test'] for item in selections}) != len(selections):
+        raise ValueError('Duplicate test identity in submission.')
     spool=Path(config['spool']);spool.mkdir(parents=True,exist_ok=True,mode=0o700)
     if spool.is_symlink():raise ValueError('Worker spool must not be a symlink')
     directory=spool/ticket;directory.mkdir(exist_ok=True,mode=0o700)
@@ -269,7 +294,7 @@ def main():
             return
         raw=sys.stdin.buffer.read(1024*1024+1)
         if len(raw)>1024*1024:raise ValueError('Request too large')
-        response=gateway(args.config.resolve(),config,json.loads(raw))
+        response=gateway(args.config.resolve(),config,json.loads(raw, object_pairs_hook=unique_keys))
     except Exception as exc:response={'error':str(exc)}
     sys.stdout.buffer.write(canonical(response)+b'\n')
 

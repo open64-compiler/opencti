@@ -30,6 +30,7 @@ beside cases that cannot be selected.
 | SSH worker not configured | The local service has no private worker configuration. | Configure the local worker alias and remote gateway paths. |
 | SSH gateway unavailable | The client could not confirm the connection or receive a usable gateway response. | Check the host key, authorization, SSH alias, Python, and gateway path. |
 | SSH gateway connected, profile blocked | The gateway replied. The selected coverage, ISA, ABI, or its declared tools or headers did not pass preflight. | Read the profile message and correct the worker installation or choose a supported profile. |
+| Recipe is not approved | The worker could not match the test, profile and recipe digest to its registry. | Have the site operator review and install the matching recipe, then check again. |
 | Worker source differs or is missing | The profile passed its declared checks, but that test's source differs from the retained bytes or is absent. | Restore the matching GCC suite on the worker. Other eligible cases in the profile remain selectable. |
 | No retained source snapshot | The imported result has no captured source to bind a new attempt to. | Reimport with the matching suite using `--suite`. Keep the original import available for inspection. |
 | Profile and source checks expired | The previous observation is too old for a new submission. | Check worker prerequisites again. |
@@ -130,8 +131,8 @@ has no execution choices.
 
 The authenticated RISC-V probe accepts `{"compiler":"PROFILE_ID"}`. An empty
 request checks the gateway connection. The controller obtains all case
-descriptors and hashes from retained evidence and sends bounded batches to the
-SSH gateway. The gateway returns independent connection, profile and case
+descriptors and hashes from retained evidence and sends bounded batches of recipe identities to the SSH gateway. The worker
+resolves them against its private approved registry. The gateway returns independent connection, profile and case
 checks. Its tool identities must agree across batches. The SSH submit action
 keeps its durable ticket and returns the same terminal receipt on retry.
 

@@ -93,9 +93,7 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *, compiler_flags=
     settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": worker.PROFILE["gpu_count"],
                 "nvcc": absolute(nvcc), "target": worker.PROFILE["target"]}
     if compiler_flags is not None:
-        if len(compiler_flags) > 17 or any(not re.fullmatch(r"-[A-Za-z0-9_=.-]{1,79}", flag) for flag in compiler_flags):
-            raise ValueError("expected bounded nvcc flags")
-        settings["compiler_flags"] = compiler_flags
+        settings["compiler_flags"] = worker.checked_compiler_flags(compiler_flags)
     if expected_node is not None:
         if not NAME.fullmatch(expected_node):
             raise ValueError("expected a configured Slurm node name")

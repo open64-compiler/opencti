@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .adoption import private_json
-from .backends.h20_worker import LIMIT, PROFILE, logical
+from .backends.h20_worker import CUDA_FLAGS, LIMIT, PROFILE, logical
 from .launch_options import DEFAULT_PRESET, check_flags
 from .remote_gpu import CAMPAIGN, RemoteGpu, absolute, make_packet
 from .ssh_hosts import valid_host
@@ -15,7 +15,6 @@ from tools.cti_reservation.protocol import NAME
 
 QUEUE = "h20"
 POLL_SECONDS = 5
-CUDA_FLAGS = {"-g", "-G", "-lineinfo", "--generate-line-info", "--use_fast_math", "--fmad=true", "--fmad=false"}
 SCHEMA = "opencti.h20-launch/v1"
 COMPILER = re.compile(r"(?:sha256:[a-f0-9]{64}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63})")
 

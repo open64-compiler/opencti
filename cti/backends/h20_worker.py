@@ -23,6 +23,19 @@ RID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
+CUDA_FLAGS = frozenset({
+    "-g", "-G", "-lineinfo", "--generate-line-info", "--use_fast_math", "--fmad=true", "--fmad=false",
+})
+CUDA_OPTIMIZATIONS = frozenset({"-O0", "-O1", "-O2", "-O3"})
+
+
+def checked_compiler_flags(flags):
+    if (not isinstance(flags, list) or len(flags) > 17
+            or any(not isinstance(flag, str) or flag not in CUDA_FLAGS | CUDA_OPTIMIZATIONS for flag in flags)):
+        raise ValueError("Expected approved CUDA compiler options.")
+    return flags
+
+
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
@@ -135,6 +148,7 @@ def execute(work, expected):
     if packet["schema"] != PACKET or not os.environ.get("SLURM_JOB_ID"):
         raise ValueError("this workload requires a Slurm allocation and a v1 packet")
     settings = packet["settings"]
+    flags = checked_compiler_flags(settings.get("compiler_flags", []))
     publish(work / "gpu.json", inventory({**settings, "inputs_sha256": expected}))
     payload = work / "payload"
     payload.mkdir(mode=0o700)
@@ -149,7 +163,7 @@ def execute(work, expected):
     started = time.monotonic()
     environment = {**os.environ, "NVCC": settings["nvcc"]}
     if "compiler_flags" in settings:
-        environment["NVCC_APPEND_FLAGS"] = " ".join(settings["compiler_flags"])
+        environment["NVCC_APPEND_FLAGS"] = " ".join(flags)
     result = subprocess.run([str(entry), *settings["argv"]], cwd=payload, env=environment, check=False)
     try:
         marker = read(within(payload, "compare.results"))

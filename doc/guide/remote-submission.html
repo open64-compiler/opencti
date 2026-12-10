@@ -1,0 +1,44 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote submission trust boundaries — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="remote-submission-trust-boundaries">Remote submission trust boundaries</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>A dashboard submission selects a registered test, a target, and a supported compiler profile. The deployment operator owns the worker configuration and the commands that can execute. Imported results are evidence. Importing a result adds it to the inventory and does not authorize its execution.</p>
+<table><thead><tr><th>Input</th><th>Owner</th><th>Treatment</th></tr></thead><tbody>
+<tr><td>Test IDs, configured target, preset, and supported overrides</td><td>Dashboard user</td><td>The service checks the selection against registered bindings.</td></tr>
+<tr><td>RISC-V test recipe and expected source digest</td><td>Verification worker operator</td><td>The worker matches the test ID, profile and recipe digest against its private approved registry.</td></tr>
+<tr><td>H20 entry point, fixed arguments, input paths, CUDA toolchain and Slurm routing</td><td>Dashboard deployment operator</td><td>The service snapshots the site-owned files into a pinned packet. The worker invokes the declared entry point and validates CUDA override options.</td></tr>
+<tr><td>SSH identity, host keys, toolchain, registry and spool paths</td><td>Site operator</td><td>The operator configures these outside the source checkout.</td></tr>
+<tr><td>Older results, failure logs and baseline history</td><td>Results store</td><td>OpenCTI keeps these available for inspection. They provide no executable authority.</td></tr>
+</tbody></table>
+<h2 id="risc-v-setup-and-upgrades">RISC-V setup and upgrades</h2>
+<p>Generate a candidate from the retained store and review it before installing it with the worker account, as described in the <a href="riscv-regression.html#configure-after-ssh-setup">RISC-V setup guide</a>. The gateway requires an approved registry before enabling a profile. A missing approval blocks that case. A different source hash, flag, optimization, ABI or coverage changes the recipe identity and needs a matching approval.</p>
+<p>Update both OpenCTI checkouts. The MacBook now sends case identities and recipe digests over SSH. The remote command is fixed by the local service configuration and reads structured JSON on standard input. At execution time the worker reloads its registry and uses the registered recipe to build compiler arguments. It rechecks the exact source bytes and worker tools before starting compilation. The transport never carries a command or flag override for new RISC-V submissions.</p>
+<p>Existing ticket identities remain valid. An older request containing a full descriptor can only resolve to an exact matching approved recipe. The worker runs the approved entry. If the previous recipe is missing or was withdrawn, preflight stops before compilation and records an unrun attempt with the diagnostic. Already collected results stay available for inspection.</p>
+<p>For a dedicated RISC-V SSH identity, use a separate unprivileged worker account and an SSH key restricted to the fixed worker gateway command. On OpenSSH, a site administrator can set both <code>restrict</code> and a fixed <code>command=</code> on that key, with absolute paths to the Python interpreter, worker entry point and configuration. The forced command should ignore <code>SSH_ORIGINAL_COMMAND</code> and accept only the structured request on standard input. Keep the approved checkout, registry, and toolchain outside paths writable by dashboard users. The worker uses a private spool for new output. This setup scopes the SSH credential itself. An unrestricted shell credential retains the privileges of its remote account.</p>
+<h2 id="h20-boundaries">H20 boundaries</h2>
+<p>The dashboard&#x27;s H20 bindings select operator-provided recipes. The compiler option allowlist is checked in the launcher, when creating a packet, and inside the worker before running the entry point. Site-owned launch scripts and their fixed arguments are executable deployment configuration. Review them before registration and keep their source directories protected from untrusted modification.</p>
+<p>Standalone reservation and staging tools serve site operators and have a different trust boundary. The dashboard does not expose their general job arguments. A Slurm reservation protects access to the allocated hardware. Use site account permissions and isolation to control what the approved workload can access within that allocation.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

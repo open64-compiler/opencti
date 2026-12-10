@@ -43,7 +43,7 @@ submission permission. Source filenames use a full-width row, with prerequisite
 messages beneath the name. The filter searches both labels and stable IDs.
 
 Select **RISC-V verification computer**. Until SSH is configured, its cases show
-**SSH worker not configured**. Configure the two private files below, restart the
+**SSH worker not configured**. Configure the private files below, restart the
 service with the additional option, and check prerequisites before submitting.
 See [Worker readiness and preflight](worker-readiness.md) for status and recovery steps.
 Do not substitute local execution on a MacBook for remote verification.
@@ -52,6 +52,23 @@ Do not substitute local execution on a MacBook for remote verification.
 
 Install this OpenCTI checkout with Python 3.9 or later on the authorized verification computer. Keep
 configuration outside either source checkout, readable only by its owner.
+Export a **candidate** from the imported dashboard store. The exporter includes
+only supported recipe fields and captured source hashes. It neither runs tools
+nor installs approvals.
+
+```sh
+umask 077
+candidate=$(mktemp /tmp/opencti-riscv-recipes.XXXXXX)
+python3 -B -m cti.riscv_recipes --state-dir /absolute/private/riscv-state > "$candidate"
+```
+
+Review the candidate against the cases, source digests, and flags your site
+intends to run. Remove entries the site has not approved. Install the reviewed
+JSON outside both checkouts on the verification computer, owned by the worker
+account with mode `600`. The worker ignores recipes that are absent from this
+registry. After changing the approved set, run **Check worker prerequisites**
+again. A changed recipe needs a fresh approval.
+
 Create a worker configuration, replacing every example path:
 
 ```json
@@ -59,6 +76,7 @@ Create a worker configuration, replacing every example path:
   "schema": "opencti.riscv-worker/v1",
   "runner": "/path/open64/test/opencti/groups/Regression/riscv-gcc-regression/regression.py",
   "spool": "/path/private/opencti-riscv-jobs",
+  "recipes": "/path/private/approved-riscv-recipes.json",
   "environment": {
     "OPEN64_RV64_CLANG_FRONTEND": "/path/mapclang",
     "OPEN64_RV64_DRIVER": "/path/opencc",
@@ -93,9 +111,11 @@ On the Mac, create an owner-only configuration:
 Add `--riscv-worker-config /absolute/private/riscv-ssh.json` to the local service
 launcher and restart it. Use `chmod 600` on both configuration files. SSH uses
 batch authentication and strict host-key verification; establish the SSH
-connection and host key yourself first. The gateway accepts structured case
-requests, not browser-supplied shell commands. No configuration or credentials
-are copied into imported evidence or checked into Git.
+connection and host key yourself first. The gateway receives registered recipe identities and
+resolves compiler arguments from the worker-owned registry. Browser requests
+can select a registered test and profile. The worker owns the executable paths,
+command construction and spool. See [Remote submission trust boundaries](remote-submission.md)
+for SSH account setup and the separate H20 workflow.
 
 ## Submit and collect
 
@@ -104,7 +124,8 @@ are copied into imported evidence or checked into Git.
 3. Select up to 40 cases and submit. Generic flag/optimization overrides are
    disabled because the captured case descriptor owns these settings.
 4. A durable local request records original-attempt IDs, exact descriptors and
-   source hashes. The remote gateway pins the preflight tool hashes and compares source snapshot bytes before
+   source hashes. The remote gateway resolves approved recipe identities, pins the
+   preflight tool hashes and compares source snapshot bytes before
    execution. A mismatch creates a preflight diagnostic with no compiler verdict.
 5. The worker starts a persistent, separate job directory and copies the installed suite into a private, hashed source snapshot before compiling. Repeated SSH requests
    with the same ID return the same job. Different contents cannot reuse an ID.
