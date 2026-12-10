@@ -119,9 +119,22 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(rpc.call_args.args[0]['job']['id'],selection['request_id'])
         self.assertEqual(self.source.records(),self.original)
 
+    def test_browser_cannot_override_remote_recipe_and_ssh_receives_only_identity(self):
+        self.ready()
+        selection = self.selection()
+        for override in ({"argv": ["unexpected"]}, {"flags": "-g"}, {"worker": "other"}):
+            with self.assertRaises(APIError):
+                self.service.submit({**selection, **override})
+        self.assertIsNone(self.service.job(selection["request_id"]))
+        self.service.submit(selection)
+        stored = self.service.job(selection["request_id"])
+        self.assertEqual(set(stored["request"]["cases"][0]),
+                         {"test", "profile", "original_attempt", "recipe_sha256"})
+        self.assertEqual(stored["descriptors"][0]["case"], self.case)
+
     def test_verified_collection_creates_new_attempt_and_retry_is_safe(self):
         self.ready();s=self.selection();self.service.submit(s)
-        job=self.service.job(s['request_id']);original=job['request']['cases'][0];data=b'new compiler evidence'
+        job=self.service.job(s['request_id']);original=job['descriptors'][0];data=b'new compiler evidence'
         response={'id':s['request_id'],'state':'completed','provenance':{'fixture':True},'request_sha256':sha256(canonical(job['request'])),
                   'cases':[{'test':self.test,'original_attempt':original['original_attempt'],'result':{**self.case,'outcome':'pass'},
                             'files':[{'path':'assembly.log','data':base64.b64encode(data).decode(),'sha256':sha256(data)},
@@ -135,7 +148,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_corrupt_collection_is_not_published(self):
         self.ready();s=self.selection();self.service.submit(s)
-        job=self.service.job(s['request_id']);original=job['request']['cases'][0]
+        job=self.service.job(s['request_id']);original=job['descriptors'][0]
         response={'id':s['request_id'],'state':'completed','provenance':{'fixture':True},'request_sha256':sha256(canonical(job['request'])),
                   'cases':[{'test':self.test,'original_attempt':original['original_attempt'],'result':self.case,
                             'files':[{'path':'assembly.log','data':'YWJj','sha256':'0'*64}]}]}
@@ -145,7 +158,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_self_consistent_changed_source_is_not_published(self):
         self.ready();s=self.selection();self.service.submit(s)
-        job=self.service.job(s['request_id']);original=job['request']['cases'][0]
+        job=self.service.job(s['request_id']);original=job['descriptors'][0]
         raw=b'changed source'
         response={'id':s['request_id'],'state':'completed','provenance':{'fixture':True},'request_sha256':sha256(canonical(job['request'])),
                   'cases':[{'test':self.test,'original_attempt':original['original_attempt'],'result':self.case,

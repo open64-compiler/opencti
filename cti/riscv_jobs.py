@@ -17,6 +17,7 @@ from .launch_options import DEFAULT_PRESET
 from .ssh_hosts import valid_host
 from .records import canonical, identity
 from .riscv_import import profile_fields, relative
+from .riscv_recipes import CASE_FIELDS, profile_id, recipe, reference
 from .store import sha256
 from .worker_checks import check
 
@@ -73,7 +74,7 @@ class RiscvJobs:
         if not self.config:
             return self.worker
         selected = {test: spec for (test, key), spec in self.descriptors().items()
-                    if key == profile and spec["source_sha256"]} if profile else {}
+                    if key == profile and spec["source_sha256"] and self.recipe_status(spec) is None} if profile else {}
         if profile is not None and not selected:
             raise APIError(400, "unknown_profile", "Select a retained profile with captured source files.")
         with self.probe_lock:
@@ -82,8 +83,7 @@ class RiscvJobs:
             try:
                 if selected:
                     fields = profile_fields(next(iter(selected.values()))["case"])
-                    pending = [{"test": test, "case": {"source": spec["case"]["source"]},
-                                "source_sha256": spec["source_sha256"]} for test, spec in selected.items()]
+                    pending = [reference(spec) for spec in selected.values()]
                     batches = [pending[i:i + 128] for i in range(0, len(pending), 128)]
                 else:
                     batches = [None]
@@ -130,10 +130,18 @@ class RiscvJobs:
             return check("stale", "profile_expired", "Profile and source checks expired. Check again.")
         return receipt["status"]
 
+    @staticmethod
+    def recipe_status(spec):
+        try:
+            recipe(spec)
+        except (KeyError, TypeError, ValueError) as exc:
+            return check("blocked", "unsupported_recipe", str(exc))
+        return None
+
     def eligibility(self, spec, receipt):
         if not spec["source_sha256"]:
             return check("blocked", "capture_missing", "No retained source snapshot. Reimport with the matching suite.")
-        status = self.profile_status(receipt)
+        status = self.recipe_status(spec) or self.profile_status(receipt)
         if status["state"] != "checked":
             return status
         test = spec["test"]
@@ -156,7 +164,7 @@ class RiscvJobs:
                 if not entries.get('case/result.json'): continue
                 case = json.loads(source.read_object(entries['case/result.json'], BINARY_LIMIT))
                 source_digest = entries.get('source/' + case['source'])
-                profile = 'riscv-' + sha256(canonical(profile_fields(case)))[:20]
+                profile = profile_id(case)
                 cases[key[2], profile] = {'case': case, 'source_sha256': source_digest, 'original_attempt': aid,
                                          'profile': profile, 'test': key[2]}
         return cases
@@ -166,7 +174,7 @@ class RiscvJobs:
         choices, compilers, availability, case_checks = {}, {}, {}, {}
         for (test, profile), spec in descriptors.items():
             receipt = self.checks.get(profile)
-            if spec["source_sha256"]:
+            if spec["source_sha256"] and self.recipe_status(spec) is None:
                 label = "Verification candidate · " + " / ".join(map(str, profile_fields(spec["case"])))
                 compilers[profile] = {"machine": self.machine_id, "id": profile, "label": label,
                                       "status": self.profile_status(receipt)}
@@ -194,7 +202,7 @@ class RiscvJobs:
         ticket, tests, profile = body.get('request_id'), body.get('tests'), body.get('compiler')
         if (not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket) or not isinstance(tests,list)
                 or not 1<=len(tests)<=40 or any(not isinstance(t,str) for t in tests) or len(set(tests))!=len(tests)
-                or not isinstance(profile,str) or body.get('machine')!=self.machine_id or body.get('optimization') or body.get('flags')
+                or not isinstance(profile,str) or body.get('machine')!=self.machine_id or body.get('optimization', '') != '' or body.get('flags', '') != ''
                 or body.get('preset',DEFAULT_PRESET)!=DEFAULT_PRESET): raise APIError(400,'invalid_job','Choose 1–40 RISC-V cases with their fixed profile')
         with self.lock:
             previous = self.job(ticket)
@@ -213,8 +221,10 @@ class RiscvJobs:
                 if status["state"] != "eligible":
                     raise APIError(409, status["code"], f'{test}: {status["message"]}')
                 items.append(spec)
-            request = {"id": ticket, "worker_provenance": receipt["provenance"], "cases": items}
-            self.save(ticket, {'selection':selection,'request':request,'state':'queued','worker_fingerprint':sha256(canonical(self.config)),'version':1})
+            request = {"id": ticket, "worker_provenance": receipt["provenance"],
+                       "cases": [reference(item) for item in items]}
+            self.save(ticket, {"selection": selection, "request": request, "descriptors": items, "state": "queued",
+                               "worker_fingerprint": sha256(canonical(self.config)), "version": 1})
         return {'id':ticket,'state':'queued'}
 
     def job(self, ticket):
@@ -250,7 +260,7 @@ class RiscvJobs:
         if response.get('provenance') != job['request'].get('worker_provenance'):
             raise ValueError('Worker tool identity changed after prerequisite check')
         returned = response.get('cases',[])
-        expected = {r['test']:r for r in job['request']['cases']}
+        expected = {r['test']:r for r in job.get('descriptors', job['request']['cases'])}
         if len(returned)!=len(expected) or {r['test'] for r in returned} != expected.keys(): raise ValueError('Worker case set mismatch')
         batch = Batch(); passed=sum(item['result'].get('outcome')=='pass' for item in returned)
         batch.add('campaign',[CAMPAIGN],{'label':'RISC-V verification submissions','group':'riscv-remote'})
@@ -260,8 +270,8 @@ class RiscvJobs:
             test = item['test']; original = expected[test]
             if item.get('original_attempt')!=original['original_attempt']: raise ValueError('Original attempt identity mismatch')
             case = item['result']
-            for field in ('source','coverage','march','abi','optimization','frontend_options'):
-                if case.get(field)!=original['case'].get(field): raise ValueError('Returned case profile mismatch')
+            if any(case.get(field) != original['case'].get(field) for field in CASE_FIELDS):
+                raise ValueError('Returned recipe does not match the submitted case')
             ok = case.get('outcome')=='pass'
             key=[CAMPAIGN,'web-'+ticket,test,'original']
             batch.add('test',[CAMPAIGN,test],{'label':original['case']['source']})
@@ -295,7 +305,7 @@ class RiscvJobs:
         run = [CAMPAIGN, "web-" + ticket]
         batch.add("run", run, {"label": "Remote RISC-V " + ticket[:8], "state": "incomplete",
                                "options": {"Profile": job["selection"]["profile"]}})
-        for item in job["request"]["cases"]:
+        for item in job.get("descriptors", job["request"]["cases"]):
             test = item["test"]
             label = item["case"]["source"]
             key = [*run, test, "original"]

@@ -142,6 +142,8 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertEqual(invalid["code"], "compiler_unavailable")
         bad_flags = self.request(route, {**payload, "flags": "--compiler-bindir=/tmp"}, expected=400)
         self.assertEqual(bad_flags["code"], "invalid_launch")
+        rejected = self.request(route, {**payload, "argv": ["unexpected"]}, expected=400)
+        self.assertEqual(rejected["code"], "invalid_selection")
         response = self.request(route, payload)
         self.assertEqual(self.request(route, {**payload, "machine": "east"}, expected=409)["code"], "request_changed")
         self.assertEqual(self.request(route, payload)["jobs"][0]["run_id"], response["jobs"][0]["run_id"])
@@ -253,6 +255,18 @@ class WebSubmissionTests(unittest.TestCase):
         self.close_server = self.use_server()
         self.assertEqual(self.request(route), {"groups": [group]})
         self.assertFalse(any(backend.calls for backend in self.backends.values()))
+
+    def test_h20_worker_rejects_unapproved_options_before_running_tools(self):
+        work = self.root / "worker"
+        work.mkdir()
+        packet = canonical({"schema": h20_worker.PACKET, "settings": {"compiler_flags": ["--unapproved"]}})
+        (work / "packet.json").write_bytes(packet)
+        with patch.dict("os.environ", {"SLURM_JOB_ID": "42"}), patch.object(
+                h20_worker, "inventory") as inventory, patch.object(h20_worker.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "approved CUDA"):
+                h20_worker.execute(work, h20_worker.digest(packet))
+        inventory.assert_not_called()
+        launch.assert_not_called()
 
     def test_wrong_slurm_node_rejected_before_using_the_gpu(self):
         with patch.dict("os.environ", {"SLURMD_NODENAME": "node-east"}), patch.object(h20_worker.subprocess, "check_output") as command:

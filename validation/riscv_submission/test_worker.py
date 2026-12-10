@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from cti.riscv_worker import gateway, execute, profile_tools
+from cti.riscv_recipes import SCHEMA, profile_id, recipe, reference
+from cti.store import atomic_write
 from cti.store import sha256
 from cti.records import canonical
 
@@ -14,10 +16,57 @@ class WorkerTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
-        self.config={'spool':str(self.root/'spool')}
-        self.source=self.root/'suite';self.source.mkdir();(self.source/'a.c').write_bytes(b'int a;')
-        self.job={'id':'b'*32,'worker_provenance':{'fixture':True},'cases':[{'test':'Regression/riscv/a.case','original_attempt':'1'*64,
-            'source_sha256':sha256(b'int a;'),'case':{'source':'a.c','coverage':'compile'}}]}
+        self.config = {"spool": str(self.root / "spool"), "recipes": str(self.root / "recipes.json")}
+        self.source = self.root / "suite"
+        self.source.mkdir()
+        (self.source / "a.c").write_bytes(b"int a;")
+        case = {"source": "a.c", "coverage": "compile", "march": "rv64gc", "abi": "lp64d",
+                "optimization": "-O0", "frontend_options": []}
+        self.spec = {"test": "Regression/riscv/a.case", "original_attempt": "1" * 64,
+                     "source_sha256": sha256(b"int a;"), "profile": profile_id(case), "case": case}
+        self.changed = {**self.spec, "test": "changed", "source_sha256": sha256(b"old")}
+        atomic_write(Path(self.config["recipes"]),
+                     canonical({"schema": SCHEMA, "recipes": [recipe(self.spec), recipe(self.changed)]}), mode=0o600)
+        self.job = {"id": "b" * 32, "worker_provenance": {"fixture": True}, "cases": [reference(self.spec)]}
+
+    def test_submit_rejects_client_supplied_command_fields_before_creating_a_job(self):
+        selection = {**self.job["cases"][0], "argv": ["unexpected"]}
+        with patch("cti.riscv_worker.subprocess.Popen") as launch, self.assertRaisesRegex(
+                ValueError, "Select a registered test"):
+            gateway(self.root / "config", self.config, {"action": "submit", "job": {**self.job, "cases": [selection]}})
+        launch.assert_not_called()
+        self.assertFalse(Path(self.config["spool"]).exists())
+
+    def test_legacy_descriptors_are_usable_only_when_approved(self):
+        directory = self.root / "job"
+        directory.mkdir()
+        altered = {**self.spec, "case": {**self.spec["case"], "frontend_options": ["-DNEW=1"]}}
+        (directory / "request.json").write_bytes(canonical({**self.job, "cases": [altered]}))
+        with patch("cti.riscv_worker.runner_for") as load:
+            execute(self.config, directory)
+        load.assert_not_called()
+        result = json.loads((directory / "response.json").read_bytes())
+        self.assertEqual(result["state"], "preflight_failed")
+        self.assertIn("not approved", result["message"])
+        (directory / "request.json").write_bytes(canonical({**self.job, "cases": [self.spec]}))
+        with patch("cti.riscv_worker.runner_for") as load, patch(
+                "cti.riscv_worker.profile_tools", return_value={"different": True}):
+            execute(self.config, directory)
+        load.assert_called_once()
+        self.assertIn("Worker tools changed", json.loads((directory / "response.json").read_bytes())["message"])
+
+    def test_registry_changed_after_submission_stops_before_loading_runner(self):
+        directory = self.root / "job"
+        directory.mkdir()
+        (directory / "request.json").write_bytes(canonical(self.job))
+        atomic_write(Path(self.config["recipes"]),
+                     canonical({"schema": SCHEMA, "recipes": [recipe(self.changed)]}), mode=0o600)
+        with patch("cti.riscv_worker.runner_for") as load:
+            execute(self.config, directory)
+        load.assert_not_called()
+        self.assertFalse((directory / "execution.json").exists())
+        self.assertEqual(json.loads((directory / "response.json").read_bytes())["state"], "preflight_failed")
+
     def test_duplicate_gateway_request_starts_only_one_remote_process(self):
         with patch('cti.riscv_worker.subprocess.Popen',return_value=SimpleNamespace(pid=123)) as launch, patch('cti.riscv_worker.os.kill'):
             a=gateway(self.root/'config',self.config,{'action':'submit','job':self.job})
@@ -85,8 +134,7 @@ class WorkerTests(unittest.TestCase):
     def test_probe_distinguishes_connection_profile_and_source(self):
         runner = SimpleNamespace(TESTSUITE=self.source)
         request = {"action": "probe", "profile": ["compile", "rv64gc", "lp64d", "-O0"],
-                   "cases": self.job["cases"] + [{"test": "changed",
-                       "case": {"source": "a.c"}, "source_sha256": sha256(b"old")}]}
+                   "cases": self.job["cases"] + [reference(self.changed)]}
         with patch("cti.riscv_worker.runner_for", return_value=runner), patch(
                 "cti.riscv_worker.profile_tools", side_effect=ValueError("Required compiler unavailable")):
             result = gateway(self.root / "config", self.config, request)

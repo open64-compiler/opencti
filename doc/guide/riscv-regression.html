@@ -36,13 +36,19 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p><a href="../../validation/riscv_import/README.md">Importer contract and validation</a></p>
 <h2 id="visibility-and-execution-status">Visibility and execution status</h2>
 <p>Submit tests includes every retained test identity exposed in All tests, including unrun enrolled tests. Tests without a matching execution plan remain visible and disabled by default. Results-only services expose this inventory without granting submission permission. Source filenames use a full-width row, with prerequisite messages beneath the name. The filter searches both labels and stable IDs.</p>
-<p>Select **RISC-V verification computer**. Until SSH is configured, its cases show **SSH worker not configured**. Configure the two private files below, restart the service with the additional option, and check prerequisites before submitting. See <a href="worker-readiness.html">Worker readiness and preflight</a> for status and recovery steps. Do not substitute local execution on a MacBook for remote verification.</p>
+<p>Select **RISC-V verification computer**. Until SSH is configured, its cases show **SSH worker not configured**. Configure the private files below, restart the service with the additional option, and check prerequisites before submitting. See <a href="worker-readiness.html">Worker readiness and preflight</a> for status and recovery steps. Do not substitute local execution on a MacBook for remote verification.</p>
 <h2 id="configure-after-ssh-setup">Configure after SSH setup</h2>
-<p>Install this OpenCTI checkout with Python 3.9 or later on the authorized verification computer. Keep configuration outside either source checkout, readable only by its owner. Create a worker configuration, replacing every example path:</p>
+<p>Install this OpenCTI checkout with Python 3.9 or later on the authorized verification computer. Keep configuration outside either source checkout, readable only by its owner. Export a **candidate** from the imported dashboard store. The exporter includes only supported recipe fields and captured source hashes. It neither runs tools nor installs approvals.</p>
+<pre><code>umask 077
+candidate=$(mktemp /tmp/opencti-riscv-recipes.XXXXXX)
+python3 -B -m cti.riscv_recipes --state-dir /absolute/private/riscv-state &gt; &quot;$candidate&quot;</code></pre>
+<p>Review the candidate against the cases, source digests, and flags your site intends to run. Remove entries the site has not approved. Install the reviewed JSON outside both checkouts on the verification computer, owned by the worker account with mode <code>600</code>. The worker ignores recipes that are absent from this registry. After changing the approved set, run **Check worker prerequisites** again. A changed recipe needs a fresh approval.</p>
+<p>Create a worker configuration, replacing every example path:</p>
 <pre><code>{
   &quot;schema&quot;: &quot;opencti.riscv-worker/v1&quot;,
   &quot;runner&quot;: &quot;/path/open64/test/opencti/groups/Regression/riscv-gcc-regression/regression.py&quot;,
   &quot;spool&quot;: &quot;/path/private/opencti-riscv-jobs&quot;,
+  &quot;recipes&quot;: &quot;/path/private/approved-riscv-recipes.json&quot;,
   &quot;environment&quot;: {
     &quot;OPEN64_RV64_CLANG_FRONTEND&quot;: &quot;/path/mapclang&quot;,
     &quot;OPEN64_RV64_DRIVER&quot;: &quot;/path/opencc&quot;,
@@ -63,7 +69,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
   &quot;worker_config&quot;: &quot;/path/private/riscv-worker.json&quot;,
   &quot;label&quot;: &quot;RISC-V verification computer&quot;
 }</code></pre>
-<p>Add <code>--riscv-worker-config /absolute/private/riscv-ssh.json</code> to the local service launcher and restart it. Use <code>chmod 600</code> on both configuration files. SSH uses batch authentication and strict host-key verification; establish the SSH connection and host key yourself first. The gateway accepts structured case requests, not browser-supplied shell commands. No configuration or credentials are copied into imported evidence or checked into Git.</p>
+<p>Add <code>--riscv-worker-config /absolute/private/riscv-ssh.json</code> to the local service launcher and restart it. Use <code>chmod 600</code> on both configuration files. SSH uses batch authentication and strict host-key verification; establish the SSH connection and host key yourself first. The gateway receives registered recipe identities and resolves compiler arguments from the worker-owned registry. Browser requests can select a registered test and profile. The worker owns the executable paths, command construction and spool. See <a href="remote-submission.html">Remote submission trust boundaries</a> for SSH account setup and the separate H20 workflow.</p>
 <h2 id="submit-and-collect">Submit and collect</h2>
 <ol>
 <li>Open Submit tests. Unavailable tests stay listed. Select the RISC-V target.</li>
@@ -74,7 +80,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <ol>
 <li>A durable local request records original-attempt IDs, exact descriptors and</li>
 </ol>
-<p>   source hashes. The remote gateway pins the preflight tool hashes and compares source snapshot bytes before    execution. A mismatch creates a preflight diagnostic with no compiler verdict.</p>
+<p>   source hashes. The remote gateway resolves approved recipe identities, pins the    preflight tool hashes and compares source snapshot bytes before    execution. A mismatch creates a preflight diagnostic with no compiler verdict.</p>
 <ol>
 <li>The worker starts a persistent, separate job directory and copies the installed suite into a private, hashed source snapshot before compiling. Repeated SSH requests</li>
 </ol>
