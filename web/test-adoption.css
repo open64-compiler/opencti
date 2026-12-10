@@ -1,0 +1,47 @@
+.adoption-draft, .adoption-review, .adoption-actions {
+    padding: 1rem;
+}
+
+.adoption-draft form, .adoption-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .75rem;
+}
+
+.adoption-review .panel-head {
+    padding: 0;
+}
+
+.adoption-review dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: .3rem .8rem;
+}
+
+.adoption-review dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.adoption-change {
+    padding: .75rem 0;
+    border-top: 1px solid var(--line, #cdd6df);
+}
+
+.adoption-change summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.adoption-change pre {
+    background: #f4f7fa;
+    color: #203040;
+    padding: .75rem;
+    overflow: auto;
+    max-height: 24rem;
+}
+
+.adoption-actions {
+    padding: .75rem 0 0;
+}

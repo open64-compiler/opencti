@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from tarfile import TarError
 import re
 from urllib.parse import quote, urlencode
 
@@ -15,7 +16,10 @@ from tools.cti_session.dashboard import link as terminal_link
 from .api import APIError, Payload, Route
 from .classic_failures import load_links, load_snapshot, valid_digest
 from .classic_schedules import DAYS, NAME, absolute, load, read_log, summary_failures
-from .snapshots import read_regular
+from .ingest import BINARY_LIMIT
+from .native_catalog import NATIVE_OPTIONS, require_runnable, retained_plan
+from .records import identity
+from .snapshots import archive_entries, file_bytes, read_regular
 from .store import atomic_write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -308,10 +312,83 @@ def preview(raw):
     return {"binary": False, "head": "".join(lines[:half]), "tail": "".join(lines[-half:]), "truncated": True}
 
 
+def artifact_bytes(pack, item):
+    raw = read_regular(pack / "objects" / item["object"], ARTIFACT_LIMIT)
+    if len(raw) != item["size"] or sha256(raw).hexdigest() != item["object"]:
+        raise ValueError("Classic artifact digest mismatch")
+    return raw
+
+
+def saved_source(pack, record, name):
+    items = [item for item in record["artifacts"]
+             if item["role"] == "source" and item["name"] == name and item["status"] == "saved"]
+    if len(items) != 1:
+        raise ValueError("Expected one saved Classic source or master")
+    return artifact_bytes(pack, items[0])
+
+
+class ClassicReruns:
+    def __init__(self, registrations, paths, store):
+        self.attempts = {}
+        self.store = store
+        for spec in registrations:
+            parts = spec.split("=")
+            if (len(parts) != 3 or parts[0] not in paths or not valid_digest(parts[1])
+                    or not valid_digest(parts[2]) or tuple(parts[:2]) in self.attempts):
+                raise ValueError("Use --classic-rerun NAME=CASE_ID=ATTEMPT_ID for a registered details archive.")
+            name, case, attempt = parts
+            self.attempts[name, case] = attempt
+
+    def verify(self, pack, record, native):
+        # The saved case, not the live weekday slot, supplies identity and originals.
+        log = artifact_bytes(pack, record["artifacts"][0]).decode("utf-8", errors="replace")
+        test_id = record["test"]
+        if (record["type"] != "OUTPUT DIFFERENCE FAILURES"
+                or summary_failures(log).get(test_id) != record["type"]):
+            raise ValueError("Expected a saved output difference")
+        rows = self.store.records()
+        attempt = next((row for row in reversed(rows) if row["kind"] == "attempt"
+                        and identity("attempt", row["key"]) == native), None)
+        if (not attempt or attempt["key"][2] != test_id or attempt["data"].get("status") != "failed"
+                or attempt["data"].get("raw_tag") != "DiffPgmOut"):
+            raise ValueError("Expected a matching native output difference")
+        saved = attempt["data"]
+        plan = retained_plan(self.store, saved.get("native_plan_id"), rows)
+        require_runnable(plan)
+        test = next((test for test in plan["tests"] if test["id"] == test_id), None)
+        replay = saved.get("native_replay", {})
+        if (not test or not isinstance(replay, dict) or plan.get("options_reader") != NATIVE_OPTIONS or plan.get("compile_profile")
+                or test.get("driver", "regression") != "regression" or len(test.get("sources", ())) != 1
+                or not valid_digest(replay.get("baseline_sha256")) or not replay.get("baseline_path")
+                or replay.get("baseline_workfile") or replay.get("inputs_sha256") != plan["inputs_sha256"]):
+            raise ValueError("Expected a native regression plan with a saved output master")
+        source_name = Path(test_id).name
+        source_path = test["sources"][0]["path"]
+        original = self.store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
+        entries = archive_entries(original, allow_links=True)
+        baseline = self.store.read_object(replay["baseline_sha256"], max_bytes=ARTIFACT_LIMIT)
+        if (Path(source_path).name != source_name
+                or saved_source(pack, record, source_name) != file_bytes(entries, source_path)
+                or saved_source(pack, record, Path(source_name).stem + ".out.master") != baseline
+                or file_bytes(entries, replay["baseline_path"]) != baseline):
+            raise ValueError("The saved Classic source or master differs from the native inputs")
+        return "/?" + urlencode({"run": identity("run", attempt["key"][:2])}) + "#attempt-" + native
+
+    def view(self, name, case, pack, record):
+        attempt = self.attempts.get((name, case))
+        if not attempt:
+            return None
+        try:
+            return {"href": self.verify(pack, record, attempt), "error": None}
+        except (ValueError, OSError, RecursionError, TarError):
+            return {"href": None, "error": "The linked native attempt or matching saved source and output master could not be verified."}
+
+
 class ClassicDetails:
     def __init__(self, registrations, failures, checkout):
         self.paths = {}
         self.failures = failures
+        self.reruns = None
         for spec in registrations:
             name, separator, value = spec.partition("=")
             if not separator or not NAME.fullmatch(name) or name not in failures.paths or name in self.paths:
@@ -351,7 +428,7 @@ class ClassicDetails:
                 raise APIError(503, "classic_case_unavailable", "The Classic case archive could not be verified.") from exc
             if index is not None:
                 return self.artifact(pack, record, int(index), bool(download))
-            return self.view(name, identifier, record)
+            return self.view(name, identifier, pack, record)
 
         return Route(read=read)
 
@@ -362,9 +439,7 @@ class ClassicDetails:
             raise APIError(404, "classic_artifact_missing", "This artifact was not saved.")
         item = items[index]
         try:
-            data = read_regular(pack / "objects" / item["object"], ARTIFACT_LIMIT)
-            if len(data) != item["size"] or sha256(data).hexdigest() != item["object"]:
-                raise ValueError("Classic artifact digest mismatch")
+            data = artifact_bytes(pack, item)
         except (OSError, ValueError) as exc:
             raise APIError(503, "classic_artifact_unavailable", "The saved artifact is missing or fails its integrity check.") from exc
         if download:
@@ -372,7 +447,7 @@ class ClassicDetails:
                 ("Content-Disposition", "attachment; filename*=UTF-8''" + quote(item["name"], safe="")),))
         return preview(data)
 
-    def view(self, name, identifier, record):
+    def view(self, name, identifier, pack, record):
         legacy_url = self.failures.schedules.classic_url
         try:
             bindings = load_links(self.failures.catalog, legacy_url) if self.failures.catalog else {}
@@ -387,6 +462,7 @@ class ClassicDetails:
             base = legacy_url.rstrip("/") + "/cgi-bin/"
             classic = base + "chk_test_errors.cgi?" + urlencode({"log": log, "arg": test, "details": 1000})
             classic_log = base + "get-log-file.cgi?" + urlencode({"log": log})
+        rerun = self.reruns.view(name, identifier, pack, record) if self.reruns else None
         prefix = f"/v1/classic-details/{name}/{identifier}/artifacts/"
         record["artifacts"] = [{
             "name": item["name"], "role": item["role"], "status": item["status"], "size": item["size"],
@@ -396,6 +472,7 @@ class ClassicDetails:
         return {**record, "current_log": current, "classic": classic, "classic_log": classic_log,
                 "native_log": self.failures.files.href(name, "log", log) if current and self.failures.files else None,
                 "terminal": terminal_link(saved[1]) if saved and saved[0] == expected else None,
+                "rerun": rerun,
                 "back": "/classic-failures?" + urlencode({"schedule": name, "known_failures": 1})}
 
 

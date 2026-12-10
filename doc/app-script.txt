@@ -125,6 +125,32 @@ Import a clean source tree, not a previously built directory. Retain upstream no
 
 The bundled application units are `Applications/gsl-1.14` and `Applications/hmmer-2.3.2`; `Perf/ex1` is a performance example. Dependencies come from each unit's wrapper and upstream source, not from a package dependency installer. Application runs also require the hardcoded Linux GNU make path described in [installation](installation.md).
 
+## Review Git enrollment in the dashboard
+
+For a Git-owned suite, **Add tests** in the Run matrix reviews an operator-prepared enrollment draft. The draft pins the Git revision and lists the proposed source, baseline, settings, and parent-group changes. Prepare the draft in a private directory outside the checkout. The [laptop demo](#try-the-add-test-demo-on-your-laptop) creates a working example named `hello.json` that you can inspect with `--preview-only`.
+
+Save a local adoption configuration with four keys. Use absolute paths and generate a private token with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`.
+
+```json
+{
+  "checkout": "/absolute/path/to/git-suite",
+  "state": "/absolute/path/to/private/adoption-state",
+  "drafts": "/absolute/path/to/private/drafts",
+  "client_token": "replace_with_your_generated_token"
+}
+```
+
+Set the configuration and draft files to mode `0600`. Start the dashboard with your existing results store and pass the configuration file.
+
+```sh
+python3 -m cti.serve --state-dir /absolute/path/to/results \
+  --adoption-config /absolute/path/to/private/adoption.json
+```
+
+Choose **Add tests**, enter the draft name without `.json`, and select **Review draft**. Review the Git revision, diffs, modes, and any binary digests before selecting **Stage reviewed changes**. The dashboard writes to a transaction-owned checkout. Reopen the same URL to see the saved review and its current state. **Withdraw generation** removes it from future selection after confirmation. Previously staged files remain available to their existing readers.
+
+To qualify and run the staged suite, use the displayed review ID as `--generation` together with `--adoption-config` when [resolving a native plan](web-dashboard-quickstart.md). Resolve from the base input archive with the reviewed before-images. The resolver overlays the exact ready generation before discovery. [Browser qualification](../../validation/git-adoption-dashboard/README.md)
+
 ## Legacy add-test tools
 
 `TM.pl` does not implement an `add` command. The older import tool is [bin/www/addtest.pl](../../bin/www/addtest.pl), with a web form at `www/cgi-bin/addtest.cgi`. Its parser requires `-CTI_GROUPS` to specify the absolute test root. It includes SVN/ClearCase-oriented check-in helpers and is not a Git-aware replacement for editing a working tree. Use the manual layout workflow above for this Git checkout; review the tool's implementation and dry-run behavior before using it in a configured legacy repository.

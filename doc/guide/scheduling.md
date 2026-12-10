@@ -107,6 +107,22 @@ Add `--classic-details local=/absolute/path/private/local-details` to the launch
 
 A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
+## Review a linked native rerun from a saved Classic failure
+
+After qualifying a single-source regression for native execution, a site operator can link its saved Classic output-difference failure to a corresponding retained native failure. Use the `case` value in the Classic details page URL and the attempt ID from the native details page. Register the usual schedule, failure export and details archive on the live launcher, and add this repeatable argument.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-failures local=/absolute/path/private/local-failures.json \
+  --classic-details local=/absolute/path/private/local-details \
+  --classic-rerun local=CASE_ID=ATTEMPT_ID
+```
+
+The dashboard checks both failure identities and verifies byte-for-byte matches for the saved source and output master. Choose **Review linked native rerun** to open the corresponding attempt. Select **Preview rerun** to see the pinned image, master digest, and native commands. **Queue rerun** schedules a new attempt linked to the native parent. The saved Classic failure stays available after its original workspace or log slot is gone.
+
+The binding qualifies one Classic case for a native rerun with reviewed native options. Classic pool, view, mail, multi-case rerun and alternate comparator controls still belong to the Classic deployment. Cases without a reviewed binding stay available for saved-artifact inspection. [Isolated rerun qualification](../../validation/classic-native-rerun/README.md)
+
 ## Start a native campaign from a Classic schedule
 
 Bind the schedule name to a retained local Docker plan when starting the live dashboard. Use a resolved plan ID from the primary results store. The binding points to one full campaign plan, including its pinned compiler image, inputs, and test selection.

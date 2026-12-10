@@ -1,0 +1,16 @@
+{
+  "applied_ready_generation": true,
+  "authorization_required": true,
+  "base_checkout_unchanged": true,
+  "enabled_only_for_configured_checkout": true,
+  "existing_baseline_unchanged": true,
+  "four_diff_roles": true,
+  "parent_group_discovered_staged_test": true,
+  "preview_did_not_stage": true,
+  "private_review_requires_intent": true,
+  "results_head_unchanged": true,
+  "reviewed_id_survived_reload": true,
+  "stale_before_image_blocked_staging": true,
+  "withdrawal_confirmed_and_survived_reload": true,
+  "withdrawal_preserved_staged_files": true
+}
