@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from cti.backends import h20_worker
 from cti.catalog import Catalog
+from cti.launch_h20 import H20Launch
 from cti.remote_gpu import RemoteGpu
 from cti.serve import make_server
 from cti.store import Store, atomic_write, canonical
@@ -61,6 +62,8 @@ class WebSubmissionTests(unittest.TestCase):
         entry = self.root / "run.sh"
         entry.write_text("#!/bin/sh\n: > compare.results\n")
         entry.chmod(0o700)
+        baseline = self.root / "expected.out"
+        baseline.write_bytes(b"original expected result\n")
         self.configuration = self.root / "h20.json"
         self.spec = {
             "schema": "opencti.h20-launch/v1",
@@ -71,7 +74,8 @@ class WebSubmissionTests(unittest.TestCase):
                        "minutes": 2, "toolchains": {COMPILER: {"label": "CUDA 12.8", "nvcc": "/cuda/bin/nvcc"}}}
                 for name in ("east", "west")
             },
-            "tests": {test: {"source": str(self.root), "entry": entry.name, "inputs": [entry.name],
+            "tests": {test: {"source": str(self.root), "entry": entry.name, "inputs": [entry.name, baseline.name],
+                             **({"baseline_inputs": [baseline.name]} if test == TEST else {}),
                              "targets": {name: [COMPILER] for name in ("east", "west")}}
                       for test in (TEST, SECOND_TEST)},
         }
@@ -231,6 +235,78 @@ class WebSubmissionTests(unittest.TestCase):
         self.assertEqual(self.request(job_url + "/results")["children"][0]["attempts"][0]["verdict"], "cancelled")
         self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 1)
         self.assertIn("cancel", self.backends["ssh-west"].calls)
+
+    def failed_h20_attempt(self, test, ticket):
+        submissions = "/v1/test-launch/submissions"
+        self.request(submissions, {"request_id": ticket, "machine": "west", "compiler": COMPILER, "tests": [test]})
+        url = submissions + "/" + ticket
+        self.wait_job(url, lambda job: job["slurm_job"] == "41")
+        backend = self.backends["ssh-west"]
+        observation = json.loads(backend.files["result.json"])
+        backend.files["result.json"] = canonical({**observation, "verdict": "failed", "tag": "DiffPgmOut", "returncode": 1})
+        backend.files["payload/compare.results"] = b"numerical mismatch"
+        backend.snapshot.update(state="failed", allocation="released", slurm={"job_id": "41", "exit_code": 1})
+        finished = self.wait_job(url, lambda job: job["state"] == "completed")
+        catalog = Catalog(self.store)
+        capture, = [attempt for attempt in catalog.items["attempt"].values() if attempt["run_id"] == finished["run_id"]]
+        self.assertEqual(capture["status"], "failed")
+        self.assertTrue(capture["h20_replay"])
+        return capture["id"], finished["run_key"]
+
+    def test_h20_replay_diagnostics_name_missing_baseline_and_required_files(self):
+        legacy, _ = self.failed_h20_attempt(SECOND_TEST, "8" * 32)
+        legacy_url = f"/v1/attempts/{legacy}/h20-replay"
+        self.assertIn("original baseline declaration", self.request(legacy_url)["problems"][0])
+        blocked = self.request(legacy_url, {"request_id": "9" * 32}, expected=409)
+        self.assertEqual(blocked["code"], "h20_replay_blocked")
+
+        capture, key = self.failed_h20_attempt(TEST, "a" * 32)
+        url = f"/v1/attempts/{capture}/h20-replay"
+        self.assertEqual(self.request(url), {"ready": True, "problems": []})
+        _, _, plan = RemoteGpu(self.store).records_for(key)
+        packet = self.store.object_file(plan["packet_sha256"])
+        raw = packet.read_bytes()
+        packet.unlink()
+        try:
+            blocked = self.request(url)
+            self.assertFalse(blocked["ready"])
+            self.assertIn("Unavailable baseline: expected.out", blocked["problems"])
+            self.assertIn("Unavailable required input: run.sh", blocked["problems"])
+            refused = self.request(url, {"request_id": "b" * 32}, expected=409)
+            self.assertIn("Unavailable baseline: expected.out", refused["message"])
+        finally:
+            packet.write_bytes(raw)
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 2)
+
+    def test_h20_replay_button_endpoint_queues_one_new_attempt_from_retained_inputs(self):
+        original, key = self.failed_h20_attempt(TEST, "c" * 32)
+        url = f"/v1/attempts/{original}/h20-replay"
+        html = self.request("/")
+        self.assertIn('id="h20-replay-submit"', html)
+        self.assertIn('id="h20-replay-problems"', html)
+        self.assertEqual(self.request(url), {"ready": True, "problems": []})
+        runner = RemoteGpu(self.store)
+        _, _, plan = runner.records_for(key)
+        (self.root / "expected.out").unlink()
+        ticket = "d" * 32
+        self.assertEqual(self.request(url, {"request_id": ticket}, origin="https://outside.invalid",
+                                      expected=403)["code"], "invalid_origin")
+        self.assertEqual(self.request(url, {"request_id": ticket, "host": "external"}, expected=400)["code"],
+                         "invalid_selection")
+        with patch.object(H20Launch, "replay_machine", return_value=None):
+            self.assertFalse(self.request(url)["ready"])
+            self.assertIn("must be approved", self.request(url, {"request_id": ticket}, expected=409)["message"])
+        submitted = self.request(url, {"request_id": ticket})
+        job, = submitted["jobs"]
+        self.assertEqual(self.request(url, {"request_id": ticket})["jobs"][0]["run_key"], job["run_key"])
+        _, _, replay = runner.records_for(job["run_key"])
+        self.assertEqual(replay["replay_of"], key)
+        self.assertNotEqual(replay["reservation_id"], plan["reservation_id"])
+        self.assertEqual(replay["packet_sha256"], plan["packet_sha256"])
+        self.assertEqual(runner.status(key)["tag"], "DiffPgmOut")
+        self.wait_job("/v1/test-launch/submissions/" + ticket, lambda job: job["slurm_job"] == "41")
+        self.assertEqual(self.backends["ssh-west"].calls.count("submit"), 2)
+        self.assertFalse(self.backends["ssh-east"].calls)
 
     def test_demo_submissions_use_the_example_store_and_show_regressions(self):
         self.close_server()

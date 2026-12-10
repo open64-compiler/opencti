@@ -311,6 +311,14 @@ opencti="$HOME/opencti-live"
     --enable-launcher --enable-replay --h20-launch-config "$opencti/h20.json")
 ```
 
+## Replay a failed H20 attempt from Results
+
+Open a failed H20 attempt in **Results** and choose **Replay** under **H20 replay**. OpenCTI queues a fresh Slurm reservation against the original approved target. Follow **View submission** to track the new attempt in the Run matrix. The original attempt and its evidence stay available.
+
+If **Replay** is disabled, the checklist shows which baseline or required input files are unavailable, whether the worker launcher is missing, or whether live H20 submission is unavailable for this store or profile. Open a secondary results store as the dashboard's primary store to submit from it. If the capture predates baseline declarations and has no saved declaration, register the baseline and capture a new original attempt. Restore damaged artifacts from a verified copy of the same store before retrying.
+
+The dashboard accepts only a replay request ID. It uses the stored launcher, packet, and original configured route. Live submission requires an enabled H20 launch configuration on the primary store.
+
 ## Verify cancellation and failure replay
 
 Run the offline acceptance checks from the checkout on your MacBook:

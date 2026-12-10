@@ -14,7 +14,7 @@ import time
 import uuid
 
 from .backends import h20_worker as worker
-from .catalog import identity
+from .records import StoreError, identity
 from .ingest import Batch, row
 from .store import Store, atomic_write, canonical, sha256
 from tools.cti_reservation.cli import ssh_request
@@ -119,43 +119,61 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *,
     return raw
 
 
-def verify_replay_packet(raw):
-    """Verify the capture-time input inventory, including the original oracle."""
-    packet = json.loads(raw)
+def replay_packet_problems(raw):
+    """Report every unavailable file in the capture-time replay inventory."""
+    try:
+        packet = json.loads(raw)
+    except ValueError:
+        return ["Invalid retained H20 input packet"]
     if not isinstance(packet, dict) or packet.get("schema") != worker.PACKET:
-        raise ValueError("invalid retained H20 input packet")
+        return ["Invalid retained H20 input packet"]
     declaration = packet.get("replay")
     if declaration is None:
-        raise ValueError("H20 replay requires an original baseline declaration captured with the run")
+        return ["H20 replay requires an original baseline declaration captured with the run"]
     if not isinstance(declaration, dict) or set(declaration) != {"baselines", "required"}:
-        raise ValueError("invalid retained H20 replay input declaration")
+        return ["Invalid retained H20 replay input declaration"]
     baselines, required = declaration["baselines"], declaration["required"]
     files, settings = packet.get("files"), packet.get("settings")
     if (not isinstance(baselines, list) or not baselines or not isinstance(required, dict)
             or not 1 <= len(required) <= 128 or not isinstance(files, dict) or not isinstance(settings, dict)):
-        raise ValueError("invalid retained H20 replay input inventory")
-    check_baseline_inputs(baselines, required)
+        return ["Invalid retained H20 replay input inventory"]
+    try:
+        check_baseline_inputs(baselines, required)
+        for name in required:
+            worker.logical(name)
+    except ValueError as exc:
+        return [str(exc)]
+    problems = []
     for name in sorted(required):
-        worker.logical(name)
         role = "baseline" if name in baselines else "required input"
         if name not in files:
-            raise ValueError(f"retained H20 packet is missing {role}: {name}")
+            problems.append(f"Retained H20 packet is missing {role}: {name}")
+            continue
         item, expected = files[name], required[name]
         if (not isinstance(item, dict) or set(item) != {"data", "executable"}
                 or not isinstance(expected, dict) or set(expected) != {"sha256", "executable"}
                 or not isinstance(item["data"], str) or type(item["executable"]) is not bool
                 or type(expected["executable"]) is not bool):
-            raise ValueError(f"retained H20 packet has invalid metadata for {role}: {name}")
+            problems.append(f"Retained H20 packet has invalid metadata for {role}: {name}")
+            continue
         try:
             data = base64.b64decode(item["data"], validate=True)
-        except ValueError as exc:
-            raise ValueError(f"retained H20 packet has invalid bytes for {role}: {name}") from exc
+        except ValueError:
+            problems.append(f"Retained H20 packet has invalid bytes for {role}: {name}")
+            continue
         if sha256(data) != expected["sha256"] or item["executable"] != expected["executable"]:
-            raise ValueError(f"retained H20 packet failed integrity verification for {role}: {name}")
+            problems.append(f"Retained H20 packet failed integrity verification for {role}: {name}")
     entry = settings.get("entry")
-    if (set(files) != set(required) or not isinstance(entry, str)
-            or entry not in required or not required[entry]["executable"]):
-        raise ValueError("retained H20 packet differs from its required inputs or executable launcher")
+    if not problems and (set(files) != set(required) or not isinstance(entry, str)
+                         or entry not in required or not required[entry]["executable"]):
+        problems.append("Retained H20 packet differs from its required inputs or executable launcher")
+    return problems
+
+
+def verify_replay_packet(raw):
+    problems = replay_packet_problems(raw)
+    if problems:
+        raise ValueError(". ".join(problems))
 
 
 @contextmanager
@@ -190,10 +208,13 @@ class RemoteGpu:
         previous = lookup(records, "run", [CAMPAIGN, key])
         if previous:
             plan = previous["data"]["remote_plan"]
-            if facts != {k: v for k, v in plan.items() if k != "reservation_id"}:
+            if facts != {k: v for k, v in plan.items() if k not in {"reservation_id", "replay_inventory"}}:
                 raise ValueError("this run key already pins different inputs or routing")
             return plan
         plan = {**facts, "reservation_id": str(uuid.uuid4())}
+        if not replay_packet_problems(raw):
+            inventory = json.loads(raw)["replay"]
+            plan["replay_inventory"] = {"baselines": inventory["baselines"], "required": sorted(inventory["required"])}
         batch = Batch()
         digests = [batch.data(data) for data in (raw, launcher)]
         if lookup(records, "campaign", [CAMPAIGN]) is None:
@@ -225,6 +246,41 @@ class RemoteGpu:
         plan = run["data"]["remote_plan"]
         attempt = lookup(records, "attempt", [CAMPAIGN, key, plan.get("test", "CUDA/H20"), "original"])
         return run, attempt, plan
+
+    def failed_replay(self, identifier):
+        # The journal verifies metadata without opening every artifact. This
+        # allows a read-only diagnosis when the input packet itself is missing.
+        with self.store.locked():
+            _, history = self.store.history()
+        records = [record for transaction, _ in history for record in transaction["records"]]
+        attempt = next((record for record in reversed(records) if record["kind"] == "attempt"
+                        and record["key"][0] == CAMPAIGN and identity("attempt", record["key"]) == identifier), None)
+        if not attempt or attempt["data"]["status"] != "failed":
+            return None
+        run = lookup(records, "run", attempt["key"][:2])
+        return attempt, run["data"]["remote_plan"]
+
+    def replay_diagnostics(self, attempt, plan):
+        problems = []
+        if attempt["data"]["remote_status"]["collection"] != "acknowledged":
+            problems.append("The original attempt still needs verified evidence collection")
+        try:
+            self.store.read_object(plan["launcher_sha256"], worker.FILE_LIMIT)
+        except StoreError:
+            problems.append("The saved H20 worker launcher is missing or corrupt")
+        try:
+            raw = self.store.read_object(plan["packet_sha256"], worker.LIMIT)
+        except StoreError:
+            problems.append("The saved H20 input packet is missing or corrupt")
+            inventory = plan.get("replay_inventory")
+            if inventory:
+                baselines = set(inventory["baselines"])
+                for name in inventory["required"]:
+                    role = "baseline" if name in baselines else "required input"
+                    problems.append(f"Unavailable {role}: {name}")
+            return problems, None
+        problems.extend(replay_packet_problems(raw))
+        return problems, None if problems else json.loads(raw)["settings"]
 
     def replay_payload(self, plan):
         raw = self.store.read_object(plan["packet_sha256"], worker.LIMIT)

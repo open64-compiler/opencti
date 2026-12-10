@@ -19,6 +19,7 @@ from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
+from .remote_gpu import RemoteGpu
 from .retention import Retention
 from .riscv_jobs import RiscvJobs
 from .run_matrix import matrix_query, render_activity, render_matrix
@@ -262,10 +263,17 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if subpath == "/":
                 return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
                                                          enable_launcher=launch_enabled))
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
             route = sources[index][1]().resolve(subpath, query, headers)
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
                 return route
             return Route(read=route.read) if route and route.read else None
+        if launcher.demo:
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(Store(root))))
         for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:

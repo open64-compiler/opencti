@@ -122,6 +122,16 @@ class H20Launch:
             absolute(toolchain["nvcc"])
         return spec
 
+    def replay_machine(self, plan, settings):
+        for machine, spec in self.machines.items():
+            if (plan.get("machine_id", machine) == machine
+                    and all(plan[field] == spec[field] for field in ("host", "profile", "staging"))
+                    and plan["minutes"] <= spec["minutes"]
+                    and settings.get("expected_node", spec["node"]) == spec["node"]
+                    and any(settings.get("nvcc") == toolchain["nvcc"] for toolchain in spec["toolchains"].values())):
+                return machine, spec["label"]
+        return None
+
     def queue_job(self, test, machine, compiler, optimization, flags):
         check_flags(flags, CUDA_FLAGS.__contains__, "CUDA")
         raw, route = self.packet(test, machine, compiler, optimization, flags)

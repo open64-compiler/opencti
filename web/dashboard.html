@@ -107,6 +107,15 @@
       </div>
       <p id="session-help" class="comparison-note">Open the original captured failure in a private workspace. This does not rerun the test or change its result.</p>
       <p id="standalone-help" class="comparison-note"></p>
+      <section id="h20-replay" aria-labelledby="h20-replay-heading" hidden>
+        <h4 id="h20-replay-heading">H20 replay</h4>
+        <p id="h20-replay-help">Queue a new Slurm reservation using the saved test inputs and baseline.</p>
+        <ul id="h20-replay-problems" hidden></ul>
+        <div class="actions">
+          <button id="h20-replay-submit" type="button" aria-describedby="h20-replay-help h20-replay-problems" disabled>Replay</button>
+          <span id="h20-replay-result" role="status"></span>
+        </div>
+      </section>
       <h3>Retained phases</h3>
       <ul id="phases"></ul>
       <h3>Artifacts</h3>

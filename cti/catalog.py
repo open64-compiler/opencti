@@ -148,6 +148,8 @@ class Catalog:
                     self.original_attempts.add(item_id)
                 remote = value.get("remote_status")
                 if remote:
+                    if key[0] == "native-remote-h20" and value.get("status") == "failed":
+                        view["h20_replay"] = True
                     reservation = remote.get("reservation", {})
                     view["remote"] = {
                         "connection": remote["connection"], "last_contact": remote.get("last_contact"),
