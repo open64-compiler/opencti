@@ -171,7 +171,7 @@ def sort_failures(entries, selection):
     return sorted(entries, key=classic_key, reverse=True)
 
 
-def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False):
+def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False, details=None):
     headers = week(now)["headers"]
     today = headers[0][:3].lower()
     parsed = {}
@@ -265,6 +265,9 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                 if entry["known"] and hide_known:
                     continue
                 verified = exact_log and live_failures.get(test) == entry["type"]
+                detail = details(name, path, observed.digest, test) if verified and details else None
+                if not detail and verified:
+                    detail = classic("chk_test_errors", details=1000, log=path, arg=test)
                 terminal = bindings.get((path, test)) if verified else None
                 if terminal and terminal[0] != observed.digest:
                     terminal = None
@@ -273,7 +276,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                                      str(previous["status"][0]) == "0"
                                      or (not alphabetical and prior_types.get(test) != entry["type"])
                                  )),
-                                 "detail": classic("chk_test_errors", details=1000, log=path, arg=test) if verified else None,
+                                 "detail": detail,
                                  "terminal": terminal_link(terminal[1]) if terminal else None})
             has_failures |= bool(failures)
             previous_params = {"prev_day": previous_day, "prev_log": previous["log"]} if previous else {}
@@ -316,6 +319,7 @@ class ClassicFailures:
     def __init__(self, registrations, catalog, schedules, checkout):
         self.paths = {}
         self.editor = None
+        self.details = None
         self.schedules = schedules
         self.catalog = self.outside(catalog, checkout) if catalog else None
         for registration in registrations:
@@ -356,7 +360,8 @@ class ClassicFailures:
             filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
-            result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable)
+            result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,
+                               self.details.href if self.details else None)
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

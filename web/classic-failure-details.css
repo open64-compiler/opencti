@@ -1,0 +1,19 @@
+.classic-detail-title, .classic-file h3, .classic-metadata dd { overflow-wrap: anywhere; }
+.classic-detail-meta { margin: 1rem 0; }
+.classic-detail-links, .classic-files, .classic-metadata, .classic-detail-meta .notice { margin: .7rem 1rem; }
+.classic-detail-links { display: flex; flex-wrap: wrap; gap: .55rem 1rem; }
+.classic-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem .9rem; }
+.classic-metadata dt, .classic-file h3 { font-weight: 650; }
+.classic-metadata dd { margin: 0; }
+.classic-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1rem; }
+.classic-files h3 { margin: .45rem 0; font-size: 1rem; }
+.classic-files ul { list-style: none; padding: 0; margin: .5rem 0; }
+.classic-files li { margin: .3rem 0; overflow-wrap: anywhere; }
+.classic-file { margin: 1rem 0; scroll-margin-top: 1rem; }
+.classic-file h3 { margin: 0; }
+.classic-file .panel-head { flex-wrap: wrap; }
+.classic-file-body { margin: 0 .9rem .9rem; }
+.classic-file-body pre { margin: 0; padding: .75rem; background: #edf2f5; border-radius: 4px; overflow: auto; max-height: 32rem; }
+.classic-file-body p { margin: .5rem 0; }
+.classic-core-list { margin: 0; padding-left: 1.15rem; }
+.classic-diagnostic { white-space: pre-wrap; }

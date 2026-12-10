@@ -1,0 +1,19 @@
+{
+  "classic_baseline": "4199310688e7fc528523c3edcf875d8c7f99e2d3",
+  "classic_profiles": [
+    "regression",
+    "application_directory"
+  ],
+  "artifact_inventory_and_metadata_match": true,
+  "matrix_and_editor_details_links": true,
+  "uncaptured_case_uses_classic": true,
+  "terminal_uri_matches": true,
+  "anchored_previews_and_full_download": true,
+  "binary_and_missing_artifacts": true,
+  "oversized_and_outside_root_artifacts_withheld": true,
+  "saved_after_workspace_relocation_and_log_reuse": true,
+  "corrupt_archive_object_rejected": true,
+  "opaque_read_only_routes": true,
+  "capture_left_originals_intact": true,
+  "repeat_capture_kept_original_bundle": true
+}
