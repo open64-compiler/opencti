@@ -31,7 +31,7 @@ PUBLIC_FIELDS = {
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
                 "process_returncode", "target", "test_scope", "rerun_of_attempt", "harness", "failure_signature", "crash"),
-    "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
+    "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode", "elapsed_ms"),
 }
 
 

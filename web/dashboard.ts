@@ -34,7 +34,7 @@ const rerunForm = () => get<HTMLFormElement>("native-rerun-form");
 const rerunFlags = () => get<HTMLInputElement>("native-rerun-flags");
 const rerunSubmit = () => get<HTMLButtonElement>("native-rerun-submit");
 type H20Replay = {ready: boolean; problems: string[]};
-type Phase = {phase: string; recipe?: string; outcome?: string};
+type Phase = {phase: string; recipe?: string; outcome?: string; order?: number; elapsed_ms?: number};
 type FailureNote = {known: boolean; version: number; author: string; comment: string; recorded_at: string};
 type NoteHistory = {current: FailureNote | null; recent_edits: FailureNote[]};
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -495,10 +495,11 @@ async function loadDetail(id: string) {
     if (preservation.portable_bundle && !preservation.session_available)
         bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
     else if (!preservation.session_available) bullet("requirements", "Terminal binding unavailable for this attempt.");
-    for (const phase of phases.items) {
+    for (const phase of [...phases.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
-        bullet("phases", phase.phase + recipe + outcome);
+        const elapsed = phase.elapsed_ms === undefined ? "" : " · " + (phase.elapsed_ms / 1000).toFixed(3) + " s elapsed";
+        bullet("phases", phase.phase + recipe + outcome + elapsed);
     }
     if (phases.next_offset !== null) bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");
     if (!phases.items.length) bullet("phases", "No retained phase recipe.");

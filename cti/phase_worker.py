@@ -208,6 +208,9 @@ def recipe(work, stem, phase):
     lines = ['#!/bin/bash', 'set -e']
     outputs = phase.get('outputs', [])
     if outputs:
+        parents = sorted({str(Path(output).parent) for output in outputs if Path(output).parent != Path('.')})
+        if parents:
+            lines.append('mkdir -p -- ' + shlex.join(parents))
         lines.append('rm -f -- ' + shlex.join(outputs))
     if phase.get('marker'):
         lines.append('rm -f -- ' + shlex.quote(phase['marker']))
@@ -238,7 +241,8 @@ def recipe(work, stem, phase):
         redirect += '; printf "\\n"' if phase.get('pad') else ''
         if phase.get('echo_exit'):
             redirect += f'; printf "%s exit status: %s\\n" {shlex.quote(stem)} "$status"'
-        lines += [f'{{ {redirect}; }} > {out}', f'rm -f {out}.1 {out}.2', 'exit "$status"']
+        lines += [f'{{ {redirect}; }} > {out}', f'rm -f {out}.1 {out}.2']
+        lines.append('test "$status" -eq 0 || exit "$status"' if outputs else 'exit "$status"')
     for output in outputs:
         artifact = shlex.quote(output)
         lines.append(f'test -f {artifact} && ! test -L {artifact} && test -s {artifact} || exit 1')
@@ -334,10 +338,12 @@ def main(cancellation=None, base_environment=None):
         settings = dict(extra)
         if phase.get('compiler_phase') and spec.get('core_bytes'):
             settings.update(compiler_phase=True, core_bytes=spec['core_bytes'])
+        started = time.monotonic_ns()
         for index, argv in enumerate(phase['argv']):
             steps.append(run_command(argv, name, work, env, phase['timeout'], index, **settings))
             if steps[-1]['returncode'] != 0 or steps[-1]['timed_out'] or steps[-1].get('cancelled'):
                 break
+        elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
         out = b''.join(tail(OUT / step['stdout']) for step in steps)
         err = b''.join(tail(OUT / step['stderr']) for step in steps)
         full_output = not any((OUT / step[stream]).stat().st_size > STREAM_LIMIT for step in steps
@@ -356,7 +362,7 @@ def main(cancellation=None, base_environment=None):
                 and disposition != 'cancelled' and not steps[-1]['timed_out']):
             disposition, tag = 'incomplete', 'OutputLimit'
         observed = {'phase': name, 'steps': steps, 'disposition': disposition, 'tag': tag,
-                    'exit_check': phase['mode'] != 'unchecked'}
+                    'exit_check': phase['mode'] != 'unchecked', 'elapsed_ms': elapsed_ms}
         if phase.get('compiler_phase'):
             if steps[-1].get('crash'):
                 observed['crash'] = steps[-1]['crash']

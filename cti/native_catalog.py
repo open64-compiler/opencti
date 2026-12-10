@@ -244,10 +244,10 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 test["options"][key] = {"value": value, "origin": "pinned build profile"}
             test["compile_only"] = True
     if native_only:
-        for test in catalog["tests"]:
-            build_recipe(test, entries, native_only=True)
+        tools = {tool for test in catalog["tests"]
+                 for tool in build_recipe(test, entries, native_only=True).get("tools", [])}
         if qualification is not None:
-            regression_preflight(worker, qualification["worker"], uuid.uuid4().hex)
+            regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
         elif compile_profile is None and resource_profile and all(
                 test.get("driver") == "application" for test in catalog["tests"]):
             application_preflight(worker, uuid.uuid4().hex)

@@ -149,3 +149,41 @@ and pinned image, plus an artifact name or the reason the core is unavailable.
 The core may be incomplete if the kernel's write reaches the bound. Precise
 symbolization requires debug symbols for the matching executable and libraries.
 Treat cores as private artifacts because they may include process memory.
+
+### Profile-guided C regression
+
+Register **"pgo": "gcc-v1"** as the case's only extension. Use a pinned
+GCC image, one C source named for the case stem, and a checked executable run
+with a runtime master. The existing run arguments are used for both training
+and final verification. The suite fixes its compiler options. The
+qualification uses GCC 13.3 on Linux ARM64. Select another compiler or expand
+the profile contract only after repeating the checks for that configuration.
+
+The worker instruments and links, trains to produce a case-local **.gcda**,
+saves the instrumented binary and object, rebuilds with that profile, then runs
+and compares the optimized program. The use compile treats missing or
+incompatible profiles as errors. The retained results include the training
+output, generated profile, both executables, scripts and original master.
+Results use the **profile-guided** comparison scope.
+
+Open a private session to run the saved **compile.sh** and **link.sh** using
+the captured profile. Running the session's full compile sequence first
+recreates that profile in the private workspace. The original evidence remains
+available for other sessions.
+
+### Declare a specialist oracle's tools
+
+Keep the specialist command and expected output with the suite owner. A
+registered case can declare **tools** as a list of canonical absolute paths
+inside its pinned worker image. Resolution and dispatch check those
+executables, and the session lists them as replay prerequisites. The hook
+supplies the command, arguments and normalization. The case retains its raw
+tool output and compares a stable report against its frozen master.
+
+The [qualification fixture](../../validation/cutover-b11-b13/README.md) uses
+GNU readelf to inspect an actual GCC-built executable and checks one named
+DWARF subprogram. It retains the raw debug dump, the normalized observation and
+the exact expected result. Use the same boundary to qualify an active vendor,
+simulator, ABI or metric tool when its owner supplies an approved fixture and
+worker. Licensed inputs, notification delivery and production archive
+conversion stay with the corresponding site owners.

@@ -8,7 +8,12 @@ from .regression_catalog import fail, path_name
 from ..worker_profiles import PLATFORMS
 
 MANIFEST = "regression-suite.json"
-CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides"}
+CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides", "pgo", "tools"}
+
+
+def image_path(path):
+    return (isinstance(path, str) and re.fullmatch(r"/(?:usr/bin|usr/local/bin|opt)/[A-Za-z0-9_./+-]+", path)
+            and str(PurePosixPath(path)) == path and ".." not in PurePosixPath(path).parts)
 
 
 def registration(entries):
@@ -28,8 +33,7 @@ def registration(entries):
         if "core_mib" in worker and (type(worker["core_mib"]) is not int or not 1 <= worker["core_mib"] <= 2):
             raise ValueError("core_mib must be 1 or 2")
         compiler = worker["compiler"]
-        if (not isinstance(compiler, str) or not re.fullmatch(r"/(?:usr/bin|usr/local/bin|opt)/[A-Za-z0-9_./+-]+", compiler)
-                or str(PurePosixPath(compiler)) != compiler or ".." in PurePosixPath(compiler).parts):
+        if not image_path(compiler):
             raise ValueError("compiler must be a canonical executable path inside the image")
         cases = value["cases"]
         if not isinstance(cases, dict) or not cases:
@@ -38,6 +42,12 @@ def registration(entries):
             basename(name)
             if not isinstance(spec, dict) or not spec or set(spec) - CASE_KEYS:
                 raise ValueError(f"{name}: unsupported or empty case declaration")
+            tools = spec.get("tools", [])
+            if (not isinstance(tools, list) or len(tools) > 8 or any(not image_path(path) for path in tools)
+                    or len(set(tools)) != len(tools)):
+                raise ValueError(f"{name}: tools must be distinct canonical executable paths inside the image")
+            if "pgo" in spec and (spec["pgo"] != "gcc-v1" or set(spec) != {"pgo"}):
+                raise ValueError(f"{name}: gcc-v1 PGO requires a standalone case declaration")
             if "allow_overrides" in spec and (type(spec["allow_overrides"]) is not bool
                                                or (spec["allow_overrides"] and "diagnostic" in spec)):
                 raise ValueError(f"{name}: only non-diagnostic cases can enable compiler overrides")

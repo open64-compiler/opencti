@@ -220,3 +220,31 @@ This update is planning/documentation only. It performs no compiler, Docker, run
 ## Rebuilding the PDF
 
 With ReportLab installed, run `python3 -B doc/tools/build_audit_pdf.py --document priorities` from the checkout root. This renders this Markdown plan to `output/pdf/legacy-migration-priorities.pdf`, preserving hyperlinks and bookmarks. The six-column web tables become individual recommendation cards for legible printing; every ID, title, priority, disposition, phase and scope statement is retained. The default command without `--document priorities` continues to generate the original audit PDF. ReportLab is an optional documentation dependency, separate from the framework and standard HTML documentation build.
+
+## B13 campaign retirement ledger
+
+Fill in the site record for each deployed campaign before changing a
+dependency. The project creator reviews the disposition. The campaign owner,
+cutover operator and rollback operator are site assignments.
+
+| Finding | Consumers to verify with the site | Replacement and retained material | Cutover owner / rollback owner | Production disposition |
+| --- | --- | --- | --- | --- |
+| [LG24](legacy-modernization-audit.md#lg24) CodeAdvisor reports | Compiler suites using HP CodeAdvisor hooks, dot-file checks, or scripts consuming those reports | Save representative reports and the legacy image. If still used, hand the report contract to the toolchain owner for an external adapter and compare it with a frozen oracle. | Compiler suite owner / toolchain operator | Awaiting site inventory and named owners |
+| [LG29](legacy-modernization-audit.md#lg29) Historical runtime ordering | Campaigns depending on median-runtime longest-first placement or its runtime cache | Keep past runtime records and use monotonic native durations for inspection. The site scheduler owns CPU placement and fairness. Compare campaign completion and workload coverage before switching. | Campaign scheduler owner / scheduler operator | Awaiting site inventory and named owners |
+| [LG32](legacy-modernization-audit.md#lg32) Non-Git source control | SVN, RCS and ClearCase users who enroll, remaster or retrieve tests | Preserve authoritative revision history with the repository custodian. Validate reviewed Git adoption on a disposable target where migration is approved. Preserve the old revision mapping for rollback. | Repository custodian / source-control operator | Awaiting site inventory and named owners |
+| [LG45](legacy-modernization-audit.md#lg45) General web command endpoint | Bookmarks, scripts and site workflows invoking the legacy CGI | Map each required operation to an authorized named action for submit, replay, adoption, or retention. Preserve the consumer list and route configuration before retiring a deployment route. | Dashboard owner / web deployment operator | Awaiting site inventory and named owners |
+| [LG47](legacy-modernization-audit.md#lg47) Host cleanup and daemon maintenance | Root cron, shared temporary directories, scheduler sockets, and legacy dTM service or log scripts | Use scoped OpenCTI retention and provider-owned scratch cleanup. Keep host service management with the site operator. Preserve host policies and ownership mappings in the site runbook. | Host service owner / site operator | Awaiting site inventory and named owners |
+
+For each campaign, record the campaign ID and owner, the observed consumers
+and last use, the approved replacement and its validation receipt, the
+dated cutover approval, and the named rollback operator with tested restore
+steps. Export the campaign's retained plans and replay prerequisites before
+switching the route. Keep the previous configuration or authoritative archive
+available under the site's access controls until the rollback window closes.
+
+The isolated qualification campaign uses exact native plans, the named
+Results and Submit tests routes and a private evidence store. Its rehearsal
+verified that the retained plan and results remained readable, the legacy CGI
+path returned 404 on the modern dashboard, and the journal stayed intact.
+Legacy source files remained present. This verifies the local boundary and
+leaves production retirement decisions with each site. [Reproduction and evidence](../../validation/cutover-b11-b13/README.md).

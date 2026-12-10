@@ -104,6 +104,7 @@ plan = {**metadata, 'session_id': 'b06-fixture', 'cwd': str(work),
         'environment_path': str(work / metadata['environment'])}
 readiness = runtime['check'](plan, initial=True)
 assert readiness['replay_ready'], readiness
+# Before running saved phases
 for name, commands in metadata['phases'].items():
     for command in commands:
         result = subprocess.run(['/bin/bash', '-ec', '. ./opencti-replay.env; exec "./$1"', 'b06', command], cwd=work)
@@ -114,7 +115,7 @@ raise SystemExit(0 if sys.argv[2] == '0' else 'missing replay failure')
 """
 
 
-def replay(catalog, root, identifier, case, image, platform, phase, code):
+def replay(catalog, root, identifier, case, image, platform, phase, code, *, before_phases=""):
     directory = root / Path(case).stem
     directory.mkdir()
     _, bundle = catalog.replay.bundle(identifier, catalog.portable[identifier])
@@ -126,9 +127,10 @@ def replay(catalog, root, identifier, case, image, platform, phase, code):
     mount = f"type=bind,source={directory},target=/capture,readonly"
     baseline = f"type=bind,source={directory / 'expected.out'},target={BASELINE}/expected.out,readonly"
     runtime = f"type=bind,source={ROOT / 'tools/cti_session/runtime.py'},target=/runtime.py,readonly"
+    procedure = REPLAY.replace("# Before running saved phases", before_phases)
     subprocess.run(["docker", "run", "--rm", "--platform", platform, "--network", "none", "--read-only",
                     "--tmpfs", "/tmp:rw,exec", "--mount", mount, "--mount", baseline, "--mount", runtime,
-                    "--entrypoint", "/usr/bin/python3", image, "-B", "-c", REPLAY, phase, str(code)], check=True)
+                    "--entrypoint", "/usr/bin/python3", image, "-B", "-c", procedure, phase, str(code)], check=True)
     shutil.rmtree(directory)
 
 

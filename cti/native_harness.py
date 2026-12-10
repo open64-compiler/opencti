@@ -166,7 +166,7 @@ class NativeHarness:
             shell_tools = {"diagnostic_baseline": "/usr/bin/cmp", "filtered_compare": "/usr/bin/diff",
                            "exit_compare": "/usr/bin/diff"}
             commands.update(shell_tools[phase["mode"]] for phase in recipe["phases"] if phase["mode"] in shell_tools)
-        tools = sorted(path for path in commands | compilers if path.startswith("/"))
+        tools = sorted(path for path in commands | compilers | set(recipe.get("tools", ())) if path.startswith("/"))
         replay = {"test": key[2], "unit": recipe["unit"], "stem": recipe["stem"], "image_id": self.worker.image,
                   "platform": self.plan["platform"], "inputs_sha256": self.plan["inputs_sha256"],
                   "files": recipe["files"], "tools": tools}
@@ -209,6 +209,8 @@ class NativeHarness:
                 step = failed["steps"][-1]
                 details.update(process_signal=failed.get("process_signal_name"), diagnostic_signal=failed.get("diagnostic_signal"),
                                process_returncode=step["returncode"])
+        if any(phase["name"] == "pgo-train" for phase in recipe["phases"]):
+            details["test_scope"] = "profile-guided"
         if profile := self.plan.get("compile_profile"):
             details.update(target=f"{profile['march']}/{profile['abi']}", test_scope="compile-only")
         for index, observation in enumerate(report["phases"], 1):
@@ -218,7 +220,8 @@ class NativeHarness:
                                             "outcome": observation["disposition"], "recipe": name,
                                             "process_signal": observation.get("process_signal_name", step["signal"]),
                                             "diagnostic_signal": observation.get("diagnostic_signal"),
-                                            "failure_returncode": step["returncode"]})
+                                            "failure_returncode": step["returncode"],
+                                            **({"elapsed_ms": observation["elapsed_ms"]} if "elapsed_ms" in observation else {})})
             batch.add("event", [*key, f"phase.{name}"], {"sequence": index, **observation})
         batch.records.append(update(attempt, {**details, "status": state, "category": state, "raw_tag": report["tag"],
                                                "preservation": "inspection_only", "native_result": report,
@@ -299,7 +302,7 @@ class NativeHarness:
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
             elif self.plan.get("regression_worker"):
-                regression_preflight(self.worker, self.plan["regression_worker"], identifier[:12])
+                regression_preflight(self.worker, self.plan["regression_worker"], identifier[:12], recipe.get("tools", ()))
             elif self.plan.get("compile_profile"):
                 build_preflight(self.worker, self.plan["compile_profile"], identifier[:12])
             elif recipe.get("application") and self.plan.get("resources"):

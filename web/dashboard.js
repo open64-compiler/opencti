@@ -482,10 +482,11 @@ async function loadDetail(id) {
         bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
     else if (!preservation.session_available)
         bullet("requirements", "Terminal binding unavailable for this attempt.");
-    for (const phase of phases.items) {
+    for (const phase of [...phases.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
-        bullet("phases", phase.phase + recipe + outcome);
+        const elapsed = phase.elapsed_ms === undefined ? "" : " · " + (phase.elapsed_ms / 1000).toFixed(3) + " s elapsed";
+        bullet("phases", phase.phase + recipe + outcome + elapsed);
     }
     if (phases.next_offset !== null)
         bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");

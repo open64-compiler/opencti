@@ -29,6 +29,9 @@ def verify_return(recipe, digest, result, archive, *, cooperative_cancellation=F
                 and (not phases or phases[-1]["disposition"] != "expected_rejection"))):
         raise ValueError("unexpected phase sequence")
     for phase, spec in zip(phases, dispatched):
+        elapsed = phase.get("elapsed_ms")
+        if "elapsed_ms" in phase and (type(elapsed) is not int or elapsed < 0):
+            raise ValueError("invalid elapsed phase duration")
         steps = phase.get("steps")
         if (not isinstance(steps, list) or not steps or len(steps) > len(spec["argv"])
                 or any(not isinstance(step, dict) for step in steps)

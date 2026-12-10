@@ -1,0 +1,44 @@
+{
+  "platform": "linux/arm64",
+  "image": "sha256:f6518418d4242475909fc43723dc69896437440cf7fadf3549794ddb343b8aa4",
+  "B11": {
+    "pgo_phases": [
+      "pgo-instrument",
+      "pgo-link",
+      "pgo-train",
+      "pgo-save",
+      "compile",
+      "link",
+      "run",
+      "compare"
+    ],
+    "pgo_pass_and_mismatch": true,
+    "captured_profile_consumed": true,
+    "missing_profile_rejected": true,
+    "full_replay_retrained": true,
+    "worker_phase_elapsed": true,
+    "shared_catalog_membership": true,
+    "pgo_and_plain_comparison_scopes_separate": true,
+    "fixed_pgo_options": true,
+    "browser_phase_order_and_duration": true
+  },
+  "B12": {
+    "tool": "GNU readelf (GNU Binutils for Ubuntu) 2.42",
+    "registered_specialist": "DWARF subprogram",
+    "frozen_expected_result": "DWARF subprogram: opencti_debug_marker",
+    "oracle_sha256": "cd513169f09e15bfbcdd4703011248009c007368adb35eb833a39ca991fc9f9b",
+    "pass_and_mismatch": true,
+    "missing_declared_tool_rejected": true,
+    "fresh_replay": "same mismatch",
+    "original_evidence_verified": true
+  },
+  "B13": {
+    "campaign": "isolated exact native plans",
+    "read_only_legacy_route_probe": 404,
+    "named_results_and_catalog_routes_verified": true,
+    "retained_plan_available": true,
+    "legacy_sources_present": true,
+    "journal_unchanged": true,
+    "production_retirement": "awaiting site inventory and owner approval"
+  }
+}

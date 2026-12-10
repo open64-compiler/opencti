@@ -7,12 +7,15 @@ import shlex
 
 from .regression_suite import Extension
 from .regression_catalog import fail, path_name, raw_option, stem_of
-from ..snapshots import INPUT_ROOT
+from ..snapshots import INPUT_ROOT, OUTPUT_ROOT
 
 FAILURES = {'compile': ('CompileErr', 'LongCompilation'), 'link': ('LinkErr', 'LongLinking'),
             'run': ('ExecErr', 'LongExec'), 'compare': ('CompareInternalError', 'LongExec'),
             'setup': ('PreRunHookError', 'LongExec'), 'aux-build': ('AuxiliaryBuildError', 'LongCompilation'),
-            'post-run': ('PostRunHookError', 'LongExec'), 'collect': ('CollectionError', 'LongExec')}
+            'post-run': ('PostRunHookError', 'LongExec'), 'collect': ('CollectionError', 'LongExec'),
+            'pgo-instrument': ('CompileErr', 'LongCompilation'), 'pgo-link': ('LinkErr', 'LongLinking'),
+            'pgo-train': ('ProfileTrainingError', 'LongExec'), 'pgo-save': ('CollectionError', 'LongExec')}
+PGO_PHASES = ('pgo-instrument', 'pgo-link', 'pgo-train', 'pgo-save')
 
 
 def stage(name, commands, seconds, mode='checked', **fields):
@@ -146,6 +149,47 @@ def qualified_comparison(phase, filters, output, master):
     return {**phase, 'argv': commands, 'mode': 'filtered_compare'}
 
 
+def gcc_pgo(test, opts, files, stem, objects, phases):
+    """A single-source GCC instrument, train and use workflow."""
+    if (objects != [stem + '.o'] or [phase['name'] for phase in phases] != ['compile', 'link', 'run', 'compare']
+            or any(phase['mode'] != 'checked' for phase in phases[:3]) or phases[2].get('stdin')
+            or opts.value('FLOW_DATA')):
+        fail('unsupported_pgo_case', f'{test["id"]}: GCC PGO needs one checked C build, run and comparison without redirected stdin')
+    compile_phase, link, run, _ = phases
+    compile_argv = compile_phase['argv'][0]
+    link_argv = link['argv'][0]
+    if any(flag.startswith(('-fprofile', '-fauto-profile', '-fbranch-probabilities', '-ftest-coverage',
+                            '-fcoverage', '-fcondition-coverage', '-fpath-coverage')) or flag == '--coverage'
+           for flag in compile_argv[1:] + link_argv[1:]):
+        fail('unsupported_pgo_case', f'{test["id"]}: profile instrumentation belongs to the declared stages')
+    directory = stem + '.pgo-data'
+    profile = f'{directory}/{stem}.gcda'
+    saved = [stem + '.pgo-instrumented', stem + '.pgo-instrumented.o']
+    generated = {directory, *saved, stem + '.pgo-training.out', *(f'{stem}.{name}.sh' for name in PGO_PHASES)}
+    if generated & {destination for _, destination in files}:
+        fail('source_collision', f'{test["id"]}: staged file overlaps PGO evidence')
+    generate = '-fprofile-generate=' + directory
+    use = '-fprofile-use=' + directory
+    path_prefix = f'-fprofile-prefix-path={OUTPUT_ROOT}/work/{test["unit"]}'
+
+    def with_flags(argv, *flags):
+        return [argv[0], *flags, *argv[1:]]
+
+    compile_phase['argv'] = [with_flags(compile_argv, use, path_prefix, '-Werror=missing-profile', '-Werror=coverage-mismatch')]
+    compile_phase['outputs'] = objects
+    link['argv'] = [with_flags(link_argv, use)]
+    link['outputs'] = [stem]
+    seconds = opts.timeout()
+    prefix = [
+        stage('pgo-instrument', [with_flags(compile_argv, generate, path_prefix)], seconds, compiler_phase=True, outputs=objects),
+        stage('pgo-link', [with_flags(link_argv, generate)], seconds, outputs=[stem]),
+        stage('pgo-train', run['argv'], seconds, output=stem + '.pgo-training.out', outputs=[profile]),
+        stage('pgo-save', [['/bin/cp', '--', stem, saved[0]], ['/bin/cp', '--', objects[0], saved[1]]],
+              seconds, outputs=saved),
+    ]
+    return prefix + phases
+
+
 def regression_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
@@ -238,6 +282,8 @@ def regression_recipe(test, entries, *, native_only=False):
     if test.get('compile_only') and mode == 'checked':
         phases[-1]['outputs'] = objects
     if mode == 'negative' or test.get('compile_only'):
+        if declared and declared.spec.get('pgo'):
+            declared.invalid('GCC PGO requires a checked runtime comparison')
         if declared and (post_run or filters):
             declared.invalid('runtime hooks and filters require a runnable case')
         return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(), 'phases': phases}
@@ -285,4 +331,6 @@ def regression_recipe(test, entries, *, native_only=False):
             if filters:
                 comparison = qualified_comparison(comparison, filters, output, stem + ".out.master")
             phases.append(comparison)
+    if declared and declared.spec.get('pgo'):
+        phases = gcc_pgo(test, opts, files, stem, objects, phases)
     return {'unit': unit, 'stem': stem, 'files': files, 'baseline': baseline, 'environment': environment, 'phases': phases}

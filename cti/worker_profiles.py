@@ -77,7 +77,7 @@ def application_preflight(worker, owner):
         raise ValueError("The pinned application worker needs Python, Bash, tar and GNU Make")
 
 
-def regression_preflight(worker, profile, owner):
+def regression_preflight(worker, profile, owner, tools=()):
     worker.verify_runtime()
     for argv in (
         ["/bin/sh", "-ec", "test -x /usr/bin/python3 && test -x /bin/bash && "
@@ -87,6 +87,14 @@ def regression_preflight(worker, profile, owner):
         code, _, state = worker.run(owner, "regression-profile", argv, [], timeout=10)
         if code or state != "exited":
             raise ValueError("The pinned regression worker needs Python, Bash, tar, diff, cmp and its declared C compiler")
+    if tools:
+        code, output, state = worker.run(
+            owner, "regression-tools",
+            ["/bin/sh", "-ec", 'for path do test -f "$path" && test -x "$path" || { printf "%s\n" "$path"; exit 1; }; done',
+             "opencti-tools", *tools], [], timeout=10)
+        if code or state != "exited":
+            missing = output.decode(errors="replace").strip()
+            raise ValueError("Required registered regression tool is unavailable" + (f": {missing}" if missing else ""))
 
 
 def worker_for(plan, factory=DockerWorker):

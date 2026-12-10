@@ -122,6 +122,8 @@ perl &quot;$CTI_HOME/bin/TM.pl&quot; -nod -nomail -f ./local.opt \
 <h3 id="rerun-one-native-test-from-results">Rerun one native test from Results</h3>
 <p>On the primary Results dashboard with the launcher enabled, select a completed native attempt and open **Rerun selected test**. For editable suites, choose an optimization level or supported compiler flags. Click **Preview rerun** to see the selected case, worker image, saved baseline digest and phase commands. Click **Queue rerun** after reviewing the preview. Changing the options requires a new preview. The submitted run records both the original run and attempt. It uses a new attempt ID and retains the original input packet and baseline.</p>
 <p>**Open in Terminal** opens the captured workspace for debugging. **H20 replay** requests a new reservation using the original inputs. The native rerun action is for deliberate option changes on a selected case. The local launcher handles these selected-case reruns. SSH cases use their registered remote submission workflow.</p>
+<h3 id="read-native-phase-timing">Read native phase timing</h3>
+<p>In Results, **Retained phases** shows elapsed time for phases observed by the native worker. The worker measures each phase with its monotonic clock across its command sequence. Queue delay, transfer time and collection time have separate lifecycles. Older captures without a recorded duration show the phase and verdict without a timing value. Timing leaves test membership and comparison scope intact.</p>
 <h1 id="configuration-and-option-precedence">Configuration and option precedence</h1>
 <p><a href="guide/index.html">Documentation home</a></p>
 <h2 id="three-kinds-of-configuration">Three kinds of configuration</h2>

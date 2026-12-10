@@ -163,3 +163,12 @@ replay** requests a new reservation using the original inputs. The native
 rerun action is for deliberate option changes on a selected case. The local
 launcher handles these selected-case reruns. SSH cases use their registered
 remote submission workflow.
+
+### Read native phase timing
+
+In Results, **Retained phases** shows elapsed time for phases observed by
+the native worker. The worker measures each phase with its monotonic clock
+across its command sequence. Queue delay, transfer time and collection time
+have separate lifecycles. Older captures without a recorded duration show the
+phase and verdict without a timing value. Timing leaves test membership and
+comparison scope intact.
