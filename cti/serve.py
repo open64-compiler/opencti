@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
+from .classic_schedules import ClassicSchedules
 from .distribution import NATIVE_RELEASE
 from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
@@ -30,6 +31,7 @@ from .test_launcher import DEFAULT_PRESET, TestLauncher
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 8765
 LAUNCH_LINK = '<a class="nav-link" href="/launch">Submit tests</a>'
+CLASSIC_SCHEDULE_LINK = '<a class="nav-link" href="/classic-schedule">Classic schedules</a>'
 
 
 def load_port(path):
@@ -78,7 +80,7 @@ def legacy_dashboard_url(value):
     return value
 
 
-def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None):
+def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None, classic_schedules=False):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
@@ -88,6 +90,8 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False, lega
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     if enable_launcher:
         content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+    if classic_schedules:
+        content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
     if legacy_url:
         content = content.replace('<!-- legacy-dashboard -->Legacy dashboard actions are unavailable in this local view.',
                                   f'<a href="{escape(legacy_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
@@ -165,9 +169,11 @@ def protect_write(route, store):
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
-                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None):
+                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
+                classic_schedules=()):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
+    schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -176,6 +182,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if (launch_presets or h20_launch_config) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
     if state_dir is None:
+        if schedules.schedules:
+            raise ValueError("Classic schedules require --state-dir")
         if legacy_url is not None:
             raise ValueError("Legacy dashboard links require --state-dir")
         if session_config is not None:
@@ -249,6 +257,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     retention = Retention(Store(root))
 
     def resolve(path, query, headers):
+        if schedules.schedules:
+            route = schedules.resolve(path, query)
+            if route:
+                return route
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
@@ -264,6 +276,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             def matrix_page():
                 content = template.replace("<!-- retention -->",
                                            '<a class="nav-link" href="/admin/retention">Results retention</a>')
+                if schedules.schedules:
+                    content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
                     try:
@@ -323,6 +337,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         "/v1/registries/options": Route(read=lambda: registry("options")),
         "/v1/registries/results": Route(read=lambda: registry("results")),
     })
+    if schedules.schedules:
+        static.update({
+            "/classic-schedule": Route(read=lambda: browser_page("classic-schedule.html", None)),
+            "/classic-schedule.js": Route(read=lambda: Payload((ROOT / "web/classic-schedule.js").read_bytes(), "text/javascript")),
+            "/classic-schedule.css": Route(read=lambda: Payload((ROOT / "web/classic-schedule.css").read_bytes(), "text/css")),
+        })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
@@ -387,7 +407,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             provider.close()
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled, legacy_url))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled,
+                                                           legacy_url, bool(schedules.schedules)))
     return server
 
 
@@ -404,6 +425,8 @@ def main():
     parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
     parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
     parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
+    parser.add_argument("--classic-schedule", action="append", default=[], metavar="NAME=PATH",
+                        help="register an exported Classic schedule JSON, repeatable")
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
@@ -426,7 +449,8 @@ def main():
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
-                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config)
+                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
+                             classic_schedules=args.classic_schedule)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

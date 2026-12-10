@@ -77,4 +77,4 @@ Serve `www/` as the CTI document root. It contains symlinks to `doc/`, `conf/`, 
 
 The CGI tools execute commands and modify test/result data under configured accounts. Review account permissions, repository assumptions, and access controls before exposing them. The original Apache 2.2 configuration syntax is not a ready-made configuration for a current server. Static documentation needs no CGI or PHP execution.
 
-For schedules and performance settings, continue with [scheduling](scheduling.md). For annotations, see [known failures](known-failures.md).
+To browse configured schedules in React, follow [the Classic schedule export and registration steps](scheduling.md#view-classic-schedules-in-the-react-dashboard). For schedules and performance settings, continue with [scheduling](scheduling.md). For annotations, see [known failures](known-failures.md).

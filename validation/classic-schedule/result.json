@@ -1,0 +1,21 @@
+{
+  "perl_baseline": "0f2b2e7b3f455b56d36ef2391f29203b1265b6bd",
+  "profiles": [
+    "dated",
+    "older"
+  ],
+  "days": 8,
+  "rows": 2,
+  "states": [
+    "failed",
+    "outdated",
+    "passed",
+    "running",
+    "setup"
+  ],
+  "matrix_counts_totals_times_versions_and_links_match": true,
+  "option_controls_and_reload": true,
+  "live_log_refresh": true,
+  "named_schedule_selection": true,
+  "registered_schedule_only": true
+}

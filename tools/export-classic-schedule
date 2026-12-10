@@ -1,0 +1,43 @@
+#!/usr/bin/env perl
+# Export a trusted Classic schedule for the read-only dashboard.
+use strict;
+use warnings;
+use FindBin qw($RealBin);
+use lib "$RealBin/../lib";
+use CTI_lib;
+use TestInfo;
+use Cwd qw(abs_path);
+use JSON::PP;
+
+our (@Test_Schedule, %SCHED_Menu, $SCHED_Title, $SCHED_old_log, $SCHED_show_setup);
+die "Usage: export-classic-schedule /absolute/path/site.sched\n"
+    unless @ARGV == 1 && $ARGV[0] =~ m{^/} && -f $ARGV[0];
+my $schedule = abs_path($ARGV[0]);
+my $status = do $schedule;
+die "Unable to load schedule: " . ($@ || $! || "schedule returned false") . "\n" unless $status;
+
+my @rows;
+for my $test (@Test_Schedule)
+{
+    my %logs = map { $_ => scalar $test->get_logname($_) } qw(mon tue wed thu fri sat sun xxx);
+    push @rows, {
+        options => $test->{OPTIONS},
+        view => $test->{VIEW},
+        tag => $test->{WRKROOT} || $test->{VIEW},
+        actions => $test->{ACTIONS},
+        color => $test->{CELLCOLOR},
+        logs => \%logs,
+    };
+}
+my $json = JSON::PP->new->utf8->canonical->pretty;
+print $json->encode({
+    schema => 'opencti.classic-schedule/v1',
+    schedule => $schedule,
+    title => $SCHED_Title || 'Schedule',
+    defaults => {
+        old_log => $SCHED_old_log ? JSON::PP::true : JSON::PP::false,
+        show_setup => $SCHED_show_setup ? JSON::PP::true : JSON::PP::false,
+    },
+    menu => \%SCHED_Menu,
+    rows => \@rows,
+});
