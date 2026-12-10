@@ -5,7 +5,8 @@ type Artifact = {name: string; role: string; status: string; size: number; previ
 type CaseDetails = {test: string; type: string; diagnostic: string; log: string; log_sha256: string;
                     view: string; work_dir: string; options: string; host: string; cores: string[];
                     core_limit: boolean; notice: string; artifacts: Artifact[]; classic: string | null; terminal: string | null;
-                    current_log: boolean; classic_log: string | null; back: string};
+                    current_log: boolean; classic_log: string | null; native_log: string | null; back: string;
+                    rerun: {href: string | null; error: string | null} | null};
 type Preview = {binary: boolean; truncated: boolean; head: string; tail: string};
 const query = new URLSearchParams(location.search);
 const schedule = query.get("schedule") ?? "";
@@ -101,10 +102,13 @@ function Details({data}: {data: CaseDetails}) {
             <nav className="classic-detail-links" aria-label="Failure actions">
                 <a href={data.back}>Back to failures</a>
                 {data.terminal && <a href={data.terminal}>Open in Terminal</a>}
+                {data.rerun?.href && <a href={data.rerun.href}>Review linked native rerun</a>}
                 {data.classic && <a href={data.classic}>Open Classic details</a>}
-                {data.classic_log && <a href={data.classic_log}>Open Classic run log</a>}
+                {data.native_log ? <a href={data.native_log}>Open run log</a>
+                    : data.classic_log && <a href={data.classic_log}>Open Classic run log</a>}
             </nav>
             {!data.current_log && <p className="notice">The original log slot has changed or is unavailable. This page shows the saved copy.</p>}
+            {data.rerun?.error && <p className="notice">Rerun unavailable. {data.rerun.error}</p>}
             {data.notice && <p className="notice">{data.notice}</p>}
             <dl className="classic-metadata">
                 <dt>Log file</dt><dd>{data.log}</dd>

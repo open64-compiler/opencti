@@ -19,6 +19,7 @@ from .store import atomic_write, canonical, read_file, sha256, sync_dir
 
 SCHEMA = "opencti.git-adoption/v1"
 ROUTE = re.compile(r"/v1/adoption-plans/([0-9a-f]{64})/(apply|rollback)")
+REVIEW_ROUTE = re.compile(r"/v1/adoption-plans/([0-9a-f]{64})/review")
 DRAFT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 REV = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -198,6 +199,12 @@ def owned_hashes(plan):
     return [{"path": row["path"], "before": row["before"], "after": after(row)} for row in plan["changes"]]
 
 
+def public_review(plan_id, plan, state):
+    changes = [{key: value for key, value in change.items() if key != "content_base64"}
+               for change in plan["changes"]]
+    return {**plan, "id": plan_id, "changes": changes, "state": state}
+
+
 def stored(path, expected=None):
     try:
         raw = read_file(path)
@@ -296,10 +303,23 @@ class Adoption:
                                                 "owned_paths": owned_hashes(plan),
                                                 "state": "prepared", "completed": 0})
             stored(path, plan_id)
-            self.journal(journal_path, plan_id, plan)
-        public = {**plan, "changes": [{key: value for key, value in change.items() if key != "content_base64"}
-                                     for change in plan["changes"]]}
-        return {"id": plan_id, **public}
+            journal = self.journal(journal_path, plan_id, plan)
+        return public_review(plan_id, plan, journal["state"])
+
+    def review(self, plan_id):
+        path, journal_path, staging, ready = self.paths(plan_id)
+        with self.locked():
+            if not path.exists() and not path.is_symlink():
+                raise APIError(404, "adoption_review_missing", "This reviewed plan is not available.")
+            plan = stored(path, plan_id)
+            journal = self.journal(journal_path, plan_id, plan)
+            state = journal["state"]
+            if ready.exists() or state == "ready":
+                if (stored(ready) != self.reference(plan_id, plan) or journal["completed"] != len(plan["changes"])):
+                    conflict("adoption_metadata_unavailable", "Ready reference does not match the reviewed transaction")
+                self.check_staging(staging, plan, journal["completed"], recovering=False)
+                state = "ready"
+            return public_review(plan_id, plan, state)
 
     def check_staging(self, staging, plan, completed, *, recovering, rolling_back=False):
         if staging.is_symlink() or not staging.is_dir():
@@ -451,6 +471,9 @@ class Adoption:
     def resolve(self, path):
         if path == "/v1/adoption-plans":
             return Route(write=self.preview, json_body=True)
+        review = REVIEW_ROUTE.fullmatch(path)
+        if review:
+            return Route(write=lambda: self.review(review[1]))
         matched = ROUTE.fullmatch(path)
         if matched:
             plan_id, action = matched.groups()

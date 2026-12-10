@@ -15,11 +15,14 @@ from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .classic_annotations import ClassicAnnotations
-from .classic_details import ClassicDetails
+from .classic_details import ClassicDetails, ClassicReruns
 from .classic_failures import ClassicFailures
+from .classic_files import ClassicFiles
+from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
 from .classic_schedules import ClassicSchedules
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
+from .dtm_dashboard import DtmDashboard
 from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
@@ -159,21 +162,33 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
-                classic_details=()):
+                classic_details=(), classic_artifact_roots=(), classic_launch=(),
+                dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=()):
     static = routes()
+    if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
+        raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
+    dtm = DtmDashboard(dtm_pilot_spool, dtm_pilot_port, ROOT) if dtm_pilot_spool is not None else None
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
     failures = ClassicFailures(classic_failures, classic_failure_links, schedules, ROOT)
     details = ClassicDetails(classic_details, failures, ROOT) if classic_details else None
     failures.details = details
+    if classic_artifact_roots and not schedules.schedules:
+        raise ValueError("Classic artifact roots require a registered Classic schedule")
+    files = ClassicFiles(classic_artifact_roots, schedules, failures) if classic_artifact_roots else None
+    failures.files = files
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
     if open_replay_in_terminal and not enable_replay:
         raise ValueError("Opening replay in Terminal requires --enable-replay")
-    if (launch_presets or h20_launch_config) and not enable_launcher:
+    if (launch_presets or h20_launch_config or classic_launch) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
+    if classic_rerun and (details is None or not enable_launcher):
+        raise ValueError("Classic rerun bindings require --classic-details and --enable-launcher")
     if state_dir is None:
+        if dtm:
+            raise ValueError("The dTM pilot dashboard requires --state-dir")
         if schedules.schedules:
             raise ValueError("Classic schedules require --state-dir")
         if legacy_url is not None:
@@ -198,6 +213,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if riscv_worker_config is not None and catalog_only:
         raise ValueError('RISC-V execution configuration requires --enable-launcher or demo mode')
     root = store_root(state_dir)
+    if classic_rerun:
+        details.reruns = ClassicReruns(classic_rerun, details.paths, Store(root))
     sessions = None
     if session_config is not None:
         config = session_config.resolve(strict=True)
@@ -247,9 +264,22 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         sources.append(("Example results", snapshot_loader(demo_root)))
 
     retention = Retention(Store(root))
+    classic_dispatch = ClassicLaunch(classic_launch, schedules.schedules, Store(root))
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
     def resolve(path, query, headers):
+        if dtm:
+            route = dtm.resolve(path, query)
+            if route:
+                return route
+        if classic_launch:
+            route = classic_dispatch.resolve(path, query, launcher)
+            if route:
+                return route
+        if files:
+            route = files.resolve(path, query)
+            if route:
+                return route
         if details:
             route = details.resolve(path, query)
             if route:
@@ -263,7 +293,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if route:
                 return route
         if schedules.schedules:
-            route = schedules.resolve(path, query, failures.paths)
+            route = schedules.resolve(path, query, failures.paths, files.href if files else None,
+                                      classic_dispatch.href if classic_launch else None)
             if route:
                 return route
         if path == "/all-tests":
@@ -281,8 +312,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             def matrix_page():
                 content = template.replace("<!-- retention -->",
                                            '<a class="nav-link" href="/admin/retention">Results retention</a>')
+                if adoption:
+                    content = content.replace("<!-- test-adoption -->", '<a class="nav-link" href="/test-adoption">Add tests</a>')
                 if schedules.schedules:
                     content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
+                if dtm:
+                    content = content.replace("<!-- dtm-pilot -->", '<a class="nav-link" href="/dtm-pilot">dTM pilot</a>')
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
                     try:
@@ -342,11 +377,22 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         "/v1/registries/options": Route(read=lambda: registry("options")),
         "/v1/registries/results": Route(read=lambda: registry("results")),
     })
+    if adoption:
+        static.update({
+            "/test-adoption": Route(read=lambda: browser_page("test-adoption.html", server.intent_policy)),
+            "/test-adoption.js": Route(read=lambda: Payload((ROOT / "web/test-adoption.js").read_bytes(), "text/javascript")),
+            "/test-adoption.css": Route(read=lambda: Payload((ROOT / "web/test-adoption.css").read_bytes(), "text/css")),
+        })
     if schedules.schedules:
         static.update({
             "/classic-schedule": Route(read=lambda: browser_page("classic-schedule.html", None)),
             "/classic-schedule.js": Route(read=lambda: Payload((ROOT / "web/classic-schedule.js").read_bytes(), "text/javascript")),
             "/classic-schedule.css": Route(read=lambda: Payload((ROOT / "web/classic-schedule.css").read_bytes(), "text/css")),
+        })
+    if dtm:
+        static.update({
+            "/dtm-pilot": Route(read=lambda: browser_page("dtm-pilot.html", server.intent_policy)),
+            "/dtm-pilot.js": Route(read=lambda: Payload((ROOT / "web/dtm-pilot.js").read_bytes(), "text/javascript")),
         })
     if failures.paths:
         static.update({
@@ -369,6 +415,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             "/classic-failure-details.css": Route(read=lambda: Payload(
                 (ROOT / "web/classic-failure-details.css").read_bytes(), "text/css")),
         })
+    if files:
+        static.update({
+            "/classic-file": Route(read=lambda: browser_page("classic-file.html", None)),
+            "/classic-file.js": Route(read=lambda: Payload((ROOT / "web/classic-file.js").read_bytes(), "text/javascript")),
+        })
     server = LocalServer(port, static, resolver=resolve)
     try:
         if docker is not None:
@@ -389,9 +440,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             for option in launch_presets:
                 preset, equals, plan = option.partition("=")
                 preset = preset.strip()
-                if not equals or not re.fullmatch(r"[a-f0-9]{64}", plan) or not preset or preset == DEFAULT_PRESET or len(preset) > 64:
+                if (not equals or not re.fullmatch(r"[a-f0-9]{64}", plan) or not preset or preset == DEFAULT_PRESET
+                        or len(preset) > 64 or preset.startswith(CLASSIC_PRESET_PREFIX)):
                     raise ValueError("Use --launch-preset 'NAME=PLAN_ID'")
                 presets.setdefault(plan, set()).add(preset)
+            classic_dispatch.add_presets(presets)
             h20 = None
             if h20_launch_config is not None:
                 config = h20_launch_config.absolute()
@@ -455,8 +508,16 @@ def main():
                         help="register an exported Classic schedule JSON, repeatable")
     parser.add_argument("--classic-failures", action="append", default=[], metavar="NAME=PATH",
                         help="register a failure-cache export for a Classic schedule, repeatable")
+    parser.add_argument("--classic-artifact-root", action="append", default=[], metavar="PATH",
+                        help="permit native reads of registered Classic files below an absolute directory, repeatable")
+    parser.add_argument("--classic-launch", action="append", default=[], metavar="NAME=PLAN_ID",
+                        help="bind a registered Classic schedule to a local native plan, repeatable")
+    parser.add_argument("--dtm-pilot-spool", type=Path, help="private spool for an isolated Linux dTM pilot")
+    parser.add_argument("--dtm-pilot-port", type=int, help="loopback port of that Java scheduler")
     parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
                         help="register a read-only Classic per-test details archive, repeatable")
+    parser.add_argument("--classic-rerun", action="append", default=[], metavar="NAME=CASE_ID=ATTEMPT_ID",
+                        help="bind a captured Classic failure to a corresponding native attempt, repeatable")
     parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
@@ -485,7 +546,10 @@ def main():
                              args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
-                             enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details)
+                             enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
+                             classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
+                             dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
+                             classic_rerun=args.classic_rerun)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

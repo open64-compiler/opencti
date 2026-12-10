@@ -81,7 +81,7 @@ Use the same registration name for the schedule and its failure export. Run the 
   --legacy-dashboard-url https://cti.example.org/CTI
 ```
 
-Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
+Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. **Group known failures** counts matching failure codes and comments across all visible options files or for a selected options file. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
 
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
@@ -106,6 +106,85 @@ The exporter checks the summary log digest and the failure type before copying f
 Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
 
 A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
+
+## Review a linked native rerun from a saved Classic failure
+
+After qualifying a single-source regression for native execution, a site operator can link its saved Classic output-difference failure to a corresponding retained native failure. Use the `case` value in the Classic details page URL and the attempt ID from the native details page. Register the usual schedule, failure export and details archive on the live launcher, and add this repeatable argument.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-failures local=/absolute/path/private/local-failures.json \
+  --classic-details local=/absolute/path/private/local-details \
+  --classic-rerun local=CASE_ID=ATTEMPT_ID
+```
+
+The dashboard checks both failure identities and verifies byte-for-byte matches for the saved source and output master. Choose **Review linked native rerun** to open the corresponding attempt. Select **Preview rerun** to see the pinned image, master digest, and native commands. **Queue rerun** schedules a new attempt linked to the native parent. The saved Classic failure stays available after its original workspace or log slot is gone.
+
+The binding qualifies one Classic case for a native rerun with reviewed native options. Classic pool, view, mail, multi-case rerun and alternate comparator controls still belong to the Classic deployment. Cases without a reviewed binding stay available for saved-artifact inspection. [Isolated rerun qualification](../../validation/classic-native-rerun/README.md)
+
+## Start a native campaign from a Classic schedule
+
+Bind the schedule name to a retained local Docker plan when starting the live dashboard. Use a resolved plan ID from the primary results store. The binding points to one full campaign plan, including its pinned compiler image, inputs, and test selection.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-launch local=PLAN_ID
+```
+
+Use the live launcher started with `--enable-launcher`. Choose **Start tests** on the React schedule page, review the approved plan and selected tests in **Submit tests**, then select **Submit run**. The first click opens the review and leaves the queue untouched. Large selections can be submitted in batches. Use the regular Submit tests controls to narrow the selection. If the registered campaign is unavailable, the review shows its current availability.
+
+The schedule link uses the native submission provider and its durable run receipt. Existing schedules without a native binding can keep their Classic start link during cutover. Scheduled launch, Classic launch-user and mail controls, and other site administration still belong to the configured deployment. [Isolated campaign and grouping check](../../validation/classic-native-actions/README.md)
+
+## Browse Classic logs and options in React
+
+Pass `--classic-artifact-root /absolute/path/results` and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides literal line filtering, a tail preview, refresh, literal options includes, and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.
+
+## Refresh a Classic failure snapshot with Python
+
+An existing Classic site can perform its trusted `--editable-failures` export once and keep that JSON as the seed. Run this command on the dashboard host or wherever the registered paths are readable.
+
+```sh
+python3 -m cti.classic_refresh \
+  --schedule /absolute/path/private/local-schedule.json \
+  --seed /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results \
+  --output /absolute/path/private/local-failures.json
+```
+
+The command binds each failure to its summary log, keeps existing diagnostics for the same log digest, and reads fresh diagnostics for changed runs from the approved work roots. It preserves exported annotations. Edits made in the React editor still come from the dashboard's local annotation store. Schedule the Python refresh on the site after runs complete. The dashboard reads the updated JSON without running a Classic CGI refresh. Sites that still maintain the old caches can continue using the original tooling and re-export where needed.
+
+## Define a new schedule as JSON
+
+Create a private `local-definition.json`. This example uses the Classic `DAY` placeholder in the summary log path. Use absolute paths. Native schedule definitions describe the dashboard's rows and weekdays. For execution and periodic launch, use your existing native test plans and scheduler.
+
+```json
+{
+  "schema": "opencti.classic-definition/v1",
+  "title": "Local regression",
+  "rows": [
+    {
+      "options": "/absolute/path/suites/local.opt",
+      "view": "local",
+      "log": "/absolute/path/results/DAY/summary.log",
+      "days": ["mon", "wed", "fri"]
+    }
+  ]
+}
+```
+
+Generate the two registered JSON files. Choose new output paths.
+
+```sh
+python3 -m cti.classic_refresh \
+  --definition /absolute/path/private/local-definition.json \
+  --schedule /absolute/path/private/local-schedule.json \
+  --output /absolute/path/private/local-failures.json \
+  --artifact-root /absolute/path/results
+```
+
+Register both outputs using the same name with `--classic-schedule` and `--classic-failures`. Add `--classic-artifact-root` for local file navigation and `--enable-classic-annotations` to edit known failures. Subsequent refreshes use the `--seed` command above. [Isolated navigation and cache parity check](../../validation/classic-native-navigation/README.md)
 
 ## Web reports
 

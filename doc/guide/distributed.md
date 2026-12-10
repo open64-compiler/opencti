@@ -61,6 +61,18 @@ This replaces class files. No Java build target is supplied by `dtm/src/Makefile
 
 That [Makefile](../../dtm/src/Makefile) builds native `loadd` variants by SSHing to configured build hosts. Its `all` target includes multiple historical architectures. Override the relevant host variable or compile only the desired variant. `copytobindir` maps the lowercase build filenames to runtime names such as `loadd.Linux.x86_64`; set `BINDIR` explicitly. The runtime [osarch dispatcher](../../dtm/bin/osarch_exec.sh) selects binaries using `uname`. Refresh running load daemons after deploying a rebuild so workers use the new executable.
 
+## Rotate dTM server logs
+
+The rebuilt Classic Java scheduler calls `recycle_logs.py` during its 2 a.m. maintenance check. Put Python 3 on the Java service account's `PATH` and deploy the Python files in `dtm/bin` and `dtm/lib` with the rebuilt classes. The scheduler passes its active XML configuration. The recycler prefixes the `log` and `errorlog` names with `dtmhome/log/`, matching the Classic launcher's output redirections.
+
+To run the same maintenance manually, use the scheduler account and pass the same XML file:
+
+```sh
+python3 -B "$CTI_HOME/dtm/bin/recycle_logs.py" --config "$CTI_HOME/dtm/conf/dTM_conf.xml"
+```
+
+An optional final positive integer overrides the 500,000,000-byte threshold for both logs. An existing log rotates when it exceeds the threshold. Rotation preserves the live file's inode for open writer descriptors and advances the contiguous backup chain through `.6`. The lock serializes Python recyclers of the same log. The Java writer can continue appending during copy and truncate, as with the Classic recycler. For rollback, the earlier Java classes still use `recycle_logs.pl`. The Perl `dtm.pl -start` path still performs its own startup backups, which can have higher generation numbers. [Isolated log maintenance checks](../../validation/dtm-log-maintenance/README.md)
+
 ## Web deployment layout
 
 Serve `www/` as the CTI document root. It contains symlinks to `doc/`, `conf/`, `bin/`, and `dtm/`; `www/index.html` resolves to `doc/index.html`. Configure symlink handling and CGI execution deliberately in the web server. The default configurator's user-home symlink instead points at the repository root, so reconcile that with the `www/` document-root layout rather than assuming it is a complete web deployment.

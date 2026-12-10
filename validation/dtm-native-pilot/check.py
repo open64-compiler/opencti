@@ -1,6 +1,9 @@
 """Exercise the Python CLI and real Java scheduler inside a disposable Linux container."""
 
+import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import platform
@@ -9,7 +12,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 MISMATCH, ACTIVE, PENDING, PASS, PEER = (digit * 32 for digit in '12345')
@@ -78,7 +83,52 @@ def fingerprint(directory):
             for p in directory.rglob('*') if p.is_file()}
 
 
-def exercise(directory, spool, server_port, stop_scheduler, slots):
+@contextmanager
+def dashboard(directory, spool, server_port):
+    sys.path.insert(0, str(REPO))
+    from cti.serve import make_server
+    from cti.store import Store
+
+    root = Store.create(directory / 'dashboard-store').root
+    # This isolated Java image has no Git installation or checkout metadata.
+    # Use the installed dashboard's prebuilt catalog path with an empty fixture.
+    catalog = directory / 'release-tests.json'
+    catalog.write_text('{}')
+    with patch('cti.test_launcher.CATALOG', catalog), make_server(0, root) as standard:
+        assert '/dtm-pilot' not in standard.routes
+        assert standard.resolver('/v1/dtm-pilot/jobs', '', {}) is None
+    with (patch('cti.test_launcher.CATALOG', catalog),
+          make_server(0, root, dtm_pilot_spool=spool, dtm_pilot_port=server_port) as http):
+        thread = Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        policy = http.intent_policy
+        browser = {'Authorization': 'Bearer ' + policy.browser_token, 'Origin': policy.origin,
+                   'X-CTI-Intent': policy.browser_intent, 'Sec-Fetch-Site': 'same-origin'}
+
+        def request(path, *, body=None, headers=None, expected=200):
+            connection = HTTPConnection(*http.server_address, timeout=10)
+            try:
+                method = 'GET' if body is None else 'POST'
+                request_headers = {} if body is None else {'Content-Type': 'application/json', **(headers or {})}
+                connection.request(method, path, json.dumps(body) if body is not None else None, request_headers)
+                result = connection.getresponse()
+                raw = result.read()
+                assert result.status == expected, (path, result.status, raw)
+                return json.loads(raw).get('data') if path.startswith('/v1/') else raw
+            finally:
+                connection.close()
+
+        try:
+            assert b'href="/dtm-pilot"' in request('/run-matrix')
+            assert b'cti-browser-intent' in request('/dtm-pilot')
+            assert b'Confirm cancellation' in request('/dtm-pilot.js')
+            yield request, browser
+        finally:
+            http.shutdown()
+            thread.join(timeout=5)
+
+
+def exercise(directory, spool, server_port, stop_scheduler, slots, http):
     store = directory / 'store'
     commands = [sys.executable, '-B', '-m', 'cti.dtm_pilot', '--root', str(spool),
                 '--port', str(server_port)]
@@ -135,7 +185,29 @@ def exercise(directory, spool, server_port, stop_scheduler, slots):
 
     pending = cli('submit', PENDING, 'pass')
     assert pending['state'] == 'queued'
-    assert cli('cancel', PENDING)['tag'] == 'CancelledBeforeLaunch'
+    if http:
+        request, browser = http
+        jobs = '/v1/dtm-pilot/jobs'
+        pending_url = f'{jobs}/{PENDING}'
+        active_url = f'{jobs}/{ACTIVE}'
+        listed = {item['ticket']: item for item in request(jobs)['jobs']}
+        assert listed[ACTIVE]['state'] == 'running' and listed[PENDING]['state'] == 'queued'
+        assert listed[MISMATCH]['tag'] == 'DiffPgmOut'
+        assert set(listed[ACTIVE]) == {'ticket', 'variant', 'case', 'state', 'tag'}
+        request(f"{jobs}/{'0' * 32}", expected=404)
+        request(pending_url + '/cancel', expected=405)
+        request(pending_url + '/cancel', body={}, expected=401)
+        request(pending_url + '/cancel', body={}, headers={**browser, 'Origin': 'http://localhost'}, expected=403)
+        request(pending_url + '/cancel', body={'group': active['group']}, headers=browser, expected=400)
+        request(pending_url + '/cancel?worker=elsewhere', body={}, headers=browser, expected=400)
+        forged = spool / ('job-' + '9' * 32)
+        forged.mkdir(mode=0o700)
+        (forged / 'request.json').write_text(json.dumps({**pending, 'task': active['task']}))
+        request(f"{jobs}/{'9' * 32}/cancel", body={}, headers=browser, expected=503)
+        assert request(pending_url)['state'] == 'queued'
+        assert request(pending_url + '/cancel', body={}, headers=browser)['tag'] == 'CancelledBeforeLaunch'
+    else:
+        assert cli('cancel', PENDING)['tag'] == 'CancelledBeforeLaunch'
     assert cli('cancel', PENDING)['state'] == 'cancelled'
     assert not (spool / ('job-' + PENDING) / 'output').exists()
 
@@ -145,9 +217,16 @@ def exercise(directory, spool, server_port, stop_scheduler, slots):
     assert cli('status', ACTIVE)['state'] == 'running'
 
     assert cli('submit', PASS, 'pass')['state'] == 'queued'
-    cancelled = cli('cancel', ACTIVE)
+    if http:
+        assert request(active_url)['state'] == 'running'
+        cancelled = request(active_url + '/cancel', body={}, headers=browser)
+    else:
+        cancelled = cli('cancel', ACTIVE)
     assert cancelled['state'] in {'cancel_requested', 'cancelled'}
     assert state(ACTIVE, 'cancelled')['tag'] == 'Cancelled'
+    if http:
+        assert request(active_url + '/cancel', body={}, headers=browser)['tag'] == 'Cancelled'
+        assert request(active_url)['state'] == 'cancelled'
     report = json.loads((active_output / 'result.json').read_bytes())
     run = report['phases'][-1]
     assert run['phase'] == 'run' and run['steps'][-1]['cancelled']
@@ -166,6 +245,9 @@ def exercise(directory, spool, server_port, stop_scheduler, slots):
     # committed objects. Both reconstructions must keep the original master.
     stop_scheduler()
     shutil.rmtree(spool)
+    if http:
+        request(jobs, expected=503)
+        assert request('/v1/health') == {'status': 'ok'}
     objects = store / 'objects'
     before = fingerprint(objects)
     assert before
@@ -195,11 +277,19 @@ def exercise(directory, spool, server_port, stop_scheduler, slots):
         'slot_released': True, 'followup': 'SuccessExec',
         'independent_replays': 2, 'spool_removed': True, 'scheduler_stopped_before_replay': True,
         'debug_edit_isolated': True, 'original_capture_unchanged': True, 'store_objects_unchanged': True,
+        **({'dashboard': {'opt_in': True, 'fresh_http_requests_show_saved_status': True,
+                          'queued_and_running_cancel': True, 'repeat_cancel_same_ticket': True,
+                          'missing_or_invalid_intent_rejected': True, 'caller_supplied_scheduler_identity_rejected': True,
+                          'forged_receipt_rejected': True, 'missing_spool_isolated': True}} if http else {}),
     }
 
 
 def main():
-    slots = 2 if sys.argv[1:] == ['--two-slots'] else 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--two-slots', action='store_true')
+    parser.add_argument('--dashboard', action='store_true')
+    args = parser.parse_args()
+    slots = 2 if args.two_slots else 1
     if platform.system() != 'Linux' or shutil.which('perl') is not None:
         raise SystemExit('Run in the isolated Linux image without a Perl interpreter')
     with tempfile.TemporaryDirectory(prefix='opencti-dtm-') as scratch:
@@ -233,7 +323,8 @@ def main():
                     return False
             try:
                 wait_until('Java scheduler', ready)
-                evidence = exercise(directory, spool, server_port, stop_scheduler, slots)
+                with (dashboard(directory, spool, server_port) if args.dashboard else nullcontext()) as http:
+                    evidence = exercise(directory, spool, server_port, stop_scheduler, slots, http)
             except Exception:
                 for name in ('console.log', 'scheduler.log', 'scheduler.err'):
                     path = directory / name

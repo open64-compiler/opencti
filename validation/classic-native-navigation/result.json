@@ -1,0 +1,16 @@
+{
+  "native_schedule_options_log_and_tmout": true,
+  "native_details_roundtrip": true,
+  "native_cache_and_rerun_links": true,
+  "text_filter_source_include_and_exact_download": true,
+  "terminal_binding_matches_summary": true,
+  "unregistered_file_and_stale_rerun_rejected": true,
+  "logs_with_evidence": 6,
+  "failure_rows": 14,
+  "classic_status_and_type_parity": true,
+  "classic_compile_and_diff_diagnostics_matched": true,
+  "native_definition_without_perl": true,
+  "original_evidence_unchanged_by_refresh": true,
+  "classic_fallback_preserved": true,
+  "retired_module_result_keys_matched": 48
+}

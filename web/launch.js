@@ -379,7 +379,12 @@ find("previous").addEventListener("click", () => { offset -= groupLimit; render(
 find("next").addEventListener("click", () => { offset += groupLimit; render(); });
 find("launch").addEventListener("submit", submit);
 
-api("/v1/test-launch/catalog").then(data => {
+const classicSchedule = new URLSearchParams(location.search).get("classic");
+const classicReview = classicSchedule
+    ? api("/v1/classic-launch/" + encodeURIComponent(classicSchedule)).catch(failure => ({error: failure.message}))
+    : Promise.resolve(null);
+
+Promise.all([api("/v1/test-launch/catalog"), classicReview]).then(([data, review]) => {
     catalog = data;
     if (data.demo) {
         find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests and configured workers are also listed.";
@@ -395,6 +400,32 @@ api("/v1/test-launch/catalog").then(data => {
     optionList(machine, data.machines, "No target machine configured");
     if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
         machine.value = data.default_machine;
+    }
+    if (review && !review.error) {
+        machine.value = review.machine;
+        updateFilters();
+        compiler.value = review.compiler;
+        updateFilters();
+        preset.value = review.preset;
+        const eligible = review.tests.filter(id => testsById.has(id) && matches(testsById.get(id)));
+        if (eligible.length !== review.tests.length) {
+            find("launch-intro").textContent = "Some tests in this Classic campaign are unavailable. Review the worker status.";
+        } else {
+            find("launch-intro").textContent = review.title + " · Approved plan " + review.plan_id.slice(0, 12)
+                + ". Review the selection before submitting.";
+            if (eligible.length <= selectionLimit &&
+                new TextEncoder().encode(JSON.stringify(eligible)).length <= 3000) {
+                for (const id of eligible) {
+                    selected.add(id);
+                    groupExpansion.set(testsById.get(id).group, true);
+                }
+            } else {
+                find("launch-intro").textContent += " Select a smaller batch to submit.";
+            }
+        }
+        find("show-all").checked = false;
+    } else if (review?.error) {
+        error(review.error);
     }
     updateFilters();
 }).catch(failure => {

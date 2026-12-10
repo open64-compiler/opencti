@@ -8,5 +8,5 @@
     "jsx": "react-jsx",
     "noEmit": true
   },
-  "files": ["run-progress.tsx", "classic-schedule.tsx", "classic-failures.tsx", "classic-known-failures.tsx", "classic-failure-details.tsx"]
+  "files": ["run-progress.tsx", "classic-schedule.tsx", "classic-failures.tsx", "classic-known-failures.tsx", "classic-failure-details.tsx", "classic-file.tsx", "dtm-pilot.tsx", "test-adoption.tsx"]
 }

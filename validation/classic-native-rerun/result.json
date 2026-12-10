@@ -1,0 +1,11 @@
+{
+  "different_classic_master_blocked": true,
+  "reopened_after_classic_workspace_removal": true,
+  "review_required_before_queue": true,
+  "preview_shows_pinned_master": true,
+  "repeated_comparison_failed": true,
+  "platform": "linux/arm64",
+  "compared_against_original_output": true,
+  "new_attempt_links_to_native_parent": true,
+  "original_evidence_unchanged": true
+}

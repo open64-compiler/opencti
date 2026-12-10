@@ -1,5 +1,6 @@
 """Filter read-only Classic failure exports and preserve case identity for triage."""
 
+from collections import Counter, defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
@@ -71,7 +72,10 @@ def validate_entry(entry, daily=False, *, annotation=False, editable=False):
 
 
 def load_snapshot(path, schedule):
-    data = json.loads(read_regular(path))
+    return validate_snapshot(json.loads(read_regular(path)), schedule)
+
+
+def validate_snapshot(data, schedule):
     schema = data.get("schema") if isinstance(data, dict) else None
     editable = schema == "opencti.classic-failures/v2"
     fields = {"schema", "schedule", "cache_dir", "known_failures", "hide_known", "buckets"}
@@ -156,6 +160,34 @@ def accepted_code(entry, include, exclude):
     return code is None or ((not include or code in include) and code not in exclude)
 
 
+def selected_bucket(row, bucket, include, exclude):
+    keys = {Path(row["options"]).name, row["view"], *bucket["keywords"]}
+    return (not include or bool(keys & include)) and not bool(keys & exclude)
+
+
+def grouped_known(schedule, data, filters):
+    chosen = {key: set(filters[key].split(",")) if filters[key] else set() for key in LISTS}
+    overall, by_options = Counter(), defaultdict(Counter)
+    for row, bucket in zip(schedule["rows"], data["buckets"]):
+        if not selected_bucket(row, bucket, chosen["bucketin"], chosen["bucketout"]):
+            continue
+        options = Path(row["options"]).name
+        for item in bucket["known"]:
+            comment = " ".join(item["comment"].split())
+            if not item["code"] or not comment or not accepted_code(item, chosen["filterin"], chosen["filterout"]):
+                continue
+            key = item["code"], comment
+            overall[key] += 1
+            by_options[options][key] += 1
+
+    def entries(counts):
+        return [{"code": code, "comment": comment, "count": count}
+                for (code, comment), count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+    return {"overall": entries(overall),
+            "options": [{"name": option, "groups": entries(counts)} for option, counts in sorted(by_options.items())]}
+
+
 def sort_failures(entries, selection):
     if selection == "ALPHABETIC":
         return sorted(entries, key=lambda item: item["test"])
@@ -171,7 +203,7 @@ def sort_failures(entries, selection):
     return sorted(entries, key=classic_key, reverse=True)
 
 
-def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False, details=None):
+def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False, details=None, files=None):
     headers = week(now)["headers"]
     today = headers[0][:3].lower()
     parsed = {}
@@ -182,9 +214,13 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         return parsed[path]
 
     def classic(page, **params):
-        if classic_url:
+        # A native definition has no executable .sched counterpart.
+        if classic_url and (schedule["schema"] == "opencti.classic-schedule/v1" or "sched" not in params):
             return f"{classic_url.rstrip('/')}/cgi-bin/{page}.cgi?{urlencode(params)}"
         return None
+
+    def artifact(role, path="", parent="", digest=""):
+        return files(name, role, path, parent, digest) if files else None
 
     schedule_path = schedule["schedule"]
     cache_dir = data["cache_dir"]
@@ -207,7 +243,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         "day": day, "label": label[:3] if filters["old_log"] else label,
         "version": next((log(row["logs"][day]).version for row in schedule["rows"] if log(row["logs"][day]).version), "")
         if filters["show_version"] else "",
-        "cache": classic("get-options-file", day=day, file=failure_cache(day), sched=schedule_path),
+        "cache": artifact("daily-cache", day) or classic("get-options-file", day=day, file=failure_cache(day), sched=schedule_path),
         "refresh": classic("update_cache", day=day, file=failure_cache(day), sched=schedule_path,
                            **({"old_log": "OK"} if filters["old_log"] else {})),
     } for day, label in zip(days, headers)]
@@ -220,8 +256,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         pairs.sort(key=lambda item: (item[1][0][first], item[1][0][second]))
     rows, filtered, suppressed = [], 0, 0
     for index, (row, bucket) in pairs:
-        keys = {Path(row["options"]).name, row["view"], *bucket["keywords"]}
-        if (chosen["bucketin"] and not keys & chosen["bucketin"]) or keys & chosen["bucketout"]:
+        if not selected_bucket(row, bucket, chosen["bucketin"], chosen["bucketout"]):
             filtered += 1
             continue
         opts = {"opt": row["options"], "view": row["view"], "cache_dir": cache_dir, "sched": schedule_path}
@@ -284,11 +319,12 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                           "visible_total": len(failures), "unknown_count": max(0, observed.counts[0] - known_count),
                           "known_count": known_count, "passed": observed.passed, "total": observed.counts[1],
                           "stamp": observed.stamp if filters["old_log"] else "",
-                          "log": classic("get-log-file", log=path) if status != "setup" or filters["show_setup"] else None,
+                          "log": (artifact("log", path) or classic("get-log-file", log=path))
+                          if status != "setup" or filters["show_setup"] else None,
                           "update": (editor(bucket=index, day=day) if editable else
                                      classic("update_known_failures", **opts, **previous_params, day=day, log=path))
                           if exact_log and not stale and observed.counts[0] else None,
-                          "reruns": [{"label": Path(rerun).name, "href": classic("get-log-file", log=rerun)}
+                          "reruns": [{"label": Path(rerun).name, "href": artifact("rerun", rerun, path, observed.digest) or classic("get-log-file", log=rerun)}
                                      for rerun in cell["reruns"]] if filters["show_rerun"] and exact_log else []})
         if filters["suppress_no_fails"] and not has_failures and not (filters["only_known_failures"] and known):
             suppressed += 1
@@ -297,7 +333,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         if "/" not in row["tag"]:
             params["view"] = row["tag"]
         rows.append({"id": index, "options": Path(row["options"]).name, "tag": row["tag"], "keywords": bucket["keywords"],
-                     "option_href": classic("get-options-file", **params), "color_class": f"classic-{name}-{index}",
+                     "option_href": artifact("options", row["options"]) or classic("get-options-file", **params), "color_class": f"classic-{name}-{index}",
                      "known": known[:filters["limit"]], "known_total": len(known),
                      "known_update": (editor(bucket=index) if editable else classic("update_known_failures", **opts))
                      if known else None, "cells": cells})
@@ -305,7 +341,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
             "filtered": filtered, "suppressed": suppressed,
             "links": {"schedule": "/classic-schedule?" + urlencode({"schedule": name}),
                       "classic": classic("show-failures", sched=schedule_path),
-                      "known_cache": classic("get-options-file", day="known_failures", file=failure_cache("known_failures"),
+                      "known_cache": artifact("known-cache") or classic("get-options-file", day="known_failures", file=failure_cache("known_failures"),
                                              sched=schedule_path),
                       "known_edit": editor(day=first_day) if editable else classic(
                           "update_all_known_failures", day=first_day, file=failure_cache("known_failures"), sched=schedule_path),
@@ -320,6 +356,7 @@ class ClassicFailures:
         self.paths = {}
         self.editor = None
         self.details = None
+        self.files = None
         self.schedules = schedules
         self.catalog = self.outside(catalog, checkout) if catalog else None
         for registration in registrations:
@@ -342,10 +379,10 @@ class ClassicFailures:
         if path == "/v1/classic-failures":
             return Route(read=lambda: {"schedules": [{"id": name, "title": self.schedules.schedules[name]["title"]}
                                                      for name in self.paths]})
-        match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})", path)
+        match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})(/groups)?", path)
         if not match or match[1] not in self.paths:
             return None
-        name = match[1]
+        name, groups = match.groups()
         schedule = self.schedules.schedules[name]
 
         def read():
@@ -353,15 +390,17 @@ class ClassicFailures:
             editable = self.editor is not None and name in self.editor.paths
             if editable:
                 self.editor.overlay(name, data)
+            filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
+            if groups:
+                return grouped_known(schedule, data, filters)
             try:
                 bindings = load_links(self.catalog, self.schedules.classic_url) if self.catalog else {}
             except (OSError, ValueError):
                 bindings = {}
-            filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
             result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,
-                               self.details.href if self.details else None)
+                               self.details.href if self.details else None, self.files.href if self.files else None)
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

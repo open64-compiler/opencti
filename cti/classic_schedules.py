@@ -43,9 +43,12 @@ def absolute(value):
 
 
 def load(path):
-    raw = json.loads(read_regular(path, 1024 * 1024))
+    return validate_schedule(json.loads(read_regular(path, 1024 * 1024)))
+
+
+def validate_schedule(raw):
     if (not isinstance(raw, dict) or set(raw) != {"schema", "schedule", "title", "defaults", "menu", "rows"}
-            or raw["schema"] != "opencti.classic-schedule/v1"):
+            or raw["schema"] not in ("opencti.classic-schedule/v1", "opencti.classic-schedule/v2")):
         raise ValueError("Expected an exported Classic schedule")
     absolute(raw["schedule"])
     text(raw["title"], 200)
@@ -156,7 +159,9 @@ def format_time(seconds):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
-def snapshot(name, schedule, options, classic_url, *, now=None):
+def snapshot(name, schedule, options, classic_url, *, now=None, files=None):
+    if schedule["schema"] == "opencti.classic-schedule/v2":
+        classic_url = None
     epoch = int(time()) if now is None else now
     headers = week(epoch)["headers"]
     days = [header[:3].lower() for header in headers]
@@ -172,6 +177,9 @@ def snapshot(name, schedule, options, classic_url, *, now=None):
         if classic_url:
             return f"{classic_url.rstrip('/')}/cgi-bin/{page}.cgi?{urlencode(params)}"
         return None
+
+    def artifact(role, path=""):
+        return files(name, role, path) if files else None
 
     columns = []
     today_version = ""
@@ -204,7 +212,7 @@ def snapshot(name, schedule, options, classic_url, *, now=None):
                     first_today = False
                     continue
             if tmout is None:
-                tmout = link("get-file", file=path + ".tmout", view=row["view"])
+                tmout = artifact("tmout", path + ".tmout") or link("get-file", file=path + ".tmout", view=row["view"])
             status = observed.status
             if (not options["old_log"] and observed.modified is not None
                     and abs(observed.modified - (epoch - (column + 1) * DAY)) > 4 * DAY):
@@ -221,7 +229,7 @@ def snapshot(name, schedule, options, classic_url, *, now=None):
                 totals[column]["failed"] += observed.counts[0]
                 totals[column]["total"] += observed.counts[1]
             cells.append(None if status == "setup" and not options["show_setup"] else {
-                "day": day.capitalize(), "status": status, "href": link("get-log-file", log=path),
+                "day": day.capitalize(), "status": status, "href": artifact("log", path) or link("get-log-file", log=path),
                 "counts": observed.counts if status in VISIBLE_COUNTS else None,
                 "stamp": observed.stamp if options["old_log"] else "",
                 "duration": observed.timing[3] if observed.timing and status in VISIBLE_COUNTS else "",
@@ -229,7 +237,7 @@ def snapshot(name, schedule, options, classic_url, *, now=None):
         params = {"file": row["options"]}
         if "/" not in row["tag"]:
             params["view"] = row["tag"]
-        rows.append({"options": Path(row["options"]).name, "tag": row["tag"], "option_href": link("get-options-file", **params),
+        rows.append({"options": Path(row["options"]).name, "tag": row["tag"], "option_href": artifact("options", row["options"]) or link("get-options-file", **params),
                      "tmout": tmout, "actions": row["actions"], "cells": cells, "color_class": f"classic-{name}-{index}"})
     aggregate = [{"failed": item["failed"], "total": item["total"],
                   "percent": f'{100 * item["failed"] / item["total"]:.2f}' if item["total"] else "",
@@ -249,7 +257,7 @@ def snapshot(name, schedule, options, classic_url, *, now=None):
     params = {"sched": schedule["schedule"]}
     if options["old_log"]:
         params["old_log"] = "1"
-    links = {"failures": link("show-failures", **params), "schedule": link("get-file", file=schedule["schedule"]),
+    links = {"failures": link("show-failures", **params), "schedule": artifact("schedule") or link("get-file", file=schedule["schedule"]),
              "start": link("start_tests", sched=schedule["schedule"])}
     if classic_url:
         links["scheduler"] = classic_url.rstrip("/") + "/dtm/www/cgi-bin/dTMState.php"
@@ -278,7 +286,7 @@ class ClassicSchedules:
                     rules.append(f".schedule-table tr.classic-{name}-{index} > * {{ background: {row['color']}; }}")
         return "\n".join(rules)
 
-    def resolve(self, path, query, failure_views=()):
+    def resolve(self, path, query, failure_views=(), files=None, start=None):
         if path == "/v1/classic-schedules":
             return Route(read=lambda: {"schedules": [{"id": name, "title": record["title"]}
                                                      for name, record in self.schedules.items()]})
@@ -290,11 +298,13 @@ class ClassicSchedules:
             schedule = self.schedules[name]
             options = read_options(query, schedule["defaults"])
             def read():
-                view = snapshot(name, schedule, options, self.classic_url)
+                view = snapshot(name, schedule, options, self.classic_url, files=files)
                 if name in failure_views:
                     view["links"]["failures"] = "/classic-failures?" + urlencode({
                         "schedule": name, "old_log": int(options["old_log"]),
                     })
+                if start and (launch := start(name)):
+                    view["links"]["start"] = launch
                 return view
 
             return Route(read=read)

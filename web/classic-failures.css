@@ -18,3 +18,9 @@
     color: #8b2f12;
     font-weight: 600;
 }
+
+.classic-known-groups { margin: 0 1rem .75rem; }
+.classic-known-groups summary { cursor: pointer; color: var(--link); padding: .4rem 0; }
+.classic-known-groups label { display: block; margin: .4rem 0; }
+.classic-known-groups .table-scroll { max-height: 22rem; }
+.classic-known-groups td { white-space: normal; overflow-wrap: anywhere; }

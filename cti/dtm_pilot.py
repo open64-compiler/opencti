@@ -19,7 +19,7 @@ from .adapters.native_recipe import build_recipe
 from .harness_result import verify_return
 from .ingest import Batch
 from .records import canonical
-from .snapshots import Entry
+from .snapshots import Entry, read_regular
 from .store import Store, atomic_write, sha256
 
 UNIT = 'Regression/NativePilot'
@@ -76,7 +76,7 @@ def fixture(variant):
 
 
 def ticket_id(value):
-    if not TICKET.fullmatch(value):
+    if not isinstance(value, str) or not TICKET.fullmatch(value):
         raise ValueError('Expected a ticket of 32 lowercase hexadecimal digits')
     return value
 
@@ -142,12 +142,28 @@ def receive(stream, prefix):
 
 def status(work):
     private_directory(work)
-    receipt = load(work / 'request.json')
-    if (work / 'output/result.json').is_file():
-        report = load(work / 'output/result.json')
+    receipt = json.loads(read_regular(work / 'request.json', limit=4096))
+    task = receipt.get('task') if isinstance(receipt, dict) else None
+    match = TASK.fullmatch(task) if isinstance(task, str) else None
+    if (match is None or receipt.get('schema') != 'opencti.dtm-pilot-request/v1'
+            or receipt.get('group') != match[1] or receipt.get('variant') not in VARIANTS
+            or work.name != 'job-' + ticket_id(receipt.get('ticket', ''))
+            or receipt.get('state') not in ('submission_uncertain', 'queued')):
+        raise ValueError('The pilot request has an invalid identity')
+    output = work / 'output'
+    if output.exists():
+        private_directory(output)
+    if (output / 'result.json').is_file():
+        report = json.loads(read_regular(output / 'result.json', limit=1024 * 1024))
+        if (not isinstance(report, dict) or report.get('schema') != 'opencti.phase-observation/v1'
+                or report.get('verdict') not in ('passed', 'failed', 'cancelled', 'incomplete')
+                or not isinstance(report.get('tag'), str)):
+            raise ValueError('The pilot result has an invalid observation')
         return {**receipt, 'state': report['verdict'], 'tag': report['tag']}
     if (work / 'cancel.json').is_file():
-        cancel_state = load(work / 'cancel.json')
+        cancel_state = json.loads(read_regular(work / 'cancel.json', limit=4096))
+        if cancel_state not in ('pending', 'running'):
+            raise ValueError('The pilot cancellation has an invalid observation')
         if cancel_state == 'pending' and (work / 'TMmsgs/dtm_cancel.1').is_file():
             return {**receipt, 'state': 'cancelled', 'tag': 'CancelledBeforeLaunch'}
         return {**receipt, 'state': 'cancel_requested'}
@@ -191,6 +207,11 @@ def submit(root, port, ticket, variant):
 
 
 def cancel(work, port):
+    with lock(work.parent / (work.name + '.lock')):
+        return _cancel_locked(work, port)
+
+
+def _cancel_locked(work, port):
     before = status(work)
     if before['state'] not in {'queued', 'running', 'submission_uncertain'}:
         return before
