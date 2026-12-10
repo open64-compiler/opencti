@@ -1,6 +1,6 @@
 """Read-only snapshot and bounded API over the local SQLite projection."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import cached_property
 from http import HTTPStatus
 from io import BytesIO
@@ -282,6 +282,19 @@ class Catalog:
             raise not_found()
         return item
 
+    def run_progress(self, identifier, query):
+        run = self.lookup("run", identifier)
+        attempts = [item for item in self.ordered["attempt"] if item["run_id"] == identifier]
+        page = bounded(attempts, query)
+        for index, item in enumerate(page["items"]):
+            attempt = item["id"]
+            session = ((attempt in self.portable and self.replay.session_state is not None)
+                       or (self.sessions and attempt in self.sessions.bindings and self.session_keys[attempt]))
+            page["items"][index] = {**item, "session_available": bool(
+                item.get("status") == "failed" and session and not self.unavailable_objects)}
+        return {"run": run, "attempts": page, "total": len(attempts),
+                "counts": dict(Counter(item.get("status", "unknown") for item in attempts))}
+
     def attempt_data(self, identifier, detail, query):
         attempt = self.lookup("attempt", identifier)
         manifest = self.manifests.get(identifier, {"state": "unavailable", "entries": [], "requirements": []})
@@ -430,6 +443,9 @@ class Catalog:
         if match:
             collection, identifier = match.groups()
             return Route(read=lambda: self.lookup(COLLECTIONS[collection], identifier))
+        match = re.fullmatch(r"/v1/runs/([0-9a-f]{64})/progress", path)
+        if match:
+            return Route(read=lambda: self.run_progress(match[1], query))
         match = re.fullmatch(r"/v1/runs/([0-9a-f]{64})/known-failures", path)
         if match:
             return Route(read=lambda: self.known_failure_report(match[1]))

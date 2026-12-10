@@ -2,10 +2,18 @@
   "name": "opencti-local-dashboard",
   "private": true,
   "scripts": {
-    "build": "tsc --project tsconfig.json"
+    "build": "tsc --project tsconfig.json && npm run build:progress",
+    "build:progress": "tsc --project tsconfig.progress.json && node build-progress.mjs"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "playwright-core": "1.62.1"
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.62.1",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

@@ -98,8 +98,14 @@ python3 -B -m cti.serve --state-dir "$state" --port 8765 \
 
 1. Keep the terminal open. Open `http://127.0.0.1:8765/launch` in a browser on the dashboard host. For a dashboard running on a remote host, run `ssh -N -L 8765:127.0.0.1:8765 dashboard-host` on your laptop with the real SSH host name, then open the same URL on your laptop.
 2. Select Local Linux worker, choose the registered compiler build, check your CPU test, and click Submit run. Start with the default options. If the test is missing, check that its plan was saved in the same store named by `--state-dir`.
-3. Click View run in Run matrix and wait for the result. Results opens the tests and their logs.
+3. Click **View run in Run matrix**, then **Run progress** on the submission row. **Results** opens the campaign view with the tests and their logs.
 4. Return to Submit tests. Select the H20 machine and CUDA toolkit, check your registered GPU test, and click Submit run. Open View run in Run matrix to follow its Slurm status and result.
 5. Register the remaining cases once both smoke tests pass. Use Save as group to reuse a selection. Submit one target at a time. In the Run matrix, choose By run time to compare results, newest first. Click a purple pass count to see which tests regressed.
 
 Press Ctrl-C in the server terminal to stop the web service. Start it later with the same state directory to reopen the results.
+
+## Watch a local run and reopen a failure
+
+Select several local tests on **Submit tests**, then open **Run progress** from the submission row. The page updates the counts and individual test rows from the saved run as verdicts are collected. You can reload or bookmark its URL to return to the same run. The view shows recorded attempt states such as **Queued**, **Running**, and **Failed**.
+
+Once a failure's replay inputs are saved, choose **Open debugging session** from that test row. The dashboard opens a private Docker workspace while the remaining tests continue. If the server has `--open-replay-in-terminal` enabled on macOS, it can also open Terminal. Otherwise, use the attach command displayed on the page. **Attempt details** opens the existing dashboard view for the captured logs, baseline and replay bundle. [Debugging sessions](debugging-sessions.md)

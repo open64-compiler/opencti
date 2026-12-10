@@ -97,8 +97,10 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False, lega
 
 def browser_page(name, policy, replacements=()):
     content = (ROOT / "web" / name).read_text(encoding="utf-8")
-    meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
-            f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
+    meta = ""
+    if policy:
+        meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+                f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
     for marker, value in replacements:
         content = content.replace(marker, value)
     return html_page(content.replace("<!-- intent -->", meta))
@@ -284,6 +286,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if subpath == "/":
                 return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
                                                          enable_launcher=launch_enabled))
+            if subpath == "/run-progress":
+                return Route(read=lambda: browser_page("run-progress.html", server.intent_policy if enable_replay else None))
             replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
             if replay:
                 return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
@@ -312,6 +316,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         "/retention.css": Route(read=lambda: Payload((ROOT / "web/retention.css").read_bytes(), "text/css")),
         "/retention.js": Route(read=lambda: Payload((ROOT / "web/retention.js").read_bytes(), "text/javascript")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
+        "/run-progress": Route(read=lambda: browser_page("run-progress.html", server.intent_policy)),
+        "/run-progress.js": Route(read=lambda: Payload((ROOT / "web/run-progress.js").read_bytes(), "text/javascript")),
+        "/run-progress.css": Route(read=lambda: Payload((ROOT / "web/run-progress.css").read_bytes(), "text/css")),
         "/registries": Route(read=registries_page),
         "/v1/registries/options": Route(read=lambda: registry("options")),
         "/v1/registries/results": Route(read=lambda: registry("results")),

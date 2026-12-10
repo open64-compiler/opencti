@@ -125,7 +125,9 @@ function renderRuns() {
         line.setAttribute("aria-selected", String(item.id === run.value));
         let label = item.slot ? item.label + " · " + item.slot : item.label;
         if (item.approved_reference) label += " · approved baseline";
-        cell(line, null).replaceChildren(link(label, "/?run=" + item.id));
+        const progress = link("Progress", "/run-progress?run=" + item.id);
+        progress.setAttribute("aria-label", "Run progress for " + label);
+        cell(line, null).replaceChildren(link(label, "/?run=" + item.id), document.createTextNode(" · "), progress);
         cell(line, item.started_at);
         const presentation = runPresentation(item);
         cell(line, presentation.label);
