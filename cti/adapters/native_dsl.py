@@ -30,6 +30,7 @@ TOOLS = {
 }
 PROFILE_PHASES = {
     PLATFORM: frozenset(PHASES),
+    "linux/arm64": frozenset(PHASES),
     "cuda/sm_90": frozenset(PHASES) - {"compile", "run"},
 }
 FAILURES = {
@@ -46,8 +47,9 @@ ENVIRONMENT = {
 IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
-def worker_for(image):
-    return DockerWorker(image, limits=DSL_LIMITS)
+def worker_for(image, profile=None):
+    return DockerWorker(image, limits=DSL_LIMITS if profile is None else profile,
+                        platform=PLATFORM if profile is None else profile.get("platform", PLATFORM))
 
 
 def check_worker(worker, paths):
@@ -110,12 +112,12 @@ def diagnostic(value):
     return value
 
 
-def resolve_case(entries, unit, case):
+def resolve_case(entries, unit, case, default_timeout=30, phase_limit=60):
     shape(case, {"name", "target", "inputs", "phases"}, ("oracle",))
     name = title(case["name"])
     target = case["target"]
     if not isinstance(target, str) or target not in PROFILE_PHASES:
-        fail("unsupported_dsl_target", "Use the local CPU target or the CUDA sm_90 code-generation target")
+        fail("unsupported_dsl_target", "Use a supported local Linux CPU target or the CUDA sm_90 code-generation target")
     input_names = names(case["inputs"])
     if not input_names:
         fail("missing_dsl_input", "Declare the original source or binary WHIRL input")
@@ -138,9 +140,9 @@ def resolve_case(entries, unit, case):
         if phase not in PROFILE_PHASES[target]:
             fail("remote_dsl_target", "CUDA execution requires a qualified remote worker")
         commands = specification["commands"]
-        timeout = specification.get("timeout_seconds", 30)
-        if not isinstance(commands, list) or not 1 <= len(commands) <= 8 or type(timeout) is not int or not 1 <= timeout <= 60:
-            fail("invalid_dsl_manifest", "Each phase needs 1–8 commands and a timeout of 1–60 seconds")
+        timeout = specification.get("timeout_seconds", default_timeout)
+        if not isinstance(commands, list) or not 1 <= len(commands) <= 8 or type(timeout) is not int or not 1 <= timeout <= phase_limit:
+            fail("invalid_dsl_manifest", f"Each phase needs 1–8 commands and a timeout of 1–{phase_limit} seconds")
         outputs = names(specification.get("outputs", []), 32)
         if any(any(path == prior or path.startswith(prior + "/") or prior.startswith(path + "/")
                    for prior in produced) or path in {name + ".env", name + ".err", "opencti-replay.env"}
@@ -181,7 +183,7 @@ def resolve_case(entries, unit, case):
                                                      else "compiler and IR verification"}}}
 
 
-def resolve(entries):
+def resolve(entries, *, default_timeout=30, phase_limit=60):
     try:
         manifest = json.loads(file_bytes(entries, MANIFEST), object_pairs_hook=unique_keys)
     except (UnicodeError, ValueError, RecursionError) as exc:
@@ -192,7 +194,7 @@ def resolve(entries):
     unit, cases = title(manifest["unit"]), manifest["cases"]
     if not isinstance(cases, list) or not 1 <= len(cases) <= 32:
         fail("invalid_dsl_manifest", "Declare 1–32 local DSL cases")
-    tests = [resolve_case(entries, unit, case) for case in cases]
+    tests = [resolve_case(entries, unit, case, default_timeout, phase_limit) for case in cases]
     if len({test["name"] for test in tests}) != len(tests):
         fail("invalid_dsl_manifest", "The manifest repeats a DSL test identity")
     return {"units": [f"DSL/{unit}"], "tests": tests}

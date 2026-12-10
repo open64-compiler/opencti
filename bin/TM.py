@@ -9,6 +9,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cti.config import load_config
 from cti.native_catalog import NATIVE_OPTIONS, prepare, resolve_plan, retained_plan
 from cti.native_harness import execute
 from cti.snapshots import read_regular
@@ -18,6 +19,7 @@ from cti.store import Store
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, type=Path, help="initialized OpenCTI dashboard state directory")
+    parser.add_argument("--config", type=Path, help="OpenCTI configuration file for new plans")
     actions = parser.add_subparsers(dest="action", required=True)
     plan_cmd = actions.add_parser("plan", help="pin a packet and show its selected tests")
     plan_cmd.add_argument("--archive", type=Path, required=True)
@@ -41,8 +43,9 @@ def main(argv=None):
     try:
         store = Store(args.state_dir)
         if args.archive:
+            _, policy = load_config(args.config)
             plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
-                                native_only=True, regression_only=True)
+                                native_only=True, regression_only=True, resource_policy=policy)
         else:
             plan = retained_plan(store, args.plan)
             if (plan.get("options_reader") != NATIVE_OPTIONS

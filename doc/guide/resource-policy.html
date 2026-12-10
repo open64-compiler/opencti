@@ -1,0 +1,75 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configure OpenCTI resource limits — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="configure-opencti-resource-limits">Configure OpenCTI resource limits</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>Set resource limits once in OpenCTI&#x27;s local configuration. The policy applies when OpenCTI resolves a new Local Docker plan. Use provider defaults for every newly resolved Local Docker test and an Open64 DSL override for cases that need more space or time.</p>
+<h2 id="create-the-configuration-file">Create the configuration file</h2>
+<p>On macOS, save <code>config.json</code> under <code>~/Library/Application Support/OpenCTI/laptop/</code>. On Linux, save it at <code>$XDG_CONFIG_HOME/opencti/config.json</code>, or <code>~/.config/opencti/config.json</code> if <code>XDG_CONFIG_HOME</code> is unset. Keep the configuration outside the source checkout. The dashboard and native plan resolver discover the file automatically. To use a different file, pass <code>--config /absolute/path/config.json</code> to the dashboard and to the command that resolves plans.</p>
+<p>If you already have a configuration file with a <code>port</code> entry, add <code>resources</code> alongside it. This example is for a MacBook with a native Linux ARM64 Docker engine and an ARM64 worker image. Use <code>linux/amd64</code> on a native AMD64 Docker worker.</p>
+<pre><code>{
+  &quot;resources&quot;: {
+    &quot;local-docker&quot;: {
+      &quot;platform&quot;: &quot;linux/arm64&quot;,
+      &quot;defaults&quot;: {
+        &quot;capture_mib&quot;: 32,
+        &quot;file_mib&quot;: 64,
+        &quot;timeout_seconds&quot;: 180
+      },
+      &quot;harnesses&quot;: {
+        &quot;open64-dsl&quot;: {
+          &quot;capture_mib&quot;: 256,
+          &quot;file_mib&quot;: 320,
+          &quot;memory_mib&quot;: 8192,
+          &quot;timeout_seconds&quot;: 900,
+          &quot;phase_timeout_seconds&quot;: 180
+        }
+      }
+    }
+  }
+}</code></pre>
+<p>Provider defaults apply before the harness-specific settings. Fields that the file omits use the existing worker defaults. An explicit application <code>--resource-profile</code> or a qualified worker registration can supply its own setting, including a required platform. OpenCTI verifies the selected image against the native worker platform. SSH and Slurm keep their provider-specific configuration.</p>
+<h2 id="choose-the-limits">Choose the limits</h2>
+<table><thead><tr><th>Setting</th><th>Meaning</th><th>Allowed values</th></tr></thead><tbody>
+<tr><td><code>capture_mib</code></td><td>Maximum retained evidence archive for one attempt, including tar overhead</td><td>2–256 MiB</td></tr>
+<tr><td><code>file_mib</code></td><td>Maximum file size the worker can write, including the evidence archive</td><td>8–512 MiB</td></tr>
+<tr><td><code>timeout_seconds</code></td><td>Deadline for the worker process</td><td>5–1800 seconds</td></tr>
+<tr><td><code>phase_timeout_seconds</code></td><td>Timeout ceiling for a local phase. For Open64 DSL, it also supplies the default when a phase omits its timeout</td><td>1–900 seconds and shorter than the worker deadline</td></tr>
+<tr><td><code>memory_mib</code></td><td>Docker memory limit</td><td>128–8192 MiB</td></tr>
+<tr><td><code>cpus</code></td><td>Docker CPU limit</td><td>1–8</td></tr>
+<tr><td><code>pids</code></td><td>Docker process limit</td><td>32–1024</td></tr>
+<tr><td><code>tmpfs_mib</code></td><td>Size of the worker&#x27;s temporary filesystem</td><td>32–4096 MiB</td></tr>
+</tbody></table>
+<p>Set <code>file_mib</code> at least as high as <code>capture_mib</code>. Leave space in the capture budget for the generated scripts, saved environment, and logs in addition to the largest output. Allow enough space in Docker Desktop and the local results store for retained artifacts and private replay copies. A DSL phase can request a shorter timeout in its manifest. With no configured DSL phase timeout, OpenCTI keeps the usual 30-second default, up to the applicable worker deadline, and accepts explicit phase timeouts up to the applicable ceiling.</p>
+<h2 id="resolve-and-check-a-new-plan">Resolve and check a new plan</h2>
+<p>Resolve your input packet as usual from your OpenCTI checkout.</p>
+<pre><code>state_dir=&quot;$HOME/Library/Application Support/OpenCTI/laptop/state&quot;
+image_id=$(docker image inspect --format &#x27;{{.Id}}&#x27; your-compiler-image)
+python3 -m cti.native_catalog --state-dir &quot;$state_dir&quot; resolve \
+  --archive ./inputs.tar --image &quot;$image_id&quot;</code></pre>
+<p>The command prints the plan ID and its effective <code>resources</code>. Run <code>python3 -m cti.native_catalog --state-dir &quot;$state_dir&quot; show PLAN_ID</code> to inspect it again. Submit from that plan using the usual workflow. After changing the configuration, resolve a new plan to pick up the new limits. Existing plans, queued submissions from those plans, and retained evidence keep their pinned settings.</p>
+<p>On a failed attempt, use the individual artifact download for a large file or **Download session bundle** to carry the saved work and inputs into a private debugging session. The session bundle has room for the pinned capture plus the original inputs and replay metadata. A compatible local Docker worker and the pinned image are still required. See <a href="debugging-sessions.html">Open a debugging session</a>.</p>
+<p><a href="../../validation/resource-policy/README.md">Isolated capture, download, and replay check</a></p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

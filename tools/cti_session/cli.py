@@ -113,15 +113,21 @@ class Sessions:
         if image['Os'] + '/' + image['Architecture'] != spec['platform']:
             raise SessionError('Captured image platform mismatch')
 
-    def profile(self):
-        return ['--network', 'none', '--cpus', '1', '--memory', '1g', '--cap-drop', 'ALL',
+    def profile(self, session):
+        limits = session.get("resources", {})
+        args = ['--network', 'none', '--cpus', str(limits.get("cpus", 1)),
+                '--memory', f'{limits.get("memory_mib", 1024)}m', '--cap-drop', 'ALL',
                 '--security-opt', 'no-new-privileges']
+        if limits:
+            size = limits["file_mib"] * 1024 * 1024
+            args += ['--pids-limit', str(limits["pids"]), '--ulimit', f'fsize={size}:{size}']
+        return args
 
     def launch_mounts(self, directory, session):
         return ['--mount', f'type=bind,src={directory / "launch"},dst=/cti-launch,readonly']
 
     def create_container(self, directory, session):
-        args = ['create', '--pull=never', '--name', session['container'], '--platform', session['platform'], *self.profile(), '--entrypoint', '/usr/bin/python3']
+        args = ['create', '--pull=never', '--name', session['container'], '--platform', session['platform'], *self.profile(session), '--entrypoint', '/usr/bin/python3']
         for key, value in self.labels(session).items():
             args += ['--label', key + '=' + value]
         args += self.launch_mounts(directory, session)
@@ -259,7 +265,7 @@ class Sessions:
                     raise SessionError('Private session volume was not created')
                 self.verify_owner(metadata, session, volume=True)
             init_name = session['container'] + '-initialize'
-            argv = ['run', '--rm', '--pull=never', '--name', init_name, '--platform', session['platform'], *self.profile(), '--entrypoint', '/usr/bin/python3',
+            argv = ['run', '--rm', '--pull=never', '--name', init_name, '--platform', session['platform'], *self.profile(session), '--entrypoint', '/usr/bin/python3',
                     *self.launch_mounts(directory, session), '--mount', f'type=bind,src={payload},dst=/cti-input,readonly']
             for key, value in self.labels(session).items():
                 argv += ['--label', key + '=' + value]
@@ -332,9 +338,10 @@ class Sessions:
             if not load(directory / 'readiness.json')['replay_ready']:
                 raise SessionError('This session is available for inspection only')
             container_id = self.running(directory, session)
-            argv = ['docker', 'exec', container_id, '/usr/bin/timeout', '--kill-after=2s', '30s',
+            seconds = session.get("resources", {}).get("timeout_seconds", 30)
+            argv = ['docker', 'exec', container_id, '/usr/bin/timeout', '--kill-after=2s', f'{seconds}s',
                     '/usr/bin/python3', '/cti-launch/runtime.py', 'entry', 'phase', phase]
-            return subprocess.run(argv, timeout=40).returncode
+            return subprocess.run(argv, timeout=seconds + 10).returncode
 
     def export(self, session_id, output):
         with self.locked(session_id) as (directory, session):

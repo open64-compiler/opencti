@@ -1,0 +1,13 @@
+{
+  "platform": "linux/arm64",
+  "verified_cases": 2,
+  "artifact_bytes": 41943040,
+  "capture_mib": 64,
+  "provider_capture_mib": 24,
+  "dsl_override_pinned_for_all_cases": true,
+  "changed_config_applies_to_next_plan": true,
+  "artifact_and_replay_downloads_verified": true,
+  "replayed_comparison": "DiffPgmOut",
+  "original_oracle_read_only_in_replay": true,
+  "original_plan_and_evidence_unchanged": true
+}

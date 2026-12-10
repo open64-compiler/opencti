@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Configure OpenCTI resource limits](resource-policy.md) for Local Docker and Open64 DSL.
+
 - [Perl-free dTM native regression pilot](dtm-native-pilot.md) covers Java scheduling, Python submission, cancellation, and replay.
 
 - [Execution provider interface](execution-providers.md): discover, check, submit, query, cancel, and collect across Docker, SSH, and Slurm.
