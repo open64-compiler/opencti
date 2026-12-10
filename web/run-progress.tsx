@@ -6,6 +6,7 @@ type Attempt = {
     test: string;
     status?: string;
     raw_tag?: string;
+    phase_progress: {phase: string; state: string}[];
     session_available: boolean;
 };
 type Progress = {
@@ -32,12 +33,22 @@ const STATUS: Record<string, string> = {
     completed: "Completed",
     cancelled: "Cancelled",
     incomplete: "Incomplete",
+    interrupted: "Interrupted",
+    not_run: "Did not run",
+    unverified: "Unverified",
+    unobserved: "Unobserved",
+    expected_rejection: "Expected rejection",
     unknown: "Unknown",
 };
 
 function label(state: string | undefined) {
     if (!state) return STATUS.unknown;
     return Object.hasOwn(STATUS, state) ? STATUS[state] : state.replaceAll("_", " ");
+}
+
+function phaseLabel(phase: string) {
+    if (phase.startsWith("pgo-")) return "PGO " + phase.slice(4).replaceAll("-", " ");
+    return phase[0].toUpperCase() + phase.slice(1).replaceAll("-", " ");
 }
 
 async function api<T>(path: string, request?: RequestInit): Promise<T> {
@@ -74,6 +85,14 @@ function AttemptRow({attempt}: {attempt: Attempt}) {
         <td>
             <span className="progress-status" data-state={status}>{label(status)}</span>
             {attempt.raw_tag && <span className="progress-tag">{attempt.raw_tag}</span>}
+        </td>
+        <td>
+            {attempt.phase_progress.length > 0 ? <ul className="progress-phases" aria-label="Phase progress">
+                {attempt.phase_progress.map(phase => <li key={phase.phase}>
+                    <span>{phaseLabel(phase.phase)}</span>
+                    <span className="progress-status" data-state={phase.state}>{label(phase.state)}</span>
+                </li>)}
+            </ul> : <span className="progress-caption">—</span>}
         </td>
         <td>
             <div className="progress-actions">
@@ -161,7 +180,7 @@ function RunProgress() {
             <div className="panel-head"><h2 id="progress-attempts">Test attempts</h2></div>
             {data.attempts.items.length ? <div className="table-scroll">
                 <table>
-                    <thead><tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+                    <thead><tr><th scope="col">Test</th><th scope="col">Status</th><th scope="col">Phases</th><th scope="col">Actions</th></tr></thead>
                     <tbody>{data.attempts.items.map(attempt => <AttemptRow key={attempt.id} attempt={attempt}/>)}</tbody>
                 </table>
             </div> : <p className="notice">No attempts have been recorded for this run yet.</p>}

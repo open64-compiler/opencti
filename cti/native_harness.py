@@ -19,6 +19,7 @@ from .failure_analysis import signature
 from .harness_result import VERDICTS, verify_return
 from .ingest import BINARY_LIMIT, Batch, row
 from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, RUN_KEY, require_runnable, retained_plan
+from .native_progress import worker_events
 from .records import StoreError
 from .snapshots import INPUT_ROOT, archive_entries, read_regular
 from .store import Store, atomic_write, canonical, sha256
@@ -282,6 +283,18 @@ class NativeHarness:
                        else read_regular(directory / name) != entry.data for name, entry in expected.items())):
             raise StoreError("the mounted DSL dependencies do not match the pinned packet")
 
+    def save_progress(self, attempt, identifier, output, digest):
+        progress = attempt["data"].get("native_progress")
+        if progress is None:
+            return attempt
+        previous = progress["events"]
+        events = worker_events(output / "progress.json", digest, progress["phases"], previous)
+        if events == previous:
+            return attempt
+        attempt = update(attempt, {"native_progress": {**progress, "events": events}})
+        self.store.commit(f"native-progress:{identifier}:{len(events)}", [attempt])
+        return attempt
+
     def attempt(self, key, recipe, harness):
         identifier = identity("attempt", key)
         name = f"opencti-native-{self.scope[:16]}-{identifier}"
@@ -290,7 +303,6 @@ class NativeHarness:
         if attempt["data"]["status"] in VERDICTS:
             self.cleanup(key, identifier, records)
             return
-        program = WORKER_SOURCE.read_bytes()
         encoded = canonical(recipe)
         digest = sha256(encoded)
         root = self.workspace(identifier)
@@ -311,17 +323,22 @@ class NativeHarness:
                 self.worker.preflight(identifier[:12], native_only=True)
             else:
                 self.worker.preflight(identifier[:12])
+            program = WORKER_SOURCE.read_bytes()
             dispatch = {"engine": self.worker.engine_id(), "scope": self.scope, "container_id": None,
                         "recipe_sha256": digest, "program_sha256": sha256(program)}
             for filename, data in (("recipe.json", encoded), ("worker.py", program), ("inputs.tar", self.packet)):
                 atomic_write(root / "input" / filename, data)
             if self.dsl:
                 self.stage_dependencies(root / "input" / "dependencies")
-            attempt = update(attempt, {"status": "running", "native_dispatch": dispatch})
+            phases = [phase["name"] for phase in recipe["phases"] if phase["argv"]]
+            attempt = update(attempt, {"status": "running", "native_dispatch": dispatch,
+                                       "native_progress": {"phases": phases, "events": []}})
             self.store.commit("native-dispatch:" + identifier, [attempt])
-        if (dispatch["scope"] != self.scope or dispatch["recipe_sha256"] != digest or dispatch["program_sha256"] != sha256(program)
+        # An interrupted dispatch retains the exact worker staged before a controller upgrade.
+        if (dispatch["scope"] != self.scope or dispatch["recipe_sha256"] != digest
+                or dispatch["program_sha256"] != sha256(read_regular(root / "input" / "worker.py"))
                 or any(read_regular(root / "input" / filename) != data for filename, data in (
-                    ("recipe.json", encoded), ("worker.py", program), ("inputs.tar", self.packet)))):
+                    ("recipe.json", encoded), ("inputs.tar", self.packet)))):
             raise StoreError("native staged inputs or controller scope differ from the committed dispatch")
         if self.dsl:
             self.verify_dependencies(root / "input" / "dependencies")
@@ -350,6 +367,7 @@ class NativeHarness:
                 self.worker.start(container)
                 container = self.inspect(name, identifier, dispatch["container_id"])
             while container is not None and container.state not in ("exited", "dead"):
+                attempt = self.save_progress(attempt, identifier, root / "output", digest)
                 if cancelled(self.store.records(), key[1]):
                     stopped_reason = "cancelled"
                     if container.state == "created":
@@ -363,6 +381,7 @@ class NativeHarness:
                 stopped_reason = "WorkerDeadline"
         else:
             stopped_reason = stopped_reason or "cancelled"
+        attempt = self.save_progress(attempt, identifier, root / "output", digest)
         dispatch_boundary("before_collection")
         report, files, raw = observation(root / "output", recipe, digest, stopped_reason,
                                          capture_limit=self.capture_limit)
