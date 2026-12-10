@@ -50,6 +50,19 @@ python3 -m cti.dtm_pilot --root "$spool" status "$ticket"
 
 Java acknowledges the cancellation request. A running attempt reaches `cancelled` after the Python worker stops the process group and commits its available output. You can collect that partial capture. A queued cancellation reports `CancelledBeforeLaunch` and has no worker artifacts to collect. If an attempt finishes before cancellation takes effect, its recorded verdict remains authoritative.
 
+## View and cancel pilot attempts in React
+
+Run the dashboard under the same dedicated Linux account and in the same isolated loopback environment as Java. Create a separate local results store if needed. Pass the same canonical spool and Java port used by the client.
+
+```sh
+python3 -m cti.serve --state-dir /tmp/pilot-store --port 0 \
+  --dtm-pilot-spool "$spool" --dtm-pilot-port "$port"
+```
+
+Open the printed dashboard URL, select **Run matrix**, then **dTM pilot**. The page reads saved tickets and refreshes every two seconds. To stop a queued or running attempt, select **Cancel** on its row and confirm. Reopening the page shows the same ticket and any recorded verdict. The browser sends the ticket and cancellation intent. The service resolves the group, task and workspace from the private spool. Continue to use the [Python CLI](#run-individual-commands) to submit, collect, and replay.
+
+Use the dashboard only within the isolated pilot environment. The pilot view has no production pool administration. To exercise it against real Java with two slots, add `--dashboard --two-slots` after the image name in the validation command above. [Compact pilot dashboard evidence](../../validation/dtm-native-pilot/dashboard-result.json)
+
 ## Receipts and lifecycle
 
 - The client records the scheduler's group and task identity before telling Java to queue it. A repeat submission of the same ticket returns the existing attempt. If the connection drops before the queue acknowledgement, `submission_uncertain` preserves the identity for inspection and prevents automatic resubmission.

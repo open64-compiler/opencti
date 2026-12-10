@@ -2,13 +2,14 @@
   "name": "opencti-local-dashboard",
   "private": true,
   "scripts": {
-    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule && npm run build:failures && npm run build:classic-annotations && npm run build:classic-details && npm run build:classic-file",
+    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule && npm run build:failures && npm run build:classic-annotations && npm run build:classic-details && npm run build:classic-file && npm run build:dtm-pilot",
     "build:progress": "tsc --project tsconfig.react.json && node build-react.mjs run-progress",
     "build:schedule": "tsc --project tsconfig.react.json && node build-react.mjs classic-schedule",
     "build:failures": "tsc --project tsconfig.react.json && node build-react.mjs classic-failures",
     "build:classic-annotations": "tsc --project tsconfig.react.json && node build-react.mjs classic-known-failures",
     "build:classic-details": "tsc --project tsconfig.react.json && node build-react.mjs classic-failure-details",
-    "build:classic-file": "tsc --project tsconfig.react.json && node build-react.mjs classic-file"
+    "build:classic-file": "tsc --project tsconfig.react.json && node build-react.mjs classic-file",
+    "build:dtm-pilot": "tsc --project tsconfig.react.json && node build-react.mjs dtm-pilot"
   },
   "devDependencies": {
     "@types/react": "19.3.3",

@@ -1,0 +1,37 @@
+{
+  "architecture": "aarch64",
+  "cancelled_attempt_only": true,
+  "dashboard": {
+    "caller_supplied_scheduler_identity_rejected": true,
+    "forged_receipt_rejected": true,
+    "fresh_http_requests_show_saved_status": true,
+    "missing_or_invalid_intent_rejected": true,
+    "missing_spool_isolated": true,
+    "opt_in": true,
+    "queued_and_running_cancel": true,
+    "repeat_cancel_same_ticket": true
+  },
+  "debug_edit_isolated": true,
+  "distinct_cases_concurrent": true,
+  "duplicate_collection_same_transaction": true,
+  "failure": "DiffPgmOut",
+  "followup": "SuccessExec",
+  "fresh_client_same_task": true,
+  "independent_replays": 2,
+  "original_capture_unchanged": true,
+  "peer_evidence_collected": true,
+  "pending_cancellation": "cancelled before launch",
+  "perl_available": false,
+  "repeat_submission_same_task": true,
+  "restricted_requests": true,
+  "running_cancellation": {
+    "phase": "run",
+    "signal": 15
+  },
+  "scheduler": "Java dTM, loopback",
+  "scheduler_stopped_before_replay": true,
+  "slot_released": true,
+  "slots": 2,
+  "spool_removed": true,
+  "store_objects_unchanged": true
+}
