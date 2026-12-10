@@ -105,7 +105,7 @@ The exporter checks the summary log digest and the failure type before copying f
 
 Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
 
-A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
+A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
 ## Review a linked native rerun from a saved Classic failure
 
@@ -122,6 +122,26 @@ After qualifying a single-source regression for native execution, a site operato
 The dashboard checks both failure identities and verifies byte-for-byte matches for the saved source and output master. Choose **Review linked native rerun** to open the corresponding attempt. Select **Preview rerun** to see the pinned image, master digest, and native commands. **Queue rerun** schedules a new attempt linked to the native parent. The saved Classic failure stays available after its original workspace or log slot is gone.
 
 The binding qualifies one Classic case for a native rerun with reviewed native options. Classic pool, view, mail, multi-case rerun and alternate comparator controls still belong to the Classic deployment. Cases without a reviewed binding stay available for saved-artifact inspection. [Isolated rerun qualification](../../validation/classic-native-rerun/README.md)
+
+## Promote a saved output baseline in React
+
+Configure a [Git adoption checkout](adding-tests.md#review-git-enrollment-in-the-dashboard) for the suite. Keep its adoption state outside both the native results store and the Classic archives. On the live launcher, register the schedule, failure export, details archive and linked native attempt.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-failures local=/absolute/path/private/local-failures.json \
+  --classic-details local=/absolute/path/private/local-details \
+  --classic-rerun local=CASE_ID=ATTEMPT_ID \
+  --adoption-config /absolute/path/private/adoption.json \
+  --enable-classic-promotion
+```
+
+On the saved Classic failure page, select **Review baseline promotion**. Enter your name and reason and select **Preview promotion**. The name is operator-entered provenance. The local dashboard's authorization controls access to the action. Review the exact Git master path and revision, both output digests, and the diff. Select **Stage baseline generation** to create a ready Git generation in the adoption staging checkout.
+
+**Open saved generation review** opens the durable review in **Add tests**. Copy the review ID from that page and select it with `--adoption-config` and `--generation` when resolving a fresh native plan. The input packet for that plan must still contain the reviewed before-image. **Withdraw generation** removes it from future selection. Earlier plans and failures keep the master they originally recorded. The active Git checkout is left as it was, so Git publication remains a separate operation.
+
+This workflow handles a linked, single-source output-difference failure with a standard unfiltered native comparison and a tracked `Masters/<test>.out` master. The native return must contain the verified bytes supplied to the comparator, and the Classic archive must contain those same actual bytes. The saved Classic and native source and original master must match. Changes to the tracked source, master, file modes or Git revision block staging. Filtered output, custom comparators, diagnostic masters and non-Git repositories remain outside this workflow. [Isolated promotion qualification](../../validation/classic-baseline-promotion/README.md)
 
 ## Start a native campaign from a Classic schedule
 

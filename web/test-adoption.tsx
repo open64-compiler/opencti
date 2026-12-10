@@ -1,44 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-
-type State = "prepared" | "staging" | "ready" | "rolling_back" | "aborted";
-type Change = {path: string; role: string; diff: string[] | null; before: {mode: number; sha256: string} | null;
-    mode: number; after_sha256: string};
-type Review = {id: string; unit: string; base_revision: string; state: State; changes: Change[]};
-
-const plans = "/v1/adoption-plans";
-const labels: Record<State, string> = {prepared: "Ready for review", staging: "Staging incomplete",
-    ready: "Ready to use", rolling_back: "Withdrawal incomplete", aborted: "Withdrawn"};
-const roles: Record<string, string> = {source: "Source", master: "Baseline", settings: "Unit settings",
-    parent_enrollment: "Parent group"};
-const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? "";
-
-async function request<T>(path: string, body?: {draft: string}): Promise<T> {
-    const response = await fetch(path, {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-            Authorization: "Bearer " + meta("cti-browser-token"),
-            "X-CTI-Intent": meta("cti-browser-intent"),
-            ...(body && {"Content-Type": "application/json"}),
-        },
-        ...(body && {body: JSON.stringify(body)}),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error?.message ?? "The request failed.");
-    return result.data;
-}
-
-function ChangeDiff({change}: {change: Change}) {
-    return <details className="adoption-change" open>
-        <summary><strong>{roles[change.role]}</strong> <code>{change.path}</code></summary>
-        {change.before?.mode !== change.mode && <p>File mode {change.before?.mode.toString(8) ?? "new"}
-            {" → "}{change.mode.toString(8)}</p>}
-        {change.diff?.length ? <pre>{change.diff.join("")}</pre>
-            : change.diff === null && <dl><dt>Previous SHA-256</dt><dd><code>{change.before?.sha256 ?? "New file"}</code></dd>
-                <dt>Reviewed SHA-256</dt><dd><code>{change.after_sha256}</code></dd></dl>}
-    </details>;
-}
+import {adoptionRequest as request, ChangeDiff, labels, plans, PromotionProvenance} from "./adoption-review";
+import type {Review, State} from "./adoption-review";
 
 function Adoption() {
     const [draft, setDraft] = useState("");
@@ -119,6 +82,7 @@ function Adoption() {
                 <dt>Status</dt><dd role="status">{labels[review.state]}</dd>
                 <dt>Git revision</dt><dd><code>{review.base_revision}</code></dd>
                 <dt>Review ID</dt><dd><code>{review.id}</code></dd>
+                {review.promotion && <PromotionProvenance promotion={review.promotion}/>}
             </dl>
             {review.changes.map(change => <ChangeDiff key={change.path} change={change}/>)}
             <div className="adoption-actions">

@@ -272,6 +272,11 @@ class Adoption:
         for change in plan["changes"]:
             if current(self.checkout, change["path"]) != change["before"]:
                 conflict("precondition_changed", f"Active checkout changed at {change['path']}")
+        if promotion := plan.get("promotion"):
+            path = promotion["source_path"]
+            actual, _ = git_file(self.checkout, plan["base_revision"], path)
+            if actual != promotion["source_before"] or current(self.checkout, path) != actual:
+                conflict("precondition_changed", f"Git source differs from the captured test at {path}")
 
     def preview(self, request):
         if set(request) != {"draft"} or not isinstance(request["draft"], str) or not DRAFT.fullmatch(request["draft"]):
@@ -280,6 +285,10 @@ class Adoption:
             draft = private_json(self.drafts / (request["draft"] + ".json"), MAX_PLAN)
         except (OSError, ValueError) as exc:
             raise APIError(400, "invalid_adoption", "The private draft is unavailable") from exc
+        return self.prepare(draft)
+
+    def prepare(self, draft, *, promotion=None):
+        """Persist the exact review from a private draft or server-derived promotion."""
         with self.locked():
             if not isinstance(draft, dict):
                 invalid("Expected a reviewed draft object")
@@ -287,6 +296,12 @@ class Adoption:
                 conflict("precondition_changed", "The draft is pinned to a different Git HEAD")
             plan = {"schema": SCHEMA, "backend": "git", "family": draft.get("family"), "unit": draft.get("unit"),
                     "base_revision": draft["base_revision"], "changes": reviewed_changes(self.checkout, draft)}
+            if promotion is not None:
+                entry, = plan["changes"]
+                if entry["before"]["mode"] != entry["mode"]:
+                    conflict("precondition_changed", "The Git master mode differs from the captured master.")
+                plan["promotion"] = promotion
+                self.check_active(plan)
             encoded = canonical(plan)
             if len(encoded) > MAX_PLAN:
                 invalid("The review exceeds the local size limit")

@@ -1,0 +1,20 @@
+{
+  "platform": "linux/arm64",
+  "classic_reference": "60f17fa",
+  "tm_flag": "-s",
+  "python_order": [
+    "high",
+    "unknown_last",
+    "unknown_first",
+    "slow",
+    "even",
+    "odd",
+    "fast"
+  ],
+  "historical_score_order_matches": true,
+  "selected_unique_units": 7,
+  "passing_verdicts": 7,
+  "fallback_matches_classic": true,
+  "missing_history_preserves_selection_order": true,
+  "input_log_unchanged": true
+}

@@ -33,6 +33,8 @@ A change to the approved recipe belongs to a new attempt.
 
 ## Promote a baseline for future runs
 
+For a saved Classic output failure linked to verified native evidence, use the [React promotion review](scheduling.md#promote-a-saved-output-baseline-in-react) to stage a baseline generation. Select that generation explicitly when resolving a fresh plan.
+
 1. Review the proposed expected output or oracle in the test repository,
    using the site's normal Git review process.
 2. Commit the new baseline there. Build a new input packet from that revision

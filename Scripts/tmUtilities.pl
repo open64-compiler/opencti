@@ -42,6 +42,21 @@ sub readPythonUtility
    return defined($result) ? $result : "";
 }
 
+# TM -s asks the Python timing reader first, using the same configured log
+# path as the original reader. Keep the historical fallback for Classic
+# installations that have no Python or have yet to deploy the helper.
+sub sortUnitsByDuration
+{
+   my @units = @_;
+   return () unless @units;
+   my $log = "$CTI_lib::DTM_HOME/log/" . CTI_lib::get_dtm_log();
+   my $converted = readPythonUtility("sort-units", $log, @units);
+   return split(/\n/, $converted) if defined($converted);
+
+   require sortUnitList;
+   return sortUnitList::sortUnitList(\@units);
+}
+
 ##############################################################################
 #
 # FUNCTION: singleLine( $file )

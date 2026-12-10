@@ -35,6 +35,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 python3 -B -m cti.native_harness --state-dir /absolute/results run retry-001</code></pre>
 <p>The native harness works from the retained plan and input packet. Each new attempt has its own work location. An H20 replay similarly pins the original packet under a new run key. A new RISC-V submission preserves the original attempt ID in its results, including when preflight stops before compilation. A change to the approved recipe belongs to a new attempt.</p>
 <h2 id="promote-a-baseline-for-future-runs">Promote a baseline for future runs</h2>
+<p>For a saved Classic output failure linked to verified native evidence, use the <a href="scheduling.html#promote-a-saved-output-baseline-in-react">React promotion review</a> to stage a baseline generation. Select that generation explicitly when resolving a fresh plan.</p>
 <ol>
 <li>Review the proposed expected output or oracle in the test repository,</li>
 </ol>

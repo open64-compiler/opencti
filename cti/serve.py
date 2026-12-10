@@ -19,6 +19,7 @@ from .classic_details import ClassicDetails, ClassicReruns
 from .classic_failures import ClassicFailures
 from .classic_files import ClassicFiles
 from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
+from .classic_promotion import ClassicPromotion
 from .classic_schedules import ClassicSchedules
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
@@ -163,7 +164,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
                 classic_details=(), classic_artifact_roots=(), classic_launch=(),
-                dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=()):
+                dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False):
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -186,6 +187,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         raise ValueError("Launch configuration requires --enable-launcher")
     if classic_rerun and (details is None or not enable_launcher):
         raise ValueError("Classic rerun bindings require --classic-details and --enable-launcher")
+    if enable_classic_promotion and (not classic_rerun or adoption_config is None):
+        raise ValueError("Classic baseline promotion requires --classic-rerun and --adoption-config")
     if state_dir is None:
         if dtm:
             raise ValueError("The dTM pilot dashboard requires --state-dir")
@@ -239,6 +242,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
+    if enable_classic_promotion:
+        for evidence in (root, *details.paths.values()):
+            if adoption.root == evidence or adoption.root in evidence.parents or evidence in adoption.root.parents:
+                raise ValueError("Keep Git adoption state separate from the results store and Classic evidence")
+        details.promotion = ClassicPromotion(details.reruns, adoption)
     jobs = launcher = execution = None
     providers = []
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
@@ -283,7 +291,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if details:
             route = details.resolve(path, query)
             if route:
-                return route
+                return protect_write(route, primary.store)
         if classic_editor:
             route = classic_editor.resolve(path, query)
             if route:
@@ -409,7 +417,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         })
     if details:
         static.update({
-            "/classic-failure-details": Route(read=lambda: browser_page("classic-failure-details.html", None)),
+            "/classic-failure-details": Route(read=lambda: browser_page("classic-failure-details.html",
+                                                                        server.intent_policy if details.promotion else None)),
             "/classic-failure-details.js": Route(read=lambda: Payload(
                 (ROOT / "web/classic-failure-details.js").read_bytes(), "text/javascript")),
             "/classic-failure-details.css": Route(read=lambda: Payload(
@@ -518,6 +527,8 @@ def main():
                         help="register a read-only Classic per-test details archive, repeatable")
     parser.add_argument("--classic-rerun", action="append", default=[], metavar="NAME=CASE_ID=ATTEMPT_ID",
                         help="bind a captured Classic failure to a corresponding native attempt, repeatable")
+    parser.add_argument("--enable-classic-promotion", action="store_true",
+                        help="allow reviewed baseline staging for linked Classic failures in a Git adoption checkout")
     parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
@@ -549,7 +560,7 @@ def main():
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
                              dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
-                             classic_rerun=args.classic_rerun)
+                             classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
