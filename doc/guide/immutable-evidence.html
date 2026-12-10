@@ -1,0 +1,59 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preserve evidence when rerunning, promoting a baseline, or debugging — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="preserve-evidence-when-rerunning-promoting-a-baseline-or-debugging">Preserve evidence when rerunning, promoting a baseline, or debugging</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>An OpenCTI attempt records what was actually run and compared. Its retained inputs, captured outputs, baseline and verdict remain tied to that attempt. A new experiment can use different inputs or produce a different result. Keep that experiment under its own identity.</p>
+<h2 id="rerun-with-the-original-inputs">Rerun with the original inputs</h2>
+<p>For a native run, keep the original plan ID. Prepare a new run key with <code>--rerun-of</code> and execute the new key. Using the same submission key is a retry of the original submission. It is not a new attempt.</p>
+<pre><code>python3 -B -m cti.native_catalog --state-dir /absolute/results prepare \
+  ORIGINAL_PLAN_ID --run-key retry-001 --rerun-of ORIGINAL_RUN_KEY
+python3 -B -m cti.native_harness --state-dir /absolute/results run retry-001</code></pre>
+<p>The native harness works from the retained plan and input packet. Each new attempt has its own work location. An H20 replay similarly pins the original packet under a new run key. A new RISC-V submission preserves the original attempt ID in its results, including when preflight stops before compilation. A change to the approved recipe belongs to a new attempt.</p>
+<h2 id="promote-a-baseline-for-future-runs">Promote a baseline for future runs</h2>
+<ol>
+<li>Review the proposed expected output or oracle in the test repository,</li>
+</ol>
+<p>   using the site&#x27;s normal Git review process.</p>
+<ol>
+<li>Commit the new baseline there. Build a new input packet from that revision</li>
+</ol>
+<p>   and resolve a new plan. Use that plan for new runs that should compare    against the promoted baseline.</p>
+<ol>
+<li>Inspect the old attempt&#x27;s original baseline from its detail page or replay</li>
+</ol>
+<p>   bundle. The original plan still refers to the old bytes. If the purpose    is to compare under the new baseline, submit the new plan as a fresh run.</p>
+<p>The results store keeps a separate baseline identity for different bytes. A promotion cannot move an existing attempt&#x27;s baseline pointer, including the native baseline and DSL oracle references. A run against a different baseline is a different comparison. The old failure remains visible.</p>
+<h2 id="debug-from-a-private-copy">Debug from a private copy</h2>
+<p>Open the attempt&#x27;s Terminal session from the dashboard or open its retained bundle with the <a href="debugging-sessions.html">session CLI</a>. Each fresh session restores independent writable source and work volumes as declared by the capture. Replay baselines and dependencies declared read-only remain read-only in Docker. Attach to the same session ID to continue editing, or open another from the original capture to get a clean copy. An exported edited workspace is a separate derivative.</p>
+<p>OpenCTI checks the container&#x27;s actual mounts on creation and reconnect. The only host bind is the private launcher directory, mounted read-only. A writable baseline, a volume backed by an external host directory, or an unexpected mount prevents attachment. Files in the original capture and results store are never used as writable session mounts.</p>
+<h2 id="recovery-and-retention">Recovery and retention</h2>
+<p>The store accepts new observations and permits a partial collection to fill missing files. Once a file&#x27;s digest is published, collection cannot swap or remove those bytes from that attempt. A verified manifest and its acknowledgement are fixed. Live worker observations and separate triage annotations can still change. The write checks apply to new transactions on existing stores. Recovery replays the previously committed journal.</p>
+<p>The explicit retention command is the path for deleting eligible evidence. It preserves original attempts in the same store while a protected rerun or active submission depends on them. Imported archives in a secondary store have their own retention lifecycle. Back up the appropriate stores before pruning. These checks protect the OpenCTI write and session paths. Protect the underlying store and Docker daemon with the normal account permissions.</p>
+<h2 id="verification">Verification</h2>
+<p>Run the isolated acceptance checks from the checkout:</p>
+<pre><code>python3 -B -m unittest discover -s validation/evidence-integrity -p &#x27;test_*.py&#x27;</code></pre>
+<p>The checks resolve native plans with old and promoted masters, compare the retained packets, try to replace captured evidence, complete a partial manifest, and simulate Docker mount validation. A filesystem fixture also materializes two independent debugging workspaces from one archive and edits one copy. The fixtures do not launch a live Docker session or invoke a compiler.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

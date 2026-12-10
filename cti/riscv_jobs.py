@@ -277,6 +277,7 @@ class RiscvJobs:
             batch.add('test',[CAMPAIGN,test],{'label':original['case']['source']})
             batch.add('attempt',key,{'label':original['case']['source'],'status':'passed' if ok else 'failed','category':'passed' if ok else 'inspection_only',
                 'raw_tag':'SuccessExec' if ok else 'ScriptTestFailure','test_scope':original['profile'], 'preservation':'inspection_only',
+                'rerun_of_attempt': original['original_attempt'],
                 'provenance':{'source':'SSH verification worker','sha256':response['request_sha256']}})
             files={}
             for entry in item['files']:
@@ -312,6 +313,7 @@ class RiscvJobs:
             batch.add("test", [CAMPAIGN, test], {"label": label})
             batch.add("attempt", key, {"label": label, "status": "unrun", "category": "inspection_only",
                 "preservation": "inspection_only", "test_scope": item["profile"],
+                "rerun_of_attempt": item["original_attempt"],
                 "provenance": {"source": "SSH worker preflight", "sha256": response["request_sha256"]}})
             batch.artifact(key, {"preflight.json": canonical(response), "submission.json": canonical(item)},
                            requirements=[{"name": "Preflight failed before the compiler started"}])

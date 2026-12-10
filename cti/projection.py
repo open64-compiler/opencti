@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-from .records import KEY_LENGTH, StoreError, canonical
+from .records import KEY_LENGTH, StoreError, canonical, digest_value
 
 SCHEMA = 1
 
@@ -42,10 +42,14 @@ def as_text(value):
     return canonical(value).decode("utf-8")
 
 
-def lookup(db, kind, key, version=None):
+def lookup(db, kind, key, version=None, *, before=None):
     sql = f"SELECT record FROM record_{kind} WHERE identity = ?"
     if version is None:
-        row = db.execute(sql + " ORDER BY version DESC LIMIT 1", (as_text(key),)).fetchone()
+        params = (as_text(key),)
+        if before is not None:
+            sql += " AND seq < ?"
+            params += (before,)
+        row = db.execute(sql + " ORDER BY version DESC LIMIT 1", params).fetchone()
     else:
         row = db.execute(sql + " AND version = ?", (as_text(key), version)).fetchone()
     return json.loads(row[0]) if row else None
@@ -73,7 +77,70 @@ def validate_links(db, kind, key, data, latest):
             raise StoreError("collection acknowledgement requires a verified manifest")
 
 
-def project(db, entry, digest):
+def protect_capture(db, row, latest, sequence):
+    """Apply the evidence contract to new transactions, even on older stores."""
+    kind, key, data = (row[field] for field in ("kind", "key", "data"))
+    previous = latest["data"] if latest else {}
+    if kind in {"pin", "phase", "session"} and latest:
+        raise StoreError(f"captured {kind} is immutable")
+    if kind == "phase":
+        capture = lookup(db, "manifest", key[:4], before=sequence)
+        if capture and capture["data"]["state"] == "verified":
+            raise StoreError("captured attempt phases are immutable")
+    if kind == "baseline" and "sha256" in data and digest_value(data["sha256"]) not in row["objects"]:
+        raise StoreError("a baseline must reference its captured bytes")
+    if kind == "manifest" and latest:
+        if previous["state"] == "verified":
+            raise StoreError("verified attempt manifest is immutable")
+        entries = {entry["path"]: entry for entry in data["entries"]}
+        for entry in previous["entries"]:
+            if entry["sha256"] is not None and entries.get(entry["path"]) != entry:
+                raise StoreError("a partial collection cannot replace captured bytes")
+    if kind == "collection":
+        if previous.get("state") == "acknowledged":
+            raise StoreError("acknowledged collection is immutable")
+        current = lookup(db, "manifest", key)
+        if data["state"] == "acknowledged" and current and data["manifest_version"] != current["version"]:
+            raise StoreError("collection acknowledgement must reference the current manifest")
+    if kind == "run" and latest:
+        for field in ("native_plan_id", "docker_plan", "remote_plan", "rerun_of"):
+            if field in previous and data.get(field) != previous[field]:
+                raise StoreError(f"run {field} is immutable")
+    if kind != "attempt":
+        return
+
+    if latest:
+        for field in ("native_plan_id", "native_baseline_id", "native_replay", "rerun_of_attempt"):
+            if field in previous and data.get(field) != previous[field]:
+                raise StoreError(f"attempt {field} is immutable")
+
+    native_baseline = data.get("native_baseline_id")
+    if native_baseline is not None:
+        baseline = lookup(db, "baseline", [native_baseline]) if isinstance(native_baseline, str) else None
+        if not baseline:
+            raise StoreError("attempt references a missing native baseline")
+        expected = (data.get("native_replay") or {}).get("baseline_sha256")
+        if expected is not None and baseline["data"].get("sha256") != expected:
+            raise StoreError("the native replay master differs from the captured baseline")
+        if data.get("baseline_id") not in (None, native_baseline):
+            raise StoreError("attempt has conflicting baseline identities")
+    if latest:
+        # Publishers may attach the verdict and manifest together, in either
+        # order. Future transactions may update live status, not the capture.
+        capture = lookup(db, "manifest", key, before=sequence)
+        if capture and capture["data"]["state"] == "verified":
+            fields = set(previous) | set(data)
+            fields.discard("remote_status")
+            if any(data.get(field) != previous.get(field) for field in fields) or row["objects"] != latest["objects"]:
+                raise StoreError("captured attempt is immutable")
+            before = previous.get("remote_status", {})
+            after = data.get("remote_status", {})
+            for field in ("manifest_sha256", "collection"):
+                if before.get(field) != after.get(field):
+                    raise StoreError("captured remote collection identity is immutable")
+
+
+def project(db, entry, digest, *, protect_evidence=False):
     seq, records = entry["sequence"], entry["records"]
     db.execute("INSERT INTO transactions VALUES (?, ?, ?, ?)", (
         entry["transaction_id"], seq, digest, as_text(records),
@@ -89,6 +156,8 @@ def project(db, entry, digest):
         if version != (latest["version"] + 1 if latest else 1):
             raise StoreError(f"nonconsecutive {kind} record version")
         validate_links(db, kind, key, data, latest)
+        if protect_evidence:
+            protect_capture(db, row, latest, seq)
         if kind == "event":
             attempt = as_text(key[:4])
             previous = db.execute("SELECT sequence FROM event_clock WHERE attempt=?", (attempt,)).fetchone()

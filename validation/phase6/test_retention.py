@@ -99,6 +99,23 @@ class RetentionTests(HTTPHarness, unittest.TestCase):
         self.store.recover()
         self.assertEqual(restored.records(), remaining)
 
+    def test_retained_rerun_and_pending_submission_preserve_their_originals(self):
+        _, original = self.add_run("original", 1)
+        _, pending = self.add_run("pending-original", 1)
+        retained, _ = self.add_run("rerun", 8)
+        attempt = [*retained, self.test, "original"]
+        current = next(r for r in self.store.records() if r["kind"] == "attempt" and r["key"] == attempt)
+        ticket = "riscv-ssh-job:" + "a" * 32
+        self.store.commit("lineage", [
+            {**current, "version": 2, "data": {**current["data"], "rerun_of_attempt": identity("attempt", original)}},
+            row("annotation", [ticket], {"state": "queued",
+                "request": {"cases": [{"original_attempt": identity("attempt", pending)}]}}),
+        ])
+        self.add_run("unreferenced", 1)
+        report = self.retention.preview(self.before)
+        self.assertEqual(report["runs"], 1)
+        self.assertEqual(report["samples"][0]["id"], identity("run", [self.campaign, "unreferenced"]))
+
     def test_stale_preview_and_interrupted_cleanup(self):
         raw = b"remove after authoritative checkpoint"
         old, _ = self.add_run("obsolete", 1, files={"log": raw})

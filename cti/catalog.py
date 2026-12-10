@@ -28,7 +28,7 @@ PUBLIC_FIELDS = {
             "test_groups", "worker_image", "target_machine", "target_id"),
     "attempt": ("label", "fixture", "status", "category", "raw_tag", "expected_rejection", "preservation",
                 "diagnostic_signal", "process_signal", "failure_returncode", "launcher_returncode", "provenance",
-                "process_returncode", "target", "test_scope"),
+                "process_returncode", "target", "test_scope", "rerun_of_attempt"),
     "phase": ("phase", "recipe", "outcome", "order", "diagnostic_signal", "process_signal", "failure_returncode"),
 }
 
