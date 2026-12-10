@@ -17,8 +17,7 @@ Filenames occupy their own row width; prerequisite messages appear underneath.
 The existing launcher remains in demo mode with read-only RISC-V history attached.
 The new target **RISC-V verification computer** lists the real tests but stays
 unavailable until SSH and the worker configuration are supplied. No connection
-alias or toolchain paths have been guessed. Select that target and use **Check
-RISC-V worker prerequisites** after configuration. Successful checks expire after
+alias or toolchain paths have been guessed. Select that target and use **Check worker prerequisites** after configuration. Successful checks expire after
 five minutes; the returned status means declared paths/tools are available, not
 compiler correctness certification.
 

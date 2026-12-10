@@ -6,7 +6,7 @@ import uuid
 
 from .regression_catalog import fail, path_name
 from ..api import unique_keys
-from ..backends.docker import DockerWorker, LIMITS, WorkerError
+from ..backends.docker import DockerWorker, LIMITS, PLATFORM, WorkerError
 from ..snapshots import file_bytes
 from ..store import sha256
 
@@ -28,7 +28,10 @@ TOOLS = {
     "cc": "/usr/bin/gcc",
     "python3": "/usr/bin/python3",
 }
-TARGETS = {"linux/amd64", "cuda/sm_90"}
+PROFILE_PHASES = {
+    PLATFORM: frozenset(PHASES),
+    "cuda/sm_90": frozenset(PHASES) - {"compile", "run"},
+}
 FAILURES = {
     "frontend": "CompileErr", "lower": "CompileErr", "inspect-ir": "IRCheckFailed",
     "codegen": "CompileErr", "compile": "CompileErr", "run": "ExecErr", "compare": "CompareInternalError",
@@ -111,7 +114,7 @@ def resolve_case(entries, unit, case):
     shape(case, {"name", "target", "inputs", "phases"}, ("oracle",))
     name = title(case["name"])
     target = case["target"]
-    if not isinstance(target, str) or target not in TARGETS:
+    if not isinstance(target, str) or target not in PROFILE_PHASES:
         fail("unsupported_dsl_target", "Use the local CPU target or the CUDA sm_90 code-generation target")
     input_names = names(case["inputs"])
     if not input_names:
@@ -132,7 +135,7 @@ def resolve_case(entries, unit, case):
         phase = specification["name"]
         if phase not in PHASES or (phases and PHASES.index(phase) <= PHASES.index(phases[-1]["name"])):
             fail("invalid_dsl_manifest", "DSL phases must occur once and in pipeline order")
-        if target != "linux/amd64" and phase in {"compile", "run"}:
+        if phase not in PROFILE_PHASES[target]:
             fail("remote_dsl_target", "CUDA execution requires a qualified remote worker")
         commands = specification["commands"]
         timeout = specification.get("timeout_seconds", 30)

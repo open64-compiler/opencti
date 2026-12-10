@@ -93,6 +93,16 @@ def stage(root, work, expected, launcher):
                 raise ValueError("remote workspace already contains different inputs")
 
 
+# This profile also travels with the standalone worker staged on the Slurm host.
+PROFILE = {
+    "label": "NVIDIA H20 / sm_90",
+    "target": "cuda/sm_90",
+    "gpu_model": "H20",
+    "compute_capability": "9.0",
+    "gpu_count": 8,
+}
+
+
 def inventory(spec):
     host = socket.gethostname()
     node = os.environ.get("SLURMD_NODENAME") or os.environ.get("SLURM_JOB_NODELIST") or host.split(".", 1)[0]
@@ -110,7 +120,7 @@ def inventory(spec):
     if (len(gpus) != spec["gpu_count"] or len(distinct) != len(gpus)
             or not assigned or len(set(listed)) != spec["gpu_count"]
             or any(not re.search(r"\bH20\b", gpu["name"]) or gpu["compute_cap"] != "9.0" for gpu in gpus)):
-        raise ValueError("the allocation did not expose eight compatible H20 GPUs")
+        raise ValueError(f'the allocation did not expose {spec["gpu_count"]} compatible {PROFILE["gpu_model"]} GPUs')
     nvcc = subprocess.check_output([spec["nvcc"], "--version"], text=True, timeout=12).strip()
     return {"hostname": host, "node": node, "slurm_job": os.environ["SLURM_JOB_ID"],
             "gpus": gpus, "visible_devices": visible, "assigned_devices": assigned, "nvcc": nvcc,

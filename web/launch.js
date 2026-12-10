@@ -62,6 +62,14 @@ function error(message) {
     find("error").hidden = !message;
 }
 
+function currentTarget() {
+    return catalog?.machines.find(item => item.id === machine.value);
+}
+
+function submitLabel() {
+    return currentTarget()?.simulated ? "Submit demo run" : "Submit run";
+}
+
 function selectionControls() {
     const groups = new Set([...selected].map(id => testsById.get(id).group));
     const count = selected.size;
@@ -83,7 +91,7 @@ function selectionControls() {
     optimization.disabled = busy || !editable;
     flags.disabled = busy || !editable;
     find("flags-hint").textContent = !editable ? "This selection takes its flags from its retained recipe."
-        : machine.value === "local" ? "Examples include -g and -fno-inline." : "Examples include -lineinfo and --use_fast_math.";
+        : currentTarget()?.flags_hint || "Use flags supported by the selected compiler.";
 }
 
 function selectTests(ids, checked) {
@@ -196,8 +204,12 @@ function render() {
 function reset() { offset = 0; render(); }
 
 function updateFilters() {
-    find("submit").textContent = catalog.demo && machine.value !== "riscv-ssh" ? "Submit demo run" : "Submit run";
-    const target = catalog.machines.find(item => item.id === machine.value);
+    find("submit").textContent = submitLabel();
+    const target = currentTarget();
+    find("worker-status").textContent = [target?.status?.message, ...(catalog.inventory_problems || [])].filter(Boolean).join(" ");
+    find("check-worker").hidden = !target?.probe_url;
+    find("optimization-field").hidden = Boolean(target?.simulated);
+    find("flags-field").hidden = Boolean(target?.simulated);
     find("platform").textContent = target?.platform || "";
     optionList(compiler, catalog.compilers.filter(item => item.machine === machine.value), "No compiler configured");
     const presets = new Set([catalog.default_preset]);
@@ -285,14 +297,14 @@ async function submit(event) {
     find("submit").textContent = "Submitting…";
     render();
     try {
-        const data = await api(machine.value === "riscv-ssh" ? "/v1/riscv/submissions" : "/v1/test-launch/submissions", body);
+        const data = await api(currentTarget()?.submission_url || "/v1/test-launch/submissions", body);
         pending = null;
         receipt(data.id);
     } catch (failure) {
         error(failure.message);
     } finally {
         busy = false;
-        find("submit").textContent = catalog.demo && machine.value !== "riscv-ssh" ? "Submit demo run" : "Submit run";
+        find("submit").textContent = submitLabel();
         render();
     }
 }
@@ -338,12 +350,8 @@ find("launch").addEventListener("submit", submit);
 
 api("/v1/test-launch/catalog").then(data => {
     catalog = data;
-    find("worker-status").textContent = [data.worker_status?.message || "Worker not configured", ...(data.inventory_problems || [])].join(" ");
     if (data.demo) {
-        find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests are also listed below; RISC-V execution requires the verification computer.";
-        find("optimization-field").hidden = true;
-        find("flags-field").hidden = true;
-        find("submit").textContent = "Submit demo run";
+        find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests and configured workers are also listed.";
     }
     testsById = new Map(data.tests.map(test => [test.id, test]));
     optionList(machine, data.machines, "No target machine configured");
@@ -364,10 +372,11 @@ api("/v1/test-launch/groups").then(data => {
 }).catch(failure => groupStatus("Saved test groups are unavailable. " + failure.message));
 
 find("check-worker").addEventListener("click", async () => {
+    const endpoint = currentTarget()?.probe_url;
+    if (!endpoint) return;
     find("check-worker").disabled = true;
     try {
-        const status = await api("/v1/riscv/probe", {});
-        find("worker-status").textContent = status.message;
+        await api(endpoint, {});
         catalog = await api("/v1/test-launch/catalog");
         testsById = new Map(catalog.tests.map(test => [test.id, test]));
         updateFilters();
