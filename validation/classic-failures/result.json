@@ -1,0 +1,27 @@
+{
+  "perl_baseline": "13810e44cfa11195165d002eb1ac2631376c76d3",
+  "filter_profiles": [
+    "default",
+    "include_code",
+    "exclude_known",
+    "exclude_code",
+    "include_keyword",
+    "exclude_view",
+    "code_order",
+    "alphabetical",
+    "limited",
+    "known_only",
+    "full_known",
+    "without_reruns",
+    "suppress"
+  ],
+  "classic_case_links_match": true,
+  "registered_terminal_uri_matches": true,
+  "stale_log_hides_debug_links": true,
+  "rerun_and_known_failure_handoffs": true,
+  "stale_cache_entry_blocks_debug_links": true,
+  "atomic_export_refresh_recovers_links": true,
+  "ascii_report": true,
+  "persisted_filter_controls": true,
+  "registered_exports_only": true
+}

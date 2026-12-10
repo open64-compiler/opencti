@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 import json
 import re
 from pathlib import Path
@@ -78,10 +79,13 @@ class Log:
     version: str = ""
     stamp: str = ""
     timing: tuple | None = None
+    passed: int = 0
+    digest: str | None = None
+    failures: dict[str, str] | None = None
 
 
-def parse_log(content, modified):
-    status, counts, no_master = "running", (0, 0), False
+def parse_log(content, modified, digest=None):
+    status, counts, no_master, passed = "running", (0, 0), False, 0
     header, version, timing = True, "", None
     for line in content.splitlines():
         if found := TOTALS.match(line):
@@ -107,17 +111,31 @@ def parse_log(content, modified):
             hours, minutes, seconds, end, start = map(int, found.groups()[1:])
             timing = (hours * 3600 + minutes * 60 + seconds, start, end, ":".join(found.groups()[1:4]))
     match = START.search(content.partition("\n")[0])
-    return Log(modified, status, counts, version, match[1] if match else "", timing)
+    failures = summary_failures(content) if digest else None
+    return Log(modified, status, counts, version, match[1] if match else "", timing, passed, digest, failures)
 
 
-def read_log(name):
+def summary_failures(content):
+    failures, kind, remaining = {}, "", 0
+    for line in content.splitlines():
+        if section := re.match(r"# Total Number of (.+) =\s*(\d+)", line):
+            kind, count = section.groups()
+            remaining = 0 if kind.lower() == "passes" else int(count)
+        elif remaining and not line.lstrip().startswith("#"):
+            failures[line] = kind
+            remaining -= 1
+    return failures
+
+
+def read_log(name, *, identify=False):
     path = Path(name)
     try:
         modified = path.stat().st_mtime
     except (OSError, ValueError):
         return Log()
     try:
-        return parse_log(read_regular(path).decode("utf-8", errors="replace"), modified)
+        raw = read_regular(path)
+        return parse_log(raw.decode("utf-8", errors="replace"), modified, sha256(raw).hexdigest() if identify else None)
     except (OSError, ValueError):
         return Log(modified, "unavailable")
 
@@ -260,7 +278,7 @@ class ClassicSchedules:
                     rules.append(f".schedule-table tr.classic-{name}-{index} > * {{ background: {row['color']}; }}")
         return "\n".join(rules)
 
-    def resolve(self, path, query):
+    def resolve(self, path, query, failure_views=()):
         if path == "/v1/classic-schedules":
             return Route(read=lambda: {"schedules": [{"id": name, "title": record["title"]}
                                                      for name, record in self.schedules.items()]})
@@ -271,5 +289,13 @@ class ClassicSchedules:
             name = match[1]
             schedule = self.schedules[name]
             options = read_options(query, schedule["defaults"])
-            return Route(read=lambda: snapshot(name, schedule, options, self.classic_url))
+            def read():
+                view = snapshot(name, schedule, options, self.classic_url)
+                if name in failure_views:
+                    view["links"]["failures"] = "/classic-failures?" + urlencode({
+                        "schedule": name, "old_log": int(options["old_log"]),
+                    })
+                return view
+
+            return Route(read=read)
         return None

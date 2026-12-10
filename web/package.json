@@ -2,9 +2,10 @@
   "name": "opencti-local-dashboard",
   "private": true,
   "scripts": {
-    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule",
+    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule && npm run build:failures",
     "build:progress": "tsc --project tsconfig.react.json && node build-react.mjs run-progress",
-    "build:schedule": "tsc --project tsconfig.react.json && node build-react.mjs classic-schedule"
+    "build:schedule": "tsc --project tsconfig.react.json && node build-react.mjs classic-schedule",
+    "build:failures": "tsc --project tsconfig.react.json && node build-react.mjs classic-failures"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
