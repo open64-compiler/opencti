@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Perl-free dTM native regression pilot](dtm-native-pilot.md) covers Java scheduling, Python submission, cancellation, and replay.
+
 - [Execution provider interface](execution-providers.md): discover, check, submit, query, cancel, and collect across Docker, SSH, and Slurm.
 
 - [Browse and submit tests from the shared catalog](test-catalog.md).

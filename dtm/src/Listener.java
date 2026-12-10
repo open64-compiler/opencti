@@ -32,7 +32,9 @@ public class Listener extends Thread
    public Listener(ThreadGroup group, int port) throws IOException
    {
       super(group,"Listener: " + port);
-      listenSocket = new ServerSocket(port);
+      listenSocket = NativePilot.enabled()
+         ? new ServerSocket(port, 50, InetAddress.getByName(NativePilot.HOST))
+         : new ServerSocket(port);
       listenSocket.setSoTimeout(3600000); // 60 minutes
       this.port = port;
    }
