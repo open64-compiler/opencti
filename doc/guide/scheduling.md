@@ -58,6 +58,35 @@ Open **Classic schedules** from the Run matrix or campaign dashboard. Choose a s
 
 The export command is the only new step that evaluates the trusted Perl schedule. The React view uses its JSON and the registered logs. When a Classic base URL is configured, options, summary logs, TM output, failure reports, and Start tests link to the existing Classic pages. [Isolated parity check](../../validation/classic-schedule/README.md)
 
+## View Classic failures in React
+
+On the Classic deployment, refresh its failure caches and run the same export tool with `--failures`. Run it as an operator who already trusts the schedule and its caches. Keep both JSON exports outside the source checkout and make them readable to the dashboard.
+
+```sh
+failure_export=/absolute/path/private/local-failures.json
+tmp_export=$(mktemp "${failure_export}.XXXXXX")
+if ./tools/export-classic-schedule --failures /absolute/path/local.sched > "$tmp_export"; then
+  mv "$tmp_export" "$failure_export"
+else
+  rm "$tmp_export"
+fi
+```
+
+Use the same registration name for the schedule and its failure export. Run the generated launcher from your installation directory with both options.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-failures local=/absolute/path/private/local-failures.json \
+  --legacy-dashboard-url https://cti.example.org/CTI
+```
+
+Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
+
+With a Classic base URL configured, **Details** opens the original per-test debugger page. Run logs, rerun logs, cache refresh, and known-failure edits and imports open their Classic pages. To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
+
+The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. Re-export after Classic cache refresh or a known-failure edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. Automate that export on the Classic host if you want regular updates. [Isolated parity check](../../validation/classic-failures/README.md)
+
 ## Web reports
 
 On a configured web deployment, open `cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched` or `cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched`. The schedule must be readable by the web execution account, as must the relevant logs and cached results.

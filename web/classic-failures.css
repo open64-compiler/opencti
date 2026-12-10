@@ -1,0 +1,20 @@
+.classic-failure-controls .field input { width: 12rem; max-width: 100%; padding: .35rem .45rem; }
+.classic-failure-controls .field input[type="number"] { width: 6rem; }
+.failure-display-options { border: 0; margin: 0; padding: .65rem 1rem; }
+.failure-display-options legend { font-size: .9rem; font-weight: 650; }
+.failure-display-options label { display: inline-block; margin: .25rem .8rem .25rem 0; font-size: .9rem; }
+.classic-failure-table tbody th, .classic-failure-table tbody td:nth-child(n+2) { text-align: left; vertical-align: top; }
+.classic-failure-table td { min-width: 9rem; }
+.classic-failure-table th { min-width: 7rem; }
+.classic-failure-table .classic-test-name { overflow-wrap: anywhere; white-space: normal; }
+.classic-failure-list { padding: 0; margin: 0 0 .45rem; list-style: none; }
+.classic-failure-list li { padding: .25rem 0; }
+.classic-failure-list li + li { border-top: 1px solid var(--line); }
+.classic-failure-meta { color: var(--muted); font-size: .8rem; }
+.classic-failure-links { display: flex; flex-wrap: wrap; gap: .12rem .6rem; margin-top: .1rem; font-size: .82rem; }
+.classic-failure-counts { font-variant-numeric: tabular-nums; }
+
+.classic-failure-table .stale-failure-cache {
+    color: #8b2f12;
+    font-weight: 600;
+}

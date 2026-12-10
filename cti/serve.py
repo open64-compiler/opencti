@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
+from .classic_failures import ClassicFailures
 from .classic_schedules import ClassicSchedules
 from .distribution import NATIVE_RELEASE
 from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
@@ -170,10 +171,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
-                classic_schedules=()):
+                classic_schedules=(), classic_failures=(), classic_failure_links=None):
     static = routes()
     legacy_url = legacy_dashboard_url(legacy_url)
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
+    failures = ClassicFailures(classic_failures, classic_failure_links, schedules, ROOT)
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -257,8 +259,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     retention = Retention(Store(root))
 
     def resolve(path, query, headers):
+        if failures.paths:
+            route = failures.resolve(path, query)
+            if route:
+                return route
         if schedules.schedules:
-            route = schedules.resolve(path, query)
+            route = schedules.resolve(path, query, failures.paths)
             if route:
                 return route
         if path == "/all-tests":
@@ -342,6 +348,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             "/classic-schedule": Route(read=lambda: browser_page("classic-schedule.html", None)),
             "/classic-schedule.js": Route(read=lambda: Payload((ROOT / "web/classic-schedule.js").read_bytes(), "text/javascript")),
             "/classic-schedule.css": Route(read=lambda: Payload((ROOT / "web/classic-schedule.css").read_bytes(), "text/css")),
+        })
+    if failures.paths:
+        static.update({
+            "/classic-failures": Route(read=lambda: browser_page("classic-failures.html", None)),
+            "/classic-failures.js": Route(read=lambda: Payload((ROOT / "web/classic-failures.js").read_bytes(), "text/javascript")),
+            "/classic-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-failures.css").read_bytes(), "text/css")),
         })
     server = LocalServer(port, static, resolver=resolve)
     try:
@@ -427,6 +439,9 @@ def main():
     parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
     parser.add_argument("--classic-schedule", action="append", default=[], metavar="NAME=PATH",
                         help="register an exported Classic schedule JSON, repeatable")
+    parser.add_argument("--classic-failures", action="append", default=[], metavar="NAME=PATH",
+                        help="register a failure-cache export for a Classic schedule, repeatable")
+    parser.add_argument("--classic-failure-links", type=Path, help="exported catalog of Classic Terminal bindings")
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
@@ -450,7 +465,8 @@ def main():
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
                              args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config,
-                             classic_schedules=args.classic_schedule)
+                             classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
+                             classic_failure_links=args.classic_failure_links)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
