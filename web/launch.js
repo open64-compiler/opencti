@@ -62,6 +62,14 @@ function error(message) {
     find("error").hidden = !message;
 }
 
+function currentTarget() {
+    return catalog?.machines.find(item => item.id === machine.value);
+}
+
+function submitLabel() {
+    return currentTarget()?.simulated ? "Submit demo run" : "Submit run";
+}
+
 function selectionControls() {
     const groups = new Set([...selected].map(id => testsById.get(id).group));
     const count = selected.size;
@@ -70,6 +78,8 @@ function selectionControls() {
         + groups.size + (groups.size === 1 ? " group" : " groups") : "0 tests selected";
     find("clear").disabled = busy || !count;
     find("submit").disabled = busy || savingGroup || !count || !compiler.value;
+    if (!busy) find("submit").textContent = preset.value.startsWith("Compile only · ")
+        ? "Submit compile-only run" : submitLabel();
     find("name-selection").disabled = !groupsReady || busy || savingGroup || !count;
     find("save-group").disabled = savingGroup || !count || !find("group-name").value.trim();
     machine.disabled = busy || !machine.value;
@@ -83,7 +93,7 @@ function selectionControls() {
     optimization.disabled = busy || !editable;
     flags.disabled = busy || !editable;
     find("flags-hint").textContent = !editable ? "This selection takes its flags from its retained recipe."
-        : machine.value === "local" ? "Examples include -g and -fno-inline." : "Examples include -lineinfo and --use_fast_math.";
+        : currentTarget()?.flags_hint || "Use flags supported by the selected compiler.";
 }
 
 function selectTests(ids, checked) {
@@ -140,13 +150,40 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const item = element("label", undefined, "launch-case");
             const enabled = Boolean(matches(test));
             const prefix = test.group + "/";
-            const title = test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
-            const caption = element("span", title);
+            const title = test.label && test.label !== test.id ? test.label : test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
+            const caption = element("span", undefined, "launch-case-content");
+            caption.append(element("span", title, "launch-case-name"));
             if (saved && test.group && title !== test.id) caption.append(element("small", test.group, "saved-test-path"));
             const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
             item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
                 checked => selectTests([test.id], checked)), caption);
-            if (!enabled) item.append(element("small", "No matching plan"));
+            const checks = (test.checks || []).filter(check => check.machine === machine.value);
+            const status = checks.find(check => check.compiler === compiler.value && check.preset === preset.value)
+                || checks.find(check => check.compiler === compiler.value && !check.preset)
+                || (!compiler.value && checks.length === 1 ? checks[0] : undefined);
+            const message = catalog.catalog_only ? test.availability : status?.message ||
+                (!enabled && (currentTarget()?.unavailable || test.availability || "No matching plan."));
+            if (message) caption.append(element("small", message, "launch-case-status"));
+            const build = !enabled && !busy && (test.choices || []).find(choice => choice.scope === "compile-only");
+            if (build) {
+                const button = element("button", "Use compile only");
+                button.type = "button";
+                button.setAttribute("aria-label", "Use compile only for " + test.id);
+                button.addEventListener("click", event => {
+                    event.preventDefault();
+                    machine.value = build.machine;
+                    updateFilters();
+                    compiler.value = build.compiler;
+                    updateFilters();
+                    preset.value = build.preset;
+                    selected.clear();
+                    selected.add(test.id);
+                    optimization.value = "";
+                    flags.value = "";
+                    reset();
+                });
+                caption.append(button);
+            }
             list.append(item);
         }
     }
@@ -163,7 +200,7 @@ function render() {
     const focusedPanel = [panel, savedPanel].find(container => container.contains(document.activeElement));
     const focused = focusedPanel ? document.activeElement : null;
     for (const test of catalog.tests) {
-        if ((!query || test.id.toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
+        if ((!query || test.id.toLowerCase().includes(query) || (test.label || "").toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
             && (showAll || matches(test))) {
             if (!groups.has(test.group)) groups.set(test.group, []);
             groups.get(test.group).push(test);
@@ -183,8 +220,7 @@ function render() {
         [...focusedPanel.querySelectorAll("[aria-label]")].find(control => control.getAttribute("aria-label") === label)?.focus();
     }
     find("empty").hidden = Boolean(groups.size);
-    find("empty").textContent = compiler.value ? "No tests match this machine, compiler and options preset."
-        : "This machine has no configured compiler plans.";
+    find("empty").textContent = "No tests match the current filters.";
     find("pager").hidden = groups.size <= groupLimit;
     find("previous").disabled = offset === 0;
     find("next").disabled = offset + groupLimit >= groups.size;
@@ -195,9 +231,18 @@ function render() {
 function reset() { offset = 0; render(); }
 
 function updateFilters() {
-    const target = catalog.machines.find(item => item.id === machine.value);
+    find("submit").textContent = submitLabel();
+    const target = currentTarget();
+    find("check-worker").hidden = catalog.catalog_only || !target?.probe_url;
+    find("optimization-field").hidden = Boolean(target?.simulated);
+    find("flags-field").hidden = Boolean(target?.simulated);
     find("platform").textContent = target?.platform || "";
     optionList(compiler, catalog.compilers.filter(item => item.machine === machine.value), "No compiler configured");
+    const profile = catalog.compilers.find(item => item.machine === machine.value && item.id === compiler.value);
+    const status = [profile?.connection?.message || target?.status?.message, profile?.status?.message,
+        ...(catalog.inventory_problems || [])];
+    find("worker-status").textContent = [...new Set(status.filter(Boolean))].join(" ");
+
     const presets = new Set([catalog.default_preset]);
     for (const test of catalog.tests) {
         for (const choice of test.choices) {
@@ -283,14 +328,14 @@ async function submit(event) {
     find("submit").textContent = "Submitting…";
     render();
     try {
-        const data = await api("/v1/test-launch/submissions", body);
+        const data = await api(currentTarget()?.submission_url || "/v1/test-launch/submissions", body);
         pending = null;
         receipt(data.id);
     } catch (failure) {
         error(failure.message);
     } finally {
         busy = false;
-        find("submit").textContent = catalog.demo ? "Submit demo run" : "Submit run";
+        find("submit").textContent = submitLabel();
         render();
     }
 }
@@ -337,12 +382,16 @@ find("launch").addEventListener("submit", submit);
 api("/v1/test-launch/catalog").then(data => {
     catalog = data;
     if (data.demo) {
-        find("launch-intro").textContent = "Practice submitting sample tests. Results are simulated and saved under Example results.";
-        find("optimization-field").hidden = true;
-        find("flags-field").hidden = true;
-        find("submit").textContent = "Submit demo run";
+        find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests and configured workers are also listed.";
     }
     testsById = new Map(data.tests.map(test => [test.id, test]));
+    const requested = new URLSearchParams(location.search).get("test");
+    if (requested && testsById.has(requested)) {
+        find("search").value = requested;
+        find("show-all").checked = true;
+        find("search").closest("details").open = true;
+        groupExpansion.set(testsById.get(requested).group, true);
+    }
     optionList(machine, data.machines, "No target machine configured");
     if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
         machine.value = data.default_machine;
@@ -359,3 +408,16 @@ api("/v1/test-launch/groups").then(data => {
     groupsReady = true;
     render();
 }).catch(failure => groupStatus("Saved test groups are unavailable. " + failure.message));
+
+find("check-worker").addEventListener("click", async () => {
+    const endpoint = catalog?.catalog_only ? undefined : currentTarget()?.probe_url;
+    if (!endpoint) return;
+    find("check-worker").disabled = true;
+    try {
+        await api(endpoint, compiler.value ? {compiler: compiler.value} : {});
+        catalog = await api("/v1/test-launch/catalog");
+        testsById = new Map(catalog.tests.map(test => [test.id, test]));
+        updateFilters();
+    } catch (failure) { error(failure.message); }
+    finally {find("check-worker").disabled = false;}
+});

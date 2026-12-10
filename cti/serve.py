@@ -9,15 +9,19 @@ import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
+from urllib.parse import urlsplit
 
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .distribution import NATIVE_RELEASE
+from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
 from .registries import registry, render_registry
+from .remote_gpu import RemoteGpu
 from .retention import Retention
+from .riscv_jobs import RiscvJobs
 from .run_matrix import matrix_query, render_activity, render_matrix
 from .session_bindings import SessionBindings
 from .store import Store, StoreError, read_file
@@ -61,7 +65,20 @@ def html_page(content):
     ))
 
 
-def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
+def legacy_dashboard_url(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or any(char.isspace() or ord(char) < 32 for char in value):
+        raise ValueError("Legacy dashboard URL must be an absolute HTTP(S) base URL")
+    parts = urlsplit(value)
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.query or parts.fragment):
+        raise ValueError("Legacy dashboard URL must have no credentials, query or fragment")
+    parts.port  # Reject an invalid or out-of-range port.
+    return value
+
+
+def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
@@ -71,6 +88,10 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False):
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     if enable_launcher:
         content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+    if legacy_url:
+        content = content.replace('<!-- legacy-dashboard -->Legacy dashboard actions are unavailable in this local view.',
+                                  f'<a href="{escape(legacy_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                                  'Open configured legacy dashboard</a>. Site login and availability apply.')
     return html_page(content)
 
 
@@ -96,10 +117,9 @@ def store_root(path):
 
 
 def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=False, open_replay_in_terminal=False):
-    # One verified snapshot per published journal head. A retry can see later commits.
+    store = Store(root)
     head_path = root / "head.json"
-    head = read_file(head_path)
-    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+    head = catalog = None
     lock = Lock()
 
     def load():
@@ -107,22 +127,45 @@ def snapshot_loader(root, sessions=None, session_state=None, enable_annotations=
         with lock:
             try:
                 current = read_file(head_path)
-                if current != head:
-                    catalog = Catalog(Store(root), sessions, session_state, enable_annotations, open_replay_in_terminal)
+                if current != head or catalog is None or catalog.unavailable_objects:
+                    try:
+                        catalog = Catalog(store, sessions, session_state, enable_annotations, open_replay_in_terminal)
+                    except StoreError:
+                        records, unavailable = store.inspection_records()
+                        if not unavailable:
+                            raise
+                        catalog = Catalog(store, records=records, unavailable_objects=unavailable)
                     head = current
-            except StoreError as exc:
+            except (OSError, StoreError) as exc:
                 raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_unavailable",
                                "The committed results could not be verified") from exc
             return catalog
 
+    load.store = store
     return load
+
+
+def protect_write(route, store):
+    if route is None or route.write is None:
+        return route
+
+    def write(*args):
+        try:
+            store.records()
+        except (OSError, StoreError) as exc:
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "store_read_only",
+                           "Restore the unavailable evidence before modifying this results store.") from exc
+        return route.write(*args)
+
+    return Route(read=route.read, write=write, json_body=route.json_body)
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
                 overview_sources=(), state_label="Current store", enable_annotations=False,
                 enable_replay=False, open_replay_in_terminal=False, enable_launcher=False, compiler_labels=(),
-                launch_presets=(), h20_launch_config=None, demo_launch_state=None):
+                launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None):
     static = routes()
+    legacy_url = legacy_dashboard_url(legacy_url)
     launch_enabled = enable_launcher or demo_launch_state is not None
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
@@ -131,6 +174,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if (launch_presets or h20_launch_config) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
     if state_dir is None:
+        if legacy_url is not None:
+            raise ValueError("Legacy dashboard links require --state-dir")
         if session_config is not None:
             raise ValueError("session bindings require a retained results store")
         if docker_config is not None:
@@ -146,6 +191,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if launch_enabled:
             raise ValueError("Test launching requires --state-dir")
         return LocalServer(port, static)
+    catalog_only = not launch_enabled
+    launch_enabled = True
+    if riscv_worker_config is not None and catalog_only:
+        raise ValueError('RISC-V execution configuration requires --enable-launcher or demo mode')
     root = store_root(state_dir)
     sessions = None
     if session_config is not None:
@@ -171,7 +220,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if client_token is not None and adoption_token != client_token:
             raise ValueError("Enabled Docker and adoption routes must use the same local client token")
         client_token = adoption_token
-    jobs = launcher = None
+    jobs = launcher = execution = None
+    providers = []
     session_state = root / "debug-sessions" if docker is not None or enable_replay else None
     primary = snapshot_loader(root, sessions, session_state, enable_annotations, open_replay_in_terminal)
     sources = [(state_label, primary)]
@@ -200,7 +250,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
-            return Route(read=lambda: html_page(render_overview(template, sources, options)))
+            def all_tests():
+                listing, inventory = launcher.browse()
+                return html_page(render_overview(template, sources, options, inventory, listing["tests"]))
+
+            return Route(read=all_tests)
         if path == "/run-matrix":
             by_time, submission = matrix_query(query)
             template = (ROOT / "web/run-matrix.html").read_text(encoding="utf-8")
@@ -210,7 +264,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                                            '<a class="nav-link" href="/admin/retention">Results retention</a>')
                 if launcher is not None:
                     content = content.replace("<!-- launcher -->", LAUNCH_LINK)
-                    content = content.replace("<!-- activity -->", render_activity(launcher.recent(), submission))
+                    try:
+                        recent = launcher.recent()
+                        for provider in providers:
+                            recent.extend(provider.recent())
+                        activity = render_activity(recent, submission)
+                    except (OSError, StoreError):
+                        activity = '<p class="notice">Submission status unavailable; healthy results stores remain accessible.</p>'
+                    content = content.replace("<!-- activity -->", activity)
                     content = content.replace("<!-- refresh -->", '<script src="/matrix-refresh.js" defer></script>')
                 return html_page(render_matrix(content, sources, by_time=by_time, submission=submission))
 
@@ -223,15 +284,27 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if subpath == "/":
                 return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
                                                          enable_launcher=launch_enabled))
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
             route = sources[index][1]().resolve(subpath, query, headers)
             if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
-                return route
+                return protect_write(route, sources[index][1].store)
             return Route(read=route.read) if route and route.read else None
-        for service in (jobs, adoption, launcher, retention):
+        if launcher.demo:
+            replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
+            if replay:
+                return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(Store(root))))
+        for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
-                return route
-        return primary().resolve(path, query, headers)
+                # The H20 handler verifies the store itself after producing
+                # diagnostics for the selected attempt's unavailable inputs.
+                if service is launcher and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/h20-replay", path):
+                    return route
+                store = launcher.store if launcher.demo and service is launcher else primary.store
+                return protect_write(route, store)
+        return protect_write(primary().resolve(path, query, headers), primary.store)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/admin/retention": Route(read=lambda: browser_page("retention.html", server.intent_policy,
@@ -249,6 +322,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             jobs = DockerJobs(Store(root), docker, source, approvals)
             server.on_close = jobs.close
         if launch_enabled:
+            if riscv_worker_config is not None and ROOT in riscv_worker_config.resolve().parents:
+                raise ValueError('RISC-V worker configuration must be outside the checkout')
+            stores = [load.store for _, load in sources]
+            providers.append(RiscvJobs(Store(root), stores, riscv_worker_config))
             labels = {}
             for option in compiler_labels:
                 image, equals, label = option.partition("=")
@@ -268,14 +345,23 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if ROOT in config.resolve().parents:
                     raise ValueError("H20 launch configuration must be outside the checkout")
                 h20 = H20Launch(config)
+                if h20.machines.keys() & {provider.machine_id for provider in providers}:
+                    raise ValueError("Execution providers must have distinct target machine IDs")
             if demo_launch_state is not None:
-                launcher = TestLauncher(ROOT, Store(demo_root), (), {}, demo=True, result_prefix=demo_prefix)
+                launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers, inventory_sources=sources)
             else:
-                launcher = TestLauncher(ROOT, Store(root), [load().store for _, load in sources], labels, presets, h20)
+                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only, inventory_sources=sources)
+            execution = ProviderRoutes([
+                WebQueueProvider("local-docker", "local", launcher),
+                SshProvider(providers[0], catalog_only),
+                WebQueueProvider("slurm", "h20", launcher),
+            ])
             previous_close = server.on_close
 
             def close():
                 launcher.close()
+                for provider in providers:
+                    provider.close()
                 if previous_close:
                     previous_close()
 
@@ -290,9 +376,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                             client_token or token_urlsafe(32))
     except (OSError, ValueError):
+        for provider in providers:
+            provider.close()
         server.server_close()
         raise
-    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled))
+    server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled, legacy_url))
     return server
 
 
@@ -309,6 +397,7 @@ def main():
     parser.add_argument("--docker-config", type=Path, help="optional private local Docker worker configuration")
     parser.add_argument("--adoption-config", type=Path, help="optional private Git adoption configuration")
     parser.add_argument("--state-label", default="Current store", help="label for --state-dir in All tests")
+    parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
@@ -320,6 +409,7 @@ def main():
                         help="display name for a pinned compiler image in Submit tests")
     parser.add_argument("--launch-preset", action="append", default=[], metavar="NAME=PLAN_ID",
                         help="add a named options preset using a retained native plan, repeatable")
+    parser.add_argument("--riscv-worker-config", type=Path, help="private SSH verification worker configuration")
     parser.add_argument("--h20-launch-config", type=Path, help="private configuration for approved H20 test submissions")
     args = parser.parse_args()
     try:
@@ -329,7 +419,7 @@ def main():
         server = make_server(port, args.state_dir, args.session_bindings, args.docker_config,
                              args.adoption_config, args.overview_source, args.state_label, args.enable_annotations,
                              args.enable_replay, args.open_replay_in_terminal, args.enable_launcher, args.compiler_label,
-                             args.launch_preset, args.h20_launch_config, args.demo_launch_state)
+                             args.launch_preset, args.h20_launch_config, args.demo_launch_state, args.legacy_dashboard_url, args.riscv_worker_config)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

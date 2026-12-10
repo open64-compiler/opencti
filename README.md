@@ -6,6 +6,8 @@ OpenCTI runs compiler regression and application tests, stores their results, an
 
 Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [H20 quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to run GEMM on H20 and review its results.
 
+For retained Open64 RISC-V GCC results and SSH-only verification, use the [RISC-V dashboard guide](doc/guide/riscv-regression.md). Tests remain visible in Submit tests even when the worker is unavailable.
+
 Already have a compiler and test suite? Follow the [CPU and H20 starter guide](doc/guide/web-dashboard-quickstart.md) to register one test per target, submit both from the browser, and find their results in the Run matrix.
 
 | Demo | Script | What it does |

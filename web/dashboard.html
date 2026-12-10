@@ -39,7 +39,7 @@
       <thead><tr><th>Run</th><th>Started</th><th>Status</th><th>Tests</th><th>Passed</th><th>Failed</th><th>Log</th></tr></thead>
       <tbody id="run-rows"></tbody>
     </table></div>
-    <p id="legacy-availability" class="notice">Legacy dashboard actions are unavailable in this local view. Retained logs open from the run history.</p>
+    <p id="legacy-availability" class="notice"><!-- legacy-dashboard -->Legacy dashboard actions are unavailable in this local view. Retained logs open from the run history.</p>
   </section>
   <section class="panel" id="attempts" aria-labelledby="attempts-heading">
     <div class="panel-head"><h2 id="attempts-heading">Attempts</h2><span id="found" role="status"></span></div>
@@ -95,20 +95,66 @@
         <p id="annotation-feedback" role="status"></p>
         <details id="annotation-history" hidden><summary>Recent edits</summary><ul id="annotation-edits"></ul></details>
       </section>
+      <ul id="detail-problems" role="status" hidden></ul>
       <h3 id="preservation">Preservation and replay</h3>
       <p id="preservation-state"></p>
+      <dl id="evidence-context" aria-label="Captured test context" hidden></dl>
       <ul id="requirements"></ul>
       <div class="actions">
         <a id="bundle">Download inspected bundle</a>
         <a id="session-bundle" hidden>Download replay bundle</a>
-        <button id="launch" type="button" disabled>Open in Terminal</button>
+        <button id="launch" type="button" aria-describedby="session-help" disabled>Open in Terminal</button>
         <span id="launch-result" role="status"></span>
       </div>
+      <p id="session-help" class="comparison-note">Open the original captured failure in a private workspace. This does not rerun the test or change its result.</p>
+      <p id="standalone-help" class="comparison-note"></p>
+      <section id="native-rerun" aria-labelledby="native-rerun-heading" hidden>
+        <h4 id="native-rerun-heading">Rerun selected test</h4>
+        <p>Review a new attempt using the saved inputs and baseline. The new result links back to this attempt.</p>
+        <form id="native-rerun-form">
+          <label>Optimization <select id="native-rerun-opt"><option value="">Saved level</option><option value="0">-O0</option><option value="1">-O1</option><option value="2">-O2</option><option value="3">-O3</option></select></label>
+          <label>Compiler flags <input id="native-rerun-flags" maxlength="180"></label>
+          <div class="actions"><button type="submit">Preview rerun</button>
+            <button id="native-rerun-submit" type="button" disabled>Queue rerun</button></div>
+        </form>
+        <pre id="native-rerun-preview" hidden></pre>
+        <p id="native-rerun-status" role="status"></p>
+      </section>
+      <section id="h20-replay" aria-labelledby="h20-replay-heading" hidden>
+        <h4 id="h20-replay-heading">H20 replay</h4>
+        <p id="h20-replay-help">Queue a new Slurm reservation using the saved test inputs and baseline.</p>
+        <ul id="h20-replay-problems" hidden></ul>
+        <div class="actions">
+          <button id="h20-replay-submit" type="button" aria-describedby="h20-replay-help h20-replay-problems" disabled>Replay</button>
+          <span id="h20-replay-result" role="status"></span>
+        </div>
+      </section>
       <h3>Retained phases</h3>
       <ul id="phases"></ul>
       <h3>Artifacts</h3>
       <ul id="artifacts" class="artifacts"></ul>
-      <pre id="preview" tabindex="0" hidden></pre>
+      <section id="artifact-viewer" aria-labelledby="artifact-heading" hidden>
+        <h3 id="artifact-heading">Retained artifact</h3>
+        <div class="actions">
+          <button id="preview-head" type="button">First 64 KiB</button>
+          <button id="preview-tail" type="button">Last 64 KiB</button>
+          <button id="preview-refresh" type="button">Refresh saved artifact</button>
+          <a id="preview-download" download>Download original artifact</a>
+        </div>
+        <div class="artifact-controls">
+          <label for="preview-filter">Filter lines (contains, case-insensitive)</label>
+          <input id="preview-filter" maxlength="200" type="search">
+          <label for="compare-artifact">Compare with retained artifact</label>
+          <select id="compare-artifact"></select>
+          <button id="preview-compare" type="button">Inspect comparison</button>
+        </div>
+        <p id="preview-status" role="status"></p>
+        <p class="comparison-note">Only the selected byte range is shown. Comparison is for text inspection; it does not execute the comparator or change the recorded verdict. Refresh reads the saved object, not the worker.</p>
+        <div class="artifact-columns">
+          <section><h4>Selected artifact</h4><pre id="preview" tabindex="0" hidden></pre></section>
+          <section id="baseline-pane" hidden><h4>Expected or alternate retained artifact</h4><pre id="baseline-preview"></pre></section>
+        </div>
+      </section>
     </div>
   </section>
 </main>

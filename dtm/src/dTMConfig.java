@@ -506,7 +506,7 @@ public class dTMConfig
          LogWriter.log("Number of test machines = 0");
          System.exit(1);
       }
-      else
+      else if (!NativePilot.enabled())
       {
          // Is the server running on the correct machine?
          String localHost = "";

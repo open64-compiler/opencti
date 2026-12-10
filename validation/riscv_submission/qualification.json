@@ -1,0 +1,45 @@
+{
+  "schema": "opencti.riscv-submission-qualification/v1",
+  "date": "2026-12-09",
+  "scope": "Local inventory and mocked SSH worker protocol; no live remote execution",
+  "live_catalog": {
+    "total_tests": 140,
+    "riscv_tests": 113,
+    "all_retained_attempt_tests_included": true,
+    "riscv_worker_state": "not_configured",
+    "riscv_execution_choices": 0
+  },
+  "browser": {
+    "visible_riscv_search": true,
+    "unconfigured_cases_disabled": true,
+    "submit_disabled": true,
+    "layout": {
+      "name_width": 589.484375,
+      "status_below_name": true
+    },
+    "mobile": {
+      "name_width": 292.828125,
+      "overflow": false
+    },
+    "javascript_errors": 0,
+    "mutations": 0,
+    "remote_calls": 0
+  },
+  "validation": {
+    "unit_and_http_tests_passed": 41,
+    "ssh_mocked": true,
+    "compiler_mocked": true,
+    "process_creation_mocked": true,
+    "returned_source_bound_to_original": true
+  },
+  "pending": [
+    "SSH alias and private configuration",
+    "Live toolchain prerequisite check",
+    "Detached remote job and reconnect acceptance",
+    "Actual remote result collection",
+    "Independent replay dependency closure"
+  ],
+  "original_evidence_modified": false,
+  "local_runtime_verification": false,
+  "private_data_included": false
+}

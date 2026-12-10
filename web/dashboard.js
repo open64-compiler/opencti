@@ -1,9 +1,15 @@
 "use strict";
+let nativeRerun = null;
+const rerunForm = () => get("native-rerun-form");
+const rerunFlags = () => get("native-rerun-flags");
+const rerunSubmit = () => get("native-rerun-submit");
 const get = (id) => document.getElementById(id);
 const input = (name) => get(name);
 const campaign = input("campaign"), run = input("run");
 const next = get("next-page"), previous = get("previous-page");
 const launch = get("launch");
+const h20ReplayButton = get("h20-replay-submit");
+let h20ReplaySelection = null;
 const annotationEditor = get("annotation-editor");
 const markAnnotation = get("mark-annotation");
 const withdrawAnnotation = get("withdraw-annotation");
@@ -47,6 +53,8 @@ function link(text, path) {
     return anchor;
 }
 function statusLabel(value) {
+    if (typeof value !== "string")
+        return "Unknown";
     return { known: "Known failure", new: "New failure", unchanged: "Unchanged failure",
         changed_failure: "Changed failure", fixed: "Fixed",
         incomplete_unit: "Incomplete unit", inspection_only: "Inspection only" }[value]
@@ -54,6 +62,19 @@ function statusLabel(value) {
 }
 function countLabel(count, noun) {
     return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+function runPresentation(item) {
+    if (item.presentation)
+        return item.presentation;
+    // A running older service can serve the updated static UI before restart.
+    const totals = item.totals;
+    const coherent = Array.isArray(totals) && totals.length === 3
+        && totals.every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
+        && totals[0] === totals[1] + totals[2];
+    const complete = item.state === "completed" && coherent && item.normalization !== "unreconciled";
+    return { label: item.state === "completed" && !complete ? "Needs reconciliation" : statusLabel(item.state),
+        complete, totals: complete ? totals : null, observed_totals: coherent ? totals : null,
+        issues: item.normalization === "unreconciled" ? ["Recorded counts have not been reconciled."] : [] };
 }
 function renderRuns() {
     const rows = get("run-rows");
@@ -66,16 +87,17 @@ function renderRuns() {
             label += " · approved baseline";
         cell(line, null).replaceChildren(link(label, "/?run=" + item.id));
         cell(line, item.started_at);
-        cell(line, item.normalization === "unreconciled" ? "Incomplete · unreconciled" : statusLabel(item.state));
+        const presentation = runPresentation(item);
+        cell(line, presentation.label);
         for (let i = 0; i < 3; i++)
-            cell(line, item.totals?.[i]);
+            cell(line, presentation.totals?.[i]);
         const log = cell(line, null);
         if (item.log_digest)
             log.replaceChildren(link("Original log", "/v1/artifacts/" + item.log_digest));
     }
-    const completed = runRows.filter(item => item.state === "completed" && item.totals);
+    const completed = runRows.filter(item => runPresentation(item).complete);
     for (const [id, item] of [["current", completed[0]], ["previous", completed[1]]]) {
-        const totals = item?.totals;
+        const totals = item ? runPresentation(item).totals : null;
         get(id).textContent = totals ? totals[2] + " failed · " + totals[1] + " passed · " + totals[0] + " total" : "—";
     }
     const aggregate = get("aggregate");
@@ -99,6 +121,10 @@ function renderRuns() {
         ...Object.entries(selected?.options ?? {}).map(([k, v]) => k + "=" + v)];
     if (selected?.normalization === "unreconciled")
         context.push("Raw legacy counts [" + selected.raw_counts?.join(" / ") + "]");
+    const presentation = selected ? runPresentation(selected) : null;
+    if (presentation && !presentation.complete && presentation.observed_totals)
+        context.push("Observed counts [" + presentation.observed_totals.join(" / ") + "] · not final");
+    context.push(...(presentation?.issues ?? []));
     get("context").textContent = context.filter(Boolean).join(" · ");
 }
 async function loadRuns(selected) {
@@ -172,14 +198,88 @@ function bullet(list, value) {
     row.textContent = value;
     get(list).append(row);
 }
-async function previewArtifact(digest) {
-    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, { headers: { Range: "bytes=0-65535" } });
-    if (!response.ok && response.status !== 416)
-        throw new Error("Artifact preview is unavailable");
-    const output = get("preview");
-    output.textContent = response.status === 416 ? "(Empty artifact)" : await response.text();
-    output.hidden = false;
-    output.focus();
+let artifactRequest = 0;
+let artifactSelection = null;
+let previewText = "", expectedText = null;
+function resetPreview() {
+    ++artifactRequest;
+    artifactSelection = null;
+    previewText = "";
+    expectedText = null;
+    get("artifact-viewer").hidden = true;
+    get("preview").hidden = true;
+    get("baseline-pane").hidden = true;
+    get("preview-compare").disabled = true;
+    get("preview-filter").value = "";
+}
+function filterPreview() {
+    const needle = get("preview-filter").value.toLocaleLowerCase();
+    const filtered = (value) => needle ? value.split("\n").filter(line => line.toLocaleLowerCase().includes(needle)).join("\n") : value;
+    get("preview").textContent = filtered(previewText) || (needle ? "(No matching lines in this range)" : "(Empty artifact)");
+    get("baseline-preview").textContent = expectedText === null ? "" : filtered(expectedText) || "(No matching lines in this range)";
+}
+async function artifactText(digest, tail) {
+    const response = await fetch(sourcePrefix + "/v1/artifacts/" + digest, { headers: { Range: tail ? "bytes=-65536" : "bytes=0-65535" } });
+    if (response.status === 416)
+        return { text: "", range: "Empty artifact" };
+    if (!response.ok)
+        throw new Error("Saved artifact unavailable or could not be verified; other retained evidence remains accessible.");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.includes(0))
+        throw new Error("Binary artifact: use Download original artifact for the complete file.");
+    return { text: new TextDecoder().decode(bytes), range: response.headers.get("Content-Range") || `${bytes.length} bytes` };
+}
+async function previewArtifact(digest, path, tail = false) {
+    const request = ++artifactRequest;
+    artifactSelection = { digest, path, tail };
+    previewText = "";
+    expectedText = null;
+    get("baseline-pane").hidden = true;
+    get("preview").hidden = true;
+    get("preview-compare").disabled = true;
+    get("artifact-viewer").hidden = false;
+    get("artifact-heading").textContent = path;
+    const download = get("preview-download");
+    download.href = sourcePrefix + "/v1/artifacts/" + digest;
+    download.download = path.split("/").pop() || "artifact";
+    get("preview-status").textContent = "Loading saved artifact…";
+    try {
+        const result = await artifactText(digest, tail);
+        if (request !== artifactRequest)
+            return;
+        previewText = result.text;
+        filterPreview();
+        get("preview").hidden = false;
+        get("preview-compare").disabled = false;
+        get("preview-status").textContent = `${tail ? "Last" : "First"} up to 64 KiB · ${result.range}`;
+        get("preview").focus();
+    }
+    catch (error) {
+        if (request === artifactRequest)
+            get("preview-status").textContent = error instanceof Error ? error.message : "Preview unavailable.";
+    }
+}
+async function compareArtifact() {
+    const selected = artifactSelection;
+    const digest = get("compare-artifact").value;
+    if (!selected || !digest)
+        return;
+    const request = ++artifactRequest;
+    get("baseline-pane").hidden = true;
+    expectedText = null;
+    try {
+        const result = await artifactText(digest, selected.tail);
+        if (request !== artifactRequest)
+            return;
+        expectedText = result.text;
+        filterPreview();
+        get("baseline-pane").hidden = false;
+        get("preview-status").textContent += ` · Comparison range: ${result.range}. Recorded verdict unchanged.`;
+    }
+    catch (error) {
+        if (request === artifactRequest)
+            get("preview-status").textContent = error instanceof Error ? error.message : "Comparison unavailable.";
+    }
 }
 function browserCredentials() {
     const token = document.querySelector('meta[name="cti-browser-token"]')?.content;
@@ -233,20 +333,73 @@ async function editAnnotation(action) {
         markAnnotation.disabled = withdrawAnnotation.disabled = false;
     }
 }
+function renderEvidence(evidence) {
+    const view = get("evidence-context");
+    view.replaceChildren();
+    view.hidden = !evidence;
+    if (!evidence)
+        return;
+    if (evidence.harness)
+        addField(view, "Harness", evidence.harness);
+    const modes = {
+        private_session: "Private debugging session", registered_session: "Registered Terminal session",
+        provider_replay: "Fresh replay on the execution provider", inspection_only: "Inspection only",
+        unavailable: "Capture unavailable",
+    };
+    addField(view, "Replay capability", modes[evidence.replay]);
+    const roles = { sources: "Source inputs", commands: "Commands", environment: "Environment",
+        baseline: "Comparison baseline", dependencies: "Dependencies" };
+    for (const [role, label] of Object.entries(roles)) {
+        const capture = evidence.context[role];
+        if (!capture)
+            continue;
+        const names = capture.references.map(reference => reference.name).join(", ");
+        addField(view, label, statusLabel(capture.state) + (names ? " · " + names : ""));
+    }
+}
 async function loadDetail(id) {
     const request = ++detailRequest;
+    resetPreview();
+    get("detail").hidden = true;
     launch.disabled = true;
     launchId = "";
+    h20ReplaySelection = null;
+    nativeRerun = null;
+    get("native-rerun").hidden = true;
+    rerunForm().reset();
+    clearRerunPreview();
+    get("native-rerun-status").textContent = "";
+    get("h20-replay").hidden = true;
+    h20ReplayButton.disabled = true;
+    get("h20-replay-result").replaceChildren();
     annotationSelection = null;
     annotationComment.value = "";
     get("annotation-feedback").textContent = "";
     get("launch-result").textContent = "";
     const base = "/v1/attempts/" + id;
-    const [attempt, artifacts, preservation, phases, baseline, notes] = await Promise.all([
-        api(base), api(base + "/artifacts"),
-        api(base + "/preservation"), api(base + "/phases"),
-        api(base + "/baseline"),
-        api(base + "/annotation"),
+    const attempt = await api(base);
+    if (request !== detailRequest)
+        return;
+    const problems = [];
+    async function optional(path, label, fallback) {
+        try {
+            return await api(path);
+        }
+        catch (error) {
+            problems.push(label + " unavailable: " + (error instanceof Error ? error.message : "Request failed"));
+            return fallback;
+        }
+    }
+    const [artifacts, preservation, phases, baseline, notes, parent, owner, replay] = await Promise.all([
+        optional(base + "/artifacts", "Artifact list", { entries: [] }),
+        optional(base + "/preservation", "Preservation", { manifest_state: "unavailable", replay_state: "unavailable",
+            missing: [], requirements: [], mounts: [], session_available: false }),
+        optional(base + "/phases?limit=100", "Phase list", { items: [], total: 0, next_offset: null }),
+        optional(base + "/baseline", "Baseline", { original: null }),
+        optional(base + "/annotation", "Annotation history", { current: null, recent_edits: [] }),
+        optional("/v1/runs/" + attempt.run_id, "Run context", null),
+        optional("/v1/campaigns/" + attempt.campaign_id, "Campaign context", null),
+        attempt.h20_replay ? optional(base + "/h20-replay", "H20 replay check", null) : null,
     ]);
     if (request !== detailRequest)
         return;
@@ -254,8 +407,37 @@ async function loadDetail(id) {
     get("detail-heading").textContent = attempt.label;
     const fields = get("detail-fields");
     fields.replaceChildren();
+    addField(fields, "Campaign", owner?.label || attempt.campaign_id);
+    addField(fields, "Run", parent?.label || attempt.run_id);
+    addField(fields, "Run state", parent?.presentation?.label || parent?.state);
+    addField(fields, "Test", attempt.test);
+    addField(fields, "Attempt", id);
+    addField(fields, "Rerun of attempt", attempt.rerun_of_attempt);
+    if (attempt.native_rerun && !sourcePrefix)
+        void openNativeRerun(id, request);
+    addField(fields, "Compiler", parent?.compiler);
+    addField(fields, "Worker image", parent?.worker_image);
+    addField(fields, "Options", parent?.options ? Object.entries(parent.options).map(([key, value]) => `${key}=${value}`).join(" · ") : undefined);
+    get("detail-problems").replaceChildren();
+    get("detail-problems").hidden = !problems.length;
+    for (const problem of problems)
+        bullet("detail-problems", problem);
     renderAnnotation(attempt, notes);
+    if (problems.some(problem => problem.startsWith("Annotation history"))) {
+        annotationSelection = null;
+        annotationEditor.hidden = true;
+    }
     addField(fields, "Result tag", attempt.raw_tag);
+    if (attempt.failure_signature)
+        addField(fields, "Failure signature", `v${attempt.failure_signature.version} · ${attempt.failure_signature.sha256}`);
+    if (attempt.crash) {
+        addField(fields, "Crash signal", attempt.crash.signal);
+        addField(fields, "Core capture", attempt.crash.artifact || attempt.crash.unavailable?.replaceAll("_", " "));
+        addField(fields, "Crash executable", [attempt.crash.compiler.path, attempt.crash.compiler.sha256].filter(Boolean).join(" · "));
+    }
+    if (attempt.matched_failure_rule) {
+        addField(fields, "Matched failure rule", attempt.matched_failure_rule.reason + " · " + attempt.matched_failure_rule.reviewer);
+    }
     addField(fields, "Verdict", statusLabel(attempt.status));
     addField(fields, "Target", attempt.target);
     if (attempt.remote) {
@@ -280,6 +462,7 @@ async function loadDetail(id) {
     addField(fields, "Launcher return code", attempt.launcher_returncode);
     addField(fields, "Evidence", attempt.provenance?.source);
     get("preservation-state").textContent = statusLabel(preservation.replay_state) + " · manifest " + preservation.manifest_state;
+    renderEvidence(preservation.evidence);
     for (const field of ["requirements", "artifacts", "phases"])
         get(field).replaceChildren();
     for (const missing of preservation.missing)
@@ -299,11 +482,14 @@ async function loadDetail(id) {
         bullet("requirements", "Open the downloaded bundle with cti-session and the pinned runtime.");
     else if (!preservation.session_available)
         bullet("requirements", "Terminal binding unavailable for this attempt.");
-    for (const phase of phases.items) {
+    for (const phase of [...phases.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
         const recipe = phase.recipe ? " · " + phase.recipe : "";
         const outcome = phase.outcome && phase.outcome !== "recipe_retained" ? " · " + statusLabel(phase.outcome) : "";
-        bullet("phases", phase.phase + recipe + outcome);
+        const elapsed = phase.elapsed_ms === undefined ? "" : " · " + (phase.elapsed_ms / 1000).toFixed(3) + " s elapsed";
+        bullet("phases", phase.phase + recipe + outcome + elapsed);
     }
+    if (phases.next_offset !== null)
+        bullet("phases", "Additional phases are available from the phase API; this list is limited to 100.");
     if (!phases.items.length)
         bullet("phases", "No retained phase recipe.");
     for (const item of artifacts.entries) {
@@ -318,7 +504,7 @@ async function loadDetail(id) {
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "Preview";
-            button.addEventListener("click", () => action(() => previewArtifact(digest)));
+            button.addEventListener("click", () => action(() => previewArtifact(digest, item.path)));
             row.append(" ", button);
         }
         get("artifacts").append(row);
@@ -329,26 +515,147 @@ async function loadDetail(id) {
     const portable = get("session-bundle");
     portable.hidden = !preservation.portable_bundle;
     portable.href = sourcePrefix + base + "/session-bundle";
+    get("standalone-help").textContent = preservation.portable_bundle
+        ? "Standalone: download the replay bundle, then run ./tools/cti-session open --bundle /path/to/opencti-session.zip with the pinned runtime."
+        : "Standalone: use ./tools/cti-session open --capture /path/to/checksummed-capture if you have a supported retained capture. An inspected bundle alone may not be replayable.";
+    const comparisons = get("compare-artifact");
+    comparisons.replaceChildren(option("", "Choose expected or alternate artifact"));
+    const expected = baseline.original?.sha256;
+    if (expected)
+        comparisons.add(option(expected, "Original baseline · " + (baseline.original?.label || attempt.baseline_id)));
+    for (const entry of artifacts.entries) {
+        if (entry.sha256 && entry.sha256 !== expected && !entry.path.endsWith(".tar.gz"))
+            comparisons.add(option(entry.sha256, entry.path));
+    }
+    if (expected)
+        comparisons.value = expected;
     launchId = preservation.session_available ? id : "";
     launch.textContent = preservation.session_kind === "portable" ? "Open debugging session" : "Open in Terminal";
     launch.disabled = !launchId;
     get("launch-result").textContent = "";
+    if (attempt.h20_replay) {
+        renderH20Replay(replay ?? { ready: false, problems: ["The H20 replay check is unavailable. Reload and try again."] });
+        if (replay?.ready)
+            h20ReplaySelection = { attempt: id, ticket: crypto.randomUUID().replaceAll("-", "") };
+    }
     get("preview").hidden = true;
     get("detail").scrollIntoView();
+}
+function renderH20Replay(replay) {
+    get("h20-replay").hidden = false;
+    h20ReplayButton.disabled = !replay.ready;
+    const problems = get("h20-replay-problems");
+    problems.replaceChildren();
+    problems.hidden = !replay.problems.length;
+    for (const problem of replay.problems)
+        bullet("h20-replay-problems", problem);
+}
+function clearRerunPreview() {
+    if (nativeRerun)
+        nativeRerun.review = "";
+    rerunSubmit().disabled = true;
+    get("native-rerun-preview").hidden = true;
+}
+async function openNativeRerun(id, request) {
+    const url = "/v1/attempts/" + id + "/native-rerun";
+    const preview = await api(url).catch(() => null);
+    if (request !== detailRequest || !preview)
+        return;
+    nativeRerun = { url, ticket: crypto.randomUUID().replaceAll("-", ""), review: "" };
+    rerunFlags().value = preview.flags;
+    rerunFlags().disabled = !preview.editable;
+    input("native-rerun-opt").disabled = !preview.editable;
+    get("native-rerun").hidden = false;
+}
+async function sendNativeRerun(action) {
+    const selected = nativeRerun, request = detailRequest;
+    if (!selected || (action === "submit" && !selected.review))
+        return;
+    const flags = rerunFlags().value, optimization = input("native-rerun-opt").value;
+    const status = get("native-rerun-status");
+    const review = selected.review;
+    clearRerunPreview();
+    status.textContent = action === "preview" ? "Checking recipe…" : "Queuing rerun…";
+    try {
+        const response = await api(selected.url, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ action, optimization, flags, review, request_id: selected.ticket }),
+        });
+        if (request !== detailRequest)
+            return;
+        if (action === "submit") {
+            status.replaceChildren("Rerun queued. ", link("View submission", "/run-matrix?submission=" + response.id));
+            selected.ticket = crypto.randomUUID().replaceAll("-", "");
+        }
+        else if (flags === rerunFlags().value && optimization === input("native-rerun-opt").value) {
+            const output = get("native-rerun-preview");
+            output.textContent = [response.test, "Image " + response.image, "Master " + (response.baseline || "none"),
+                ...response.phases.flatMap(phase => [phase.name, ...phase.argv.map(argv => JSON.stringify(argv))])].join("\n");
+            output.hidden = false;
+            selected.review = response.review;
+            rerunSubmit().disabled = false;
+            status.textContent = "Recipe ready for review.";
+        }
+        else {
+            status.textContent = "Options changed. Preview again.";
+        }
+    }
+    catch (error) {
+        if (request === detailRequest)
+            status.textContent = error instanceof Error ? error.message : "Rerun request failed.";
+    }
+}
+rerunForm().addEventListener("input", clearRerunPreview);
+rerunForm().addEventListener("submit", event => { event.preventDefault(); void sendNativeRerun("preview"); });
+rerunSubmit().addEventListener("click", () => { void sendNativeRerun("submit"); });
+async function submitH20Replay() {
+    if (!h20ReplaySelection)
+        return;
+    const { attempt, ticket } = h20ReplaySelection, request = detailRequest;
+    const url = "/v1/attempts/" + attempt + "/h20-replay";
+    const feedback = get("h20-replay-result");
+    h20ReplayButton.disabled = true;
+    feedback.textContent = "Queuing H20 replay…";
+    try {
+        const submission = await api(url, {
+            method: "POST", headers: { ...browserCredentials(), "Content-Type": "application/json" },
+            body: JSON.stringify({ request_id: ticket }),
+        });
+        if (request !== detailRequest)
+            return;
+        h20ReplaySelection = null;
+        feedback.replaceChildren("H20 replay queued. ", link("View submission", "/run-matrix?submission=" + submission.id));
+    }
+    catch (error) {
+        if (request !== detailRequest)
+            return;
+        feedback.textContent = error instanceof Error ? error.message : "Could not queue the replay.";
+        const replay = await api(url).catch(() => null);
+        if (request !== detailRequest)
+            return;
+        if (replay)
+            renderH20Replay(replay);
+        else
+            h20ReplayButton.disabled = false;
+    }
 }
 async function launchSession() {
     if (!launchId)
         return;
+    const selected = launchId, request = detailRequest;
     launch.disabled = true;
     try {
-        const result = await api("/v1/attempts/" + launchId + "/session", {
+        const result = await api("/v1/attempts/" + selected + "/session", {
             method: "POST", headers: browserCredentials(),
         });
+        if (request !== detailRequest)
+            return;
         get("launch-result").textContent = result.terminal_opened ? "Opened debugging session in Terminal."
             : result.attach_command || "Requested Terminal session.";
     }
     finally {
-        launch.disabled = !launchId;
+        if (request === detailRequest)
+            launch.disabled = !launchId;
     }
 }
 annotationEditor.addEventListener("submit", event => {
@@ -380,6 +687,16 @@ next.addEventListener("click", () => action(async () => {
 }));
 window.addEventListener("hashchange", () => action(detailFromHash));
 launch.addEventListener("click", () => action(launchSession));
+h20ReplayButton.addEventListener("click", () => action(submitH20Replay));
+get("preview-filter").addEventListener("input", filterPreview);
+for (const [button, mode] of [["preview-head", "head"], ["preview-tail", "tail"], ["preview-refresh", "refresh"]]) {
+    get(button).addEventListener("click", () => {
+        const selected = artifactSelection;
+        if (selected)
+            void previewArtifact(selected.digest, selected.path, mode === "refresh" ? selected.tail : mode === "tail");
+    });
+}
+get("preview-compare").addEventListener("click", () => void compareArtifact());
 action(async () => {
     const runId = dashboardQuery.get("run"), include = dashboardQuery.get("include");
     if (include && Array.from(input("include").options).some(option => option.value === include))

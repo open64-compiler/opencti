@@ -1,0 +1,73 @@
+{
+  "schema": "opencti.package-a-fixture-qualification/v1",
+  "checked_at": "2026-12-09T12:19:14.905887+00:00",
+  "base_commit": "e41b9ef0658de3b68b93e4e34d3bbf4a5c5462a6",
+  "scope": "Local fixture/API/browser qualification only; production exit gate pending",
+  "unit_checks": {
+    "passed": 28,
+    "modules": [
+      "validation.package_a.test_continuity",
+      "validation.phase6.test_local_parity",
+      "validation.phase6.test_retention",
+      "validation.phase1.test_import_and_browse"
+    ]
+  },
+  "typescript": {
+    "version": "5.9.3",
+    "strict_build": "passed"
+  },
+  "browser": {
+    "qualification": "synthetic browser/API contract checks, not runtime acceptance",
+    "matrix_group_drilldown": true,
+    "older_service_compatibility": true,
+    "explicit_preview_range": true,
+    "head_tail_filter_refresh": true,
+    "retained_baseline_inspection": true,
+    "binary_empty_previews": true,
+    "independent_detail_fallback": true,
+    "note_history_and_filters": true,
+    "source_store_identity": true,
+    "all_tests_navigation": true,
+    "implicit_mutations": 0,
+    "mocked_session_posts": 1,
+    "real_sessions_opened": 0,
+    "javascript_errors": 0
+  },
+  "browser_tooling": {
+    "node": "v26.3.0",
+    "playwright_core": "1.62.1",
+    "browser": "installed Google Chrome, disposable headless profile"
+  },
+  "not_performed": [
+    "compiler execution",
+    "real Docker/session replay",
+    "native Terminal opening",
+    "debugger attachment",
+    "remote/GPU verification",
+    "physical laptop-sleep verification",
+    "live legacy-site acceptance"
+  ],
+  "pending_gates": [
+    "Real dashboard-to-Terminal session opens in saved test directory/environment",
+    "Replay after container deletion and mount relocation",
+    "Two real private debugging sessions preserve original evidence",
+    "Prerequisite recovery on the qualified worker",
+    "Site review of active dashboard workflows"
+  ],
+  "sha256": {
+    "cti/catalog.py": "669fe1df29e7d5206365bdd9fcffda65736bee8b3eaeea5cf0f30f13dcd9dbb2",
+    "cti/presentation.py": "33005be219a95cbaac566cdeca2d2c7347e6f67abc23d698a1b802c8f6971574",
+    "cti/overview.py": "cdb4bc21d340ee3af40bb0d637df8e7ae7fbda96402ab189176a9856e45e8cba",
+    "cti/run_matrix.py": "618d0e891e4d929cf74858d78a603f82da3c02eb3c3e263fbe86d7219ebd55db",
+    "cti/serve.py": "21bc87094027a1488e6168eaae1e0a219be0cc808fbcefebe3b7342468d0f8cb",
+    "web/dashboard.html": "26611754b1fad88557761a0e03e270870b617b5fe67adbb50ae0d7a4f47f18b4",
+    "web/dashboard.css": "27937c1f49480be8f9b39b7b43e17f7bbc38b6abc3cfde1078b4b9075735c8c1",
+    "web/dashboard.ts": "a70b5bb0fec04acd1c82befd3cd50b2a0112156d628b83e326bf039bc71487d2",
+    "web/dashboard.js": "4ef61e940c9601a2ede17457e170daaba71ac6cc33602b6be5ed223755c94122",
+    "validation/package_a/continuity.json": "10f084ac260a51600be9b15dd9f4cba401755cc743d00bda73274b83297f226b",
+    "validation/package_a/fixture.py": "947e89afc5584559bf672ec0bfca06737c827fa2e9c4aad0842c0f8c734dedd4",
+    "validation/package_a/test_continuity.py": "5362eda255b3609e48236ddf22aea50746a9c674369527e7e004e48920294dd0",
+    "validation/package_a/check_browser.py": "97864dbe9d47fdb4ece9a4fa0eac4ffca9b98be33d28c404bb8b1759f1bc7faa",
+    "validation/package_a/browser.cjs": "4c1eaf46fe25c857ebd299a12d16c9de5b6b8bf6ac967c6ede553b5e69a7c579"
+  }
+}

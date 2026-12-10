@@ -9,24 +9,17 @@ from threading import Thread
 import time
 import uuid
 
+from ..adapters.open64_worker import NATIVE_OPEN64, STOCK_OPEN64
+
+# Qualified local worker profile. Platform checks use the same value as launch.
 PLATFORM = "linux/amd64"
+WORKER_LABEL = "Local Linux worker"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 OWNER_LABEL = "org.opencti.local-job"
 STORE_LABEL = "org.opencti.local-store"
 LIMITS = {"cpus": 1, "memory_mib": 512, "pids": 128, "timeout_seconds": 30}
 LOG_LIMIT = 64 * 1024
-
-PROBE = (
-    'test -r /opt/cti/bin/TM.pl && test -x /usr/bin/perl && test -x /bin/bash '
-    '&& test -x /usr/local/bin/perl && test -x /opt/open64/bin/opencc '
-    '&& test -x /usr/bin/timeout && command -v sha256sum >/dev/null && command -v ksh >/dev/null '
-    '&& /usr/bin/perl -e "exit 0" && /opt/open64/bin/opencc --version'
-)
-NATIVE_PROBE = (
-    'test -x /usr/bin/python3 && test -x /bin/bash && test -x /usr/bin/timeout '
-    '&& test -x /usr/bin/diff && command -v tar >/dev/null && /opt/open64/bin/opencc --version'
-)
 
 
 class WorkerError(ValueError):
@@ -43,20 +36,25 @@ class Container:
 
 
 class DockerWorker:
-    def __init__(self, image, *, limits=None):
+    def __init__(self, image, *, limits=None, platform=PLATFORM):
         if not isinstance(image, str) or not IMAGE_ID.fullmatch(image):
             raise ValueError("Docker worker image must be a full sha256 image ID")
         self.image = image
+        if platform not in {"linux/amd64", "linux/arm64"}:
+            raise ValueError("Unsupported Docker worker platform")
+        self.platform = platform
         self.limits = LIMITS if limits is None else limits
 
-    def options(self, name, owner):
+    def options(self, name, owner, *, capture_core=False):
+        core_limit = self.limits.get("core_mib", 0) * 1024 * 1024 if capture_core else 0
         return [
-            "--pull=never", "--platform", PLATFORM,
+            "--pull=never", "--platform", self.platform,
             "--name", name, "--label", f"{OWNER_LABEL}={owner}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", f'/tmp:rw,exec,nosuid,nodev,size={self.limits.get("tmpfs_mib", 64)}m', "--shm-size", "16m",
             "--cpus", str(self.limits["cpus"]), "--memory", f'{self.limits["memory_mib"]}m',
-            "--pids-limit", str(self.limits["pids"]), "--ulimit", "fsize=8388608:8388608", "--ulimit", "core=0:0",
+            "--pids-limit", str(self.limits["pids"]), "--ulimit",
+            "fsize={0}:{0}".format(self.limits.get("file_mib", 8) * 1024 * 1024), "--ulimit", f"core=0:{core_limit}",
         ]
 
     @staticmethod
@@ -82,8 +80,8 @@ class DockerWorker:
             ).strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise WorkerError("docker_unavailable", "The local Docker engine is unavailable") from exc
-        if engine != PLATFORM:
-            raise WorkerError("unsupported_engine", "The control requires a native linux/amd64 Docker engine")
+        if engine != self.platform:
+            raise WorkerError("unsupported_engine", f"The control requires a native {self.platform} Docker engine")
         try:
             metadata = subprocess.check_output(
                 ["docker", "image", "inspect", self.image], stderr=subprocess.PIPE, timeout=5,
@@ -94,23 +92,22 @@ class DockerWorker:
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise WorkerError("image_unavailable", "Cannot verify the pinned local worker image") from exc
         if not isinstance(image, dict) or (image.get("Id"), image.get("Os"), image.get("Architecture")) != (
-            self.image, "linux", "amd64",
+            self.image, *self.platform.split("/"),
         ):
-            raise WorkerError("incompatible_image", "The pinned worker must be a linux/amd64 image")
+            raise WorkerError("incompatible_image", f"The pinned worker must be a {self.platform} image")
         if (image.get("Config") or {}).get("Volumes"):
             raise WorkerError("incompatible_image", "Worker declares an unapproved image volume")
 
-    def preflight(self, owner, *, native_only=False):
+    def preflight(self, owner, *, native_only=False, compiler_probe=None):
         self.verify_runtime()
+        profile = compiler_probe or (NATIVE_OPEN64 if native_only else STOCK_OPEN64)
         code, raw, state = self.run(
-            f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", NATIVE_PROBE if native_only else PROBE], [], timeout=10,
+            f"{owner}-{uuid.uuid4().hex}", "probe", ["/bin/sh", "-ec", profile.command], [], timeout=10,
         )
         version = next((line for line in raw.decode("utf-8", errors="replace").splitlines()
-                        if line.startswith("Open64 Compiler Suite:")), None)
+                        if line.startswith(profile.version_prefix)), None)
         if code or state != "exited" or not version:
-            message = ("Native worker requires Open64, Python 3, Bash, diff, tar and timeout" if native_only else
-                       "Worker cannot run stock Test Manager, Perl and Open64")
-            raise WorkerError("worker_prerequisite", message)
+            raise WorkerError("worker_prerequisite", profile.unavailable)
         return version
 
     @staticmethod
@@ -189,7 +186,7 @@ class DockerWorker:
 
     def create(self, name, owner, scope, command, mounts, timeout):
         self.cli(
-            "create", *self.options(name, owner), "--label", f"{STORE_LABEL}={scope}",
+            "create", *self.options(name, owner, **({"capture_core": True} if self.limits.get("core_mib") else {})), "--label", f"{STORE_LABEL}={scope}",
             "--init", "--stop-timeout", "1",
             "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1",
             "--log-opt", "compress=false",

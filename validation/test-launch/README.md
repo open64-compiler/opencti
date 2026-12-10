@@ -61,12 +61,18 @@ Write a private JSON file outside the checkout and set its permissions to `0600`
       "source": "/absolute/path/to/gpu_test/CUDA/h20/Src",
       "entry": "run-cti-test.sh",
       "inputs": ["run-cti-test.sh", "Makefile.CTI", "gemm_driver.cu", "selected.cu", "tests/gemm/case.mk"],
+      "baseline_inputs": ["gemm_driver.cu"],
       "argv": ["gemm"],
       "targets": {"h20-lab": ["cuda-13"]}
     }
   }
 }
 ```
+
+Test IDs identify stable suite, unit, and case names. Existing `CUDA/` and `H20/`
+IDs continue to work. A new recipe can use its own suite name. The `targets`
+binding, validated against configured machines and toolchains, makes that recipe
+eligible for the selected worker.
 
 Set the optional `default_machine` to show a registered H20 machine's tests as soon as the page opens. Register additional machines under `machines` and list the allowed toolchain IDs for each under a test's `targets`. Each entry receives the pinned `NVCC` path and the selected optimization and flags through `NVCC_APPEND_FLAGS`. Supported CUDA flags include `-lineinfo`, `-G`, and `--use_fast_math`. Set `"allow_overrides": false` on a test that requires its original flags. Declare any additional output files in the optional `artifacts` list. An executable launcher must create an empty `compare.results` after validation succeeds. See [the H20 worker contract](../phase5/README.md) for failure markers and replay.
 
@@ -87,3 +93,27 @@ python3 -B -m unittest discover -s validation/test-launch -p 'test_*.py'
 ```
 
 The integration check exercises two simulated H20 machines, authorization, route and flag pinning, idempotent retries, Slurm progress, and result collection. To verify a real Linux run, start a disposable launcher as above and run `node validation/test-launch/browser.cjs BASE_URL IMAGE_ID TEST_ID OUTPUT_DIRECTORY` with a passable native regression test. Set `CTI_PLAYWRIGHT_MODULE` and `CTI_CHROME_PATH` if using a separate Playwright installation and browser.
+
+## Provider and profile ownership
+
+The dashboard uses catalog machine descriptors to display labels, platform,
+status, flag guidance, and optional prerequisite or submission actions. The
+server composes provider catalogs and keeps authenticated routes in place.
+H20 retains its existing web queue and remote Slurm contract. The SSH RISC-V
+provider retains its separate durable job journal. A provider's catalog cannot
+grant execution on a results-only service.
+
+The bundled H20 profile owns the qualified GPU model, compute capability, and
+device count. The worker checks that profile in the allocation and captures
+observed GPU and CUDA details. Private configuration still owns the host, node,
+reservation profile, staging directory, and selected toolchain. The Docker
+provider owns the local engine and image platform checks. The existing Open64
+worker profiles own the compiler preflight command, version format, and tool
+requirements. A compiler label comes from registration or falls back to the
+pinned image digest. The DSL harness owns the mapping from qualified targets to
+allowed test phases.
+
+Existing target IDs, profile IDs, command-line flags, operation URLs, and
+pinned run artifacts keep their meaning. Adding another qualified profile
+requires a provider and harness combination that can enforce its declared
+capabilities.

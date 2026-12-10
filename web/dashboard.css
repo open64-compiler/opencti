@@ -103,3 +103,10 @@ input[type="search"]:focus-visible{outline:3px solid #0d8496;outline-offset:3px}
 .matrix-activity .run-matrix { min-width: min(32rem, 100%); }
 .matrix-activity th, .matrix-activity td { white-space: normal; overflow-wrap: anywhere; }
 .matrix-activity td small { display: block; }
+.artifact-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.artifact-controls input,.artifact-controls select{font:inherit;max-width:100%;padding:.35rem}
+.artifact-controls select{max-width:28rem}
+.artifact-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}
+.artifact-columns h4{margin:.7rem 0 .3rem}
+#preview-status,#detail-problems{white-space:pre-wrap;overflow-wrap:anywhere;color:#794718}
+#artifact-viewer .actions{align-items:center}

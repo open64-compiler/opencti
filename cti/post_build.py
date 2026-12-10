@@ -15,6 +15,7 @@ import sys
 import tempfile
 import uuid
 
+from .backends.docker import PLATFORM as IMAGE_PLATFORM
 from .catalog import identity
 from .ingest import BINARY_LIMIT, Batch, ROOT
 from .native_catalog import prepare, resolve_plan
@@ -38,7 +39,6 @@ SOFTMAX_RECIPE = "compile_softmax_openpy_docker.sh"
 SOFTMAX_HOST_INPUTS = (SOFTMAX_RECIPE, "pilot_softmax.py")
 DEFAULT_CAMPAIGN = "Open64 revisions"
 SOURCE_GEMM_CAMPAIGN = "Open64 GEMM source-to-H20"
-IMAGE_PLATFORM = "linux/amd64"
 
 
 def file_hash(path):

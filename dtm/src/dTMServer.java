@@ -65,7 +65,7 @@ public class dTMServer extends Thread
       Vector testMachineState = new Vector();
       Vector perfMachineState = new Vector();
       // Vector machineStatesVector = bgServerStatus();
-      isBgServerOn = bgServerStatus(testMachineState, perfMachineState);
+      isBgServerOn = !NativePilot.enabled() && bgServerStatus(testMachineState, perfMachineState);
       if (isBgServerOn) {
          setMachineStates((String)testMachineState.get(0));
          LogWriter.log("Test machine states updated from background server.");
@@ -80,7 +80,7 @@ public class dTMServer extends Thread
             }
             TaskGroup.setupMinMaxGid(min, max);
          }
-      } else {
+      } else if (!NativePilot.enabled()) {
          LogWriter.log("No background server running."); 
          String machineStateStr = getFile(dTMConfig.stateFile());
          if (machineStateStr != null) {
@@ -102,9 +102,13 @@ public class dTMServer extends Thread
       }
 
       // Start all active monitors
+      if (NativePilot.enabled())
+         NativePilot.start();
       TaskScheduler.createAndRun();
-      TestMachineMonitor.createAndRun();
-      PerfScheduler.createAndRun();
+      if (!NativePilot.enabled()) {
+         TestMachineMonitor.createAndRun();
+         PerfScheduler.createAndRun();
+      }
 
       try {
          listener = new Listener(threadGroup,dTMConfig.serverPort());
@@ -131,9 +135,9 @@ public class dTMServer extends Thread
             // check each and every active thread
             if (! TaskScheduler.isRunning())
                TaskScheduler.createAndRun();
-            if (! TestMachineMonitor.isRunning())
+            if (!NativePilot.enabled() && ! TestMachineMonitor.isRunning())
                TestMachineMonitor.createAndRun();
-            if (! PerfScheduler.isRunning())
+            if (!NativePilot.enabled() && ! PerfScheduler.isRunning())
                PerfScheduler.createAndRun();
 
             // log dTMServer message once an hour
@@ -142,7 +146,7 @@ public class dTMServer extends Thread
                LogWriter.log("The dTMServer is alive.");
 
                // at some time after 2am, clean up local work dir /dTM
-               if (msgTimer.getHour() == 2) {
+               if (!NativePilot.enabled() && msgTimer.getHour() == 2) {
                   TestMachineMonitor.dTMdirectoryCleanUp();
 
 		  // recycle the server log and error log file
@@ -170,7 +174,7 @@ public class dTMServer extends Thread
    }
    public static boolean isBackground()
    {
-      return dTMConfig.currentPort() == dTMConfig.auxServerPort();
+      return !NativePilot.enabled() && dTMConfig.currentPort() == dTMConfig.auxServerPort();
    }
 
    // bgServerStatus querys status of all machines from backgourd server.
@@ -328,6 +332,9 @@ public class dTMServer extends Thread
                int endIndex = args[i].length();
                configFile = args[i].substring(startIndex,endIndex);
             }
+            else if (args[i].startsWith("-native-pilot-root=")) {
+               NativePilot.configure(args[i].substring("-native-pilot-root=".length()));
+            }
             else if ( args[i].equals("-debug") ) { 
                LogWriter.debugLevel(1);
             }
@@ -344,7 +351,8 @@ public class dTMServer extends Thread
          System.err.println("Usage: dTM  -mode=[server|client] " +
                             "-config=<filename> [options]\n" +
                             "Options:\n" +
-                            "            -debug\n");
+                            "            -debug\n" +
+                            "            -native-pilot-root=<absolute-private-spool>\n");
          System.exit(1);
       }
 

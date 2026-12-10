@@ -1,0 +1,56 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browse and submit tests from the shared catalog — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="browse-and-submit-tests-from-the-shared-catalog">Browse and submit tests from the shared catalog</h1>
+<p><a href="index.html">Documentation home</a></p>
+<p>**All tests** and **Submit tests** use the same logical test IDs. A test can appear before its first run and stay visible when there is no available execution plan. The catalog includes tests registered for the current service and tests retained in its primary and secondary result stores. In live mode it also lists checkout tests, including cases still using a legacy harness. Demo mode has its sample registrations and the attached result stores.</p>
+<h2 id="find-a-test-and-choose-a-worker">Find a test and choose a worker</h2>
+<ol>
+<li>Open **All tests** and search by filename, test ID, campaign, or group.</li>
+</ol>
+<p>   A registration outside the result stores has **No result**. A known test    may also have multiple history rows, one for each campaign and store.    The Tests total counts unique IDs. Regression and fix totals describe    history rows, where comparisons stay within their campaign and store.</p>
+<ol>
+<li>Open **Submission options** next to the test. OpenCTI opens **Submit tests**</li>
+</ol>
+<p>   with that test in the filter and its group expanded.</p>
+<ol>
+<li>Choose the target, compiler profile, and preset. Read the eligibility</li>
+</ol>
+<p>   message under the test name. Unavailable rows stay visible with their    checkboxes disabled. Uncheck **Include tests without a matching plan**    when you only want cases selectable for the current settings.</p>
+<ol>
+<li>Use **Check worker prerequisites** where the target offers that action.</li>
+</ol>
+<p>   It updates what the catalog knows about that configuration. A verified    prerequisite check is distinct from a passing test result.</p>
+<table><thead><tr><th>Provider</th><th>What a selectable case means</th><th>What can keep it unavailable</th></tr></thead><tbody>
+<tr><td>Local Docker</td><td>A compatible native plan is registered. Docker and compiler checks also run at launch.</td><td>No plan for the selection, an unsupported plan, or an observed engine or image failure. Check the worker again after restoring the image or daemon.</td></tr>
+<tr><td>H20 / Slurm</td><td>The site registered a recipe for that machine and CUDA profile. The case can queue.</td><td>No recipe for that binding. The allocated worker checks the actual GPU and toolchain before executing.</td></tr>
+<tr><td>RISC-V SSH</td><td>A fresh check found an approved recipe with matching source bytes and declared profile prerequisites.</td><td>A missing worker, approval, source snapshot, or prerequisite. A mismatched source or expired check also disables the case.</td></tr>
+<tr><td>Demo</td><td>The case has a registered simulated recipe.</td><td>A retained case without a demo recipe stays available for browsing.</td></tr>
+</tbody></table>
+<p>A results-only service exposes the inventory while disabling submission. If a result store is temporarily unavailable, the dashboard identifies the missing history and continues to show the available stores and registrations.</p>
+<h2 id="provider-contract">Provider contract</h2>
+<p>The same catalog response used by **Submit tests** supplies the inventory and eligibility for **All tests**. Results are grouped by logical ID for membership and linked to the original store when displaying attempt details. Providers identify supported choices by test ID, machine, compiler profile, and preset. Case checks provide a state, a reason code and a user-facing message. Providers can also supply a target-specific reason for tests with no matching binding. The catalog reserves no resources and runs no compiler when opened. Submission independently validates the selected configuration.</p>
+<p>See <a href="worker-readiness.html">worker readiness</a> for the checks and <a href="remote-submission.html">remote submission</a> for the approved recipe boundary.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

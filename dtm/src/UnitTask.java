@@ -130,6 +130,10 @@ public class UnitTask
       // if the remsh command is hanging
       oldStartTime = theStartTime;
       theState = newstate;
+      if (NativePilot.enabled()) {
+         // The Python worker checks the existing cancellation marker and reaps its phase process group.
+         return true;
+      }
       String cmd = dTMConfig.rsh()+" "+mach.name()+" "+ dTMConfig.dtmHomeDir()
                    + "/bin/dtm_killPS.pl -ppid1 -id=" + theIdString;
       try 
@@ -179,6 +183,20 @@ public class UnitTask
            dTMConfig.dtmHomeDir() + "/bin/inview.sh " + group().clearcaseView()) + 
          " " + dTMConfig.dtmHomeDir() + "/bin/dtm_runUTM.pl" +
          " -id=" + theIdString + " -w=" + group().workDir();
+
+      if (NativePilot.enabled()) {
+         try {
+            runcmd = NativePilot.workerCommand(group().workDir(), theIdString);
+         }
+         catch (IllegalArgumentException e) {
+            LogWriter.log(e.toString());
+            mach.removeTask(this);
+            machine(null);
+            theGroup.removeRunningTask(this);
+            conn.send("FINISH", idString() + " native worker unavailable");
+            return;
+         }
+      }
 
       // write the command line out, so that we can use it
       // to reproduce process errors

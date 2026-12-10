@@ -130,28 +130,63 @@ class Store:
     def object_file(self, digest):
         return self.root / "objects" / digest_value(digest)
 
-    def read_object(self, digest, max_bytes=None):
+    def open_verified_object(self, digest, max_bytes=None, *, snapshot=False):
+        """Return a verified stream and its size using bounded reads."""
         path = self.object_file(digest)
+        stream = retained = None
         try:
             directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-                with os.fdopen(descriptor, "rb") as file:
-                    info = os.fstat(file.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                        raise OSError("artifact must be an unlinked regular object")
-                    if max_bytes is not None and info.st_size > max_bytes:
-                        raise ArtifactTooLarge("artifact exceeds the read limit")
-                    data = file.read() if max_bytes is None else file.read(max_bytes + 1)
-                    if max_bytes is not None and len(data) > max_bytes:
-                        raise ArtifactTooLarge("artifact exceeds the read limit")
+                stream = os.fdopen(descriptor, "rb")
             finally:
                 os.close(directory)
-        except OSError as error:
-            raise StoreError(f"missing or unreadable store file {digest}") from error
-        if sha256(data) != digest:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                raise OSError("artifact must be an unlinked regular object")
+            if max_bytes is not None and before.st_size > max_bytes:
+                raise ArtifactTooLarge("artifact exceeds the read limit")
+            if snapshot:
+                retained = tempfile.TemporaryFile()
+            checksum = hashlib.sha256()
+            remaining = before.st_size
+            while remaining:
+                block = stream.read(min(remaining, 256 * 1024))
+                if not block:
+                    raise StoreError(f"artifact was truncated during verification for {digest}")
+                checksum.update(block)
+                if retained is not None:
+                    retained.write(block)
+                remaining -= len(block)
+            after = os.fstat(stream.fileno())
+            if checksum.hexdigest() != digest or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                    after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise StoreError(f"artifact digest mismatch for {digest}")
+            if retained is not None:
+                stream.close()
+                stream = retained
+            stream.seek(0)
+            return stream, before.st_size
+        except BaseException as exc:
+            if stream:
+                stream.close()
+            if retained and retained is not stream:
+                retained.close()
+            if isinstance(exc, OSError):
+                raise StoreError(f"missing or unreadable store file {digest}") from exc
+            raise
+
+    def read_object(self, digest, max_bytes=None):
+        stream, size = self.open_verified_object(digest, max_bytes)
+        with stream:
+            data = stream.read(size)
+        if len(data) != size or sha256(data) != digest:
             raise StoreError(f"artifact digest mismatch for {digest}")
         return data
+
+    def verify_object(self, digest):
+        stream, _ = self.open_verified_object(digest)
+        stream.close()
 
     def history(self):
         head = decode(read_file(self.root / "head.json"))
@@ -201,7 +236,7 @@ class Store:
         for entry, _ in records:
             digests.update(references(entry["records"]))
         for digest in sorted(digests):
-            self.read_object(digest)
+            self.verify_object(digest)
         return head, records, digests
 
     def rebuild(self, records):
@@ -239,6 +274,23 @@ class Store:
             head, records, _ = self.verified_history()
             self.rebuild(records)
             return head["sequence"]
+
+    def inspection_records(self):
+        """Read verified journal metadata even if its evidence objects are damaged."""
+        with self.locked():
+            _, history = self.history()
+            unique = {}
+            for entry, _ in history:
+                for row in entry["records"]:
+                    unique.setdefault((row["kind"], tuple(row["key"]), row["version"]), row)
+            records = list(unique.values())
+            unavailable = set()
+            for digest in references(records):
+                try:
+                    self.verify_object(digest)
+                except StoreError:
+                    unavailable.add(digest)
+            return records, unavailable
 
     def records(self):
         """Return projected metadata in original transaction and record order."""
@@ -278,7 +330,7 @@ class Store:
                 digest = sha256(raw)
                 with db:
                     # Validate all metadata and project changes in an uncommitted SQLite transaction.
-                    projection.project(db, entry, digest)
+                    projection.project(db, entry, digest, protect_evidence=True)
                     for reference in sorted(needed):
                         path = self.object_file(reference)
                         if not path.exists() and not path.is_symlink() and reference in objects:

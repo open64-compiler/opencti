@@ -45,7 +45,7 @@ class Evidence:
         return {"source": self.path.name, "path": name, "sha256": self.digests[name], "reference": REFERENCE_PIN}
 
 
-def archive_files(raw, ignored_links=()):
+def archive_files(raw, ignored_links=(), *, max_bytes=BINARY_LIMIT):
     """Return bounded regular member bytes, without materializing any paths."""
     files = {}
     size = 0
@@ -65,7 +65,7 @@ def archive_files(raw, ignored_links=()):
             if not member.isfile() or member.issparse():
                 raise StoreError("archive contains a link or unsupported member")
             size += member.size
-            if member.size < 0 or size > BINARY_LIMIT or len(seen) > 4096:
+            if member.size < 0 or size > max_bytes or len(seen) > 4096:
                 raise StoreError("archive exceeds bounded inspection limits")
             files[name] = archive.extractfile(member).read()
     return files

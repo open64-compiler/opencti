@@ -1,0 +1,9 @@
+#!/bin/sh
+# Inject a signal for the named fixture. All other calls run real GCC.
+set -eu
+for arg do
+    if test "$arg" = crash.c; then
+        exec /usr/bin/python3 -c 'import os, signal; os.kill(os.getpid(), signal.SIGSEGV)'
+    fi
+done
+exec /usr/bin/gcc "$@"

@@ -47,9 +47,16 @@ class RequestManager extends Thread
       while ((msg = conn.getNextMessage(decodeVector)) != null) 
       {
          wantToCloseConnection = true;
+         if (NativePilot.enabled() && !NativePilot.allows(msg)) {
+            conn.send("FAIL", "Unsupported native pilot operation");
+            break;
+         }
          if (msg.equals("OPENGRP"))
          {
-            // OPENGRP 
+            if (NativePilot.enabled() && !NativePilot.validGroup(decodeVector)) {
+               conn.send("FAIL", "Invalid native pilot group");
+               break;
+            }
             if (dTMServer.isBackground()) {
                conn.send("FAIL", "Server no longer accepting tasks.");
                break;
@@ -83,8 +90,14 @@ class RequestManager extends Thread
             int taskId = 0;
             msg = conn.getNextMessage(decodeVector);
             LogWriter.log(3, "Got message:" + msg + ":\n");
-            while (msg.startsWith("RUN"))
+            while (msg != null && msg.startsWith("RUN"))
             {
+               if (NativePilot.enabled() && (!msg.equals("RUN") || taskId != 0
+                     || decodeVector.size() != 1 || !NativePilot.UNIT.equals(decodeVector.get(0)))) {
+                  conn.send("FAIL", "Native pilot accepts one registered regression unit");
+                  conn.close();
+                  return;
+               }
                String unit = (String)decodeVector.get(0);
                  
                // create a new test object 
@@ -97,9 +110,11 @@ class RequestManager extends Thread
                LogWriter.log(3, "Got message:" + msg + ":\n");
             }
 
-            if (msg.equals("CLSGRP")) {
+            if ("CLSGRP".equals(msg) && (!NativePilot.enabled() || taskId == 1)) {
                user.addTaskGroup(group);
                TaskScheduler.addGroup(group);
+               if (NativePilot.enabled())
+                  conn.send("GRPQUEUED", group.id());
                LogWriter.log("Group "+group.id()+": " + taskId+" task(s) added");
             } else {
                conn.send("FAIL", "No CLSGRP command received");
@@ -108,7 +123,13 @@ class RequestManager extends Thread
          }
          else if (msg.equals("KILL"))
          {
-            // Kill previously submitted tasks
+            if (NativePilot.enabled() && (decodeVector.size() != 4
+                  || !NativePilot.USER.equals(decodeVector.get(0))
+                  || !((String)decodeVector.get(1)).matches("[0-9]{1,9}")
+                  || !"1".equals(decodeVector.get(2)))) {
+               conn.send("FAIL", "Invalid native pilot cancellation");
+               break;
+            }
             String userName = (String)decodeVector.get(0);
             int gid = Integer.parseInt((String)decodeVector.get(1));
             int tid = Integer.parseInt((String)decodeVector.get(2));
@@ -117,11 +138,26 @@ class RequestManager extends Thread
                conn.send("MSG", "Group not found for the task.");
                break;
             }
+            if (NativePilot.enabled() && !group.workDir().equals(decodeVector.get(3))) {
+               conn.send("FAIL", "Cancellation does not match the native pilot workspace");
+               break;
+            }
             // Admin or web account plays as a supper user (can kill any job)
             if (! (userName.equals(group.user().name())
                    || userName.equals(dTMConfig.webAccount())
                    || userName.equals(dTMConfig.admin()))) {
                conn.send("MSG", "You are not the owner of the task.");
+               break;
+            }
+            if (NativePilot.enabled()) {
+               synchronized (group) {
+                  if (group.findTask(tid) == null) {
+                     conn.send("FAIL", "Native pilot task has already left the queue");
+                  } else {
+                     LinkedList cancelled = group.terminateTask(tid, UnitTask.KILLED);
+                     conn.send("KILLED", gid, tid + Connection.delimit + (cancelled.isEmpty() ? "pending" : "running"));
+                  }
+               }
                break;
             }
             LinkedList killed = group.terminateTask(tid, UnitTask.KILLED);
@@ -246,6 +282,10 @@ class RequestManager extends Thread
          }
          else if (msg.equals("DUMPPOOLSTATE"))
          {
+            if (NativePilot.enabled() && (decodeVector.size() != 1 || !"Default".equals(decodeVector.get(0)))) {
+               conn.send("FAIL", "Native pilot only exposes the Default pool");
+               break;
+            }
             String poolName = (String)decodeVector.get(0);
             Pool pool = Pool.get(poolName);
             if ( pool == null ) {

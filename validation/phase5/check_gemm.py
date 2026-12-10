@@ -66,7 +66,8 @@ def main():
     def prepare(key, expected):
         (source / "oracle.txt").write_text(expected + "\n")
         packet = make_packet(source, [launcher.name, "gemm_driver.cu", "selected.cu", "oracle.txt"],
-                             launcher.name, [], ["gemm.stdout"], "/usr/local/cuda/bin/nvcc")
+                             launcher.name, [], ["gemm.stdout"], "/usr/local/cuda/bin/nvcc",
+                             baseline_inputs=["oracle.txt"])
         return runner.prepare(key, packet, route)
 
     prepare("gemm-correct", "2.84375")

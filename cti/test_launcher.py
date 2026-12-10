@@ -5,25 +5,29 @@ from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import PurePosixPath
+import shlex
 import re
 import subprocess
 from threading import Event, Thread
 
 from . import demo_launch
 from .adapters import native_dsl
+from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
-from .backends import h20_worker
+from .backends.docker import DockerWorker, PLATFORM, WorkerError, WORKER_LABEL as LOCAL_LABEL
 from .catalog import identity
 from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
-from .launch_options import LEVELS, check_flags, flags_from_text
-from .native_catalog import CAMPAIGN, pin_plan, prepare, require_runnable, retained_plan
-from .native_harness import execute
+from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
+from .launch_options import DEFAULT_PRESET, LEVELS, check_flags, flags_from_text
+from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, pin_plan, prepare, require_runnable, retained_plan
+from .native_harness import CANCEL_PREFIX as NATIVE_CANCEL, execute
 from .records import StoreError
-from .remote_gpu import CAMPAIGN as H20_CAMPAIGN, RemoteGpu
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
+from .test_inventory import TestInventory
+from .worker_checks import check
 
 TICKET = "web-test-launch:"
 SAVED_GROUP = "web-test-group:"
@@ -72,14 +76,16 @@ def repository_tests(root):
     return rows
 
 
-DEFAULT_PRESET = "Suite defaults"
 LOCAL = "local"
-LOCAL_LABEL = "Local Linux worker"
-ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown"}
+ACTIVE = {"queued", "planned", "submitting", "running", "collecting", "unknown", "cancelling"}
+CANCEL_REQUEST = "web-test-launch:cancel:"
+CANCELLED_BEFORE_REMOTE = "web-test-launch:cancelled:"
 
 
 def can_override(test):
-    return test.get("driver", "regression") in {"regression", "application"}
+    extension = test.get("regression_extension")
+    return (not test.get("compile_only") and (not extension or extension.get("allow_overrides", False))
+            and test.get("driver", "regression") in {"regression", "application"})
 
 
 def selected_native_plan(store, original, selected, compiler, preset, optimization, flags):
@@ -87,7 +93,7 @@ def selected_native_plan(store, original, selected, compiler, preset, optimizati
     packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
     if sha256(packet) != plan["inputs_sha256"]:
         raise StoreError("Selected input packet did not verify")
-    files = archive_entries(packet)
+    files = archive_entries(packet, allow_links=True)
     suite = sha256(pack({name: entry for name, entry in files.items() if name not in {"run.opt", "extra.opt"}}))
     tests = []
     for test in original["tests"]:
@@ -97,12 +103,19 @@ def selected_native_plan(store, original, selected, compiler, preset, optimizati
         if optimization:
             options["OPT_LEVEL"] = {"value": optimization, "origin": "web submission"}
         values = {key: entry["value"] for key, entry in options.items() if key != "COMPILER_VERSION"}
-        scope = sha256(canonical([suite, plan.get("options_reader"), values, test.get("recipe"), flags]))
+        scope_inputs = [suite, plan.get("options_reader"), values, test.get("recipe"), flags]
+        if plan.get("compile_profile"):
+            scope_inputs.append(plan["compile_profile"])
+        scope = sha256(canonical(scope_inputs))
         tests.append({**test, "options": options, "launch_flags": flags, "launch_comparison": scope})
     plan.update(tests=tests, units=sorted({test["unit"] for test in tests}), launch_parent_plan=original["id"],
+                baseline_root=original.get("baseline_root", original["id"]),
+                baseline_generation=original.get("baseline_generation", original["id"]),
                 launch_settings={"compiler": compiler, "target_machine": LOCAL_LABEL, "target_id": LOCAL, "options": {"Preset": preset,
                                  "Optimization": "-O" + optimization if optimization else "Preset default",
                                  "Compiler flags": " ".join(flags)}})
+    if plan.get("compile_profile"):
+        plan["launch_settings"]["options"]["Scope"] = "Compile only"
     return packet, plan
 
 
@@ -110,17 +123,21 @@ class TestLauncher:
     __test__ = False
 
     def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
-                 demo=False, result_prefix=""):
+                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=(), inventory_sources=None):
         self.store = store
         self.sources = sources
+        self.inventory_sources = inventory_sources
         self.labels = labels
+        self.docker_checks = {}
         self.presets = presets or {}
         self.h20 = h20
         self.demo = demo
+        self.external_providers = (*providers, riscv) if riscv is not None else tuple(providers)
+        self.catalog_only = catalog_only
         self.result_prefix = result_prefix
-        self.remote = None if demo else (remote if remote is not None else RemoteGpu(store))
+        self.queued_providers = {} if demo else {QUEUE: H20Queue(store, remote)}
         self.repository = {} if demo else repository_tests(root)
-        kinds = ("demo",) if demo else ("local", "h20")
+        kinds = () if catalog_only else ("demo",) if demo else (LOCAL, *self.queued_providers)
         self.wake = {kind: Event() for kind in kinds}
         self.stop = Event()
         if self.demo:
@@ -137,7 +154,7 @@ class TestLauncher:
         for event in self.wake.values():
             event.set()
 
-    def available(self):
+    def available(self, queued_catalog=None, inventory=None):
         if self.demo:
             machine = demo_launch.MACHINE["id"]
             compilers = {(machine, key): label for key, label in demo_launch.COMPILERS.items()}
@@ -146,8 +163,7 @@ class TestLauncher:
             return compilers, demo_launch.TESTS, choices
         compilers, tests, bindings = {}, {}, {}
         seen = set()
-        for store in self.sources:
-            records = store.records()
+        for store, records in self.plan_sources(inventory):
             prefix = "native-plan:"
             plan_ids = [record["key"][0].removeprefix(prefix) for record in records
                         if record["kind"] == "pin" and record["key"][0].startswith(prefix)]
@@ -162,47 +178,134 @@ class TestLauncher:
                 seen.add(plan_id)
                 for test in plan["tests"]:
                     tests[test["id"]] = test["unit"]
+                image = plan["image_id"]
+                compilers[LOCAL, image] = self.labels.get(image, "Worker image · " + image[7:19])
                 try:
                     require_runnable(plan)
-                except ResolutionError:
+                except ResolutionError as exc:
+                    if inventory is not None:
+                        for test in plan["tests"]:
+                            inventory.checks.setdefault(test["id"], []).append(
+                                {"machine": LOCAL, "compiler": image, **check("blocked", exc.code, str(exc))})
                     continue
-                image = plan["image_id"]
-                compilers[LOCAL, image] = self.labels.get(image, "Open64 · " + image[7:19])
                 for test in plan["tests"]:
                     test_id = test["id"]
-                    for preset in (DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ()))):
+                    profile = plan.get("compile_profile")
+                    options = (f"Compile only · {profile['name']}",) if profile else (
+                        DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ())))
+                    for preset in options:
                         bindings.setdefault((test_id, LOCAL, image, preset), ("local", store, plan, can_override(test)))
-            for entry in records:
-                if entry["kind"] == "test" and entry["key"][1].startswith(("CUDA/", "H20/")):
-                    case = entry["key"][1]
-                    tests.setdefault(case, case.rpartition("/")[0] or "CUDA/H20")
-        if self.h20 is not None:
-            for test_id, test in self.h20.tests.items():
-                tests[test_id] = test["group"]
-                for machine, offered in test["targets"].items():
-                    for compiler in offered:
-                        compilers[machine, compiler] = self.h20.machines[machine]["toolchains"][compiler]["label"]
-                        bindings[test_id, machine, compiler, DEFAULT_PRESET] = ("h20", None, None, test["allow_overrides"])
+        if queued_catalog is None and self.h20 is not None:
+            queued_catalog = self.h20.catalog()
+        if queued_catalog is not None:
+            tests.update(queued_catalog["tests"])
+            compilers.update({(entry["machine"], entry["id"]): entry["label"]
+                              for entry in queued_catalog["compilers"]})
+            for test, offered in queued_catalog["choices"].items():
+                for choice in offered:
+                    key = (test, choice["machine"], choice["compiler"], choice["preset"])
+                    bindings[key] = (QUEUE, None, None, choice["editable"])
         return compilers, {**self.repository, **tests}, bindings
 
+    def plan_sources(self, inventory):
+        if inventory is not None:
+            for _, _, catalog in inventory.views:
+                if not catalog.unavailable_objects:
+                    yield catalog.store, catalog.records
+            return
+        for store in self.sources:
+            try:
+                yield store, store.records()
+            except (OSError, StoreError):
+                continue
+
     def catalog(self):
-        compilers, tests, bindings = self.available()
+        return self.browse()[0]
+
+    def browse(self):
+        inventory = (TestInventory(self.inventory_sources) if self.inventory_sources is not None
+                     else TestInventory.for_stores(self.sources))
+        queued_catalog = self.h20.catalog() if self.h20 is not None else None
+        compilers, tests, bindings = self.available(queued_catalog, inventory)
+        inventory.register(tests)
         choices = defaultdict(list)
-        for (test, machine, compiler, preset), (_, _, _, editable) in bindings.items():
-            choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable})
-        machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": "Linux / amd64"}]
-        if self.h20 is not None:
-            machines.extend({"id": key, "label": spec["label"], "platform": "NVIDIA H20 / sm_90"}
-                            for key, spec in self.h20.machines.items())
-        default_machine = self.h20.default_machine if self.h20 is not None else None
+        for (test, machine, compiler, preset), (target, _, plan, editable) in bindings.items():
+            status = self.binding_status(target, compiler)
+            inventory.checks.setdefault(test, []).append(
+                {"machine": machine, "compiler": compiler, "preset": preset, **status})
+            if status["state"] == "eligible":
+                choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable,
+                                      **({"scope": "compile-only"} if plan and plan.get("compile_profile") else {})})
+        default_machine = LOCAL
         if self.demo:
-            machines = [demo_launch.MACHINE]
+            machines = [{**demo_launch.MACHINE, "simulated": True,
+                         "unavailable": "This test has no registered demo recipe."}]
             default_machine = demo_launch.MACHINE["id"]
-        return {"machines": machines, "default_machine": default_machine or LOCAL, "demo": self.demo,
-                "compilers": [{"machine": machine, "id": key, "label": label} for (machine, key), label in compilers.items()],
-                "default_preset": DEFAULT_PRESET,
-                "tests": [{"id": test, "group": unit, "choices": choices[test]}
-                          for test, unit in sorted(tests.items(), key=lambda item: (item[1].casefold(), item[0].casefold(), item[0]))]}
+        else:
+            machines = [{"id": LOCAL, "label": LOCAL_LABEL, "platform": PLATFORM,
+                         "flags_hint": "Examples include -g and -fno-inline.",
+                         "unavailable": "No qualified local Docker plan for this test and selection.",
+                         "status": check("unchecked", "docker_not_checked", "Docker engine and image are checked before launch."),
+                         **({} if self.catalog_only else {"probe_url": "/v1/test-launch/probe"})}]
+            if queued_catalog:
+                machines.extend(queued_catalog["machines"])
+                default_machine = queued_catalog["default_machine"] or LOCAL
+
+        labels = [{"machine": machine, "id": key, "label": label,
+                   **(self.docker_checks[key] if machine == LOCAL and key in self.docker_checks else {})}
+                  for (machine, key), label in compilers.items()]
+        availability, statuses = {}, []
+        for provider in self.external_providers:
+            offered = provider.catalog()
+            for machine in offered["machines"]:
+                machines.append(machine)
+                if "status" in machine:
+                    statuses.append(machine["status"])
+            labels.extend(offered["compilers"])
+            inventory.register(offered.get("tests", {}))
+            availability.update(offered.get("availability", {}))
+            for test, checks in offered.get("case_checks", {}).items():
+                inventory.add(test)
+                inventory.checks.setdefault(test, []).extend(checks)
+            for test, options in offered["choices"].items():
+                inventory.add(test)
+                choices[test].extend(options)
+        if self.catalog_only:
+            choices.clear()
+
+        entries = []
+        for entry in inventory.ordered():
+            test = entry["id"]
+            options = choices[test]
+            if self.catalog_only:
+                reason = "Submission disabled for this results-only service."
+                checks = []
+            else:
+                checks = inventory.checks.get(test, [])
+                reason = ("Runnable with matching configuration" if options else
+                          availability.get(test, "No qualified execution plan. Retained results remain available."))
+            entries.append({**entry, "choices": options, "checks": checks, "availability": reason})
+
+        return {"machines": machines, "default_machine": default_machine, "demo": self.demo,
+                "catalog_only": self.catalog_only, "worker_status": statuses[0] if len(statuses) == 1 else None,
+                "inventory_problems": [f"{label} is unavailable. Its retained inventory could not be verified."
+                                       for _, label, _ in inventory.unavailable],
+                "compilers": labels, "default_preset": DEFAULT_PRESET, "tests": entries}, inventory
+
+    def binding_status(self, target, compiler):
+        if target == LOCAL:
+            observation = self.docker_checks.get(compiler, {})
+            connection = observation.get("connection", {})
+            profile = observation.get("status", {})
+            if connection.get("state") == "unreachable":
+                return {**connection, "state": "blocked"}
+            if profile.get("state") == "blocked":
+                return profile
+            return check("eligible", "local_plan", "Registered plan. Docker and compiler checks run before execution.")
+        if target == QUEUE:
+            return check("eligible", "registered_slurm_recipe",
+                         "Eligible to queue. The worker checks GPU and CUDA prerequisites after allocation.")
+        return check("eligible", "demo_recipe", "Registered demo recipe. Results are simulated.")
 
     @staticmethod
     def saved_groups(records):
@@ -217,6 +320,7 @@ class TestLauncher:
         return {"groups": self.saved_groups(self.store.records())}
 
     def save_group(self, body):
+        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
         request, name, tests = (body.get(field) for field in ("request_id", "name", "tests"))
         if (set(body) != {"request_id", "name", "tests"}
                 or not isinstance(request, str) or not REQUEST.fullmatch(request)
@@ -238,6 +342,8 @@ class TestLauncher:
                     raise APIError(409, "group_exists", "A saved test group already uses that name.")
             _, _, bindings = self.available()
             registered = {test for test, _, _, _ in bindings}
+            for provider in self.external_providers:
+                registered.update(provider.catalog()["choices"])
             if set(tests) - registered:
                 raise APIError(409, "test_unavailable", "Some selected tests no longer have a registered launch plan.")
             key = SAVED_GROUP + request
@@ -245,6 +351,7 @@ class TestLauncher:
         return group
 
     def submit(self, body):
+        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
         ticket, compiler, tests = (body.get(key) for key in ("request_id", "compiler", "tests"))
         machine = body.get("machine", LOCAL)
         preset = body.get("preset", DEFAULT_PRESET)
@@ -305,12 +412,15 @@ class TestLauncher:
             if binding is None:
                 raise APIError(409, "test_unavailable", f"{test} has no plan for this machine, compiler and options preset.")
             target, source, plan, editable = binding
+            status = self.binding_status(target, compiler)
+            if status["state"] != "eligible":
+                raise APIError(409, status["code"], status["message"])
             if (optimization or flags) and not editable:
                 raise APIError(400, "options_unavailable", f"{test} uses fixed compiler options. Choose its preset defaults.")
-            check_flags(flags, target)
-            if target == "h20":
+            if target in self.queued_providers:
                 remote.append(test)
             else:
+                check_flags(flags)
                 native[plan["id"]].add(test)
                 plans[plan["id"]] = source, plan
         # Snapshot every recipe before publishing the durable ticket.
@@ -323,10 +433,9 @@ class TestLauncher:
             jobs.append({"target": "local", "campaign": campaign, "plan_id": pinned["id"],
                          "tests": [test["id"] for test in plan["tests"]]})
         for test in remote:
-            raw, route = self.h20.packet(test, machine, compiler, optimization, flags)
-            digest = sha256(raw)
-            objects[digest] = raw
-            jobs.append({"target": "h20", "campaign": H20_CAMPAIGN, "packet": digest, "route": route, "tests": [test]})
+            job, captured = self.h20.queue_job(test, machine, compiler, optimization, flags)
+            jobs.append(job)
+            objects.update(captured)
         self.write_ticket(ticket, selection, compiler_label, machine_label, jobs, objects)
 
     def write_ticket(self, ticket, selection, compiler_label, machine_label, jobs, objects=None):
@@ -354,7 +463,7 @@ class TestLauncher:
 
     @staticmethod
     def index(records):
-        runs, attempts, errors = {}, {}, {}
+        runs, attempts, errors, cancellation = {}, {}, {}, {}
         for entry in records:
             kind, key, data = (entry[field] for field in ("kind", "key", "data"))
             if kind == "run" and key[1].startswith("web-"):
@@ -363,15 +472,20 @@ class TestLauncher:
                 attempts[key[1]] = data
             elif kind == "annotation" and key[0].startswith(TICKET + "error:"):
                 errors[key[0].removeprefix(TICKET + "error:")] = data["message"]
-        return runs, attempts, errors
+            elif kind == "annotation":
+                for prefix in (CANCEL_REQUEST, CANCELLED_BEFORE_REMOTE, NATIVE_CANCEL):
+                    if key[0].startswith(prefix):
+                        cancellation.setdefault(key[0].removeprefix(prefix), set()).add(prefix)
+        return runs, attempts, errors, cancellation
 
     @staticmethod
     def job_status(job, index, result_prefix=""):
-        runs, attempts, errors = index
+        runs, attempts, errors, cancellation = index
         run = runs.get(job["run_id"])
         error = errors.get(job["run_key"])
         state = run["state"] if run else "queued"
-        remote = attempts.get(job["run_key"], {}).get("remote_status", {})
+        attempt = attempts.get(job["run_key"], {})
+        remote = attempt.get("remote_status", {})
         scheduler = remote.get("reservation", {})
         if state in ACTIVE and remote:
             if remote.get("connection") == "unknown":
@@ -380,17 +494,26 @@ class TestLauncher:
                 state = "collecting"
             elif scheduler:
                 state = scheduler["state"] if scheduler["state"] in ACTIVE else "running"
+        markers = cancellation.get(job["run_key"], ())
+        if CANCELLED_BEFORE_REMOTE in markers or attempt.get("status") == "cancelled":
+            state = "cancelled"
+        elif markers and state in ACTIVE and state != "unknown":
+            state = "cancelling"
         if error:
             state = "error"
         return {"run_key": job["run_key"], "run_id": job["run_id"], "tests": job["tests"],
                 "target": job.get("target", "local"), "machine": job.get("machine", LOCAL_LABEL),
-                "state": state, "error": error,
+                "state": state, "error": error, "cancel_requested": bool(markers or scheduler.get("cancel_requested")),
                 "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": scheduler.get("state"),
+                "reservation_id": (run or {}).get("remote_plan", {}).get("reservation_id"),
+                "submission_started": remote.get("submission_started", False),
+                "allocation": scheduler.get("allocation"), "remote_ack": remote.get("remote_ack"),
+                "connection": remote.get("connection"), "missing": remote.get("missing", []),
                 "results": result_prefix + "/?run=" + job["run_id"] if run else None,
                 "totals": run.get("totals") if run else None}
 
-    def status(self, ticket):
-        records = self.store.records()
+    def status(self, ticket, records=None):
+        records = self.store.records() if records is None else records
         data = self.ticket(ticket, records)
         if data is None:
             raise APIError(404, "launch_not_found", "This submission is unavailable.")
@@ -399,6 +522,21 @@ class TestLauncher:
         index = self.index(records)
         return {"id": ticket, "compiler": data.get("compiler_label", data["selection"]["compiler"]),
                 "jobs": [self.job_status(job, index, self.result_prefix) for job in data["jobs"]]}
+
+    def cancel_provider_ticket(self, ticket, target):
+        if self.catalog_only:
+            raise APIError(403, "submission_disabled", "This service exposes inventory only.")
+        status = self.status(ticket)
+        if not status["jobs"] or any(job["target"] != target for job in status["jobs"]):
+            raise APIError(404, "provider_job_not_found", "This submission does not belong to this provider.")
+        for job in status["jobs"]:
+            if job["state"] not in ACTIVE:
+                continue
+            prefix = NATIVE_CANCEL if target == LOCAL else CANCEL_REQUEST
+            key = prefix + job["run_key"]
+            self.store.commit(key, [row("annotation", [key], {"cancel_requested": True})])
+        self.wake[target].set()
+        return self.status(ticket)
 
     def recent(self):
         records = self.store.records()
@@ -414,13 +552,15 @@ class TestLauncher:
                 demo_launch.start(self.store, job)
             if not self.stop.wait(4):
                 demo_launch.complete(self.store, job)
-        elif job.get("target") == "h20":
+        elif job.get("target") in self.queued_providers:
+            provider = self.queued_providers[job["target"]]
+            markers = index[3].get(job["run_key"], ())
             attempt = index[1].get(job["run_key"], {})
-            remote = attempt.get("remote_status", {})
-            if not attempt:
-                raw = self.store.read_object(job["packet"], h20_worker.LIMIT)
-                self.remote.prepare(job["run_key"], raw, job["route"])
-            self.remote.advance(job["run_key"], "poll" if remote.get("submission_started") or remote.get("reservation") else "submit")
+            if CANCEL_REQUEST in markers and provider.cancel(job, attempt):
+                key = CANCELLED_BEFORE_REMOTE + job["run_key"]
+                self.store.commit(key, [row("annotation", [key], {"cancelled": True})])
+            elif CANCEL_REQUEST not in markers:
+                provider.advance(job, attempt)
         else:
             if job["run_id"] not in index[0]:
                 prepare(self.store, job["plan_id"], job["run_key"])
@@ -438,9 +578,12 @@ class TestLauncher:
                     continue
                 try:
                     self.work_once(kind)
+                except StoreError:
+                    # A restored artifact can make the next queue scan usable.
+                    pass
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
-                wake.wait(5 if kind == "h20" else 3)
+                wake.wait(POLL_SECONDS if kind in self.queued_providers else 3)
 
     def work_once(self, kind):
         records = self.store.records()
@@ -464,7 +607,173 @@ class TestLauncher:
                     error = TICKET + "error:" + job["run_key"]
                     self.store.commit(error, [row("annotation", [error], {"message": str(exc)})])
 
+    def probe_local(self, body):
+        if self.catalog_only or self.demo:
+            raise APIError(403, "submission_disabled", "Local Docker checks require live submission mode.")
+        compiler = body.get("compiler")
+        if set(body) != {"compiler"} or not isinstance(compiler, str) or (LOCAL, compiler) not in self.available()[0]:
+            raise APIError(400, "unknown_profile", "Select a registered local worker image.")
+        connection = check("connected", "docker_engine_replied", "Local Docker engine responded.")
+        try:
+            platform = next((plan["platform"] for (_, machine, image, _), (_, _, plan, _) in
+                             self.available()[2].items() if machine == LOCAL and image == compiler and plan), PLATFORM)
+            worker = DockerWorker(compiler, platform=platform) if platform != PLATFORM else DockerWorker(compiler)
+        except ValueError as exc:
+            raise APIError(400, "unknown_profile", str(exc)) from exc
+        try:
+            worker.verify_runtime()
+        except WorkerError as exc:
+            if exc.code in {"docker_unavailable", "docker_not_local"}:
+                connection = check("unreachable", exc.code, str(exc))
+                status = check("unchecked", "image_unchecked", "The pinned image could not be checked.")
+            else:
+                status = check("blocked", exc.code, str(exc))
+        else:
+            status = check("checked", "docker_image_verified",
+                           "Pinned image and platform match. Compiler prerequisites are checked during launch.")
+        observation = {"connection": connection, "status": status}
+        self.docker_checks[compiler] = observation
+        return observation
+
+    def h20_replay_check(self, identifier, remote=None):
+        inspection_only = remote is not None
+        if self.demo and not inspection_only:
+            raise APIError(404, "not_found", "No failed H20 attempt matches this ID.")
+        if remote is None:
+            remote = self.queued_providers[QUEUE].remote
+        try:
+            capture = remote.failed_replay(identifier)
+        except StoreError as exc:
+            raise APIError(503, "store_unavailable", "The original H20 attempt metadata could not be verified.") from exc
+        if capture is None:
+            raise APIError(404, "not_found", "No failed H20 attempt matches this ID.")
+        attempt, plan = capture
+        problems, settings = remote.replay_diagnostics(attempt, plan)
+        if not inspection_only and not problems:
+            try:
+                self.store.records()
+            except (OSError, StoreError):
+                problems.append("Restore unavailable evidence before submitting from this read-only store")
+        machine = None
+        if inspection_only:
+            problems.append("Open this results store as the primary store on a dashboard with live H20 submission")
+        elif self.catalog_only or self.h20 is None:
+            problems.append("Enable live submission with the original H20 target configured to replay this attempt")
+        elif settings is not None:
+            machine = self.h20.replay_machine(plan, settings)
+            if machine is None:
+                problems.append("The original Slurm profile, node, and CUDA toolchain must be approved in this dashboard")
+        return remote, attempt, plan, machine, problems
+
+    def h20_replay_status(self, identifier, remote=None):
+        _, _, _, _, problems = self.h20_replay_check(identifier, remote)
+        return {"ready": not problems, "problems": problems}
+
+    def submit_h20_replay(self, identifier, body):
+        ticket = body.get("request_id")
+        if set(body) != {"request_id"} or not isinstance(ticket, str) or not REQUEST.fullmatch(ticket):
+            raise APIError(400, "invalid_selection", "Supply only a replay request ID.")
+        if self.demo or self.catalog_only or self.h20 is None:
+            raise APIError(403, "submission_disabled", "Live H20 submission is disabled.")
+        with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            remote, attempt, plan, machine, problems = self.h20_replay_check(identifier)
+            if problems:
+                raise APIError(409, "h20_replay_blocked", ". ".join(problems))
+            selection = {"replay_attempt": identifier, "compiler": plan.get("compiler", "Captured CUDA"),
+                         "machine": machine[0], "tests": [attempt["key"][2]]}
+            try:
+                previous = self.ticket(ticket, self.store.records())
+                if previous is not None:
+                    if previous["selection"] != selection:
+                        raise APIError(409, "request_changed", "This submission already has a different selection.")
+                    return self.status(ticket)
+                remote.replay(attempt["key"][1], f"web-{ticket}-1")
+                job = {"target": QUEUE, "campaign": H20_CAMPAIGN, "tests": selection["tests"]}
+                self.write_ticket(ticket, selection, selection["compiler"], machine[1], [job])
+            except APIError:
+                raise
+            except (OSError, ValueError) as exc:
+                raise APIError(409, "h20_replay_blocked", str(exc)) from exc
+        self.wake[QUEUE].set()
+        return self.status(ticket)
+
+    def native_rerun(self, identifier, body=None):
+        if self.demo or self.catalog_only:
+            raise APIError(404, "not_found", "Selected-case reruns require an enabled local launcher.")
+        records = self.store.records()
+        attempt = next((row for row in reversed(records) if row["kind"] == "attempt"
+                        and identity("attempt", row["key"]) == identifier), None)
+        if (not attempt or attempt["data"].get("status") not in {"failed", "passed"}
+                or not attempt["data"].get("native_plan_id")):
+            raise APIError(404, "not_found", "No completed native attempt can be rerun from this store.")
+        original = retained_plan(self.store, attempt["data"]["native_plan_id"], records)
+        require_runnable(original)
+        test_id = attempt["key"][2]
+        test = next(test for test in original["tests"] if test["id"] == test_id)
+        editable = can_override(test)
+        body = {} if body is None else body
+        action = body.get("action", "preview")
+        ticket = body.get("request_id")
+        optimization = body.get("optimization", "")
+        if (set(body) - {"action", "optimization", "flags", "review", "request_id"}
+                or action not in ("preview", "submit") or optimization not in LEVELS
+                or (action == "submit" and (not isinstance(ticket, str) or not REQUEST.fullmatch(ticket)))):
+            raise APIError(400, "invalid_rerun", "Choose valid compiler overrides and review the resulting recipe.")
+        flag_text = body.get("flags", shlex.join(test.get("launch_flags", ())))
+        try:
+            flags = flags_from_text(flag_text)
+            check_flags(flags)
+            if not editable and (optimization or flags != test.get("launch_flags", [])):
+                raise ValueError("This suite uses fixed compiler options.")
+            settings = original.get("launch_settings", {})
+            label = settings.get("compiler") or self.labels.get(original["image_id"], original["image_id"])
+            preset = settings.get("options", {}).get("Preset", DEFAULT_PRESET)
+            packet, plan = selected_native_plan(self.store, original, {test_id}, label, preset, optimization, flags)
+            entries = archive_entries(packet, allow_links=True)
+            recipe = build_recipe(plan["tests"][0], entries, native_only=original.get("options_reader") == NATIVE_OPTIONS)
+        except (ResolutionError, ValueError) as exc:
+            raise APIError(400, "invalid_rerun", str(exc)) from exc
+        parent = identity("run", attempt["key"][:2])
+        plan["rerun_origin"] = {"run": parent, "attempt": identifier}
+        review = sha256(canonical(plan))
+        preview = {"test": test_id, "parent": parent, "attempt": identifier, "compiler": label,
+                   "image": original["image_id"], "editable": editable, "flags": flag_text, "review": review,
+                   "baseline": attempt["data"].get("native_replay", {}).get("baseline_sha256"),
+                   "phases": [{"name": phase["name"], "argv": phase["argv"]} for phase in recipe["phases"]]}
+        if action == "preview":
+            return preview
+        if body.get("review") != review:
+            raise APIError(409, "review_changed", "The rerun recipe changed. Preview it again.")
+        selection = {"machine": LOCAL, "compiler": original["image_id"], "preset": preset,
+                     "tests": [test_id], "optimization": optimization, "flags": flags,
+                     "rerun_of_attempt": identifier, "review": review}
+        with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            previous = self.ticket(ticket, self.store.records())
+            if previous:
+                if previous["selection"] != selection:
+                    raise APIError(409, "request_changed", "This ticket already names another submission.")
+            else:
+                pinned = pin_plan(self.store, packet, plan)
+                campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
+                job = {"target": LOCAL, "campaign": campaign, "plan_id": pinned["id"], "tests": [test_id]}
+                self.write_ticket(ticket, selection, label, LOCAL_LABEL, [job])
+        self.wake[LOCAL].set()
+        return self.status(ticket)
+
     def resolve(self, path):
+        rerun = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/native-rerun", path)
+        if rerun:
+            return Route(read=lambda: self.native_rerun(rerun[1]),
+                         write=lambda body: self.native_rerun(rerun[1], body), json_body=True)
+        match = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
+        if match:
+            identifier = match[1]
+            return Route(read=lambda: self.h20_replay_status(identifier),
+                         write=lambda body: self.submit_h20_replay(identifier, body), json_body=True)
+        if path == "/v1/test-launch/probe":
+            return Route(write=self.probe_local, json_body=True)
         if path == "/v1/test-launch/catalog":
             return Route(read=self.catalog)
         if path == "/v1/test-launch/groups":

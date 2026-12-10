@@ -1,0 +1,62 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perl-free dTM native regression pilot — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="perl-free-dtm-native-regression-pilot">Perl-free dTM native regression pilot</h1>
+<p><a href="index.html">Documentation home</a> · <a href="execution-providers.html">Execution providers</a> · <a href="distributed.html">Distributed testing</a></p>
+<p>The pilot runs one native C regression suite through the Java dTM scheduler on an isolated Linux worker. Java owns queue placement and cancellation. A Python client sends the dTM group requests, and a Python worker uses OpenCTI&#x27;s native regression recipe to compile, link, run, compare, and capture the test. The three variants use the same source and baseline. <code>pass</code> matches the baseline, <code>mismatch</code> produces a comparison failure, and <code>cancel</code> gives you time to stop a running native process.</p>
+<h2 id="try-it-in-docker">Try it in Docker</h2>
+<p>From the checkout, build the validation image and run the end-to-end check. It uses a read-only checkout, a temporary spool and result store, and a container network with loopback only. The image removes the Perl interpreter after installing the JDK, Python, GCC and C headers.</p>
+<pre><code>docker build -t opencti:dtm-native-pilot validation/dtm-native-pilot
+docker run --rm --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid \
+  --mount &quot;type=bind,source=$(pwd -P),target=/src,readonly&quot; \
+  opencti:dtm-native-pilot</code></pre>
+<p>The check builds and starts the actual Java scheduler. It verifies a comparison mismatch, cancellation before launch, cancellation while the C executable is running, and reuse of the freed slot. It collects the mismatch, stops Java, removes the original spool, and runs two independent replays from the stored evidence. A source edit in the first replay leaves the second replay and the stored objects intact. The check prints a compact summary and removes its scratch data. <a href="../../validation/dtm-native-pilot/result.json">Recorded Linux ARM64 result</a>.</p>
+<h2 id="run-individual-commands">Run individual commands</h2>
+<p>Use a dedicated Linux account and a private, canonical spool path owned by that account. Compile the Java sources in <code>dtm/src</code> into a scratch classes directory. Start <code>dTMServer -config=/absolute/pilot.xml -native-pilot-root=/absolute/spool</code> with those classes on the Java classpath. The <a href="../../validation/dtm-native-pilot/check.py">validation driver</a> shows the complete XML configuration and Java command. Keep the scheduler, client and worker in the same isolated Linux environment.</p>
+<p>The configuration uses host <code>127.0.0.1</code> and one worker with one to four configured CPU slots in the <code>Default</code> pool, Linux and the worker&#x27;s machine architecture (for example <code>aarch64</code>), and the <code>native</code> service. Set <code>dtmhome</code> to the checkout&#x27;s <code>dtm</code> directory and use the fixed launcher in <code>dtm/bin</code>. Disable the Performance pool and reserve a separate port for this scheduler. The pilot uses the local worker launcher directly and skips the legacy load monitor, performance scheduler and Perl maintenance jobs. Use an isolated loopback namespace. The legacy wire protocol relies on that isolation for access control.</p>
+<p>Set <code>spool</code> and <code>port</code> to your scheduler configuration. Choose a new ticket for each attempt. Run these commands from the checkout on the worker:</p>
+<pre><code>ticket=$(python3 -c &#x27;import uuid; print(uuid.uuid4().hex)&#x27;)
+python3 -m cti.dtm_pilot --root &quot;$spool&quot; --port &quot;$port&quot; submit &quot;$ticket&quot; mismatch
+python3 -m cti.dtm_pilot --root &quot;$spool&quot; status &quot;$ticket&quot;</code></pre>
+<p>When the mismatch reaches <code>failed</code> with <code>DiffPgmOut</code>, collect it and replay it in a fresh directory. <code>--store</code> can name a new directory or an existing OpenCTI evidence store on the local filesystem.</p>
+<pre><code>python3 -m cti.dtm_pilot --root &quot;$spool&quot; collect &quot;$ticket&quot; --store /tmp/pilot-store
+python3 -m cti.dtm_pilot replay &quot;$ticket&quot; --store /tmp/pilot-store --output /tmp/pilot-replay</code></pre>
+<p>Replay runs the saved compile, link, run, and comparison scripts in the new directory with the saved environment. It checks the case, recipe, scripts, platform, compiler, and comparator before launching them. Expect comparison exit status 1 and a CLI result of <code>reproduced</code> for the known mismatch. The replay directory contains the source, executable, baseline, actual output, and diff. From that directory you can source <code>probe.env</code>, rerun a phase directly, or start a debugger.</p>
+<p>For a cancellation exercise, submit a fresh ticket with the <code>cancel</code> variant, wait for <code>running</code>, and call:</p>
+<pre><code>python3 -m cti.dtm_pilot --root &quot;$spool&quot; --port &quot;$port&quot; cancel &quot;$ticket&quot;
+python3 -m cti.dtm_pilot --root &quot;$spool&quot; status &quot;$ticket&quot;</code></pre>
+<p>Java acknowledges the cancellation request. A running attempt reaches <code>cancelled</code> after the Python worker stops the process group and commits its available output. You can collect that partial capture. A queued cancellation reports <code>CancelledBeforeLaunch</code> and has no worker artifacts to collect. If an attempt finishes before cancellation takes effect, its recorded verdict remains authoritative.</p>
+<h2 id="receipts-and-lifecycle">Receipts and lifecycle</h2>
+<ul>
+<li>The client records the scheduler&#x27;s group and task identity before telling Java to queue it. A repeat submission of the same ticket returns the existing attempt. If the connection drops before the queue acknowledgement, <code>submission_uncertain</code> preserves the identity for inspection and prevents automatic resubmission.</li>
+<li>The worker acknowledges transport independently of the test verdict. For example, a correctly captured <code>DiffPgmOut</code> reaches Java as a successful delivery. A Java transport retry can acknowledge a completed capture but cannot rewrite an existing worker workspace.</li>
+<li>Collection verifies the archive and recipe digests and creates an immutable result-store transaction. A second collection of the same attempt returns that transaction. Replay uses stored objects and a new writable directory.</li>
+<li>The pilot uses the Linux system compiler and one fixed regression case. It exercises single-slot scheduling, same-worker cancellation, collection, and replay. Remote dTM workers, Java scheduler restart recovery, a provider adapter, and dashboard submission are outside this pilot&#x27;s scope. A lost worker may leave an attempt without a terminal observation. The replay check compares platform and executable fingerprints within the validation image, with no promise of dependency closure across arbitrary Linux images.</li>
+</ul>
+<h2 id="qualify-concurrent-cpu-slots">Qualify concurrent CPU slots</h2>
+<p>Pass **--two-slots** after the Docker validation image name. The validation driver admits one additional registered case, **peer.c**, checks that both execute concurrently, cancels only the named active ticket, and collects the peer result after reconnecting from a fresh Python client. The site owns worker enrollment, health, daemon recovery and shared-machine fairness. Use the site batch scheduler for general CPU workloads that need its resource and scheduling policies.</p>
+<p>See the <a href="../../validation/cutover-followup/dtm-two-slots.json">two-slot evidence</a>.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

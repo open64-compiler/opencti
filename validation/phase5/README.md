@@ -25,7 +25,8 @@ state=/absolute/local/path/to/opencti-state
 python3 -B -m cti.remote_gpu --state-dir "$state" prepare gemm-first \
   --host opencti-h20 --profile h20-pilot --staging /absolute/remote/staging/root \
   --source /absolute/local/path/to/complete-test --entry run-cti-test.sh \
-  --input Makefile.CTI --input gemm_driver.cu --input selected.cu
+  --input Makefile.CTI --input gemm_driver.cu --input selected.cu \
+  --baseline-input gemm_driver.cu
 python3 -B -m cti.remote_gpu --state-dir "$state" submit gemm-first
 python3 -B -m cti.remote_gpu --state-dir "$state" wait gemm-first
 python3 -B -m cti.serve --state-dir "$state" --port 8765
@@ -71,8 +72,14 @@ python3 -B -m cti.remote_gpu --state-dir "$state" wait gemm-replay
 ```
 
 Replay pins the original launcher and input packet under a new reservation ID.
-It checks the target capabilities again and records the runtime it actually
-uses. Run it against a compatible H20 profile in an approved window. The
+Declare every test input and mark the files containing the comparison reference
+using `--baseline-input`. The GEMM example captures its reference in the driver.
+OpenCTI verifies the original baseline and every declared input by digest and
+executable flag when preparing a replay and again before a new submission. Older
+runs without a captured baseline declaration remain available for inspection.
+Start a new original attempt with the declaration to qualify it for replay.
+On the worker, the replay checks the target capabilities again and records the
+runtime it actually uses. Run it against a compatible H20 profile in an approved window. The
 original verdict and artifacts remain available separately.
 
 ## Qualification

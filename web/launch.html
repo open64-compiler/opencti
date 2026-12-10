@@ -14,6 +14,7 @@
   <nav class="shell masthead-content" aria-label="OpenCTI">
     <a class="brand" href="/">OpenCTI</a>
     <a class="nav-link" href="/launch" aria-current="page">Submit tests</a>
+    <a class="nav-link" href="/all-tests">All tests</a>
     <a class="nav-link" href="/run-matrix?view=times">Run matrix</a>
   </nav>
 </header>
@@ -56,7 +57,7 @@
         <div class="launch-filter-fields">
           <label for="search">Filter by name</label>
           <input type="search" id="search" placeholder="Test name or group">
-          <label class="browse-all"><input type="checkbox" id="show-all"> Include tests without a matching plan</label>
+          <label class="browse-all"><input type="checkbox" id="show-all" checked> Include tests without a matching plan</label>
         </div>
       </details>
     </section>
@@ -67,6 +68,8 @@
           <label for="target">Target machine</label>
           <select id="target" required></select>
           <small id="platform"></small>
+          <p id="worker-status" role="status"></p>
+          <button id="check-worker" type="button" hidden>Check worker prerequisites</button>
         </div>
         <div class="field">
           <label for="compiler">Compiler version</label>

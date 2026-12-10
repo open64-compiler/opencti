@@ -1,0 +1,60 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package A: dashboard and failure-access continuity — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="package-a-dashboard-and-failure-access-continuity">Package A: dashboard and failure-access continuity</h1>
+<p><a href="index.html">Documentation home</a> | <a href="legacy-migration-priorities.html">Prioritized migration plan</a></p>
+<p>Implemented on the separate <code>codex/package-a-dashboard-continuity</code> branch after PR #32 was updated with the prioritized plan. This work covers LG35, LG36 and LG43 without changing the legacy framework or execution recipes. The implementation is locally fixture-qualified; real Docker/Terminal replay and site acceptance remain pending on the designated verification computer.</p>
+<h2 id="what-changes-for-the-user">What changes for the user</h2>
+<p>The run matrix and run list use the same presentation rule: only completed, reconciled, coherent totals count as final results. Queued, running, collecting, incomplete, cancelled, unknown, stale, unavailable and recovering observations remain explicit. Inconsistent or missing final totals show **Needs reconciliation**. Available observed counts and original legacy counts remain contextual data; they are not promoted to final passes.</p>
+<p>If one configured store becomes unverifiable, the run matrix and All tests retain access to the other healthy stores and identify the unavailable source. All tests states that its counts cover available stores only. The unavailable store is not silently treated as empty or successful. Existing projection recovery remains separate from browsing; the fixture recovery check verifies that rebuilding the projection leaves journal and evidence records unchanged.</p>
+<p>A failure details panel shows its actual campaign, run, test, attempt, compiler/options and baseline identity. A failed optional request for preservation, phases, annotation history, baseline or parent context is identified without hiding accessible metadata and artifact links. If annotation history is unavailable, editing is disabled until history can be loaded.</p>
+<h2 id="inspect-a-retained-artifact">Inspect a retained artifact</h2>
+<p>Click **Preview** beside a log, source, script or other retained artifact. The viewer provides:</p>
+<ul>
+<li>First or last 64 KiB, with the actual byte range and total object size shown.</li>
+<li>Literal, case-insensitive line filtering within that range.</li>
+<li>Refresh of the saved content-addressed object and download of the complete original artifact.</li>
+<li>Side-by-side inspection against the original pinned baseline or another retained artifact, including an alternate master.</li>
+<li>Explicit handling of empty artifacts, binary files and unavailable/unverified objects.</li>
+</ul>
+<p>The text panes support inspection only. They do not execute the saved comparator, recompute a verdict or promote a baseline. Refresh does not contact the worker or replace the captured log. The existing backend object-size limit still applies; generalized large-object streaming is package B work. A preview can begin or end inside a multibyte character or log line; download the original for complete bytes.</p>
+<h2 id="keep-original-failure-access-distinct">Keep original-failure access distinct</h2>
+<p>The existing **Open in Terminal** or **Open debugging session** action opens the original capture in a private session. An explanation beside the action distinguishes this from rerun and baseline promotion. The action is disabled when a binding/runtime path is unavailable, while artifact access and standalone instructions remain visible.</p>
+<p>For a portable replay bundle, download it and run:</p>
+<pre><code>./tools/cti-session open --bundle /path/to/opencti-session.zip</code></pre>
+<p>Otherwise, a separately retained supported checksummed capture can be opened with:</p>
+<pre><code>./tools/cti-session open --capture /path/to/checksummed-capture</code></pre>
+<p>An inspected artifact bundle alone is not necessarily a replay bundle. Matching runtime prerequisites are still required. Missing prerequisites must be resolved without changing the original evidence or substituting a different compiler/image silently. See <a href="debugging-sessions.html">debugging sessions</a> for the existing session lifecycle.</p>
+<h2 id="optional-site-owned-legacy-dashboard-link">Optional site-owned legacy dashboard link</h2>
+<p>Organizations can keep existing actions reachable by explicitly configuring the primary store&#x27;s legacy dashboard base URL:</p>
+<pre><code>python3 -B -m cti.serve --state-dir /absolute/path/to/state --legacy-dashboard-url https://cti.example/organization/</code></pre>
+<p>The native results page shows **Open configured legacy dashboard**. The link opens the organization&#x27;s site in a separate tab; its login, availability and authorization still apply. It does not proxy arbitrary commands, pass local credentials or automatically translate run identities. Queries, fragments and embedded credentials are not accepted in the base URL.</p>
+<p>This setting applies only to the primary store. A read-only secondary store is not automatically sent to another source&#x27;s dashboard. Without configuration, the existing unavailable notice remains. Neither the URL nor the proprietary deployed web directory is hardcoded into OpenCTI. Add the option to the organization&#x27;s service/launcher configuration when deploying this version; the installer is not changed by this package.</p>
+<p>The updated static dashboard also tolerates the older run API before service restart, so a UI refresh does not lose completed counts during an incremental rollout. New backend presentation and legacy-link settings take effect when the service runs the new code.</p>
+<h2 id="validation-and-acceptance-limits">Validation and acceptance limits</h2>
+<p>The <a href="../../validation/package_a/README.md">continuity fixture pack</a> freezes compile/runtime/comparison failures, an expected-negative pass, annotations and incomplete states. Its compact <a href="../../validation/package_a/evidence/fixture-qualification.json">qualification receipt</a> identifies the checks and implementation hashes.</p>
+<p>This MacBook ran only fixture/API and disposable browser checks. The browser&#x27;s one session request was mocked; no real Terminal, Docker session, compiler, debugger or GPU job was started. The tests preserve fixture store records, and original repository evidence and private session stores are not used as writable test inputs.</p>
+<p>Production acceptance still requires the existing real matrix-to-session check and applicable preserved-capture checks on the other authorized computer. Confirm the actual saved environment and test directory, original-container deletion/mount relocation, independent sessions, native Terminal handoff and prerequisite recovery before declaring G2 passed. Historical production campaign parity cannot be certified without an archive. No production defaults, baselines or legacy components are retired by this work.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

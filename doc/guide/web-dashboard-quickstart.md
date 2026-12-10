@@ -76,6 +76,7 @@ Save the site's launch configuration as `$opencti/h20.json`, outside the checkou
   "source": "/home/you/compiler-tests/h20-smoke",
   "entry": "run.sh",
   "inputs": ["run.sh", "smoke.cu"],
+  "baseline_inputs": ["smoke.cu"],
   "targets": {"h20-lab": ["cuda-13"]}
 }
 ```
