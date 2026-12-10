@@ -86,6 +86,7 @@ class H20Launch:
         return {
             "machines": [{"id": key, "label": site["label"], "platform": PROFILE["label"],
                           "flags_hint": "Examples include -lineinfo and --use_fast_math.",
+                          "unavailable": "No Slurm recipe is registered for this test and selection.",
                           "status": check("deferred", "allocation_required",
                                           "Registered for queueing. GPU and CUDA checks run inside the Slurm allocation.")}
                          for key, site in self.machines.items()],

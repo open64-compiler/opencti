@@ -154,7 +154,7 @@ class RiscvJobs:
         for source in self.sources:
             try:
                 catalog = Catalog(source)
-                records = source.records()
+                records = catalog.records
             except (OSError, ValueError): continue
             campaigns = {r['key'][0] for r in records if r['kind']=='campaign' and r['data'].get('group')=='riscv-gcc'}
             for record in records:
@@ -162,8 +162,12 @@ class RiscvJobs:
                 key = record['key']; aid = identity('attempt', key)
                 entries = {e['path']: e['sha256'] for e in catalog.manifests.get(aid, {}).get('entries', [])}
                 if not entries.get('case/result.json'): continue
-                case = json.loads(source.read_object(entries['case/result.json'], BINARY_LIMIT))
-                source_digest = entries.get('source/' + case['source'])
+                try:
+                    case = json.loads(source.read_object(entries['case/result.json'], BINARY_LIMIT))
+                    source_digest = entries.get('source/' + case['source'])
+                except (OSError, ValueError, KeyError, TypeError):
+                    # The catalog still shows the retained test without an execution binding.
+                    continue
                 profile = profile_id(case)
                 cases[key[2], profile] = {'case': case, 'source_sha256': source_digest, 'original_attempt': aid,
                                          'profile': profile, 'test': key[2]}
@@ -189,6 +193,7 @@ class RiscvJobs:
             "machines": [{"id": self.machine_id,
                           "label": (self.config or {}).get("label", "RISC-V verification computer"),
                           "platform": "RISC-V GCC verification", "status": worker,
+                          "unavailable": "No retained RISC-V recipe matches this test and profile.",
                           "probe_url": "/v1/riscv/probe", "submission_url": "/v1/riscv/submissions"}],
             "choices": choices,
             "compilers": list(compilers.values()),
