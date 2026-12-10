@@ -1,0 +1,20 @@
+{
+  "perl_baseline": "13a7f0b47134c653ef20ffbaf5036312a05fe670",
+  "matched_template_count": 15,
+  "matched_perl_runtime_files": 99,
+  "invocation_forms": [
+    "python3 configure.py",
+    "./configure.py",
+    "perl configure.pl",
+    "./configure.pl"
+  ],
+  "executable_mode_and_symlink_preserved": true,
+  "default_web_link_and_repeat_run": true,
+  "dependency_and_eof_failures_leave_deployment_unchanged": true,
+  "original_evidence_preserved": true,
+  "docker": {
+    "image": "sha256:670df9191d3e2a989cf87b0131beafbed173d1543f87524a3ac08102353664e2",
+    "java": "17.0.21.1",
+    "legacy_environment_dtm_xml_and_perl_schedule_consumers": true
+  }
+}

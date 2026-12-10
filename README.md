@@ -51,7 +51,7 @@ Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guid
 
 ## Legacy deployment
 
-The original framework includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `perl configure.pl` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
+The original framework includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `python3 configure.py` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
 
 Rebuild the documentation with Python 3 (standard library only):
 

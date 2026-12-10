@@ -66,7 +66,7 @@ There is no top-level compile/install target. Most CTI infrastructure runs direc
 
 The historical driver deployment named Perl 5.8 and Linux/HP-UX. The shipped `bin/gmake` requires Linux, and several legacy scripts require shells that support `[[ ... ]]`. The modern laptop workflow runs the dashboard on macOS and uses a pinned Linux worker for local compiler execution.
 
-Evidence: [configuration checks](../../configure.pl), [option loader](../../Scripts/saveOpt2Env), [make wrapper](../../bin/gmake), [application driver](../../Scripts/drivers/lib/applicationDriver.pm).
+Evidence: [configuration checks](../../configure.py), [option loader](../../Scripts/saveOpt2Env), [make wrapper](../../bin/gmake), [application driver](../../Scripts/drivers/lib/applicationDriver.pm).
 
 ## Obtain a complete checkout
 
@@ -84,20 +84,20 @@ Choose an absolute installation path without spaces or shell metacharacters. Man
 Keep an unconfigured checkout or backup before running the configurator. Run it from the repository root on the intended host:
 
 ```sh
-perl configure.pl
+python3 configure.py
 ```
 
 The script prompts for the CTI path, administrator, dTM host/ports, Perl path, Java home/options, load-monitor port, remote-shell command, and web host/account/root. Defaults include dTM ports `6969` and `6968`, load-monitor port `5010`, and SSH at `/usr/bin/ssh`.
 
-It checks the six Perl modules listed above and executes the selected Java binary. Its Java-version parser expects the historical `java version "1.x..."` format and compares the second version component against 5. A modern JDK may fail this check despite being newer. Do not interpret this check as proof of compatibility with modern Java; adapting it is a code change outside this documentation rebuild.
+Python 3.9 or newer runs the configurator. The six Perl modules listed above still support the legacy workload. The configurator checks those modules and accepts both the historical Java 1.5+ version format and modern OpenJDK version output. This check verifies the executable and version. Sites should qualify their chosen Java version with their dTM workloads.
 
-The substitution list in `configure.pl` includes:
+The substitution list in `configure.py` includes:
 
 - `conf/default.conf`, `lib/CTI_global.env`, and dTM environment/XML files.
 - Regression and performance option/schedule templates.
 - Web scripts and selected older documentation files.
 
-It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Selecting a different Perl path also recursively rewrites occurrences of `/usr/local/bin/perl` in text files. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory.
+It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Selecting a different Perl path updates references in the legacy runtime directories of the deployment copy. Historical evidence and native worker definitions keep their pinned interpreter paths. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory. Existing scripts can still call `./configure.pl` or `perl configure.pl`. Both commands forward to Python. The [configurator parity check](../../validation/configurator/README.md) covers all supported invocation forms.
 
 Check the relevant configuration files afterward:
 
@@ -115,7 +115,7 @@ Use [the local run example](running-tests.md) to inspect settings before executi
 
 ## Optional services
 
-Dashboard hostnames, web roots and deployed filesystem paths are organization-specific configuration for proprietary servers, private infrastructure or on-premises clouds. Keep the distributed source unconfigured and set these values in the organization's deployment copy. The optional [dashboard-to-Terminal setup](debugging-sessions.md#enable-the-existing-cti-dashboard) documents each server/Mac setting, same-origin catalogs, reverse-proxy URLs, user-scoped enrollment and rollback. Its `CTI_SESSION_LINKS_URL` and `CTI_SESSION_LINKS_FILE` settings belong to the web service's CGI environment; `configure.pl` does not prompt for them. No particular live server is required to build or review the package.
+Dashboard hostnames, web roots and deployed filesystem paths are organization-specific configuration for proprietary servers, private infrastructure or on-premises clouds. Keep the distributed source unconfigured and set these values in the organization's deployment copy. The optional [dashboard-to-Terminal setup](debugging-sessions.md#enable-the-existing-cti-dashboard) documents each server/Mac setting, same-origin catalogs, reverse-proxy URLs, user-scoped enrollment and rollback. Its `CTI_SESSION_LINKS_URL` and `CTI_SESSION_LINKS_FILE` settings belong to the web service's CGI environment; `configure.py` does not prompt for them. No particular live server is required to build or review the package.
 
 The legacy dashboard's options and result reference pages still use `describe-cti-options.cgi` and `describe-test-results.cgi`. Deploy the `lib/cti_registry_cgi.py` and `cti/registries.py` modules alongside the web tree and make `python3` available on the CGI service's PATH. These pages read `conf/` under the absolute `CTI_HOME` set in the service environment or `lib/CTI_global.env`. An unconfigured checkout reads its own `conf/`. See the [registry migration verification](../../validation/registry-cgi/README.md) for the compatibility checks and rollback.
 

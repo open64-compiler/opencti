@@ -43,14 +43,14 @@ Configure these existing settings for each deployment:
 
 | Setting | Configured on | Meaning |
 | --- | --- | --- |
-| Legacy web host/root and CTI installation path | Organization's deployment copy, using `configure.pl` and its generated configuration | Site-owned web hostname, root and server filesystem layout; shipped placeholders are intentionally unconfigured |
+| Legacy web host/root and CTI installation path | Organization's deployment copy, using `configure.py` and its generated configuration | Site-owned web hostname, root and server filesystem layout; shipped placeholders are intentionally unconfigured |
 | `register --dashboard-url` | Developer's Mac | Browser-visible dashboard base URL, including the deployment prefix and trailing slash; behind a reverse proxy, use the externally visible origin/path |
 | `register --log` and `--test` | Developer's Mac | Exact log query value and failed-case name produced by that deployment; the log path identifies a server-side log, not a file that must exist at the same location on the Mac |
 | `CTI_SESSION_LINKS_URL` | CGI environment on the web service | Browser-visible, same-origin URL of the organization's user-scoped exported catalog |
 | `CTI_SESSION_LINKS_FILE` | CGI environment on the web service | Absolute path to that same catalog in the web service's filesystem namespace; for a containerized web service, use the path visible inside its container |
 | `--registry`, `--session-state`, `--image-archive` | Developer's Mac | Local registration, private session storage and retained image locations; keep these separate from server deployment paths and original evidence |
 
-The CGI environment settings are provided through the organization's web-server or service configuration. They are not new `configure.pl` prompts. Exported catalogs contain site-specific run identities and Mac-specific registration IDs; distribute them through the organization's existing deployment process and access controls. A shared service must select a catalog/configuration for the intended user. This adapter does not implement an automatic multi-user enrollment or catalog-selection service.
+The CGI environment settings are provided through the organization's web-server or service configuration. They are not new `configure.py` prompts. Exported catalogs contain site-specific run identities and Mac-specific registration IDs; distribute them through the organization's existing deployment process and access controls. A shared service must select a catalog/configuration for the intended user. This adapter does not implement an automatic multi-user enrollment or catalog-selection service.
 
 Bind the exact dashboard deployment, original run-log query value and case name to a local capture. For example, replace the sample deployment with your actual CTI base URL:
 
