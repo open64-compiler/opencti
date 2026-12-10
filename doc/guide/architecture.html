@@ -252,7 +252,7 @@ validate:
 <h2 id="how-operators-administer-machines-and-services">How operators administer machines and services</h2>
 <p>The site operator configures installation paths/interpreters, accounts, shared storage, remote execution, worker scratch directories, dTM server settings, and optional web execution. The shipped scripts assume trusted executable configuration and participating accounts with filesystem access.</p>
 <table><thead><tr><th>Layer</th><th>Configuration / implementation</th><th>Operator actions</th></tr></thead><tbody>
-<tr><td>Deployment</td><td><code>configure.pl</code>, global <code>.env</code> files, <code>conf/default.conf</code></td><td>Set absolute paths and tools; inspect in-place substitutions; retain a clean configuration baseline</td></tr>
+<tr><td>Deployment</td><td><code>configure.py</code>, global <code>.env</code> files, <code>conf/default.conf</code></td><td>Set absolute paths and tools; inspect in-place substitutions; retain a clean configuration baseline</td></tr>
 <tr><td>Worker inventory and pools</td><td><code>dtm/conf/dTM_conf.xml</code></td><td>Define host attributes, normal/performance pools, users, default scratch locations and services</td></tr>
 <tr><td>dTM server</td><td><code>dtm.pl</code>, <code>dTMServer</code>, <code>Listener</code>, <code>RequestManager</code></td><td>Verify configuration, start as configured admin on configured host, monitor logs, manage lifecycle</td></tr>
 <tr><td>Normal unit capacity</td><td><code>TaskScheduler</code>, <code>TaskGroup</code>, <code>TaskAssignment</code>, <code>TestMachine</code></td><td>Enable/disable workers; inspect queues/constraints; cancel or reschedule tasks deliberately</td></tr>

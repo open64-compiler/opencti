@@ -324,7 +324,7 @@ The site operator configures installation paths/interpreters, accounts, shared s
 
 | Layer | Configuration / implementation | Operator actions |
 | --- | --- | --- |
-| Deployment | `configure.pl`, global `.env` files, `conf/default.conf` | Set absolute paths and tools; inspect in-place substitutions; retain a clean configuration baseline |
+| Deployment | `configure.py`, global `.env` files, `conf/default.conf` | Set absolute paths and tools; inspect in-place substitutions; retain a clean configuration baseline |
 | Worker inventory and pools | `dtm/conf/dTM_conf.xml` | Define host attributes, normal/performance pools, users, default scratch locations and services |
 | dTM server | `dtm.pl`, `dTMServer`, `Listener`, `RequestManager` | Verify configuration, start as configured admin on configured host, monitor logs, manage lifecycle |
 | Normal unit capacity | `TaskScheduler`, `TaskGroup`, `TaskAssignment`, `TestMachine` | Enable/disable workers; inspect queues/constraints; cancel or reschedule tasks deliberately |

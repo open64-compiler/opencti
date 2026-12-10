@@ -46,6 +46,6 @@ Report controls include `%SCHED_Menu`, `$SCHED_known_failures`, `$SCHED_old_log`
 
 ## Performance templates
 
-The `cti_perf` samples select `Perf/ex1` and set `APPLICATION_RUN_HOOK` to `Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh`. Speed uses one copy; rate uses eight. Both contain site-specific CPU binding commands and a `{PERF_MACHINE_LISTS}` placeholder which is not one of `configure.pl`'s replacement variables.
+The `cti_perf` samples select `Perf/ex1` and set `APPLICATION_RUN_HOOK` to `Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh`. Speed uses one copy; rate uses eight. Both contain site-specific CPU binding commands and a `{PERF_MACHINE_LISTS}` placeholder which is not one of `configure.py`'s replacement variables.
 
 Set real performance hosts, compiler paths, compatible CPU binding commands, copy counts, and runtime libraries before use. Review `REAL_HARDWARE_*`, `PERF_*`, and lock settings in [default.conf](../../conf/default.conf) and the [run generator](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh). Do not interpret sample hostnames or CPU mappings as a usable benchmark deployment. Exclusive machine access and comparable inputs are necessary to interpret timings.

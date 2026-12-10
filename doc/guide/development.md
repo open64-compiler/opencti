@@ -8,7 +8,7 @@ The [architecture reconstruction](architecture.md) explains test families, enrol
 
 | Path | Responsibility |
 | --- | --- |
-| `configure.pl` | Interactive checks and in-place deployment substitutions |
+| `configure.py` | Interactive checks and in-place deployment substitutions |
 | `bin/TM.pl` | Run-level options, selection, local/distributed dispatch, log generation |
 | `Scripts/generateUnitList.pm` | Group expansion and unit selection |
 | `Scripts/drivers/meta-driver.pl`, `lib/metaDriver.pm` | Unit setup, driver selection, hooks, result collection |
