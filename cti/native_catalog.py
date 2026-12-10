@@ -151,7 +151,8 @@ def reject_perl_inputs(entries):
 
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
-                 native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None):
+                 native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
+                 regression_only=False):
     if compile_profile is not None or resource_profile is not None:
         if trusted_legacy_options or stock_defaults:
             fail("incompatible_profile", "Worker profiles require literal native options")
@@ -162,6 +163,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         fail("mixed_options_readers", "Choose one options reader")
     entries = archive_entries(raw, allow_links=True)
     if native_dsl.MANIFEST in entries:
+        if regression_only:
+            fail("unsupported_driver", "TM.py runs local regression packets. Use the DSL entry point for a DSL packet.")
         if (early or late or trusted_legacy_options or stock_defaults or native_only or generation is not None
                 or {"run.opt", "extra.opt"} & entries.keys()):
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
@@ -228,7 +231,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     def collect(unit, options):
         return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
-    catalog = RegressionCatalog(entries, effective, customizable, collect).resolve()
+    catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)
     if qualification is not None:
         regression_suite.attach(catalog, qualification)
     if resource_profile is not None:

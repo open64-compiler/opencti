@@ -294,12 +294,14 @@ class RegressionCatalog:
                                                        for path in dict.fromkeys(auxiliary)],
                 "options": options}
 
-    def resolve(self):
+    def resolve(self, *, regression_only=False):
         cases = []
         units = self.units()
         for unit in units:
             options = self.unit_options(unit)
             driver = raw_option(options, "UNIT_DRIVER")
+            if regression_only and driver != "regression.pl":
+                fail("unsupported_driver", f"{unit} uses {driver or 'an unconfigured driver'}; TM.py requires regression.pl")
             if driver == "regression.pl":
                 cases.extend(self.test(unit, name, sources, origin, options)
                              for name, sources, origin in self.test_definitions(unit, options))

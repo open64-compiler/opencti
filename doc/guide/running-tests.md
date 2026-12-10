@@ -4,7 +4,26 @@
 
 For the approved RISC-V build fallback, portable Git inputs, application resource profiles and cutover checks, see [the cutover validation guide](../../validation/cutover/README.md).
 
-## First local run
+## Local Docker regression with TM.py
+
+Use `bin/TM.py` from the checkout or from a native release that includes it. On the MacBook, use the [installer](installation.md) to initialize a dashboard state directory and start the regular dashboard. The same state directory serves both the CLI and the dashboard. Install Docker and load a compiler image for the packet's Linux platform.
+
+Prepare an input archive with literal `run.opt` and, optionally, `extra.opt` at its root. Include the selected suites under `groups/` with their sources, unit and test options, support files, and original baselines. The [two-case regression fixture](../../validation/native-release-cutover/README.md) shows the tracked inputs and a GCC worker registration. With a prepared packet and a loaded image, run:
+
+```sh
+state_dir="$HOME/Library/Application Support/OpenCTI/laptop/state"
+image_id=$(docker image inspect --format '{{.Id}}' your-compiler-image)
+./bin/TM.py --state-dir "$state_dir" plan --archive ./inputs.tar --image "$image_id"
+./bin/TM.py --state-dir "$state_dir" run --plan PLAN_ID --run-key local-regression-01
+```
+
+`plan` checks the worker and prints the selected test IDs and the full `plan_id` to paste into `run`. It saves the packet in the result store, so the saved plan is sufficient to run later. For a single step, use `run --archive ./inputs.tar --image "$image_id"` in place of the two commands. With an archive, use `-px NAME=VALUE` for settings before the packet options and `-x NAME=VALUE` for settings after them. For example, add `-x 'SKIP_SELECTIONS=Regression/lno/bug16160.c'` to skip that case. Repeat a command with the same pinned plan and run key to resume an interrupted invocation or retrieve its recorded result. Use a new run key for a new attempt.
+
+The run prints JSON with the run ID, totals, per-test verdicts and a `dashboard_path` relative to your dashboard URL. Open the run and use its failed-test details to get the saved evidence or [reopen a debugging session](debugging-sessions.md). Exit status **0** means the selected tests completed successfully, **1** means the completed run contains at least one test failure, and **2** means the request failed or the run is incomplete. Legacy `TM.pl` can report a failed case while exiting successfully.
+
+This command covers local Docker regression packets with native options. Keep using the corresponding existing routes for application and scripted suites, DSL tests, remote and distributed runs, and campaigns that still need shell-evaluated option files.
+
+## First local run with TM.pl
 
 Start on a configured Linux deployment with a small regression unit. The following option file uses Open64 compilers supplied by the site; replace `/opt/open64/bin` with the actual installation. Save it outside the source tree as `local.opt`:
 
