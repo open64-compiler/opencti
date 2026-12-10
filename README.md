@@ -4,17 +4,17 @@ OpenCTI runs compiler regression and application tests, stores their results, an
 
 ## Quickstart
 
-Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [H20 quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to run GEMM on H20 and review its results.
+Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [remote GPU quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to submit a GEMM test and review its results.
 
 For retained Open64 RISC-V GCC results and SSH-only verification, use the [RISC-V dashboard guide](doc/guide/riscv-regression.md). Tests remain visible in Submit tests even when the worker is unavailable.
 
-Already have a compiler and test suite? Follow the [CPU and H20 starter guide](doc/guide/web-dashboard-quickstart.md) to register one test per target, submit both from the browser, and find their results in the Run matrix.
+Already have a compiler and test suite? Follow the [CPU and GPU starter guide](doc/guide/web-dashboard-quickstart.md) to register one test per target, submit both from the browser, and find their results in the Run matrix.
 
 | Demo | Script | What it does |
 | --- | --- | --- |
 | Laptop dashboard | [`tools/setup-opencti`](tools/setup-opencti) | With `--demo --start`, opens **Submit tests** and the Run matrix. Practice with simulated runs using Git and Python on your laptop. |
 | Add_test | [`tools/add-test-demo`](tools/add-test-demo) | Previews and enrolls a sample C test in a disposable Git suite. Uses Git and Python on your laptop. |
-| Live H20 run | [`validation/h20-pilot/run-cti-test.sh`](validation/h20-pilot/run-cti-test.sh) | Stages and submits a test through the configured H20 reservation gateway, then saves its report. |
+| Remote GPU run | [`validation/h20-pilot/run-cti-test.sh`](validation/h20-pilot/run-cti-test.sh) | Stages and submits a test through the configured Slurm reservation gateway, then saves its report. |
 
 Run the laptop setup from this checkout.
 
@@ -82,12 +82,13 @@ Dashboard URLs, deployed paths and catalog settings are configured by each
 organization for its proprietary server or on-premises cloud; see the
 installation and debugging-session guides for the server and Mac settings.
 
-## H20 GPU reservations
+## GPU reservations with Slurm
 
 The reservation worker runs on an SSH-accessible Slurm submit host. Manual
 commands and Test Manager's JSON requests use the same API and per-user
 SQLite journal. Slurm queues accepted reservations and enforces exclusive
-node allocation and wall time.
+node allocation and wall time. The included pilot targets NVIDIA H20 with CUDA.
+Other GPU and toolchain profiles require qualification.
 
 - [Deployment and commands](tools/cti_reservation/README.md)
 - [Reservation API and Test Manager](validation/phase0/contracts/reservation-api.md)
