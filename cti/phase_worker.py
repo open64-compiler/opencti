@@ -283,7 +283,16 @@ def finish(root, report, capture_limit=8 * 1024 * 1024):
     publish('result.json', report)
 
 
-def main(cancellation=None, base_environment=None):
+def publish_progress(digest, events, name, state):
+    events.append({"phase": name, "state": state})
+    try:
+        publish("progress.json", {"recipe_sha256": digest, "events": events})
+    except OSError:
+        # Progress is advisory. The verified result and capture are written separately.
+        pass
+
+
+def main(cancellation=None, base_environment=None, *, live_progress=False):
     (OUT / 'started').mkdir()
     encoded = (IN / 'recipe.json').read_bytes()
     spec = json.loads(encoded)
@@ -321,6 +330,7 @@ def main(cancellation=None, base_environment=None):
         if phase['argv']:
             recipe(work, stem, phase)
     extra = {} if cancellation is None else {'cancellation': cancellation}
+    progress = []
     for phase in spec['phases']:
         name = phase['name']
         if cancellation is not None and cancellation():
@@ -338,6 +348,8 @@ def main(cancellation=None, base_environment=None):
         settings = dict(extra)
         if phase.get('compiler_phase') and spec.get('core_bytes'):
             settings.update(compiler_phase=True, core_bytes=spec['core_bytes'])
+        if live_progress:
+            publish_progress(report['recipe_sha256'], progress, name, 'running')
         started = time.monotonic_ns()
         for index, argv in enumerate(phase['argv']):
             steps.append(run_command(argv, name, work, env, phase['timeout'], index, **settings))
@@ -382,6 +394,8 @@ def main(cancellation=None, base_environment=None):
             observed['raw_comparator_tag'] = out.decode(errors='replace').strip()
         report['phases'].append(observed)
         publish('trace.json', report)
+        if live_progress:
+            publish_progress(report['recipe_sha256'], progress, name, disposition)
         if tag is not None:
             report.update(verdict='passed' if disposition == 'expected_rejection' else disposition, tag=tag)
             break
@@ -391,4 +405,4 @@ def main(cancellation=None, base_environment=None):
 
 
 if __name__ == '__main__':
-    main()
+    main(live_progress=True)

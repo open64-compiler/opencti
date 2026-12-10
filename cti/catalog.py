@@ -15,6 +15,7 @@ from .ingest import BINARY_LIMIT
 from .failure_analysis import active_rules, match_rule
 from .known_failures import PREFIX as KNOWN_FAILURE_PREFIX
 from .known_failures import update as update_known_failure
+from .native_progress import present_progress
 from .overview import comparison_snapshot
 from .presentation import run_presentation
 from .records import SHA256, StoreError, canonical, identity
@@ -104,6 +105,7 @@ class Catalog:
         self.manifests = {}
         self.baselines = {}
         self.session_keys = {}
+        self.native_progress = {}
         self.objects = {}
         self.replay = Replay(store, session_state)
         if records is None:
@@ -177,6 +179,8 @@ class Catalog:
                 if value.get("launch_comparison"):
                     view["launch_comparison"] = value["launch_comparison"]
                 self.session_keys[item_id] = value.get("session_attempt")
+                if "native_progress" in value:
+                    self.native_progress[item_id] = value["native_progress"]
             if kind == "phase":
                 view["attempt_id"] = identity("attempt", key[:4])
             self.items[kind][item_id] = view
@@ -286,11 +290,19 @@ class Catalog:
         run = self.lookup("run", identifier)
         attempts = [item for item in self.ordered["attempt"] if item["run_id"] == identifier]
         page = bounded(attempts, query)
+        finished_phases = defaultdict(list)
+        page_ids = {item["id"] for item in page["items"]}
+        for phase in self.ordered["phase"]:
+            if phase["attempt_id"] in page_ids:
+                finished_phases[phase["attempt_id"]].append(phase)
         for index, item in enumerate(page["items"]):
             attempt = item["id"]
             session = ((attempt in self.portable and self.replay.session_state is not None)
                        or (self.sessions and attempt in self.sessions.bindings and self.session_keys[attempt]))
-            page["items"][index] = {**item, "session_available": bool(
+            observed = sorted(finished_phases[attempt], key=lambda phase: phase.get("order", 0))
+            phase_progress = present_progress(self.native_progress.get(attempt), observed,
+                                             status=item.get("status"))
+            page["items"][index] = {**item, "phase_progress": phase_progress, "session_available": bool(
                 item.get("status") == "failed" and session and not self.unavailable_objects)}
         return {"run": run, "attempts": page, "total": len(attempts),
                 "counts": dict(Counter(item.get("status", "unknown") for item in attempts))}

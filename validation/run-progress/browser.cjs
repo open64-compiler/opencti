@@ -2,13 +2,19 @@ const assert = require("node:assert/strict");
 const {spawnSync} = require("node:child_process");
 const {chromium} = require(process.env.CTI_PLAYWRIGHT_MODULE || "../../web/node_modules/playwright-core");
 
-const [origin, image, sessionCLI, sessionRoot, screenshot] = process.argv.slice(2);
+const [origin, image, sessionCLI, sessionRoot, screenshot, mode] = process.argv.slice(2);
+const livePhases = mode === "phases";
 const first = "Regression/Progress/a_failure.c";
 const second = "Regression/Progress/b_slow.c";
 
 async function json(response) {
     assert.equal(response.status(), 200, await response.text());
     return (await response.json()).data;
+}
+
+function phaseState(page, name, state) {
+    return page.getByRole("row").filter({hasText: second}).getByRole("listitem")
+        .filter({has: page.getByText(name, {exact: true})}).getByText(state, {exact: true});
 }
 
 async function selectTest(page, name) {
@@ -24,7 +30,7 @@ async function selectTest(page, name) {
 (async () => {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CTI_CHROME_PATH});
     try {
-        const page = await browser.newPage({viewport: {width: 1280, height: 800}});
+        let page = await browser.newPage({viewport: {width: 1280, height: 800}});
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(origin + "/launch");
@@ -45,10 +51,20 @@ async function selectTest(page, name) {
         const progressURL = origin + "/run-progress?run=" + job.run_id;
         await page.waitForURL(progressURL);
         const progress = origin + "/v1/runs/" + job.run_id + "/progress";
+        if (livePhases) {
+            await phaseState(page, "Compile", "Running").waitFor({timeout: 45000});
+            await page.close();
+            page = await browser.newPage({viewport: {width: 1280, height: 800}});
+            page.on("pageerror", error => errors.push(error.message));
+            await page.goto(progressURL);
+            await phaseState(page, "Compile", "Running").waitFor();
+            await phaseState(page, "Run", "Running").waitFor();
+            assert(await phaseState(page, "Compile", "Passed").isVisible());
+        }
         const failed = page.getByRole("row").filter({hasText: first});
         const slow = page.getByRole("row").filter({hasText: second});
         await failed.getByText("DiffPgmOut", {exact: true}).waitFor({timeout: 45000});
-        await slow.getByText("Running", {exact: true}).waitFor();
+        await slow.locator("td").first().getByText("Running", {exact: true}).waitFor();
         await page.getByText("Running · 1 of 2 attempts finished", {exact: true}).waitFor();
         if (screenshot) await page.screenshot({path: screenshot, fullPage: true});
 
@@ -71,7 +87,7 @@ async function selectTest(page, name) {
         assert.equal(receipt.attempt_id, failedId);
         assert.equal(receipt.readiness.replay_ready, true);
         await failed.getByText("Debugging session ready.", {exact: false}).waitFor();
-        await slow.getByText("Running", {exact: true}).waitFor();
+        await slow.locator("td").first().getByText("Running", {exact: true}).waitFor();
         const replay = spawnSync(sessionCLI, ["--state-dir", sessionRoot, "phase", receipt.session_id, "compare"],
                                  {encoding: "utf8", timeout: 8000});
         assert.equal(replay.status, 1, replay.error?.message ?? replay.stdout + replay.stderr);
@@ -88,7 +104,11 @@ async function selectTest(page, name) {
         await page.unroute(progress + "?*");
         await page.reload();
         await failed.getByText("DiffPgmOut").waitFor();
-        await slow.getByText("Passed", {exact: true}).waitFor({timeout: 45000});
+        if (livePhases) {
+            await phaseState(page, "Compare", "Running").waitFor({timeout: 45000});
+            assert(await phaseState(page, "Run", "Passed").isVisible());
+        }
+        await slow.locator("td").first().getByText("Passed", {exact: true}).waitFor({timeout: 45000});
         await page.getByText("Completed · 2 of 2 attempts finished", {exact: true}).waitFor();
         assert.deepEqual(await json(await page.request.get(attemptURL + "/baseline")), before);
         assert.equal((await json(await page.request.get(progress))).total, 2);
@@ -99,6 +119,7 @@ async function selectTest(page, name) {
         console.log(JSON.stringify({selected_tests: [first, second],
             active_counts_when_replayed: after.counts, replay_compare_exit: replay.status,
             unchanged_baseline_sha256: before.original.sha256, recovered_after_interruption: true,
+            ...(livePhases && {observed_live_phases: ["compile", "run", "compare"], reopened_during_compile: true}),
             completed_counts: (await json(await page.request.get(progress))).counts}));
     } finally {
         await browser.close();

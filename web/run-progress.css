@@ -11,6 +11,9 @@
 .progress-status[data-state="passed"] { color: #186647; }
 .progress-status[data-state="failed"] { color: #9a2b39; }
 .progress-tag { display: block; color: var(--muted); font-size: .85rem; }
+.progress-phases { min-width: 10rem; margin: 0; padding: 0; list-style: none; }
+.progress-phases li { display: flex; justify-content: space-between; gap: .7rem; font-size: .86rem; }
+.progress-phases li + li { margin-top: .2rem; }
 .progress-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem .75rem; }
 .progress-session { display: block; max-width: 30rem; margin-top: .4rem; overflow-wrap: anywhere; white-space: normal; }
 .progress-session code { user-select: all; }
