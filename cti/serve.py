@@ -24,6 +24,7 @@ from .classic_schedules import ClassicSchedules
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
 from .dtm_dashboard import DtmDashboard
+from .dtm_provider import DtmQueue, TARGET as DTM
 from .execution_providers import ProviderRoutes, SshProvider, WebQueueProvider
 from .launch_h20 import H20Launch
 from .overview import query_options, render as render_overview
@@ -164,7 +165,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 launch_presets=(), h20_launch_config=None, demo_launch_state=None, legacy_url=None, riscv_worker_config=None,
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
                 classic_details=(), classic_artifact_roots=(), classic_launch=(),
-                dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False):
+                dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
+                dtm_provider_root=None):
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -179,6 +181,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     files = ClassicFiles(classic_artifact_roots, schedules, failures) if classic_artifact_roots else None
     failures.files = files
     launch_enabled = enable_launcher or demo_launch_state is not None
+    if dtm_provider_root is not None and (not enable_launcher or state_dir is None):
+        raise ValueError("The Java dTM provider requires --enable-launcher and --state-dir")
     if enable_launcher and demo_launch_state is not None:
         raise ValueError("Choose live submission or demo submission for this dashboard.")
     if open_replay_in_terminal and not enable_replay:
@@ -216,6 +220,12 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if riscv_worker_config is not None and catalog_only:
         raise ValueError('RISC-V execution configuration requires --enable-launcher or demo mode')
     root = store_root(state_dir)
+    dtm_queue = None
+    if dtm_provider_root is not None:
+        spool = store_root(dtm_provider_root)
+        if spool == root or root in spool.parents or spool in root.parents:
+            raise ValueError("Keep the Java dTM scheduler spool separate from the results store")
+        dtm_queue = DtmQueue(Store(root), spool)
     if classic_rerun:
         details.reruns = ClassicReruns(classic_rerun, details.paths, Store(root))
     sessions = None
@@ -260,6 +270,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         extra = store_root(Path(path))
         if extra in roots:
             raise ValueError("Each results store can appear once in All tests")
+        if dtm_queue and (extra == spool or extra in spool.parents or spool in extra.parents):
+            raise ValueError("Keep the Java dTM scheduler spool separate from every results store")
         roots.add(extra)
         extra_sessions = extra / "debug-sessions" if enable_replay else None
         sources.append((label.strip(), snapshot_loader(extra, session_state=extra_sessions,
@@ -332,11 +344,16 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                         recent = launcher.recent()
                         for provider in providers:
                             recent.extend(provider.recent())
-                        activity = render_activity(recent, submission)
+                        activity = render_activity(recent, submission, allow_dtm_cancel=dtm_queue is not None)
                     except (OSError, StoreError):
                         activity = '<p class="notice">Submission status unavailable; healthy results stores remain accessible.</p>'
                     content = content.replace("<!-- activity -->", activity)
                     content = content.replace("<!-- refresh -->", '<script src="/matrix-refresh.js" defer></script>')
+                if dtm_queue:
+                    policy = server.intent_policy
+                    content = content.replace("<!-- intent -->",
+                        f'<meta name="cti-browser-token" content="{policy.browser_token}">'
+                        f'<meta name="cti-browser-intent" content="{policy.browser_intent}">')
                 return html_page(render_matrix(content, sources, by_time=by_time, submission=submission))
 
             return Route(read=matrix_page)
@@ -461,16 +478,19 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if ROOT in config.resolve().parents:
                     raise ValueError("H20 launch configuration must be outside the checkout")
                 h20 = H20Launch(config)
-                if h20.machines.keys() & {provider.machine_id for provider in providers}:
+                reserved = {provider.machine_id for provider in providers} | ({DTM} if dtm_queue else set())
+                if h20.machines.keys() & reserved:
                     raise ValueError("Execution providers must have distinct target machine IDs")
             if demo_launch_state is not None:
                 launcher = TestLauncher(ROOT, Store(demo_root), stores, {}, demo=True, result_prefix=demo_prefix, providers=providers, inventory_sources=sources)
             else:
-                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers, catalog_only=catalog_only, inventory_sources=sources)
+                launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers,
+                                        catalog_only=catalog_only, inventory_sources=sources, dtm=dtm_queue)
             execution = ProviderRoutes([
                 WebQueueProvider("local-docker", "local", launcher),
                 SshProvider(providers[0], catalog_only),
                 WebQueueProvider("slurm", "h20", launcher),
+                *([WebQueueProvider(DTM, DTM, launcher)] if dtm_queue else []),
             ])
             previous_close = server.on_close
 
@@ -524,6 +544,7 @@ def main():
                         help="bind a registered Classic schedule to a local native plan, repeatable")
     parser.add_argument("--dtm-pilot-spool", type=Path, help="private spool for an isolated Linux dTM pilot")
     parser.add_argument("--dtm-pilot-port", type=int, help="loopback port of that Java scheduler")
+    parser.add_argument("--dtm-provider-root", type=Path, help="private spool for the local Java dTM execution provider")
     parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
                         help="register a read-only Classic per-test details archive, repeatable")
     parser.add_argument("--classic-rerun", action="append", default=[], metavar="NAME=CASE_ID=ATTEMPT_ID",
@@ -561,7 +582,8 @@ def main():
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
                              dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
-                             classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion)
+                             classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion,
+                             dtm_provider_root=args.dtm_provider_root)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

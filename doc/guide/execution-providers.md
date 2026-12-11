@@ -2,14 +2,15 @@
 
 [Documentation home](index.md)
 
-Local Docker, SSH and Slurm expose the same lifecycle operations through
+Local Docker, SSH, Slurm, and Java dTM expose the same lifecycle operations through
 `/v1/execution-providers`. Each provider still uses its existing durable
 controller, job identities and retained artifacts. The shared interface
 presents those jobs consistently. Test discovery and the eligibility of an
 individual case stay in the [test catalog](test-catalog.md).
 
 The provider IDs are `local-docker`, `ssh` for RISC-V SSH, and `slurm` for
-the H20 deployment. These are interface IDs. In a submission, `machine`
+the H20 deployment. The opt-in local ARM64 [Java dTM provider](dtm-native-provider.md)
+uses `java-dtm`. These are interface IDs. In a submission, `machine`
 is the actual target ID from that provider's capabilities, such as `local`,
 `riscv-ssh`, or a site-configured Slurm machine.
 
@@ -58,6 +59,11 @@ evidence. **Slurm** withdraws an undispatched child in the queue or sends
 cancellation for the known reservation. The remote controller continues
 reconciliation and collection. A cancellation request may race with a job
 that finishes first. Keep querying until the controller records the outcome.
+
+**Java dTM** queues the child job in the isolated Java scheduler and runs qualified
+plans through the native Local Docker harness. Its scheduler task ID is returned
+in `scheduler_job`. Java cancels a pending task or signals the Python controller
+to stop the running plan and preserve available evidence.
 
 **RISC-V SSH** advertises cancellation as unsupported. The current worker
 gateway does not acknowledge a durable cancellation request. The common

@@ -143,6 +143,8 @@ def activity_row(job):
     target = job["machine"]
     if job["slurm_job"]:
         target += " · Slurm " + job["slurm_job"]
+    elif job.get("scheduler_job"):
+        target += " · dTM task " + job["scheduler_job"]
     text = ", ".join(job["tests"])
     results = "—"
     if job["results"]:
@@ -155,7 +157,7 @@ def activity_row(job):
             f'<td>{escape(target)}</td><td>{escape(status)}{error}</td><td>{results}</td></tr>')
 
 
-def render_activity(jobs, submission):
+def render_activity(jobs, submission, *, allow_dtm_cancel=False):
     if submission:
         selected = [job for job in jobs if job["id"] == submission]
     else:
@@ -168,7 +170,13 @@ def render_activity(jobs, submission):
         heading = "Submitted runs"
     refresh = ' data-refresh="true"' if any(job["state"] in ACTIVE for job in selected) else ""
     rows = "".join(activity_row(job) for job in selected)
-    return (f'<section class="panel matrix-activity"{refresh}><div class="panel-head"><h2>{heading}</h2></div>'
+    actions = ""
+    if allow_dtm_cancel and submission and any(
+            job.get("target") == "java-dtm" and job["state"] in ACTIVE
+            and not job.get("cancel_requested") for job in selected):
+        actions = (f'<button type="button" data-dtm-cancel="{escape(submission, quote=True)}">'
+                   'Cancel submission</button><span role="status" data-cancel-status></span>')
+    return (f'<section class="panel matrix-activity"{refresh}><div class="panel-head"><h2>{heading}</h2>{actions}</div>'
             '<div class="table-scroll"><table class="run-matrix"><thead><tr>'
             '<th scope="col">Compiler and tests</th><th scope="col">Worker</th><th scope="col">Status</th>'
             f'<th scope="col">Run</th></tr></thead><tbody>{rows}</tbody></table></div></section>')

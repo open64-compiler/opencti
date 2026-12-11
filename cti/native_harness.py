@@ -423,11 +423,13 @@ class NativeHarness:
 
 
 def execute(store, run_key):
-    with (store.root / ".native-harness.lock").open("a") as lock:
+    if not RUN_KEY.fullmatch(run_key):
+        fail("invalid_run_key", "Use the key of a prepared native run")
+    with (store.root / (".native-harness-" + run_key + ".lock")).open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            fail("native_controller_busy", "The store already has an active native controller")
+            fail("native_controller_busy", "This run already has an active native controller")
         record = get_run(store.records(), run_key)
         return NativeHarness(store, retained_plan(store, record["data"]["native_plan_id"])).run(run_key)
 

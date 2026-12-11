@@ -30,6 +30,10 @@ Use the plan ID from the resolver. Omit `--native-only` for a DSL manifest or qu
 
 Use **Optimization** and **Extra compiler flags** for overrides supported by the selected native regression, application, or CUDA recipe. Native application wrappers receive the flags through their existing make contract. The local flag field accepts debug and common optimization toggles such as `-g` and `-fno-inline`. DSL and script recipes use their pinned commands. Resolve additional plans and give them different preset names to select those options in the browser.
 
+## Java dTM on local ARM64 Docker
+
+Follow the [Java dTM provider guide](../../doc/guide/dtm-native-provider.md) to start the isolated scheduler and enable the target. Register the same approved ARM64 regression packets as for Local Docker. The Run matrix links the dTM submission to its native result, cancellation, and replay actions.
+
 ## H20 target machines
 
 Use the deployed SSH gateway with an approved Slurm profile and shared staging path. Give each machine its own name and a profile whose Slurm `node` setting pins the intended worker. The allocation checks the Slurm node name, eight NVIDIA H20 GPUs, and their CUDA capability before running the workload. Separate profiles can use one shared submit host.
