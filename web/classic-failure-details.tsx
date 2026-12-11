@@ -1,12 +1,13 @@
 import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
+import {BaselinePromotionReview} from "./classic-promotion";
 
 type Artifact = {name: string; role: string; status: string; size: number; preview: string | null; download: string | null};
 type CaseDetails = {test: string; type: string; diagnostic: string; log: string; log_sha256: string;
                     view: string; work_dir: string; options: string; host: string; cores: string[];
                     core_limit: boolean; notice: string; artifacts: Artifact[]; classic: string | null; terminal: string | null;
                     current_log: boolean; classic_log: string | null; native_log: string | null; back: string;
-                    rerun: {href: string | null; error: string | null} | null};
+                    rerun: {href: string | null; error: string | null} | null; baseline_promotion: boolean; batch_promotion: boolean};
 type Preview = {binary: boolean; truncated: boolean; head: string; tail: string};
 const query = new URLSearchParams(location.search);
 const schedule = query.get("schedule") ?? "";
@@ -74,6 +75,21 @@ function ArtifactPanel({item, id, open, toggle}: {item: Artifact; id: string; op
     </section>;
 }
 
+function BaselinePromotion() {
+    const [opened, setOpened] = useState(false);
+    const endpoint = `/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}/baseline-promotion`;
+    return <section className="panel classic-file classic-promotion" aria-label="Baseline promotion">
+        <div className="panel-head">
+            <button type="button" aria-expanded={opened} aria-controls="promotion-body" onClick={() => setOpened(!opened)}>
+                Review baseline promotion
+            </button>
+        </div>
+        {opened && <div className="classic-file-body" id="promotion-body">
+            <BaselinePromotionReview endpoint={endpoint}/>
+        </div>}
+    </section>;
+}
+
 function Details({data}: {data: CaseDetails}) {
     const seen = new Set<string>();
     const files = data.artifacts.map((item, index) => {
@@ -103,6 +119,9 @@ function Details({data}: {data: CaseDetails}) {
                 <a href={data.back}>Back to failures</a>
                 {data.terminal && <a href={data.terminal}>Open in Terminal</a>}
                 {data.rerun?.href && <a href={data.rerun.href}>Review linked native rerun</a>}
+                {data.batch_promotion && <a href={`/classic-failures?${new URLSearchParams({schedule, promotion: identifier})}#baseline-promotions`}>
+                    Review multiple baselines
+                </a>}
                 {data.classic && <a href={data.classic}>Open Classic details</a>}
                 {data.native_log ? <a href={data.native_log}>Open run log</a>
                     : data.classic_log && <a href={data.classic_log}>Open Classic run log</a>}
@@ -134,6 +153,7 @@ function Details({data}: {data: CaseDetails}) {
                 })}
             </nav>
         </section>
+        {data.baseline_promotion && <BaselinePromotion/>}
         {files.map(({item, anchor}) => <ArtifactPanel key={anchor} id={anchor} item={item}
             open={Boolean(opened[anchor])} toggle={() => setOpened({...opened, [anchor]: !opened[anchor]})}/>)}
     </>;

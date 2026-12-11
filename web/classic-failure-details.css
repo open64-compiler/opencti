@@ -17,3 +17,7 @@
 .classic-file-body p { margin: .5rem 0; }
 .classic-core-list { margin: 0; padding-left: 1.15rem; }
 .classic-diagnostic { white-space: pre-wrap; }
+.classic-promotion form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.classic-promotion input { font: inherit; border: 1px solid #9eb1c0; border-radius: .33rem; padding: .35rem .55rem; }
+.classic-promotion summary { cursor: pointer; overflow-wrap: anywhere; padding: .5rem 0; }
+.classic-promotion .classic-detail-links { margin-left: 0; }

@@ -1,0 +1,14 @@
+{
+  "platform": "linux/arm64",
+  "classic_reference": "cffc628",
+  "verdicts": {
+    "pair.result": "SuccessExec",
+    "standalone.result": "SuccessExec"
+  },
+  "component_tests_excluded": true,
+  "classic_token_grammar_matched": true,
+  "empty_list_matched": true,
+  "missing_file_diagnostic_and_exit_matched": true,
+  "failed_helper_discarded_and_fell_back": true,
+  "input_fixture_unchanged": true
+}

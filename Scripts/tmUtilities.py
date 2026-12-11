@@ -21,6 +21,7 @@
 # ====================================================================
 """Byte-oriented file operations used by the stock Test Manager."""
 
+import os
 from pathlib import Path
 import re
 import sys
@@ -44,12 +45,39 @@ def count_tests(workdir):
     return str(count).encode("ascii")
 
 
+COMPLETED_TASK = re.compile(rb"Task Completed\([0-9]+, [0-9]+, [0-9]+, ([0-9]+)\) [0-9]+:[0-9]+:(\S+) on \S+$")
+
+
+def sort_units(log, units):
+    # Keep the Classic 10000-second sentinel and its historical index
+    # calculation, including the lower-than-median choice for odd samples.
+    elapsed = {unit: [10000] for unit in units}
+    try:
+        with log.open("rb") as stream:
+            for line in stream:
+                match = COMPLETED_TASK.search(line)
+                if match and match[2] in elapsed:
+                    elapsed[match[2]].append(int(match[1]))
+    except FileNotFoundError:
+        # A new installation may have no timing history yet.
+        pass
+    scores = {}
+    for unit, times in elapsed.items():
+        times.sort()
+        scores[unit] = times[max(0, len(times) // 2 - 1)]
+    # Perl's hash order varied on ties. Keep the input selection order.
+    return b"\n".join(sorted(elapsed, key=scores.__getitem__, reverse=True))
+
+
 def main(argv):
     operations = {"single-line": single_line, "count-tests": count_tests}
-    if len(argv) != 2 or argv[0] not in operations:
-        return 2
     try:
-        result = operations[argv[0]](Path(argv[1]))
+        if len(argv) >= 2 and argv[0] == "sort-units":
+            result = sort_units(Path(argv[1]), list(map(os.fsencode, argv[2:])))
+        elif len(argv) == 2 and argv[0] in operations:
+            result = operations[argv[0]](Path(argv[1]))
+        else:
+            return 2
     except (OSError, ValueError):
         return 1
     sys.stdout.buffer.write(result)

@@ -30,8 +30,13 @@ use vars qw( @ISA @EXPORT $VERSION );
 $VERSION = "1.00";
 
 use FindBin;
+use File::Basename qw(dirname);
+use File::Spec;
 use lib "$FindBin::Bin/lib";
 use cti_error;
+use invokeScript qw(readPythonOutput);
+
+my $PYTHON_READER = File::Spec->rel2abs(File::Spec->catfile(dirname(__FILE__), "read_list_file.py"));
 
 # Subroutine: readListFile
 #
@@ -44,6 +49,10 @@ use cti_error;
 sub readListFile 
 {
   my $filepath = shift;
+  my $converted = readPythonOutput($PYTHON_READER, $filepath);
+  return split(/\n/, $converted) if defined($converted);
+
+  # An unavailable helper uses the Classic reader, including its error path.
   my @test_list = ();
 
   local *LISTF;

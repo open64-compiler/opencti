@@ -31,6 +31,10 @@ MANIFEST_LIMIT = 512 * 1024
 EXTENSIONS = ("list", "z", "cm", "cpp", "gr", "r0", "gm", "gc", "rd")
 SPECIAL_FILES = {"real_hardware.out", "time.out", "compare.results"}
 STATUSES = {"saved", "missing", "outside_roots", "unreadable", "too_large"}
+COMPARISON_FAILURES = {
+    "OUTPUT DIFFERENCE FAILURES": ("DiffPgmOut", "out"),
+    "COMPILER or LINKER DIFFERENCE FAILURES": ("DiagnosticMismatch", "err"),
+}
 
 
 def case_id(log, digest, test):
@@ -339,49 +343,55 @@ class ClassicReruns:
             name, case, attempt = parts
             self.attempts[name, case] = attempt
 
-    def verify(self, pack, record, native):
+    def verify(self, pack, record, native, rows=None):
         # The saved case, not the live weekday slot, supplies identity and originals.
         log = artifact_bytes(pack, record["artifacts"][0]).decode("utf-8", errors="replace")
         test_id = record["test"]
-        if (record["type"] != "OUTPUT DIFFERENCE FAILURES"
-                or summary_failures(log).get(test_id) != record["type"]):
-            raise ValueError("Expected a saved output difference")
-        rows = self.store.records()
+        comparison = COMPARISON_FAILURES.get(record["type"])
+        if comparison is None or summary_failures(log).get(test_id) != record["type"]:
+            raise ValueError("Expected a saved comparison difference")
+        tag, suffix = comparison
+        if rows is None:
+            rows = self.store.records()
         attempt = next((row for row in reversed(rows) if row["kind"] == "attempt"
                         and identity("attempt", row["key"]) == native), None)
         if (not attempt or attempt["key"][2] != test_id or attempt["data"].get("status") != "failed"
-                or attempt["data"].get("raw_tag") != "DiffPgmOut"):
-            raise ValueError("Expected a matching native output difference")
+                or attempt["data"].get("raw_tag") != tag):
+            raise ValueError("Expected a matching native comparison difference")
         saved = attempt["data"]
         plan = retained_plan(self.store, saved.get("native_plan_id"), rows)
         require_runnable(plan)
         test = next((test for test in plan["tests"] if test["id"] == test_id), None)
         replay = saved.get("native_replay", {})
+        source_name = Path(test_id).name
+        master_name = f"{Path(source_name).stem}.{suffix}.master"
+        work_master = master_name if suffix == "err" else None
         if (not test or not isinstance(replay, dict) or plan.get("options_reader") != NATIVE_OPTIONS or plan.get("compile_profile")
                 or test.get("driver", "regression") != "regression" or len(test.get("sources", ())) != 1
                 or not valid_digest(replay.get("baseline_sha256")) or not replay.get("baseline_path")
-                or replay.get("baseline_workfile") or replay.get("inputs_sha256") != plan["inputs_sha256"]):
-            raise ValueError("Expected a native regression plan with a saved output master")
-        source_name = Path(test_id).name
+                or replay.get("baseline_workfile") != work_master or replay.get("inputs_sha256") != plan["inputs_sha256"]):
+            raise ValueError("Expected a native regression plan with a saved comparison master")
         source_path = test["sources"][0]["path"]
         original = self.store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
         entries = archive_entries(original, allow_links=True)
         baseline = self.store.read_object(replay["baseline_sha256"], max_bytes=ARTIFACT_LIMIT)
         if (Path(source_path).name != source_name
                 or saved_source(pack, record, source_name) != file_bytes(entries, source_path)
-                or saved_source(pack, record, Path(source_name).stem + ".out.master") != baseline
+                or saved_source(pack, record, master_name) != baseline
                 or file_bytes(entries, replay["baseline_path"]) != baseline):
             raise ValueError("The saved Classic source or master differs from the native inputs")
-        return "/?" + urlencode({"run": identity("run", attempt["key"][:2])}) + "#attempt-" + native
+        return attempt, test, entries, baseline
 
     def view(self, name, case, pack, record):
         attempt = self.attempts.get((name, case))
         if not attempt:
             return None
         try:
-            return {"href": self.verify(pack, record, attempt), "error": None}
+            row, _, _, _ = self.verify(pack, record, attempt)
+            href = "/?" + urlencode({"run": identity("run", row["key"][:2])}) + "#attempt-" + attempt
+            return {"href": href, "error": None}
         except (ValueError, OSError, RecursionError, TarError):
-            return {"href": None, "error": "The linked native attempt or matching saved source and output master could not be verified."}
+            return {"href": None, "error": "The linked native attempt or matching saved source and master could not be verified."}
 
 
 class ClassicDetails:
@@ -389,6 +399,7 @@ class ClassicDetails:
         self.paths = {}
         self.failures = failures
         self.reruns = None
+        self.promotion = None
         for spec in registrations:
             name, separator, value = spec.partition("=")
             if not separator or not NAME.fullmatch(name) or name not in failures.paths or name in self.paths:
@@ -409,23 +420,49 @@ class ClassicDetails:
                 return "/classic-failure-details?" + urlencode({"schedule": name, "case": identifier})
         return None
 
+    def batch_promotion_enabled(self, name):
+        return bool(self.promotion and sum(schedule == name for schedule, _ in self.reruns.attempts) >= 2)
+
+    def captured_case(self, name, identifier):
+        schedule = self.failures.schedules.schedules[name]
+        try:
+            return manifest_for(self.paths[name], identifier, schedule)
+        except FileNotFoundError as exc:
+            raise APIError(404, "classic_case_not_found", "This Classic case was not captured in the registered archive.") from exc
+        except (OSError, ValueError, RecursionError) as exc:
+            raise APIError(503, "classic_case_unavailable", "The Classic case archive could not be verified.") from exc
+
     def resolve(self, path, query):
-        match = re.fullmatch(r"/v1/classic-details/([a-zA-Z0-9_-]{1,64})/([0-9a-f]{64})(?:/artifacts/([0-9]{1,3})(/download)?)?", path)
+        batch = re.fullmatch(r"/v1/classic-details/([a-zA-Z0-9_-]{1,64})/baseline-promotions", path)
+        if batch and self.promotion and batch[1] in self.paths:
+            if query:
+                raise APIError(400, "invalid_classic_details_request",
+                               "This route accepts only a registered schedule identifier.")
+            name = batch[1]
+            pack = self.paths[name]
+            schedule = self.failures.schedules.schedules[name]
+            return Route(read=lambda: self.promotion.candidates(name, pack, schedule),
+                         write=lambda request: self.promotion.preview_batch(
+                             name, pack, lambda identifier: self.captured_case(name, identifier), request),
+                         json_body=True)
+        match = re.fullmatch(r"/v1/classic-details/([a-zA-Z0-9_-]{1,64})/([0-9a-f]{64})"
+                             r"(?:/artifacts/([0-9]{1,3})(/download)?|(/baseline-promotion))?", path)
         if not match or match[1] not in self.paths:
             return None
         if query:
             raise APIError(400, "invalid_classic_details_request", "This route accepts only registered case and artifact identifiers.")
-        name, identifier, index, download = match.groups()
+        name, identifier, index, download, promote = match.groups()
         pack = self.paths[name]
 
+        if promote:
+            if self.promotion is None:
+                return None
+            return Route(write=lambda request: self.promotion.preview(name, identifier, pack,
+                                                                      self.captured_case(name, identifier), request),
+                         json_body=True)
+
         def read():
-            schedule = self.failures.schedules.schedules[name]
-            try:
-                record = manifest_for(pack, identifier, schedule)
-            except FileNotFoundError as exc:
-                raise APIError(404, "classic_case_not_found", "This Classic case was not captured in the registered archive.") from exc
-            except (OSError, ValueError, RecursionError) as exc:
-                raise APIError(503, "classic_case_unavailable", "The Classic case archive could not be verified.") from exc
+            record = self.captured_case(name, identifier)
             if index is not None:
                 return self.artifact(pack, record, int(index), bool(download))
             return self.view(name, identifier, pack, record)
@@ -472,7 +509,8 @@ class ClassicDetails:
         return {**record, "current_log": current, "classic": classic, "classic_log": classic_log,
                 "native_log": self.failures.files.href(name, "log", log) if current and self.failures.files else None,
                 "terminal": terminal_link(saved[1]) if saved and saved[0] == expected else None,
-                "rerun": rerun,
+                "rerun": rerun, "baseline_promotion": bool(self.promotion and rerun and rerun["href"]),
+                "batch_promotion": self.batch_promotion_enabled(name),
                 "back": "/classic-failures?" + urlencode({"schedule": name, "known_failures": 1})}
 
 

@@ -144,7 +144,7 @@ def after(change):
     return {"sha256": change["after_sha256"], "mode": change["mode"]}
 
 
-def reviewed_changes(root, draft):
+def reviewed_changes(root, draft, *, promotion=None):
     if not isinstance(draft, dict) or set(draft) != {"backend", "family", "unit", "base_revision", "changes"}:
         invalid("Drafts require backend, family, unit, base_revision and changes")
     if draft["backend"] == "svn":
@@ -152,22 +152,29 @@ def reviewed_changes(root, draft):
     if draft["backend"] != "git" or not isinstance(draft["family"], str) or draft["family"] not in FAMILY:
         invalid("Expected Git authority and a supported test family")
     unit = checked_path(draft["unit"])
-    if len(unit.parts) < 2 or unit.parts[0] != FAMILY[draft["family"]]:
+    batch = promotion is not None and "cases" in promotion
+    if (batch and (draft["family"] != "regression" or str(unit) != FAMILY["regression"])
+            or not batch and (len(unit.parts) < 2 or unit.parts[0] != FAMILY[draft["family"]])):
         invalid("The unit must be within its Git-owned test family")
     if not isinstance(draft["base_revision"], str) or not REV.fullmatch(draft["base_revision"]):
         invalid("Pin the full reviewed Git revision")
     if not isinstance(draft["changes"], list) or not 1 <= len(draft["changes"]) <= 32:
         invalid("Review 1–32 owned files per transaction")
     base = PurePosixPath("cti_groups") / unit
+    masters = {case["master_path"] for case in promotion["cases"]} if batch else None
+    if batch and (len(masters) != len(draft["changes"])
+                  or masters != {row.get("path") for row in draft["changes"] if isinstance(row, dict)}):
+        invalid("Every batch change must match one verified promotion master")
     changes, seen = [], set()
     for row in draft["changes"]:
         if not isinstance(row, dict) or set(row) != {"role", "path", "before_sha256", "mode", "content_base64"}:
             invalid("Each change requires role, path, before_sha256, mode and content_base64")
         dest = checked_path(row["path"])
         role = row["role"]
-        allowed = {"source": base / "Src" in dest.parents, "master": base / "Masters" in dest.parents,
-                   "settings": dest == base / "tmconfig", "parent_enrollment": dest == base.parent / "tmconfig"}
-        if not isinstance(role, str) or role not in ORDER or not allowed[role] or str(dest).casefold() in seen:
+        allowed = ({"master": str(dest) in masters} if batch else
+                   {"source": base / "Src" in dest.parents, "master": base / "Masters" in dest.parents,
+                    "settings": dest == base / "tmconfig", "parent_enrollment": dest == base.parent / "tmconfig"})
+        if not isinstance(role, str) or not allowed.get(role) or str(dest).casefold() in seen:
             invalid(f"The {role!r} change does not own {dest} or aliases another path")
         seen.add(str(dest).casefold())
         mode = row["mode"]
@@ -197,6 +204,17 @@ def reviewed_changes(root, draft):
 
 def owned_hashes(plan):
     return [{"path": row["path"], "before": row["before"], "after": after(row)} for row in plan["changes"]]
+
+
+def promotion_cases(plan):
+    promotion = plan.get("promotion")
+    return promotion.get("cases", [promotion]) if promotion else ()
+
+
+def promotion_inputs(case):
+    yield "source", case["source_path"], case["source_before"]
+    for item in case.get("filters", ()):
+        yield "filter", item["path"], {"sha256": item["sha256"], "mode": item["mode"]}
 
 
 def public_review(plan_id, plan, state):
@@ -272,6 +290,11 @@ class Adoption:
         for change in plan["changes"]:
             if current(self.checkout, change["path"]) != change["before"]:
                 conflict("precondition_changed", f"Active checkout changed at {change['path']}")
+        for case in promotion_cases(plan):
+            for role, path, before in promotion_inputs(case):
+                actual, _ = git_file(self.checkout, plan["base_revision"], path)
+                if actual != before or current(self.checkout, path) != actual:
+                    conflict("precondition_changed", f"Git {role} differs from the captured test at {path}")
 
     def preview(self, request):
         if set(request) != {"draft"} or not isinstance(request["draft"], str) or not DRAFT.fullmatch(request["draft"]):
@@ -280,13 +303,24 @@ class Adoption:
             draft = private_json(self.drafts / (request["draft"] + ".json"), MAX_PLAN)
         except (OSError, ValueError) as exc:
             raise APIError(400, "invalid_adoption", "The private draft is unavailable") from exc
+        return self.prepare(draft)
+
+    def prepare(self, draft, *, promotion=None):
+        """Persist the exact review from a private draft or server-derived promotion."""
         with self.locked():
             if not isinstance(draft, dict):
                 invalid("Expected a reviewed draft object")
             if draft.get("base_revision") != self.head():
                 conflict("precondition_changed", "The draft is pinned to a different Git HEAD")
             plan = {"schema": SCHEMA, "backend": "git", "family": draft.get("family"), "unit": draft.get("unit"),
-                    "base_revision": draft["base_revision"], "changes": reviewed_changes(self.checkout, draft)}
+                    "base_revision": draft["base_revision"],
+                    "changes": reviewed_changes(self.checkout, draft, promotion=promotion)}
+            if promotion is not None:
+                if any(entry["before"] is None or entry["before"]["mode"] != entry["mode"]
+                       for entry in plan["changes"]):
+                    conflict("precondition_changed", "The Git master mode differs from the captured master.")
+                plan["promotion"] = promotion
+                self.check_active(plan)
             encoded = canonical(plan)
             if len(encoded) > MAX_PLAN:
                 invalid("The review exceeds the local size limit")
@@ -415,6 +449,13 @@ class Adoption:
         stage = self.select(plan_id)
         path, _, _, _ = self.paths(plan_id)
         plan = stored(path, plan_id)
+        for case in promotion_cases(plan):
+            for role, path, before in promotion_inputs(case):
+                name = "groups/" + path.removeprefix("cti_groups/")
+                entry = entries.get(name)
+                if (entry is None or entry.data is None or entry.link is not None
+                        or {"sha256": sha256(entry.data), "mode": 0o755 if entry.mode & 0o100 else 0o644} != before):
+                    conflict("precondition_changed", f"The packet {role} differs from the captured test at {name}")
         output = dict(entries)
         for change in plan["changes"]:
             name = change["path"]
@@ -428,6 +469,27 @@ class Adoption:
                 conflict("staging_conflict", f"The selected generation changed at {name}")
             output[packet_path] = Entry(change["mode"], raw)
         return output
+
+    def check_promotion_comparisons(self, plan_id, tests):
+        """Keep the reviewed comparison for affected tests selected in a new plan."""
+        plan = stored(self.paths(plan_id)[0], plan_id)
+        reviewed = {case["test"]: case for case in promotion_cases(plan)}
+        for test in tests:
+            name = test["id"]
+            case = reviewed.get(name, {})
+            extension = test.get("regression_extension", {})
+            if filters := case.get("filters"):
+                required = [PurePosixPath(item["path"]).name for item in filters]
+                if extension.get("output_filters") != required:
+                    conflict("precondition_changed", f"The ordered output filters differ from the reviewed comparison for {name}")
+            if diagnostic := case.get("diagnostic"):
+                source = "groups/" + case["source_path"].removeprefix("cti_groups/")
+                if (extension.get("diagnostic") != diagnostic
+                        or set(extension) - {"diagnostic", "allow_overrides", "tools"}
+                        or test.get("driver", "regression") != "regression"
+                        or [entry["path"] for entry in test["sources"]] != [source]
+                        or test.get("auxiliary")):
+                    conflict("precondition_changed", f"The qualified diagnostic comparison differs from the reviewed master for {name}")
 
     def rollback(self, plan_id):
         """Withdraw readiness and keep published generation bytes for existing readers."""

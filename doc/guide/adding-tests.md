@@ -62,11 +62,15 @@ For multi-source tests, create `Src/<name>.list` listing source files, or a unit
 joined: first.c second.c
 ```
 
-Inspect [readListFile.pm](../../Scripts/drivers/lib/readListFile.pm) for list syntax. [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) prevents these component sources from also running as independent tests.
+For Classic `Src/*.list` files, separate filenames with spaces and start comments with `#` in the first column. Tabs within a field do not introduce another filename. The driver prefers the [Python list reader](../../Scripts/drivers/lib/read_list_file.py) and retains the Perl fallback on older installations. [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) prevents listed components from also running as independent tests. [Isolated verification](../../validation/classic-multisource-list/README.md)
 
-Master names start with the test base name and the configured suffix (`out` or `err` by default). `RUNTIME_OUTPUT_QUALIFIERS` and `ERROR_OUTPUT_QUALIFIERS` can insert option values into the name. [locateMaster.pm](../../Scripts/drivers/lib/locateMaster.pm) defines the lookup order and the special Fortran handling of the `COMPILER_VERSION` qualifier.
+Master names start with the test base name and the configured suffix (`out` or `err` by default). `RUNTIME_OUTPUT_QUALIFIERS` and `ERROR_OUTPUT_QUALIFIERS` insert nonempty option values in the order listed. Fortran skips the `COMPILER_VERSION` qualifier. The Classic comparison script generator uses the first matching file along `MASTER_FILE_PATH`, with relative paths resolved from the unit's `Src` directory. It prefers the [Python lookup](../../Scripts/drivers/lib/locate_master.py) and retains the Perl fallback for older installations and Classic diagnostics. [Isolated verification](../../validation/classic-master-lookup/README.md)
 
 Use `SELECTIONS` for the unit and `TESTS` for a specific test filename. Run locally with `CLEAN=false`, inspect compile/link/run commands, and confirm that the intended failure or output comparison is exercised before adding it to broad selections.
+
+## Classic script-suite selection
+
+For a Classic unit using `script-driver.pl`, the configured collection hook supplies the initial case list. `TESTS` selects literal case names. `SKIP_SELECTIONS` then excludes exact `unit/case` names. Both settings take whitespace-separated names. Filtering retains the driver's collected order for enumeration and execution. The driver prefers the [Python selector](../../Scripts/drivers/lib/refine_test_list.py) and retains the Perl fallback for older deployments. [Isolated parity check](../../validation/classic-script-selection/README.md)
 
 ## Application wrapper contract
 

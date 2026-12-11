@@ -1,0 +1,18 @@
+{
+  "archive_and_original_manifest_unchanged": true,
+  "authorization_and_server_derived_path_required": true,
+  "changed_reason_cannot_stage_stale_review": true,
+  "different_master_and_actual_blocked": true,
+  "git_head_and_checkout_unchanged": true,
+  "new_plan_passed_with_promoted_master": true,
+  "opt_in_required": true,
+  "original_plan_reproduced_mismatch": true,
+  "pinned_new_plan_survived_withdrawal": true,
+  "platform": "linux/arm64",
+  "preview_required": true,
+  "promotion_did_not_write_results": true,
+  "raw_output_of_filtered_comparison_blocked": true,
+  "reviewed_generation_reopened": true,
+  "reviewer_and_reason_preserved": true,
+  "stale_source_and_edited_baseline_blocked": true
+}

@@ -28,7 +28,7 @@ UNIT = PROGRESS["UNIT"]
 TEST = UNIT + "/a_failure.c"
 
 
-def classic_fixture(root, packet):
+def classic_fixture(root, packet, actual=None, *, filtered_control=False):
     classic, archive = root / "classic", root / "archive"
     options_root = classic / "options"
     options_root.mkdir(parents=True)
@@ -37,7 +37,12 @@ def classic_fixture(root, packet):
     rows, ids = [], []
     master = packet[f"groups/{UNIT}/Masters/a_failure.out"].data
     source = packet[f"groups/{UNIT}/Src/a_failure.c"].data
-    for name, baseline in (("matching", master), ("different", b"different approved output\n")):
+    fixtures = [("matching", master, actual), ("different-master", b"different approved output\n", actual)]
+    if actual is not None:
+        fixtures.append(("different-actual", master, b"unrelated Classic output\n"))
+    if filtered_control:
+        fixtures.append(("filtered-control", master, actual))
+    for name, baseline, observed in fixtures:
         base = classic / name
         sources = base / "src"
         sources.mkdir(parents=True)
@@ -49,6 +54,8 @@ def classic_fixture(root, packet):
         (work / "TMEnv").write_text('export EXT_TO_FE="c:cc"\n')
         (unit / "a_failure.c").symlink_to(sources / "a_failure.c")
         (unit / "a_failure.out.master").symlink_to(sources / "baseline")
+        if observed is not None:
+            (unit / "a_failure.out").write_bytes(observed)
         (unit / "a_failure.out.diff").write_text("< actual\n> original baseline\n")
         log_template = base / "DAY" / "summary.log"
         log = base / "fri" / "summary.log"
@@ -61,10 +68,10 @@ def classic_fixture(root, packet):
     definition.write_text(json.dumps({"schema": "opencti.classic-definition/v1", "rows": rows}))
     schedule, failures = root / "schedule.json", root / "failures.json"
     definition, snapshot = initialize(definition, root, ROOT / "conf/TestResultTypes.conf")
-    assert refresh_snapshot(snapshot, (classic,)) == {"logs_with_evidence": 2, "failure_rows": 2}
+    assert refresh_snapshot(snapshot, (classic,)) == {"logs_with_evidence": len(fixtures), "failure_rows": len(fixtures)}
     schedule.write_text(json.dumps(definition))
     failures.write_text(json.dumps(snapshot))
-    assert export_cases(schedule, failures, archive, (classic,), (), ("fri",), (TEST,))["captured"] == 2
+    assert export_cases(schedule, failures, archive, (classic,), (), ("fri",), (TEST,))["captured"] == len(fixtures)
     shutil.rmtree(classic)
     return schedule, failures, archive, ids, master
 

@@ -24,3 +24,17 @@
 .classic-known-groups label { display: block; margin: .4rem 0; }
 .classic-known-groups .table-scroll { max-height: 22rem; }
 .classic-known-groups td { white-space: normal; overflow-wrap: anywhere; }
+
+.classic-promotion-batch { margin: 1rem 0; scroll-margin-top: 1rem; }
+.batch-promotion-body { margin: .3rem 1rem 1rem; }
+.batch-promotion-body fieldset { margin: .8rem 0; }
+.batch-promotion-body ul { padding: 0; margin: .5rem 0; list-style: none; }
+.batch-promotion-body li, .batch-promotion-body li label, .batch-promotion-body form,
+.batch-promotion-body .classic-detail-links { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; }
+.batch-promotion-body li { margin: .4rem 0; overflow-wrap: anywhere; }
+.batch-promotion-body form { align-items: end; }
+.batch-promotion-body input:not([type="checkbox"]) { font: inherit; max-width: 100%; }
+.batch-promotion-body .classic-metadata dl { margin: 0 0 .6rem; }
+.batch-promotion-body dd { margin-inline-start: 1rem; overflow-wrap: anywhere; }
+.batch-promotion-body summary { cursor: pointer; overflow-wrap: anywhere; padding: .45rem 0; }
+.batch-promotion-body pre { padding: .75rem; background: #edf2f5; border-radius: 4px; overflow: auto; max-height: 32rem; }

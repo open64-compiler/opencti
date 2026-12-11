@@ -16,6 +16,7 @@ FAILURES = {'compile': ('CompileErr', 'LongCompilation'), 'link': ('LinkErr', 'L
             'pgo-instrument': ('CompileErr', 'LongCompilation'), 'pgo-link': ('LinkErr', 'LongLinking'),
             'pgo-train': ('ProfileTrainingError', 'LongExec'), 'pgo-save': ('CollectionError', 'LongExec')}
 PGO_PHASES = ('pgo-instrument', 'pgo-link', 'pgo-train', 'pgo-save')
+REPLAY_COMPILE_PHASES = ('setup', 'aux-build', *PGO_PHASES, 'compile', 'link')
 
 
 def stage(name, commands, seconds, mode='checked', **fields):
@@ -190,6 +191,16 @@ def gcc_pgo(test, opts, files, stem, objects, phases):
     return prefix + phases
 
 
+def link_command(test, opts, flags, binary, objects, unit_source):
+    frontend = test['sources'][0]['frontend']
+    override = opts.value('ALT_LINK_COMPILER')
+    options = opts.tokens('ALT_LINK_COMP_OPTIONS' if override else frontend + '_OPTIONS')
+    libpaths = [path if path.startswith('-L') else '-L' + (path if path.startswith('/') else f'{unit_source}/{path}')
+                for path in opts.tokens('LIBS_PATH')]
+    return [override or opts.value(frontend), *options, *flags, '-o', './' + binary,
+            *objects, *libpaths, *opts.tokens('LIBS')]
+
+
 def regression_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
@@ -268,12 +279,19 @@ def regression_recipe(test, entries, *, native_only=False):
             if (len(compile_commands) != 1 or post_run or filters or mode != 'checked'
                     or test.get('compile_only') or opts.yes('CT_DIFF')):
                 declared.invalid('diagnostic comparison needs one primary compile and no runtime comparison')
-            source, exit_code = diagnostic
+            source, exit_code, phase = diagnostic
             master = stem + '.err.master'
             if master in reserved:
                 declared.invalid('diagnostic baseline collides with a work file')
             baseline[master] = source
-            phases.append(stage('compile', compile_commands, timeout, 'diagnostic_baseline', compiler_phase=True,
+            commands = compile_commands
+            if phase == 'link':
+                if (pre_compile or auxiliary or test['auxiliary'] or not opts.yes('LINK_TESTS', True)
+                        or not opts.yes('LINK_TESTS_EXE', True)):
+                    declared.invalid('link diagnostics require a primary compile, an executable link, and no hooks or auxiliary sources')
+                phases.append(stage('compile', compile_commands, timeout, compiler_phase=True, outputs=objects))
+                commands = [link_command(test, opts, flags, stem, objects, unit_source)]
+            phases.append(stage(phase, commands, timeout, 'diagnostic_baseline', compiler_phase=True,
                                 diagnostic={'baseline': master, 'exit_code': exit_code}))
             return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(),
                     'baseline': baseline, 'phases': phases}
@@ -294,14 +312,9 @@ def regression_recipe(test, entries, *, native_only=False):
     extension = opts.value('RUN_TESTS_EXEC_EXTENSION')
     binary = path_name(stem + ('.' + extension if extension else ''))
     if opts.yes('LINK_TESTS', True):
-        frontend = test['sources'][0]['frontend']
-        override = opts.value('ALT_LINK_COMPILER')
         if not run and not opts.yes('LINK_TESTS_EXE'):
             fail('unsupported_link_target', f'{test["id"]}: shared-library link requires the legacy route')
-        libpaths = [path if path.startswith('-L') else '-L' + (path if path.startswith('/') else f'{unit_source}/{path}')
-                    for path in opts.tokens('LIBS_PATH')]
-        phases.append(stage('link', [[override or opts.value(frontend), *opts.tokens('ALT_LINK_COMP_OPTIONS' if override else frontend + '_OPTIONS'),
-                                      *flags, '-o', './' + binary, *objects, *libpaths, *opts.tokens('LIBS')]], timeout,
+        phases.append(stage('link', [link_command(test, opts, flags, binary, objects, unit_source)], timeout,
                             'negative' if opts.yes('LT_NEG') else 'checked', unexpected='LinkBadPass'))
     elif run:
         fail('unsupported_link_target', f'{test["id"]}: run requires its linked executable')

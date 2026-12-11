@@ -105,11 +105,11 @@ The exporter checks the summary log digest and the failure type before copying f
 
 Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
 
-A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. Remastering remains in Classic. [Isolated per-test parity check](../../validation/classic-details/README.md)
+A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
 ## Review a linked native rerun from a saved Classic failure
 
-After qualifying a single-source regression for native execution, a site operator can link its saved Classic output-difference failure to a corresponding retained native failure. Use the `case` value in the Classic details page URL and the attempt ID from the native details page. Register the usual schedule, failure export and details archive on the live launcher, and add this repeatable argument.
+After qualifying a single-source regression for native execution, a site operator can link its saved Classic output or diagnostic comparison failure to a corresponding retained native failure. Use the `case` value in the Classic details page URL and the attempt ID from the native details page. Register the usual schedule, failure export and details archive on the live launcher, and add this repeatable argument.
 
 ```sh
 ./start-dashboard \
@@ -119,9 +119,57 @@ After qualifying a single-source regression for native execution, a site operato
   --classic-rerun local=CASE_ID=ATTEMPT_ID
 ```
 
-The dashboard checks both failure identities and verifies byte-for-byte matches for the saved source and output master. Choose **Review linked native rerun** to open the corresponding attempt. Select **Preview rerun** to see the pinned image, master digest, and native commands. **Queue rerun** schedules a new attempt linked to the native parent. The saved Classic failure stays available after its original workspace or log slot is gone.
+The dashboard checks both failure identities and verifies byte-for-byte matches for the saved source and comparison master. Choose **Review linked native rerun** to open the corresponding attempt. Select **Preview rerun** to see the pinned image, master digest, and native commands. **Queue rerun** schedules a new attempt linked to the native parent. The saved Classic failure stays available after its original workspace or log slot is gone.
 
 The binding qualifies one Classic case for a native rerun with reviewed native options. Classic pool, view, mail, multi-case rerun and alternate comparator controls still belong to the Classic deployment. Cases without a reviewed binding stay available for saved-artifact inspection. [Isolated rerun qualification](../../validation/classic-native-rerun/README.md)
+
+## Promote a saved output baseline in React
+
+Configure a [Git adoption checkout](adding-tests.md#review-git-enrollment-in-the-dashboard) for the suite. Keep its adoption state outside both the native results store and the Classic archives. On the live launcher, register the schedule, failure export, details archive and linked native attempt.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-failures local=/absolute/path/private/local-failures.json \
+  --classic-details local=/absolute/path/private/local-details \
+  --classic-rerun local=CASE_ID=ATTEMPT_ID \
+  --adoption-config /absolute/path/private/adoption.json \
+  --enable-classic-promotion
+```
+
+On the saved Classic failure page, select **Review baseline promotion**. Enter your name and reason and select **Preview promotion**. The name is operator-entered provenance. The local dashboard's authorization controls access to the action. Review the exact Git master path and revision, both baseline digests, and the diff. Select **Stage baseline generation** to create a ready Git generation in the adoption staging checkout.
+
+**Open saved generation review** opens the durable review in **Add tests**. Copy the review ID from that page and select it with `--adoption-config` and `--generation` when resolving a fresh native plan. The input packet for that plan must contain the reviewed source and original master. **Withdraw generation** removes it from future selection. Earlier plans and failures keep the master they originally recorded. The active Git checkout is left as it was, so Git publication remains a separate operation.
+
+For a runtime output mismatch, the workflow uses a linked, single-source failure with a standard native comparison and a tracked `Masters/<test>.out` master. The native return must contain the verified bytes supplied to the comparator, and the Classic archive must contain those same actual bytes. The saved Classic and native source and original master must match. Changes to the tracked source, master, file modes or Git revision block staging. [Isolated promotion qualification](../../validation/classic-baseline-promotion/README.md)
+
+For filtered output, register the native regression's ordered `output_filters` and keep the executable helpers tracked under the unit's `Src` directory. The saved native recipe and return must show every filter completing before the standard comparison. The archived Classic `<test>.compare-out.sh` must record the same ordered filter names, the original master, and the stock comparator reading the final result moved to `<test>.out`. That saved output must match the native artifact consumed by the comparator, such as `<test>.out.filter-2`. The review shows the compared artifact and filter order. Preview reads the retained files with no worker execution. A fresh plan using the promoted generation must keep the reviewed filter order, bytes and modes for affected tests. [Isolated filtered promotion qualification](../../validation/classic-filtered-promotion/README.md)
+
+### Promote a compiler diagnostic baseline
+
+This workflow also handles a checked negative C compile with one primary source and a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_NEG`, and `CT_CHECK_EXIT`, and set `LINK_TESTS` and `RUN_TESTS` to false. Use the stock `errDiff.pl` comparison with the default diagnostic filenames and leave include paths, hooks, iterations, and diagnostic filters unset. The Classic archive must retain the `DiffCcLdMsg` result, original master, compiler diagnostic, and generated compile, compare and driver scripts. These scripts establish that the diagnostic comparison directly followed the checked negative compile.
+
+In the qualified native regression suite, declare `diagnostic` with the `<test>.err` baseline and the expected negative compiler exit. A retained `DiagnosticMismatch` qualifies when the compile reached that exit and the native compiler stderr matches the saved Classic diagnostic byte for byte. Classic `errDiff.pl` ignores whitespace, and the native diagnostic comparison uses exact stderr bytes. The archive must show a mismatch in each system. The React review shows the stderr artifact and expected compiler exit. A fresh plan using the staged generation must keep the same qualified comparison and exit code. The original attempt retains its original baseline. [Isolated diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
+
+### Promote a linker diagnostic baseline
+
+For a checked executable link rejection after a successful single-source C compile, use a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_CHECK_EXIT`, `LT_NEG`, `LINK_TESTS` and `LINK_TESTS_EXE`. Set `CT_NEG` and `RUN_TESTS` to false. Use the stock `errDiff.pl` comparison, ordinary compiler-driver link and default diagnostic filenames. Keep the link, compile, comparison and driver scripts, the `DiffCcLdMsg` result, and the diagnostic and original master. Leave hooks, iterations, alternate linkers, explicit include and library search paths, and diagnostic filters unset.
+
+Set `phase` to `link` in the native regression suite's diagnostic declaration. An omitted phase still selects compiler diagnostics.
+
+```json
+{"diagnostic": {"phase": "link", "baseline": "negative.err", "exit_code": 1}}
+```
+
+Open **Review baseline promotion** for the linked Classic failure. The review requires a successful native compile, the declared linker rejection and matching native linker stderr and saved Classic diagnostic bytes. It shows the compared artifact and expected linker exit. Native compile output remains available separately. A fresh plan using the staged generation keeps the reviewed phase, baseline path and expected exit. A batch review can stage linker diagnostic and runtime masters from the same saved Classic summary. [Isolated linker diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
+
+## Promote several baselines from a saved Classic run
+
+Register each failure with its own `--classic-rerun` binding. In **Classic failures**, select a schedule and open **Review baseline promotions**. You can also choose **Review multiple baselines** on a saved details page to start with that case selected. Choose a **Saved run** and select 2–32 linked comparison failures. A batch can include runtime and diagnostic baselines across regression units. The failures must come from the same saved summary and each case must target a distinct Git master. The saved links still work after the original log and work directories are gone.
+
+Enter the reviewer and reason once, then select **Preview promotion**. The review shows each failure, its native attempt, the original and proposed baseline hashes, and the diff for each master. A failed verification blocks the entire review and identifies the case to investigate. After reviewing all diffs, **Stage baseline generation** creates one ready generation. If staging is interrupted, reopen the saved review and resume it. Plans can select the generation only after every verified change is in place.
+
+Resolve a fresh plan with the generation ID and an input packet containing all the reviewed sources, original masters and any tracked output filter helpers. A resolved plan pins its own baseline bytes and still runs after the generation is withdrawn. The original attempts keep their evidence and baselines. [Isolated multi-case qualification](../../validation/classic-batch-promotion/README.md)
 
 ## Start a native campaign from a Classic schedule
 

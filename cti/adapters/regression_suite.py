@@ -148,10 +148,11 @@ class Extension:
         if "diagnostic" not in self.spec:
             return None
         spec = self.spec["diagnostic"]
-        if (not isinstance(spec, dict) or set(spec) != {"baseline", "exit_code"}
+        if (not isinstance(spec, dict) or not {"baseline", "exit_code"} <= set(spec) <= {"baseline", "exit_code", "phase"}
+                or spec.get("phase", "compile") not in ("compile", "link")
                 or type(spec["exit_code"]) is not int or not 1 <= spec["exit_code"] <= 125):
-            self.invalid("diagnostic requires a baseline and an exit_code from 1 to 125")
+            self.invalid("diagnostic requires a baseline, an exit_code from 1 to 125, and an optional compile or link phase")
         path, entry = self.entry("Masters", spec["baseline"])
         if not entry.data:
             self.invalid("diagnostic baseline is empty")
-        return path, spec["exit_code"]
+        return path, spec["exit_code"], spec.get("phase", "compile")

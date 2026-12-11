@@ -78,6 +78,7 @@ function normalize({oracle, classic}) {
         await page.getByLabel("Compiler versions").check();
         await page.getByLabel("Show setup gaps").check();
         await page.locator(".schedule-table thead").getByText("gcc-13.3.0").first().waitFor();
+        await page.locator('.schedule-table [data-state="setup"]').first().waitFor();
         async function compare(name) {
             const oracle = fs.readFileSync(path.join(fixtures, name + ".html"), "utf8");
             const {expected, observed} = await page.evaluate(normalize, {oracle, classic});

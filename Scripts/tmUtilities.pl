@@ -24,22 +24,28 @@ use strict;
 use FindBin;
 use File::Basename qw(dirname);
 use lib dirname(__FILE__) . "/drivers/lib";
-use invokeScript qw(findPython3);
+use invokeScript qw(readPythonOutput);
 use lib "$FindBin::Bin/../lib";
 use CTI_lib;
 
-# A successful helper writes a single byte string. Otherwise run the stock
-# code to preserve its diagnostics and keep older Perl-only workers usable.
 sub readPythonUtility
 {
-   my $python = findPython3();
-   my $helper = dirname(__FILE__) . "/tmUtilities.py";
-   return undef if !defined($python) || !-f $helper;
-   open(my $output, "-|", $python, "-B", $helper, @_) or return undef;
-   local $/;
-   my $result = <$output>;
-   return undef unless close($output);
-   return defined($result) ? $result : "";
+   return readPythonOutput(dirname(__FILE__) . "/tmUtilities.py", @_);
+}
+
+# TM -s asks the Python timing reader first, using the same configured log
+# path as the original reader. Keep the historical fallback for Classic
+# installations that have no Python or have yet to deploy the helper.
+sub sortUnitsByDuration
+{
+   my @units = @_;
+   return () unless @units;
+   my $log = "$CTI_lib::DTM_HOME/log/" . CTI_lib::get_dtm_log();
+   my $converted = readPythonUtility("sort-units", $log, @units);
+   return split(/\n/, $converted) if defined($converted);
+
+   require sortUnitList;
+   return sortUnitList::sortUnitList(\@units);
 }
 
 ##############################################################################

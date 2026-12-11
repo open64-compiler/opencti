@@ -3,7 +3,7 @@ const {chromium} = require(process.env.OPENCTI_PLAYWRIGHT || "../../web/node_mod
 
 async function main() {
     const [url] = process.argv.slice(2);
-    const browser = await chromium.launch({executablePath: process.env.OPENCTI_BROWSER});
+    const browser = await chromium.launch({executablePath: process.env.OPENCTI_BROWSER || process.env.CTI_CHROME_PATH});
     try {
         const page = await browser.newPage();
         const errors = [];

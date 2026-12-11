@@ -7,6 +7,7 @@ import re
 import shutil
 import tarfile
 
+from cti.adapters.native_regression import REPLAY_COMPILE_PHASES
 from cti.worker_profiles import resources
 
 PHASES = ("frontend", "lower", "inspect-ir", "codegen", "compile", "run", "compare")
@@ -78,6 +79,20 @@ class Capture:
                 archive.add(path, arcname=name, recursive=False)
 
 
+def valid_phase_recipes(profile, phase, recipes):
+    if (not isinstance(recipes, list) or not 1 <= len(recipes) <= len(REPLAY_COMPILE_PHASES)
+            or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_+.-]+\.sh', name)
+                   for name in recipes)):
+        return False
+    if len(recipes) <= 2:
+        return True
+    if profile != 'phase3-native' or phase != 'compile' or recipes[0].count('.') < 2:
+        return False
+    stem = recipes[0].rsplit('.', 2)[0]
+    expected = [f'{stem}.{suffix}.sh' for suffix in REPLAY_COMPILE_PHASES]
+    return bool(stem) and recipes == [name for name in expected if name in recipes]
+
+
 def normalize(spec):
     spec = copy.deepcopy(spec)
     reserved = {'session_id', 'container', 'initialized', 'launcher_hashes', 'created_utc'}
@@ -138,9 +153,8 @@ def normalize(spec):
     if 'phases' in spec:
         phases = spec['phases']
         if (not isinstance(phases, dict) or set(phases) - set(PHASES)
-                or any(not isinstance(recipes, list) or not 1 <= len(recipes) <= 2
-                       or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_+.-]+\.sh', name)
-                              for name in recipes) for recipes in phases.values())):
+                or any(not valid_phase_recipes(spec.get('capture_profile'), phase, recipes)
+                       for phase, recipes in phases.items())):
             raise SessionError('Invalid portable phase recipes')
     # Nested mounts are supported for read-only baseline overlays only.
     for left in trees:

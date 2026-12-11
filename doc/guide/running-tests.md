@@ -90,6 +90,8 @@ The parser in [TM.pl](../../bin/TM.pl) accepts these options. Its built-in help 
 | `-native`, `-cross` | Apply historical IPF/PA simulator settings; do not use these as generic x86 switches |
 | `-h`, `-help` | Print usage and exit with status 1 |
 
+When you use `TM.pl -s`, the launcher ranks the selected units by completion times in the configured dTM server log. It prefers the Python timing reader and can fall back to the Classic Perl reader on older installations. The Python reader preserves the historical timing calculation and uses the order produced by unit enumeration for ties. With no timing log, it uses that order for all selected units. The option changes scheduling order only. [Isolated verification](../../validation/classic-dtm-timings/README.md)
+
 The accepted subcommands are `run`, `clean`, and `test_setting`. With no subcommand the code selects `run`. `clean` is parsed but has no standalone action in the dispatch loop; cleanup happens inside `run`. The help text's claim that the default is `clean run` does not match the implementation.
 
 The script ends with `exit 0` after a completed run even when tests fail. Check the summary log and per-test results rather than treating the TM process exit code as the test verdict. Fatal infrastructure errors may still terminate the process earlier.

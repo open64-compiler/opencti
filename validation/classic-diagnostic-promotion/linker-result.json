@@ -1,0 +1,17 @@
+{
+  "changed_or_missing_classic_scripts_rejected": true,
+  "checkout_and_original_evidence_unchanged": true,
+  "compile_failure_and_contaminated_diagnostic_rejected": true,
+  "compile_warning_excluded_from_linker_master": true,
+  "different_future_exit_and_master_rejected": true,
+  "exact_stderr_previewed": true,
+  "fresh_debug_session_reproduced_linker_mismatch_and_retained_bundle": true,
+  "incorrect_exit_and_unexpected_success_rejected": true,
+  "mixed_diagnostic_and_runtime_generation": true,
+  "original_plan_reproduced_both_failures": true,
+  "platform": "linux/arm64",
+  "promoted_diagnostic_passed_as_expected_rejection": true,
+  "real_classic_and_native_diagnostics_matched": true,
+  "wrong_future_phase_rejected": true,
+  "wrong_or_missing_stderr_rejected": true
+}

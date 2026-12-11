@@ -250,6 +250,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)
     if qualification is not None:
         regression_suite.attach(catalog, qualification)
+    if generation is not None:
+        service.check_promotion_comparisons(plan_id, catalog["tests"])
     if worker_profile is not None:
         for test in catalog["tests"]:
             test["phase_timeout_seconds"] = worker_profile["phase_timeout_seconds"]

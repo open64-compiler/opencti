@@ -1,0 +1,18 @@
+{
+  "B02": "separate_verification_computer",
+  "local_workflows": {
+    "failure_filters": "passed",
+    "git_enrollment_and_withdrawal": "passed",
+    "hooks_auxiliary_build_filters_and_diagnostic_replay": "passed",
+    "java_dtm_status_cancel_and_replay": "passed",
+    "known_failure_edit_and_import": "passed",
+    "linked_native_rerun": "passed",
+    "live_compile_run_compare_and_reconnect": "passed",
+    "logs_options_cache_and_failure_navigation": "passed",
+    "mixed_baseline_batch_and_resume": "passed",
+    "per_test_details": "passed",
+    "profile_training_dwarf_replay_and_retirement_boundary": "passed",
+    "reviewed_schedule_submission_and_grouping": "passed",
+    "schedule_matrix": "passed"
+  }
+}

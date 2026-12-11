@@ -17,7 +17,7 @@ from tools.cti_session.dashboard import TERMINAL_SCRIPT
 from tools.cti_session.portable import bundle_bytes, document
 
 from .adapters import native_dsl
-from .adapters.native_regression import PGO_PHASES
+from .adapters.native_regression import REPLAY_COMPILE_PHASES
 from .api import APIError, Payload
 from .ingest import BINARY_LIMIT, ROOT, archive_files, row
 from .records import StoreError
@@ -92,7 +92,7 @@ def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None
             archive.addfile(alias)
     phases = {}
     candidates = ((name, (name,)) for name in native_dsl.PHASES) if dsl else (
-        ("compile", ("setup", "aux-build", *PGO_PHASES, "compile", "link")), ("run", ("run", "post-run")), ("compare", ("compare-out",)))
+        ("compile", REPLAY_COMPILE_PHASES), ("run", ("run", "post-run")), ("compare", ("compare-out",)))
     for phase, suffixes in candidates:
         scripts = [f"{stem}.{suffix}.sh" for suffix in suffixes if prefix + f"{stem}.{suffix}.sh" in entries]
         if scripts:

@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
+import {BaselinePromotionReview} from "./classic-promotion";
 
 const booleans = {
     known_failures: "Known failures column",
@@ -34,8 +35,10 @@ type Data = {
            known: Failure[]; known_total: number; known_update: string | null; cells: (Cell | null)[]}[];
     filters: Filters; filtered: number; suppressed: number; links: Record<string, string | null>; as_of: string;
 };
-type Entry = {id: string; title: string};
+type Entry = {id: string; title: string; baseline_promotions?: boolean};
+type SavedRun = {id: string; label: string; cases: {id: string; test: string}[]};
 const initial = new URLSearchParams(location.search);
+const promotionLink = location.hash === "#baseline-promotions";
 const fields = [...Object.keys(booleans), ...Object.keys(textFields), "bucketsort", "limit"];
 const initialFilters = Object.fromEntries(fields.filter(key => initial.has(key)).map(key => [key, initial.get(key)!]));
 
@@ -171,6 +174,68 @@ function Matrix({data, ascii, grouped}: {data: Data; ascii: string; grouped: str
     </section>;
 }
 
+function BatchPromotion({schedule, initialCase, initialOpen}: {schedule: string; initialCase: string; initialOpen: boolean}) {
+    const [open, setOpen] = useState(initialOpen);
+    const [runs, setRuns] = useState<SavedRun[]>();
+    const [selectedRun, setSelectedRun] = useState("");
+    const [checked, setChecked] = useState<string[]>([]);
+    const [error, setError] = useState("");
+    const endpoint = `/v1/classic-details/${encodeURIComponent(schedule)}/baseline-promotions`;
+    useEffect(() => {
+        if (!open || runs) return;
+        const controller = new AbortController();
+        setError("");
+        get<{runs: SavedRun[]}>(endpoint, controller.signal).then(({runs: choices}) => {
+            if (controller.signal.aborted) return;
+            const preferred = choices.find(run => run.cases.some(item => item.id === initialCase));
+            setSelectedRun(preferred?.id ?? choices[0]?.id ?? "");
+            if (preferred) setChecked([initialCase]);
+            setRuns(choices);
+        }).catch(problem => {
+            if (!controller.signal.aborted) setError(problem.message);
+        });
+        return () => controller.abort();
+    }, [endpoint, initialCase, open, runs]);
+    const run = runs?.find(item => item.id === selectedRun);
+    return <section className="panel classic-promotion classic-promotion-batch" id="baseline-promotions"
+                    aria-label="Multiple baseline promotion">
+        <div className="panel-head">
+            <button type="button" aria-expanded={open} aria-controls="batch-promotion-body" onClick={() => setOpen(!open)}>
+                Review baseline promotions
+            </button>
+        </div>
+        {open && <div className="batch-promotion-body" id="batch-promotion-body">
+            {error ? <p role="alert">{error}</p> : !runs ? <p role="status">Loading linked failures…</p> :
+                !run ? <p>No saved run has two linked comparison failures.</p> : <>
+                    <label className="field">Saved run
+                        <select value={selectedRun} onChange={event => {
+                            setSelectedRun(event.target.value);
+                            setChecked([]);
+                        }}>
+                            {runs.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                        </select>
+                    </label>
+                    <fieldset>
+                        <legend>Linked failures</legend>
+                        <p>Select 2–32 failures from this saved run. Preview verifies their saved evidence and Git masters.</p>
+                        <ul>{run.cases.map(item => <li key={item.id}>
+                            <label>
+                                <input type="checkbox" checked={checked.includes(item.id)}
+                                    disabled={checked.length >= 32 && !checked.includes(item.id)}
+                                    onChange={event => setChecked(event.target.checked ? [...checked, item.id]
+                                        : checked.filter(identifier => identifier !== item.id))}/>
+                                {item.test}
+                            </label>
+                            <a href={`/classic-failure-details?${new URLSearchParams({schedule, case: item.id})}`}>Details</a>
+                        </li>)}</ul>
+                        <p role="status">{checked.length} selected</p>
+                    </fieldset>
+                    <BaselinePromotionReview key={run.id} endpoint={endpoint} cases={checked}/>
+                </>}
+        </div>}
+    </section>;
+}
+
 function ClassicFailures() {
     const [entries, setEntries] = useState<Entry[]>([]);
     const [selected, setSelected] = useState("");
@@ -194,7 +259,10 @@ function ClassicFailures() {
         if (!selected) return;
         const controller = new AbortController();
         const params = new URLSearchParams(query);
-        history.replaceState(null, "", "?" + new URLSearchParams({schedule: selected, ...query}));
+        const page = new URLSearchParams({schedule: selected, ...query});
+        if (promotionLink && selected === initial.get("schedule") && initial.has("promotion"))
+            page.set("promotion", initial.get("promotion")!);
+        history.replaceState(null, "", "?" + page + (page.has("promotion") ? "#baseline-promotions" : ""));
         let timer: ReturnType<typeof setTimeout> | undefined;
         async function refresh() {
             try {
@@ -250,6 +318,10 @@ function ClassicFailures() {
             </fieldset>}
         </form>
         {error && <p role="status" className="notice">{error}</p>}
+        {entries.find(entry => entry.id === selected)?.baseline_promotions &&
+            <BatchPromotion key={selected} schedule={selected}
+                initialCase={selected === initial.get("schedule") ? initial.get("promotion") ?? "" : ""}
+                initialOpen={promotionLink && selected === initial.get("schedule")}/>}
         {data && !error ? <Matrix data={data} ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}
             grouped={endpoint + "/groups?" + new URLSearchParams(query)}/>
             : !error && <p role="status" className="notice">Loading Classic failures…</p>}

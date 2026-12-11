@@ -1,0 +1,13 @@
+{
+  "platform": "linux/arm64",
+  "classic_reference": "55e3f8e",
+  "verdict": "SuccessExec",
+  "per_test_compiler_option_applied": true,
+  "custom_registry_key_preserved_in_environment": true,
+  "literal_keys_and_non_utf8_matched": true,
+  "per_process_registry_cache_matched": true,
+  "empty_registry_matched": true,
+  "duplicate_and_missing_diagnostics_matched": true,
+  "failed_helper_discarded_and_fell_back": true,
+  "input_fixture_unchanged": true
+}

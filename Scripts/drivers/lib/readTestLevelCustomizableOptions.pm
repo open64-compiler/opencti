@@ -24,17 +24,20 @@ package readTestLevelCustomizableOptions;
 use strict;
 #use warnings;
 use Exporter ();
-use strict;
-use getEnvVar;
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
 @EXPORT = qw(&readTestLevelCustomizableOptions);
 $VERSION = "1.00";
 
 use FindBin;
+use File::Basename qw(dirname);
+use File::Spec;
 use lib "$FindBin::Bin/lib";
 use cti_error;
 use getEnvVar;
+use invokeScript qw(readPythonOutput);
+
+my $PYTHON_READER = File::Spec->rel2abs(File::Spec->catfile(dirname(__FILE__), "read_customizable_options.py"));
 
 # Subroutine: readTestLevelCustomizableOptions
 #
@@ -53,6 +56,15 @@ sub readTestLevelCustomizableOptions
 
   my $CUSTOPTS = getEnvVar("CTI_HOME") . "/conf/TestLevelCustomizableOptions.conf";
 
+  my $converted = readPythonOutput($PYTHON_READER, $CUSTOPTS);
+  if (defined($converted) && ($converted eq "" || $converted =~ /\n\z/)) {
+    my @keys = split(/\n/, $converted, -1);
+    pop @keys; # Discard the final separator, preserving any literal empty key.
+    %CUSTOMIZABLE_OPTIONS = map { $_ => 1 } @keys;
+    return %CUSTOMIZABLE_OPTIONS;
+  }
+
+  # Use the historical reader for diagnostics and Perl-only deployments.
   if (! open (TMCFILE, "< ${CUSTOPTS}")) {
     error("readTestLevelCustomizableOptions: open failed for ${CUSTOPTS}");
   }

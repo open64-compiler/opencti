@@ -1,0 +1,827 @@
+{
+  "cgi_perl_entry_points": [
+    "dtm/www/cgi-bin/dtmcmd.cgi",
+    "www/cgi-bin/addtest.cgi",
+    "www/cgi-bin/bucketize.cgi",
+    "www/cgi-bin/chk_test_errors.cgi",
+    "www/cgi-bin/get-log-file.cgi",
+    "www/cgi-bin/remaster-test.cgi",
+    "www/cgi-bin/rerun_test.cgi",
+    "www/cgi-bin/show-failures.cgi",
+    "www/cgi-bin/show-schedule.cgi",
+    "www/cgi-bin/start_tests.cgi",
+    "www/cgi-bin/update_all_known_failures.cgi",
+    "www/cgi-bin/update_cache.cgi",
+    "www/cgi-bin/update_known_failures.cgi",
+    "www/cgi-bin/webserver_run.cgi"
+  ],
+  "cgi_static_references": {
+    "dtm/www/cgi-bin/dtmcmd.cgi": [
+      "dtm/www/cgi-bin/dTMState.php"
+    ],
+    "www/cgi-bin/addtest.cgi": [],
+    "www/cgi-bin/bucketize.cgi": [],
+    "www/cgi-bin/chk_test_errors.cgi": [
+      "cti/classic_annotations.py",
+      "cti/classic_details.py",
+      "cti/classic_files.py",
+      "lib/CTI_lib.pm",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/update_known_failures.cgi",
+      "www/js/cti-sessions.js"
+    ],
+    "www/cgi-bin/cti-session-identity.cgi": [
+      "www/js/cti-sessions.js"
+    ],
+    "www/cgi-bin/describe-cti-options.cgi": [
+      "www/cgi-bin/addtest.cgi"
+    ],
+    "www/cgi-bin/describe-test-results.cgi": [
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "www/cgi-bin/get-build-log.cgi": [
+      "Scripts/utils/docVarTestPostRunHook.pl"
+    ],
+    "www/cgi-bin/get-file.cgi": [
+      "dtm/www/cgi-bin/dTMState.php",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/update_known_failures.cgi"
+    ],
+    "www/cgi-bin/get-log-file.cgi": [
+      "Scripts/drivers/lib/recordTestResult.pm",
+      "cti/classic_details.py",
+      "dtm/www/cgi-bin/dTMState.php",
+      "www/cgi-bin/rerun_test.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi"
+    ],
+    "www/cgi-bin/get-options-file.cgi": [
+      "dtm/www/cgi-bin/dTMState.php",
+      "lib/CTI_lib.pm",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/update_known_failures.cgi"
+    ],
+    "www/cgi-bin/get-triage-log-file.cgi": [],
+    "www/cgi-bin/remaster-test.cgi": [
+      "www/cgi-bin/get-log-file.cgi"
+    ],
+    "www/cgi-bin/rerun_test.cgi": [
+      "www/cgi-bin/get-log-file.cgi"
+    ],
+    "www/cgi-bin/show-failures.cgi": [
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/update_all_known_failures.cgi",
+      "www/cgi-bin/update_cache.cgi",
+      "www/cgi-bin/update_known_failures.cgi"
+    ],
+    "www/cgi-bin/show-schedule.cgi": [
+      "cti/classic_schedules.py",
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "www/cgi-bin/start_tests.cgi": [
+      "configure.py",
+      "www/cgi-bin/show-schedule.cgi"
+    ],
+    "www/cgi-bin/update_all_known_failures.cgi": [
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "www/cgi-bin/update_cache.cgi": [
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "www/cgi-bin/update_known_failures.cgi": [
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "www/cgi-bin/webserver_run.cgi": [
+      "bin/www/webserver_run.pl"
+    ]
+  },
+  "excluded_paths_with_cgi_pl_pm_suffix_by_top_level_directory": {
+    "cti_groups": 2,
+    "validation": 19
+  },
+  "perl_module_static_references": {
+    "Scripts/drivers/lib/CTI.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/drivers/meta-driver.pl"
+    ],
+    "Scripts/drivers/lib/applicationDriver.pm": [
+      "Scripts/drivers/application.pl",
+      "Scripts/drivers/lib/metaDriver.pm"
+    ],
+    "Scripts/drivers/lib/chopSrcExtension.pm": [
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/extToCompiler.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/utils/buildAuxiliaryModules.pl",
+      "Scripts/utils/pfyErrFilter.pl"
+    ],
+    "Scripts/drivers/lib/collectTests.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "cti/adapters/legacy_options.pl"
+    ],
+    "Scripts/drivers/lib/cti_error.pm": [
+      "Scripts/drivers/application.pl",
+      "Scripts/drivers/dummy.pl",
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/driverEnv.pm",
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/extToCompiler.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/getEnvVar.pm",
+      "Scripts/drivers/lib/invokeScript.pm",
+      "Scripts/drivers/lib/locateMaster.pm",
+      "Scripts/drivers/lib/locateTools.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/openFile.pm",
+      "Scripts/drivers/lib/readListFile.pm",
+      "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm",
+      "Scripts/drivers/lib/readTmConfigFile.pm",
+      "Scripts/drivers/lib/recordTestResult.pm",
+      "Scripts/drivers/lib/refineTestList.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/savedOptions.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/drivers/meta-driver.pl",
+      "Scripts/drivers/regression.pl",
+      "Scripts/drivers/script-driver.pl",
+      "Scripts/utils/buildAuxiliaryModules.pl",
+      "Scripts/utils/debugstrcheck.pl",
+      "Scripts/utils/disassembleDiffCompare.pl",
+      "Scripts/utils/display-test.pl",
+      "Scripts/utils/dwdFlagCheckCompare.pl",
+      "Scripts/utils/lineTableSanityCompare.pl",
+      "Scripts/utils/macinfoCompare.pl",
+      "Scripts/utils/perennialOutDiff.pl",
+      "Scripts/utils/pfyErrFilter.pl"
+    ],
+    "Scripts/drivers/lib/customizeOptions.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/utils/display-test.pl",
+      "bin/www/addtest.pl",
+      "cti/adapters/legacy_options.pl"
+    ],
+    "Scripts/drivers/lib/driverEnv.pm": [
+      "Scripts/drivers/dummy.pl",
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/utils/buildAuxiliaryModules.pl"
+    ],
+    "Scripts/drivers/lib/emitScriptUtils.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateMetaScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/extToCompiler.pm": [
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/utils/buildAuxiliaryModules.pl"
+    ],
+    "Scripts/drivers/lib/generateCompareScript.pm": [
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/generateMetaScript.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/generateTriageScript.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/getEnvVar.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/cti_error.pm",
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/extToCompiler.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateMetaScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/invokeScript.pm",
+      "Scripts/drivers/lib/locateMaster.pm",
+      "Scripts/drivers/lib/locateTools.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/openFile.pm",
+      "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm",
+      "Scripts/drivers/lib/recordTestResult.pm",
+      "Scripts/drivers/lib/refineTestList.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/savedOptions.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/generateUnitList.pm",
+      "Scripts/utils/buildAuxiliaryModules.pl",
+      "Scripts/utils/debugstrcheck.pl",
+      "Scripts/utils/disassembleDiffCompare.pl",
+      "Scripts/utils/display-test.pl",
+      "Scripts/utils/dwdFlagCheckCompare.pl",
+      "Scripts/utils/lineTableSanityCompare.pl",
+      "Scripts/utils/macinfoCompare.pl",
+      "bin/TM.pl"
+    ],
+    "Scripts/drivers/lib/invokeScript.pm": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateMetaScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/locateMaster.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/readListFile.pm",
+      "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm",
+      "Scripts/drivers/lib/refineTestList.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/tests/check_tm_campaign.py",
+      "Scripts/tmUtilities.pl",
+      "Scripts/utils/HPT/hptErrDiff.pl",
+      "Scripts/utils/HPT/hptOutDiff.pl",
+      "Scripts/utils/codegen/codegenDotzOutDiff.pl",
+      "Scripts/utils/disassembleDiffCompare.pl",
+      "Scripts/utils/dwarfDiff.pl",
+      "Scripts/utils/errDiff.pl",
+      "Scripts/utils/outDiff.pl",
+      "Scripts/utils/perennialOutDiff.pl"
+    ],
+    "Scripts/drivers/lib/locateMaster.pm": [
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm"
+    ],
+    "Scripts/drivers/lib/locateTools.pm": [
+      "Scripts/drivers/dummy.pl",
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateMetaScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/matchGlob.pm": [
+      "Scripts/drivers/lib/openFile.pm",
+      "Scripts/drivers/lib/readTmConfigFile.pm"
+    ],
+    "Scripts/drivers/lib/metaDriver.pm": [
+      "Scripts/drivers/meta-driver.pl",
+      "bin/TM.pl"
+    ],
+    "Scripts/drivers/lib/openFile.pm": [
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/readTmConfigFile.pm"
+    ],
+    "Scripts/drivers/lib/readListFile.pm": [
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/regressionDriver.pm"
+    ],
+    "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm": [
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/savedOptions.pm",
+      "Scripts/utils/display-test.pl",
+      "cti/adapters/legacy_options.pl"
+    ],
+    "Scripts/drivers/lib/readTmConfigFile.pm": [
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/recordTestResult.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/generateUnitList.pm"
+    ],
+    "Scripts/drivers/lib/recordTestResult.pm": [
+      "Scripts/drivers/dummy.pl",
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/cti_error.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/generateUnitList.pm",
+      "bin/TM.pl",
+      "bin/genTestLog"
+    ],
+    "Scripts/drivers/lib/refineTestList.pm": [
+      "Scripts/drivers/lib/scriptDriver.pm"
+    ],
+    "Scripts/drivers/lib/regressionDriver.pm": [
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/regression.pl"
+    ],
+    "Scripts/drivers/lib/savedOptions.pm": [
+      "Scripts/drivers/lib/emitScriptUtils.pm"
+    ],
+    "Scripts/drivers/lib/scriptDriver.pm": [
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/script-driver.pl"
+    ],
+    "Scripts/generateUnitList.pm": [
+      "bin/TM.pl",
+      "bin/genTestLog",
+      "cti/adapters/legacy_options.pl"
+    ],
+    "Scripts/sortUnitList.pm": [
+      "Scripts/tmUtilities.pl"
+    ],
+    "Scripts/utils/preprocIterationHook.pm": [
+      "Scripts/utils/preprocSposPostIterationHook.pl",
+      "Scripts/utils/preprocSposPreIterationHook.pl"
+    ],
+    "dtm/lib/DTM_lib.pm": [
+      "dtm/bin/cleanup_by_day.pl",
+      "dtm/bin/dtm.pl",
+      "dtm/bin/dtm_killPS.pl",
+      "dtm/bin/dtm_runUTM.pl",
+      "dtm/bin/getlock.pl",
+      "dtm/bin/recycle_logs.pl",
+      "dtm/bin/releaselock.pl",
+      "lib/CTI_lib.pm"
+    ],
+    "lib/CTI_lib.pm": [
+      "Scripts/drivers/meta-driver.pl",
+      "Scripts/generateUnitList.pm",
+      "Scripts/sortUnitList.pm",
+      "Scripts/tmUtilities.pl",
+      "Scripts/utils/buildAuxiliaryModules.pl",
+      "Scripts/utils/diffCompare.pl",
+      "Scripts/utils/docVarTestPostIterationHook.pl",
+      "Scripts/utils/docVarTestPostRunHook.pl",
+      "Scripts/utils/pfyErrCompare.pl",
+      "Scripts/utils/postProfCollectHook.pl",
+      "Scripts/utils/preprocIterationHook.pm",
+      "Scripts/utils/runGdbSimOutputCompare.pl",
+      "bin/TM.pl",
+      "bin/check_test_times.pl",
+      "bin/gmake",
+      "bin/show_regressions.pl",
+      "bin/tm-schedule.pl",
+      "bin/www/addtest.pl",
+      "bin/www/checkin_subtree.pl",
+      "bin/www/import_known_failures.pl",
+      "bin/www/remaster-test.pl",
+      "bin/www/update_cache.pl",
+      "bin/www/webserver_run.pl",
+      "cti/adapters/legacy_options.pl",
+      "lib/TestInfo.pm",
+      "tools/export-classic-schedule",
+      "www/cgi-bin/addtest.cgi",
+      "www/cgi-bin/bucketize.cgi",
+      "www/cgi-bin/chk_test_errors.cgi",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/remaster-test.cgi",
+      "www/cgi-bin/rerun_test.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/start_tests.cgi",
+      "www/cgi-bin/update_all_known_failures.cgi",
+      "www/cgi-bin/update_cache.cgi",
+      "www/cgi-bin/update_known_failures.cgi"
+    ],
+    "lib/TestInfo.pm": [
+      "bin/check_test_times.pl",
+      "bin/show_regressions.pl",
+      "bin/tm-schedule.pl",
+      "bin/www/import_known_failures.pl",
+      "bin/www/update_cache.pl",
+      "tools/export-classic-schedule",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/start_tests.cgi",
+      "www/cgi-bin/update_all_known_failures.cgi",
+      "www/cgi-bin/update_known_failures.cgi"
+    ]
+  },
+  "perl_program_static_references": {
+    "Scripts/drivers/application.pl": [
+      "Scripts/drivers/lib/metaDriver.pm",
+      "conf/TestLevelCustomizableOptions.conf",
+      "cti/adapters/regression_catalog.py",
+      "cti_groups/Applications/tmconfig",
+      "cti_groups/Perf/tmconfig"
+    ],
+    "Scripts/drivers/dummy.pl": [],
+    "Scripts/drivers/meta-driver.pl": [
+      "bin/TM.pl",
+      "dtm/bin/dtm_runUTM.pl"
+    ],
+    "Scripts/drivers/regression.pl": [
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "bin/www/addtest.pl",
+      "conf/TestLevelCustomizableOptions.conf",
+      "cti/adapters/regression_catalog.py",
+      "cti_groups/Regression/tmconfig",
+      "tools/add-test-demo"
+    ],
+    "Scripts/drivers/script-driver.pl": [
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/utils/findDotcmFiles.sh",
+      "Scripts/utils/findDotzFiles.sh",
+      "Scripts/utils/findrw_toolsh_new.sh",
+      "cti/adapters/regression_catalog.py"
+    ],
+    "Scripts/killtree.pl": [
+      "Scripts/limit.pl"
+    ],
+    "Scripts/limit.pl": [
+      "Scripts/limit"
+    ],
+    "Scripts/real_hardware_scripts/dan_limit.pl": [
+      "Scripts/limit.pl",
+      "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh"
+    ],
+    "Scripts/remove_norecovery_option": [],
+    "Scripts/tmUtilities.pl": [
+      "Scripts/tests/check_tm_campaign.py",
+      "Scripts/tests/check_tm_utilities.py",
+      "bin/TM.pl",
+      "bin/genTestLog",
+      "cti/adapters/legacy_options.pl"
+    ],
+    "Scripts/utils/Filter_info.pl": [],
+    "Scripts/utils/Filter_warnings.pl": [],
+    "Scripts/utils/HPT/hptDiffCompare.pl": [
+      "Scripts/tests/check_hpt_compare.py",
+      "Scripts/utils/HPT/hptDiffCompare.py",
+      "Scripts/utils/HPT/hptErrDiff.pl",
+      "Scripts/utils/HPT/hptOutDiff.pl"
+    ],
+    "Scripts/utils/HPT/hptErrDiff.pl": [
+      "Scripts/tests/check_hpt_compare.py"
+    ],
+    "Scripts/utils/HPT/hptOutDiff.pl": [
+      "Scripts/tests/check_hpt_compare.py"
+    ],
+    "Scripts/utils/asmLineNum_filter.pl": [],
+    "Scripts/utils/asmWarningfilter.pl": [],
+    "Scripts/utils/buildAuxiliaryModules.pl": [
+      "Scripts/drivers/lib/metaDriver.pm"
+    ],
+    "Scripts/utils/cleanFlow.pl": [],
+    "Scripts/utils/codegen/codegenDotzOutDiff.pl": [
+      "Scripts/tests/check_diff_compare.py"
+    ],
+    "Scripts/utils/ctidriverOptionsTestFilter.pl": [],
+    "Scripts/utils/cycleCompare.pl": [
+      "www/cgi-bin/addtest.cgi"
+    ],
+    "Scripts/utils/debugstrcheck.pl": [],
+    "Scripts/utils/diffCompare.pl": [
+      "Scripts/tests/check_diff_compare.py",
+      "Scripts/utils/codegen/codegenDotzOutDiff.pl",
+      "Scripts/utils/diffCompare.py",
+      "Scripts/utils/dwarfDiff.pl",
+      "Scripts/utils/errDiff.pl",
+      "Scripts/utils/outDiff.pl"
+    ],
+    "Scripts/utils/disassembleDiffCompare.pl": [],
+    "Scripts/utils/display-test.pl": [],
+    "Scripts/utils/docVarGdbTest.pl": [
+      "Scripts/utils/docVarTestPostIterationHook.pl"
+    ],
+    "Scripts/utils/docVarTestPostIterationHook.pl": [],
+    "Scripts/utils/docVarTestPostRunHook.pl": [],
+    "Scripts/utils/dwarfDiff.pl": [],
+    "Scripts/utils/dwdFlagCheckCompare.pl": [],
+    "Scripts/utils/dwdPostIterationHook.pl": [],
+    "Scripts/utils/errDiff.pl": [
+      "Scripts/tests/check_diff_compare.py",
+      "Scripts/utils/disassembleDiffCompare.pl",
+      "conf/default.conf",
+      "cti/classic_promotion.py",
+      "cti_groups/Regression/tmconfig"
+    ],
+    "Scripts/utils/failSafeSoftFail.pl": [],
+    "Scripts/utils/fdpWarningFilter.pl": [],
+    "Scripts/utils/gdbsymco.pl": [],
+    "Scripts/utils/gdbsymcomp.pl": [],
+    "Scripts/utils/gvlTraceFilter.pl": [],
+    "Scripts/utils/iidiff.pl": [],
+    "Scripts/utils/layoutFilter.pl": [],
+    "Scripts/utils/lineTableSanityCompare.pl": [],
+    "Scripts/utils/macinfoCompare.pl": [],
+    "Scripts/utils/nopErrFilter.pl": [],
+    "Scripts/utils/openf90DateTimeFilter.pl": [],
+    "Scripts/utils/openmpFortran_filter.pl": [],
+    "Scripts/utils/outDiff.pl": [
+      "Scripts/tests/check_diff_compare.py",
+      "Scripts/utils/perennialOutDiff.pl",
+      "conf/default.conf",
+      "cti/adapters/native_regression.py",
+      "cti/classic_promotion.py",
+      "cti/native_catalog.py",
+      "cti_groups/Regression/tmconfig"
+    ],
+    "Scripts/utils/pauseErrFilter.pl": [],
+    "Scripts/utils/pbomatchTraceCleanup.pl": [],
+    "Scripts/utils/perennialOutDiff.pl": [],
+    "Scripts/utils/pfyErrCompare.pl": [],
+    "Scripts/utils/pfyErrFilter.pl": [],
+    "Scripts/utils/postProfCollectHook.pl": [],
+    "Scripts/utils/preprocSposPostIterationHook.pl": [],
+    "Scripts/utils/preprocSposPreIterationHook.pl": [],
+    "Scripts/utils/profDbLoc_filter.pl": [],
+    "Scripts/utils/runGdbSimOutputCompare.pl": [],
+    "Scripts/utils/runGdbSimOutputFilter.pl": [],
+    "Scripts/utils/runTriageOnFailure.pl": [],
+    "Scripts/utils/selectPboMatchRatio_filter.pl": [],
+    "Scripts/utils/sortedInfoMsgsFilter.pl": [],
+    "Scripts/utils/sortedPboMatchRatioFilter.pl": [],
+    "Scripts/utils/sortedProfInstProcnameFilter.pl": [],
+    "Scripts/utils/spec2kPostProf.pl": [],
+    "Scripts/utils/tailOptLessThanO2ErrFilt.pl": [],
+    "Scripts/utils/unwindRegionFilter.pl": [],
+    "bin/TM.pl": [
+      "cti/adapters/open64_worker.py",
+      "cti/campaign_routes.py",
+      "cti/test_manager.py",
+      "lib/CTI_lib.pm",
+      "lib/TestInfo.pm",
+      "tools/native-worker.Dockerfile"
+    ],
+    "bin/check_test_times.pl": [],
+    "bin/ckill": [],
+    "bin/filepp": [
+      "Scripts/drivers/lib/openFile.pm"
+    ],
+    "bin/genTestLog": [
+      "Scripts/drivers/lib/recordTestResult.pm"
+    ],
+    "bin/generate_SPEC_CTI_options.pl": [],
+    "bin/get_load_info.pl": [
+      "bin/ping_machines.sh"
+    ],
+    "bin/gmake": [
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/utils/docVarTestPostIterationHook.pl",
+      "Scripts/utils/postProfCollectHook.pl",
+      "conf/TestLevelCustomizableOptions.conf",
+      "cti/adapters/native_wrappers.py",
+      "cti/native_catalog.py"
+    ],
+    "bin/show_regressions.pl": [],
+    "bin/tm-schedule.pl": [
+      "lib/CTI_lib.pm"
+    ],
+    "bin/www/addtest.pl": [
+      "lib/CTI_lib.pm"
+    ],
+    "bin/www/checkin_subtree.pl": [
+      "bin/www/addtest.pl"
+    ],
+    "bin/www/compare_cache.pl": [],
+    "bin/www/import_known_failures.pl": [
+      "www/cgi-bin/show-failures.cgi"
+    ],
+    "bin/www/remaster-test.pl": [
+      "bin/TM.pl",
+      "www/cgi-bin/chk_test_errors.cgi",
+      "www/cgi-bin/remaster-test.cgi"
+    ],
+    "bin/www/update_cache.pl": [
+      "bin/show_regressions.pl",
+      "lib/CTI_lib.pm"
+    ],
+    "bin/www/webserver_run.pl": [],
+    "configure.pl": [],
+    "cti/adapters/legacy_options.pl": [
+      "cti/native_catalog.py"
+    ],
+    "dtm/bin/cleanup_by_day.pl": [
+      "dtm/lib/TestMachineMonitor.class",
+      "dtm/src/TestMachineMonitor.java"
+    ],
+    "dtm/bin/dtm.pl": [
+      "dtm/lib/DTM_lib.pm",
+      "dtm/lib/dtm_logs.py",
+      "lib/CTI_lib.pm"
+    ],
+    "dtm/bin/dtm_killPS.pl": [
+      "dtm/lib/PerfTask.class",
+      "dtm/lib/Pool.class",
+      "dtm/lib/UnitTask.class",
+      "dtm/src/PerfTask.java",
+      "dtm/src/Pool.java",
+      "dtm/src/UnitTask.java"
+    ],
+    "dtm/bin/dtm_runUTM.pl": [
+      "dtm/lib/UnitTask.class",
+      "dtm/src/UnitTask.java"
+    ],
+    "dtm/bin/get_sys_info.pl": [
+      "dtm/bin/loadd.Linux.i686",
+      "dtm/bin/loadd.Linux.ia64",
+      "dtm/bin/loadd.Linux.x86_64",
+      "dtm/conf/dTM_conf.xml",
+      "dtm/src/loadd.c"
+    ],
+    "dtm/bin/getlock.pl": [],
+    "dtm/bin/recycle_logs.pl": [
+      "dtm/lib/dTMServer.class"
+    ],
+    "dtm/bin/releaselock.pl": [],
+    "tools/export-classic-schedule": []
+  },
+  "perl_shebangs_outside_cgi_pl_pm": [
+    "Scripts/remove_norecovery_option",
+    "bin/ckill",
+    "bin/filepp",
+    "bin/genTestLog",
+    "bin/gmake",
+    "tools/export-classic-schedule"
+  ],
+  "production_paths_by_family": {
+    "Classic configuration entry point": [
+      "configure.pl"
+    ],
+    "Classic scheduler and workers": [
+      "dtm/bin/cleanup_by_day.pl",
+      "dtm/bin/dtm.pl",
+      "dtm/bin/dtm_killPS.pl",
+      "dtm/bin/dtm_runUTM.pl",
+      "dtm/bin/get_sys_info.pl",
+      "dtm/bin/getlock.pl",
+      "dtm/bin/recycle_logs.pl",
+      "dtm/bin/releaselock.pl",
+      "dtm/lib/DTM_lib.pm",
+      "dtm/www/cgi-bin/dtmcmd.cgi"
+    ],
+    "Classic test drivers": [
+      "Scripts/drivers/application.pl",
+      "Scripts/drivers/dummy.pl",
+      "Scripts/drivers/lib/CTI.pm",
+      "Scripts/drivers/lib/applicationDriver.pm",
+      "Scripts/drivers/lib/chopSrcExtension.pm",
+      "Scripts/drivers/lib/collectTests.pm",
+      "Scripts/drivers/lib/cti_error.pm",
+      "Scripts/drivers/lib/customizeOptions.pm",
+      "Scripts/drivers/lib/driverEnv.pm",
+      "Scripts/drivers/lib/emitScriptUtils.pm",
+      "Scripts/drivers/lib/extToCompiler.pm",
+      "Scripts/drivers/lib/generateCompareScript.pm",
+      "Scripts/drivers/lib/generateMetaScript.pm",
+      "Scripts/drivers/lib/generateTriageScript.pm",
+      "Scripts/drivers/lib/getEnvVar.pm",
+      "Scripts/drivers/lib/invokeScript.pm",
+      "Scripts/drivers/lib/locateMaster.pm",
+      "Scripts/drivers/lib/locateTools.pm",
+      "Scripts/drivers/lib/matchGlob.pm",
+      "Scripts/drivers/lib/metaDriver.pm",
+      "Scripts/drivers/lib/openFile.pm",
+      "Scripts/drivers/lib/readListFile.pm",
+      "Scripts/drivers/lib/readTestLevelCustomizableOptions.pm",
+      "Scripts/drivers/lib/readTmConfigFile.pm",
+      "Scripts/drivers/lib/recordTestResult.pm",
+      "Scripts/drivers/lib/refineTestList.pm",
+      "Scripts/drivers/lib/regressionDriver.pm",
+      "Scripts/drivers/lib/savedOptions.pm",
+      "Scripts/drivers/lib/scriptDriver.pm",
+      "Scripts/drivers/meta-driver.pl",
+      "Scripts/drivers/regression.pl",
+      "Scripts/drivers/script-driver.pl"
+    ],
+    "Classic test manager and suite utilities": [
+      "Scripts/generateUnitList.pm",
+      "Scripts/killtree.pl",
+      "Scripts/limit.pl",
+      "Scripts/real_hardware_scripts/dan_limit.pl",
+      "Scripts/remove_norecovery_option",
+      "Scripts/sortUnitList.pm",
+      "Scripts/tmUtilities.pl",
+      "Scripts/utils/Filter_info.pl",
+      "Scripts/utils/Filter_warnings.pl",
+      "Scripts/utils/HPT/hptDiffCompare.pl",
+      "Scripts/utils/HPT/hptErrDiff.pl",
+      "Scripts/utils/HPT/hptOutDiff.pl",
+      "Scripts/utils/asmLineNum_filter.pl",
+      "Scripts/utils/asmWarningfilter.pl",
+      "Scripts/utils/buildAuxiliaryModules.pl",
+      "Scripts/utils/cleanFlow.pl",
+      "Scripts/utils/codegen/codegenDotzOutDiff.pl",
+      "Scripts/utils/ctidriverOptionsTestFilter.pl",
+      "Scripts/utils/cycleCompare.pl",
+      "Scripts/utils/debugstrcheck.pl",
+      "Scripts/utils/diffCompare.pl",
+      "Scripts/utils/disassembleDiffCompare.pl",
+      "Scripts/utils/display-test.pl",
+      "Scripts/utils/docVarGdbTest.pl",
+      "Scripts/utils/docVarTestPostIterationHook.pl",
+      "Scripts/utils/docVarTestPostRunHook.pl",
+      "Scripts/utils/dwarfDiff.pl",
+      "Scripts/utils/dwdFlagCheckCompare.pl",
+      "Scripts/utils/dwdPostIterationHook.pl",
+      "Scripts/utils/errDiff.pl",
+      "Scripts/utils/failSafeSoftFail.pl",
+      "Scripts/utils/fdpWarningFilter.pl",
+      "Scripts/utils/gdbsymco.pl",
+      "Scripts/utils/gdbsymcomp.pl",
+      "Scripts/utils/gvlTraceFilter.pl",
+      "Scripts/utils/iidiff.pl",
+      "Scripts/utils/layoutFilter.pl",
+      "Scripts/utils/lineTableSanityCompare.pl",
+      "Scripts/utils/macinfoCompare.pl",
+      "Scripts/utils/nopErrFilter.pl",
+      "Scripts/utils/openf90DateTimeFilter.pl",
+      "Scripts/utils/openmpFortran_filter.pl",
+      "Scripts/utils/outDiff.pl",
+      "Scripts/utils/pauseErrFilter.pl",
+      "Scripts/utils/pbomatchTraceCleanup.pl",
+      "Scripts/utils/perennialOutDiff.pl",
+      "Scripts/utils/pfyErrCompare.pl",
+      "Scripts/utils/pfyErrFilter.pl",
+      "Scripts/utils/postProfCollectHook.pl",
+      "Scripts/utils/preprocIterationHook.pm",
+      "Scripts/utils/preprocSposPostIterationHook.pl",
+      "Scripts/utils/preprocSposPreIterationHook.pl",
+      "Scripts/utils/profDbLoc_filter.pl",
+      "Scripts/utils/runGdbSimOutputCompare.pl",
+      "Scripts/utils/runGdbSimOutputFilter.pl",
+      "Scripts/utils/runTriageOnFailure.pl",
+      "Scripts/utils/selectPboMatchRatio_filter.pl",
+      "Scripts/utils/sortedInfoMsgsFilter.pl",
+      "Scripts/utils/sortedPboMatchRatioFilter.pl",
+      "Scripts/utils/sortedProfInstProcnameFilter.pl",
+      "Scripts/utils/spec2kPostProf.pl",
+      "Scripts/utils/tailOptLessThanO2ErrFilt.pl",
+      "Scripts/utils/unwindRegionFilter.pl",
+      "bin/TM.pl",
+      "bin/check_test_times.pl",
+      "bin/ckill",
+      "bin/filepp",
+      "bin/genTestLog",
+      "bin/generate_SPEC_CTI_options.pl",
+      "bin/get_load_info.pl",
+      "bin/gmake",
+      "bin/show_regressions.pl",
+      "bin/tm-schedule.pl"
+    ],
+    "Classic web and metadata": [
+      "bin/www/addtest.pl",
+      "bin/www/checkin_subtree.pl",
+      "bin/www/compare_cache.pl",
+      "bin/www/import_known_failures.pl",
+      "bin/www/remaster-test.pl",
+      "bin/www/update_cache.pl",
+      "bin/www/webserver_run.pl",
+      "lib/CTI_lib.pm",
+      "lib/TestInfo.pm",
+      "tools/export-classic-schedule",
+      "www/cgi-bin/addtest.cgi",
+      "www/cgi-bin/bucketize.cgi",
+      "www/cgi-bin/chk_test_errors.cgi",
+      "www/cgi-bin/cti-session-identity.cgi",
+      "www/cgi-bin/describe-cti-options.cgi",
+      "www/cgi-bin/describe-test-results.cgi",
+      "www/cgi-bin/get-build-log.cgi",
+      "www/cgi-bin/get-file.cgi",
+      "www/cgi-bin/get-log-file.cgi",
+      "www/cgi-bin/get-options-file.cgi",
+      "www/cgi-bin/get-triage-log-file.cgi",
+      "www/cgi-bin/remaster-test.cgi",
+      "www/cgi-bin/rerun_test.cgi",
+      "www/cgi-bin/show-failures.cgi",
+      "www/cgi-bin/show-schedule.cgi",
+      "www/cgi-bin/start_tests.cgi",
+      "www/cgi-bin/update_all_known_failures.cgi",
+      "www/cgi-bin/update_cache.cgi",
+      "www/cgi-bin/update_known_failures.cgi",
+      "www/cgi-bin/webserver_run.cgi"
+    ],
+    "Native compatibility admission": [
+      "cti/adapters/legacy_options.pl"
+    ]
+  },
+  "symlink_aliases_to_perl_files_or_directories_containing_them": {
+    "bin/tm": "bin/TM.pl",
+    "bin/tm-schedule": "bin/tm-schedule.pl",
+    "dtm/bin/dtm": "dtm/bin/dtm.pl",
+    "dtm/bin/getlock": "dtm/bin/getlock.pl",
+    "dtm/bin/releaselock": "dtm/bin/releaselock.pl",
+    "www/bin": "bin",
+    "www/dtm": "dtm"
+  },
+  "total_production_paths": 147
+}

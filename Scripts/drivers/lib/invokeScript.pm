@@ -27,7 +27,7 @@ use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
 @EXPORT = qw(&getScriptInterp &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
-             &invokePythonOrPerl &findPython3);
+             &invokePythonOrPerl &findPython3 &readPythonOutput);
 $VERSION = "1.00";
 
 use FindBin;
@@ -116,6 +116,19 @@ sub findPython3 {
     return $python if -f $python && -x $python;
   }
   return undef;
+}
+
+# Capture a Python helper's byte output. Return undef so callers can fall
+# back to their Classic implementation when the helper cannot run.
+sub readPythonOutput {
+  my $helper = shift;
+  my $python = findPython3();
+  return undef if !defined($python) || !-f $helper;
+  open(my $output, "-|", $python, "-B", $helper, @_) or return undef;
+  local $/;
+  my $result = <$output>;
+  return undef unless close($output);
+  return defined($result) ? $result : "";
 }
 
 sub invokePythonOrPerl {

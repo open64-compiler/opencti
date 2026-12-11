@@ -313,18 +313,20 @@ class NativeHarness:
             if cancelled(records, key[1]):
                 self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "cancelled"}, {}, None, recipe, harness)
                 return
+            # Separate stores can use the same run key on one Docker engine.
+            probe_owner = f"{self.scope[:16]}-{identifier[:12]}"
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
             elif self.plan.get("regression_worker"):
-                regression_preflight(self.worker, self.plan["regression_worker"], identifier[:12], recipe.get("tools", ()))
+                regression_preflight(self.worker, self.plan["regression_worker"], probe_owner, recipe.get("tools", ()))
             elif self.plan.get("compile_profile"):
-                build_preflight(self.worker, self.plan["compile_profile"], identifier[:12])
+                build_preflight(self.worker, self.plan["compile_profile"], probe_owner)
             elif recipe.get("application") and self.plan.get("resources"):
-                application_preflight(self.worker, identifier[:12])
+                application_preflight(self.worker, probe_owner)
             elif self.plan.get("options_reader") == NATIVE_OPTIONS:
-                self.worker.preflight(identifier[:12], native_only=True)
+                self.worker.preflight(probe_owner, native_only=True)
             else:
-                self.worker.preflight(identifier[:12])
+                self.worker.preflight(probe_owner)
             program = WORKER_SOURCE.read_bytes()
             dispatch = {"engine": self.worker.engine_id(), "scope": self.scope, "container_id": None,
                         "recipe_sha256": digest, "program_sha256": sha256(program)}

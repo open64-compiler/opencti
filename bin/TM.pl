@@ -40,7 +40,6 @@ require "tmUtilities.pl";
 use lib "$Bin/../Scripts/drivers/lib";
 use recordTestResult;
 use generateUnitList;
-use sortUnitList;
 use metaDriver;
 use getEnvVar;
 
@@ -384,7 +383,7 @@ sub runTM
 
    # This will produce a flattened list of units
    @unitList = generateUnitList();
-   @unitList = sortUnitList(\@unitList) if $Opt_want_sort;
+   @unitList = sortUnitsByDuration(@unitList) if $Opt_want_sort;
 
    my $unitCount = @unitList;
    $ENV{CTI_TOTAL_UNITS} = $unitCount;
