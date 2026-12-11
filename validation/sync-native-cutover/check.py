@@ -1,5 +1,6 @@
 """Verify the packaged SYNC compile-only campaign and saved compiler failure."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -19,12 +20,10 @@ from cti.native_catalog import prepare, resolve_plan
 from cti.native_harness import execute
 from cti.snapshots import Entry, archive_entries, pack
 from cti.store import Store, sha256
-from cti_regression import native_sync_schedule as campaign
+from cti_regression import native_sync_fetch_schedule, native_sync_schedule
 
 CUTOVER = runpy.run_path(str(ROOT / "validation/lno-native-cutover/check.py"))
 SUPPORT = CUTOVER["SUPPORT"]
-TESTS = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
-FIRST = campaign.CASES[0]
 MARKER = b"opencti isolated sync compiler failure"
 
 
@@ -39,11 +38,13 @@ def stock_result(worker, entries, expected):
     return files
 
 
-def seed_failure(store, entries, worker, stock_worker):
-    source = f"groups/{campaign.UNIT}/Src/{FIRST}.c"
+def seed_failure(store, entries, worker, stock_worker, tests):
+    unit, filename = tests[0].rsplit("/", 1)
+    source = f"groups/{unit}/Src/{filename}"
     original = entries[source]
     changed = {**entries, source: Entry(original.mode, b"#error " + MARKER + b"\n" + original.data)}
-    expected = {case: "CompileErr" if case == TESTS[0] else "SuccessExec" for case in TESTS}
+    expected = dict.fromkeys(tests, "SuccessExec")
+    expected[tests[0]] = "CompileErr"
     stock_result(stock_worker, changed, expected)
     plan = resolve_plan(store, pack(changed), worker, native_only=True)
     staged = prepare(store, plan["id"], "sync-pre-cutover-failure")
@@ -53,10 +54,10 @@ def seed_failure(store, entries, worker, stock_worker):
     return staged["run_id"], failed
 
 
-def verify_parity(store, run_key, stock):
+def verify_parity(store, run_key, stock, tests):
     results = {row["key"][2]: row["data"]["native_result"] for row in store.records()
                if row["kind"] == "attempt" and row["key"][1] == run_key and "native_result" in row["data"]}
-    assert set(results) == set(TESTS)
+    assert set(results) == set(tests)
     for test, result in results.items():
         phase, = result["phases"]
         assert phase["phase"] == "compile"
@@ -70,16 +71,21 @@ def verify_parity(store, run_key, stock):
             assert Path(test).name in {Path(argument).name for argument in arguments}
 
 
-def replay(release, registry, session, env):
+def replay(release, registry, session, diagnostic, env):
     command = [release / "tools/cti-session", "--state-dir", registry, "phase", session]
     result = subprocess.run([*command, "compile"], cwd=release, env=env, capture_output=True, timeout=45)
-    assert result.returncode == 1 and MARKER in result.stderr, result.stderr
+    assert result.returncode == 1 and result.stderr == diagnostic, (result.stderr, diagnostic)
     for phase in ("run", "compare"):
         rejected = subprocess.run([*command, phase], cwd=release, env=env, capture_output=True, timeout=30)
         assert rejected.returncode == 2 and b"does not have a captured" in rejected.stderr, rejected.stderr
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--family", choices=("add-and-fetch", "fetch-and-add"), default="add-and-fetch")
+    family = parser.parse_args().family
+    campaign = {"add-and-fetch": native_sync_schedule, "fetch-and-add": native_sync_fetch_schedule}[family]
+    tests = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
     worker, platform = SUPPORT["inspect"](os.environ.get("CTI_SYNC_NATIVE_IMAGE", "opencti:b06-regression"))
     stock, stock_platform = SUPPORT["inspect"](os.environ.get("CTI_SYNC_STOCK_IMAGE", "opencti:phase0-legacy-ft01-ft03"))
     assert platform == stock_platform == "linux/arm64"
@@ -90,7 +96,7 @@ def main():
     assert gcc == SUPPORT["versions"](DockerWorker(worker, platform=platform))
     packet = campaign.git_packet(ROOT)
     entries = archive_entries(packet)
-    stock_files = stock_result(stock_worker, entries, dict.fromkeys(TESTS, "SuccessExec"))
+    stock_files = stock_result(stock_worker, entries, dict.fromkeys(tests, "SuccessExec"))
     with TemporaryDirectory(prefix="opencti-sync-cutover-") as work:
         root = Path(work).resolve()
         paths = root / "native-path"
@@ -101,30 +107,33 @@ def main():
             (paths / name).symlink_to(binary)
         env = {**os.environ, "PATH": str(paths), "PYTHONPATH": "", "PYTHONNOUSERSITE": "1"}
         store = Store.create(root / "retained")
-        old_run, failed = seed_failure(store, entries, worker, stock_worker)
+        old_run, failed = seed_failure(store, entries, worker, stock_worker, tests)
         before = Catalog(store)
         manifest = before.manifests[failed]
+        stderr, = [item["sha256"] for item in manifest["entries"] if item["path"] == "compile.0.stderr"]
+        diagnostic = store.read_object(stderr)
+        assert MARKER in diagnostic
         spec, original = before.replay.bundle(failed, before.portable[failed])
         assert set(spec["phases"]) == {"compile"} and all(tree["id"] != "baseline" for tree in spec["trees"])
         original_journal = {path: sha256(path.read_bytes()) for path in (store.root / "journal").glob("*.json")}
         launcher, release, inventory = CUTOVER["install"](root, store, env)
         scheduled = CUTOVER["run_schedule"](release, root, store, worker, packet, env, campaign)
-        verify_parity(store, scheduled["run_key"], stock_files)
+        verify_parity(store, scheduled["run_key"], stock_files, tests)
         browser_sessions, standalone = store.root / "debug-sessions", root / "standalone-sessions"
         cli, call = release / "tools/cti-session", CUTOVER["call"]
         try:
             session, saved, urls = CUTOVER["browser_review"](
                 root, launcher, inventory, scheduled, old_run, failed, None, worker, env,
-                tests=TESTS, artifact=FIRST + ".err", tag="CompileErr",
+                tests=tests, artifact=campaign.CASES[0] + ".err", tag="CompileErr",
             )
             assert saved == original
-            replay(release, browser_sessions, session, env)
+            replay(release, browser_sessions, session, diagnostic, env)
             bundle = root / "failure.zip"
             bundle.write_bytes(saved)
             opened = json.loads(call([cli, "--state-dir", standalone, "open", "--bundle", bundle, "--json", "--no-attach"],
                                      release, env))
             assert opened["readiness"]["replay_ready"] and opened["session_id"] != session
-            replay(release, standalone, opened["session_id"], env)
+            replay(release, standalone, opened["session_id"], diagnostic, env)
         finally:
             for registry in (browser_sessions, standalone):
                 for metadata in registry.glob("*/session.json"):
@@ -134,10 +143,10 @@ def main():
         assert final.replay.bundle(failed, final.portable[failed])[1] == original
         assert all(sha256(path.read_bytes()) == digest for path, digest in original_journal.items())
         print(json.dumps({
-            "campaign": campaign.NAME, "platform": platform, "input_git_revision": campaign.REVISION, "tests": TESTS,
+            "campaign": campaign.NAME, "platform": platform, "input_git_revision": campaign.REVISION, "tests": tests,
             "classic_and_native_gcc": gcc, "case_selection_compile_arguments_and_verdicts_matched": True,
             "both_engines_reported_compile_err": True, "runtime_and_output_master_not_required": True,
-            "native_daily_run": {"passed": len(TESTS), "duplicate_day_resumed": True},
+            "native_daily_run": {"passed": len(tests), "duplicate_day_resumed": True},
             "inventory_cgi_endpoints_unserved": urls, "classic_inventory_absent_from_installed_campaign": True,
             "classic_reader_flags_rejected": True, "dashboard_results_and_submit_inventory_verified": True,
             "dashboard_and_standalone_replay": {"compile": 1, "diagnostic_reproduced": True},
