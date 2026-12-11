@@ -16,14 +16,14 @@ NAME = "regression-lno-gcc"
 RELEASE_PACKET = "cti_regression/lno-inputs.tar"
 
 
-def git_packet(checkout):
+def git_packet(checkout, *, cases=CASES):
     """Keep the test source, per-case options and masters pinned in Git."""
     paths = ["cti_groups/Regression/tmconfig"] + [
         f"cti_groups/{UNIT}/{folder}/{case}.{extension}"
-        for case in CASES
+        for case in cases
         for folder, extension in (("Src", "c"), ("Src", "tmconfig"), ("Masters", "out"))
     ]
-    names = " ".join(f"{case}.c" for case in CASES)
+    names = " ".join(f"{case}.c" for case in cases)
     options = f"""export SELECTIONS={UNIT}
 export TESTS="{names}"
 export DATA_MODE=
@@ -39,7 +39,7 @@ export RUN_TESTS_PAD_OUTPUT=true
         "schema": "opencti.regression-suite/v1",
         "unit": UNIT,
         "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
-        "cases": {f"{case}.c": {"allow_overrides": False} for case in CASES},
+        "cases": {f"{case}.c": {"allow_overrides": False} for case in cases},
     }
     return pack(capture_git_inputs(checkout, REVISION, paths, {
         "run.opt": Entry(0o644, options),

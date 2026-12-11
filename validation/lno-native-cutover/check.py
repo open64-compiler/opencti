@@ -1,5 +1,6 @@
-"""Verify the installed two-case LNO campaign and an archived failure without Classic paths."""
+"""Verify the installed LNO campaigns and archived failures without Classic paths."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -21,30 +22,31 @@ from cti.native_catalog import NATIVE_OPTIONS, prepare, resolve_plan, retained_p
 from cti.native_harness import execute
 from cti.snapshots import Entry, archive_entries, pack
 from cti.store import Store, sha256
-from cti_regression import native_lno_schedule
-from cti_regression.native_lno_schedule import CASES, NAME, REVISION, UNIT, git_packet
+from cti_regression import native_lno_schedule, native_local_schedule
+from cti_regression.native_lno_schedule import CASES, NAME, REVISION, UNIT
 
 PACKAGE = runpy.run_path(str(ROOT / "validation/perl-free/build_release.py"))["package"]
 SUPPORT = runpy.run_path(str(ROOT / "validation/native-release-cutover/check.py"))
 call, request = SUPPORT["call"], SUPPORT["request"]
 TESTS = [f"{UNIT}/{case}.c" for case in CASES]
 FIRST = CASES[0]
-MASTER = f"groups/{UNIT}/Masters/{FIRST}.out"
 
 
-def seed_failure(store, entries, image):
+def seed_failure(store, entries, image, tests):
     # Simulate a wrong-code result with a scratch source. Preserve the approved Git master.
-    source = f"groups/{UNIT}/Src/{FIRST}.c"
+    stem = Path(tests[0]).stem
+    source = f"groups/{UNIT}/Src/{stem}.c"
     old = entries[source]
-    expected = b'b[6]);'
+    expected, replacement = ((b'b[6]);', b'b[6] + 100);') if stem == FIRST
+                             else (b'(float)d3[i]);', b'(float)d3[i] + 100);'))
     assert old.data.count(expected) == 1
-    changed = {**entries, source: Entry(old.mode, old.data.replace(expected, b'b[6] + 100);'))}
+    changed = {**entries, source: Entry(old.mode, old.data.replace(expected, replacement))}
     plan = resolve_plan(store, pack(changed), image, native_only=True)
     prepared = prepare(store, plan["id"], "pre-cutover-failure")
     complete = execute(store, prepared["run_key"])
-    assert complete["totals"] == [2, 1, 1], complete
+    assert complete["totals"] == [len(tests), len(tests) - 1, 1], complete
     failed, = [row for row in complete["attempts"] if row["tag"] == "DiffPgmOut"]
-    assert failed["test"] == TESTS[0]
+    assert failed["test"] == tests[0]
     return prepared["run_id"], failed["id"]
 
 
@@ -64,19 +66,25 @@ def install(root, store, env):
     return prefix / "start-dashboard", release, inventory
 
 
-def run_schedule(release, root, store, image, packet, env, campaign=native_lno_schedule):
-    saved = release / campaign.RELEASE_PACKET
-    tests = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
+def run_schedule(release, root, store, image, packet, env, campaign=native_lno_schedule, *, module=None):
+    if module is None:
+        name, packet_path = campaign.NAME, campaign.RELEASE_PACKET
+        tests = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
+        entry = (campaign.__name__,)
+    else:
+        name, packet_path, tests = campaign.name, campaign.release_packet, campaign.tests
+        entry = (module, "--campaign", name)
+    saved = release / packet_path
     assert saved.read_bytes() == packet
     schedule = root / "daily.json"
     # Choose a timezone where the local date cannot roll over during the test.
     zone = "Etc/GMT+12" if time.gmtime().tm_hour >= 23 else "UTC"
-    call([sys.executable, "-B", "-m", campaign.__name__, "--state-dir", store.root, "--image", image,
+    call([sys.executable, "-B", "-m", *entry, "--state-dir", store.root, "--image", image,
           "--timezone", zone, "--at", "00:00", "--config", schedule], release, env)
     assert schedule.stat().st_mode & 0o777 == 0o600
     cli = [sys.executable, "-B", "-m", "cti.schedule", "--state-dir", store.root, "--config", schedule]
     preview, = json.loads(call([*cli, "preview"], release, env))["schedules"]
-    assert preview["name"] == campaign.NAME and preview["tests"] == tests and preview["state"] is None
+    assert preview["name"] == name and preview["tests"] == tests and preview["state"] is None
     plan = retained_plan(store, preview["plan"])
     assert plan["options_reader"] == NATIVE_OPTIONS and plan["image_id"] == image
     assert store.read_object(plan["inputs_sha256"]) == packet
@@ -86,7 +94,7 @@ def run_schedule(release, root, store, image, packet, env, campaign=native_lno_s
                                   capture_output=True, timeout=20)
         assert rejected.returncode == 2, rejected.stderr
         assert json.loads(rejected.stderr)["error"]["code"] == "legacy_options_unavailable", rejected.stderr
-    done, = json.loads(call([*cli, "run-due"], release, env))["schedules"]
+    done, = json.loads(call([*cli, "run-due"], release, env, timeout=max(90, 12 * len(tests))))["schedules"]
     assert done["state"] == "completed" and done["totals"] == [len(tests), len(tests), 0]
     head = (store.root / "head.json").read_bytes()
     repeated, = json.loads(call([*cli, "run-due"], release, env))["schedules"]
@@ -127,30 +135,37 @@ def browser_review(root, launcher, inventory, scheduled, failure_run, failed, ba
         service.wait(timeout=15)
 
 
-def replay(release, registry, session, baseline, env):
+def replay(release, registry, session, baseline, observed, stem, env):
     cli = [release / "tools/cti-session", "--state-dir", registry]
     try:
         for phase, status in (("compile", 0), ("run", 0), ("compare", 1)):
             call([*cli, "phase", session, phase], release, env, code=status)
         command = [*cli, "exec", session, "--", "/bin/cat"]
-        assert call([*command, FIRST + ".out.master"], release, env) == baseline
-        assert call([*command, FIRST + ".out"], release, env).strip() == b"103"
+        assert call([*command, stem + ".out.master"], release, env) == baseline
+        assert call([*command, stem + ".out"], release, env) == observed
     finally:
         call([*cli, "remove", session], release, env)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extra-case", action="store_true", help="qualify the additional LNO case1 campaign")
+    extra = parser.parse_args().extra_case
+    campaign, module = ((native_local_schedule.LNO, native_local_schedule.__name__) if extra
+                        else (native_lno_schedule, None))
+    tests, campaign_name = (campaign.tests, campaign.name) if extra else (TESTS, NAME)
+    stem = Path(tests[0]).stem
     worker, platform = SUPPORT["inspect"](os.environ.get("CTI_LNO_NATIVE_IMAGE", "opencti:b06-regression"))
     stock, stock_platform = SUPPORT["inspect"](os.environ.get("CTI_LNO_STOCK_IMAGE", "opencti:phase0-legacy-ft01-ft03"))
     assert platform == stock_platform == "linux/arm64"
     subprocess.run(["docker", "run", "--pull=never", "--rm", "--network", "none", "--read-only",
                     "--entrypoint", "/bin/sh", worker, "-ec", "! command -v perl"], check=True)
-    packet = git_packet(ROOT)
+    packet = campaign.git_packet(ROOT)
     entries = archive_entries(packet)
-    baseline = entries[MASTER].data
+    baseline = entries[f"groups/{UNIT}/Masters/{stem}.out"].data
     with TemporaryDirectory(prefix="opencti-lno-cutover-") as temporary:
         root = Path(temporary).resolve()
-        parity = SUPPORT["parity"](root, entries, stock, worker, platform)
+        parity = SUPPORT["parity"](root, entries, stock, worker, platform, tests=set(tests))
         paths = root / "native-path"
         paths.mkdir()
         for name in ("docker", "python3"):
@@ -160,27 +175,30 @@ def main():
         env = {**os.environ, "PATH": str(paths), "PYTHONPATH": "", "PYTHONNOUSERSITE": "1"}
         assert all(shutil.which(name, path=env["PATH"]) is None for name in ("perl", "git", "httpd"))
         store = Store.create(root / "retained")
-        failure_run, failed = seed_failure(store, entries, worker)
+        failure_run, failed = seed_failure(store, entries, worker, tests)
         captured = Catalog(store)
         pre_cutover_journal = {path: sha256(path.read_bytes()) for path in (store.root / "journal").glob("*.json")}
         manifest = captured.manifests[failed]
+        output, = [item["sha256"] for item in manifest["entries"] if item["path"] == stem + ".out"]
+        observed = store.read_object(output)
+        assert observed.strip() != baseline.strip()
         spec, old_bundle = captured.replay.bundle(failed, captured.portable[failed])
         assert spec["image"]["id"] == worker
         launcher, release, inventory = install(root, store, env)
-        scheduled = run_schedule(release, root, store, worker, packet, env)
+        scheduled = run_schedule(release, root, store, worker, packet, env, campaign, module=module)
         browser_sessions, standalone = store.root / "debug-sessions", root / "standalone-sessions"
         cli = release / "tools/cti-session"
         try:
             session, bundle, urls = browser_review(root, launcher, inventory, scheduled, failure_run, failed,
-                                                    baseline, worker, env)
+                                                    baseline, worker, env, tests=tests, artifact=stem + ".out")
             assert bundle == old_bundle
-            replay(release, browser_sessions, session, baseline, env)
+            replay(release, browser_sessions, session, baseline, observed, stem, env)
             bundle_path = root / "retained.zip"
             bundle_path.write_bytes(bundle)
             opened = json.loads(call([cli, "--state-dir", standalone, "open", "--bundle", bundle_path,
                                      "--json", "--no-attach"], release, env))
             assert opened["readiness"]["replay_ready"] and opened["session_id"] != session
-            replay(release, standalone, opened["session_id"], baseline, env)
+            replay(release, standalone, opened["session_id"], baseline, observed, stem, env)
         finally:
             for registry in (browser_sessions, standalone):
                 for metadata in registry.glob("*/session.json"):
@@ -190,9 +208,9 @@ def main():
         assert final.replay.bundle(failed, final.portable[failed])[1] == old_bundle
         assert all(sha256(path.read_bytes()) == digest for path, digest in pre_cutover_journal.items())
         print(json.dumps({
-            "campaign": NAME, "platform": platform, "input_git_revision": REVISION, "tests": TESTS,
+            "campaign": campaign_name, "platform": platform, "input_git_revision": REVISION, "tests": tests,
             "classic_and_native_parity": {"gcc": parity["gcc"], "commands_outputs_verdicts_and_masters": True},
-            "native_daily_run": {"passed": 2, "duplicate_day_resumed": True},
+            "native_daily_run": {"passed": len(tests), "duplicate_day_resumed": True},
             "inventory_cgi_endpoints_unserved": urls, "classic_inventory_absent_from_installed_campaign": True,
             "classic_reader_flags_rejected": True, "runtime_requires_no_git_perl_or_web_server": True,
             "dashboard_results_and_submit_inventory_verified": True,

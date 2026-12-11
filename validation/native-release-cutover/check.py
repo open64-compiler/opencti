@@ -54,14 +54,15 @@ def versions(worker):
     return data.decode().splitlines()[0]
 
 
-def parity(root, inputs, legacy, native, platform):
+def parity(root, inputs, legacy, native, platform, *, tests=TESTS):
     old_worker = DockerWorker(legacy, platform=platform)
     new_worker = DockerWorker(native, platform=platform)
     gcc = versions(old_worker)
     assert gcc == versions(new_worker), "Compare the same GCC version in both workers"
     old = {name: entry for name, entry in inputs.items() if name != "regression-suite.json"}
-    lines = old["run.opt"].data.replace(b'export TESTS="bug15841.c bug16160.c"',
-                                       b'export CASES="bug15841.c bug16160.c"\nexport TESTS="$CASES"')
+    names = " ".join(Path(test).name for test in sorted(tests)).encode()
+    lines = old["run.opt"].data.replace(b'export TESTS="' + names + b'"',
+                                       b'export CASES="' + names + b'"\nexport TESTS="$CASES"')
     assert lines != old["run.opt"].data
     old["run.opt"] = Entry(0o644, lines)
     original = pack(old)
@@ -69,10 +70,10 @@ def parity(root, inputs, legacy, native, platform):
     returned, _ = stock_run(old_worker, original)
     store = Store.create(root / "parity")
     plan = resolve_plan(store, pack(inputs), native)
-    assert plan["options_reader"] == NATIVE_OPTIONS and selected.keys() == TESTS
-    assert {test["id"] for test in plan["tests"]} == TESTS
+    assert plan["options_reader"] == NATIVE_OPTIONS and selected.keys() == tests
+    assert {test["id"] for test in plan["tests"]} == tests
     result = execute(store, prepare(store, plan["id"])["run_key"])
-    assert result["totals"] == [2, 2, 0], result
+    assert result["totals"] == [len(tests), len(tests), 0], result
     catalog = Catalog(store)
     evidence = {}
     for attempt in result["attempts"]:
@@ -118,9 +119,9 @@ def request(port, method, path, headers=None, payload=None):
         connection.close()
 
 
-def call(argv, directory, env, code=0):
+def call(argv, directory, env, code=0, *, timeout=90):
     result = subprocess.run([str(arg) for arg in argv], cwd=directory, env=env,
-                            capture_output=True, timeout=90)
+                            capture_output=True, timeout=timeout)
     assert result.returncode == code, (argv, result.returncode, result.stderr, result.stdout)
     return result.stdout
 

@@ -27,3 +27,9 @@ and the pre-cutover journal entries retain their hashes.
 Use `CTI_LNO_NATIVE_IMAGE` and `CTI_LNO_STOCK_IMAGE` to choose cached compatible
 ARM64 images. This procedure qualifies the local campaign deployment. B02
 live verification belongs on the separate verification computer. [Compact evidence](result.json)
+
+Pass `--extra-case` to qualify the separate `regression-lno-case1-gcc` schedule.
+It compares the matched stock and native run for the tracked `bug15855_case1.c`,
+then changes the output in a scratch source. Browser and standalone sessions
+reproduce the mismatch and match the original retained output and Git master.
+[Additional LNO evidence](extra-case-result.json)

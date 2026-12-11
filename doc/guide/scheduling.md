@@ -8,6 +8,8 @@ The native package can prepare and dispatch the qualified two-case **regression-
 
 The native package also includes **regression-sync-add-fetch-gcc** and **regression-sync-fetch-add-gcc**. Each ARM64 GCC schedule covers five tracked cases, preserves compile-only execution, and reopens failures with their saved compiler command and diagnostics. [Add-and-fetch campaign](../../cti_regression/README.md#run-the-native-regressionsync-add-and-fetch-campaign) · [Fetch-and-add campaign](../../cti_regression/README.md#run-the-native-regressionsync-fetch-and-add-campaign)
 
+Use `cti_regression.native_local_schedule` for the other qualified local GCC campaigns. These cover the 71 remaining SYNC cases, two FE cases, one WOPT case and a separate LNO runtime case. The three SYNC schedules cover the complete tracked unit. [Local campaign commands](../../cti_regression/README.md#run-the-remaining-qualified-local-gcc-campaigns)
+
 ## Schedule format
 
 A Classic schedule is executable Perl, loaded with `do`, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.

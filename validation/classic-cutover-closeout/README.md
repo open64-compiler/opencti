@@ -6,6 +6,28 @@ The qualified `regression-lno-gcc` campaign now has its own installed Python ent
 
 The packaged `regression-sync-add-fetch-gcc` and `regression-sync-fetch-add-gcc` campaigns advance the same retirement for five compile-only cases each. Their saved compiler failures replay independently with no runtime baseline prerequisite. [SYNC cutover qualification](../sync-native-cutover/README.md)
 
+## Local cutover disposition
+
+The isolated local package covers **87 tracked cases** on Linux ARM64 GCC
+13.3. It uses native schedules, Results, Submit tests and the local Docker
+session CLI. The package excludes the CGI and Perl paths in the inventory.
+Its dashboard returns `404` for all 21 Classic CGI endpoints.
+
+| Scope | Disposition and evidence |
+| --- | --- |
+| `Regression/sync` | All 81 tracked C cases are cut over across three native schedules with no duplicates. The 71-case batch includes both compare-and-swap families and the synchronization barrier. [Batch qualification](../sync-native-cutover/remaining-sync-result.json) |
+| `Regression/fe`, `Regression/wopt` | Cut over `bug585_case1.c`, `bug585_case3.c` and `bug707.c` with their original compile-only settings. [FE evidence](../sync-native-cutover/frontend-result.json) · [WOPT evidence](../sync-native-cutover/wopt-result.json) |
+| `Regression/lno` | Keep the previous two-test native schedule and add `bug15855_case1.c` as a separate schedule. Its comparison replay reads the original tracked master. [Runtime evidence](../lno-native-cutover/extra-case-result.json) |
+| Remaining Classic compiler suites | Preserve the Classic routes for Open64-specific flags and diagnostics, C++ or Fortran toolchains, 32-bit profiles, and OpenMP baselines. The stock `cti_regression.opt` targets Open64 on Linux SLES x86-64 through dTM. Those settings have a separate cutover authority from the local ARM64 GCC profiles. |
+| `Applications/gsl-1.14` and `Applications/hmmer-2.3.2` | Keep their compatibility route. The tracked GSL source tar is 17,745,920 bytes, above the native input packet's 8 MiB limit. HMMER's `make check` invokes the Perl `testsuite/sqc` interpreter. These are real application dependencies beyond the qualified native make-wrapper fixtures. |
+| `Perf/ex1`, site SCM and Classic pool operations | Keep the site-owned compatibility routes. The performance wrapper uses `MACHID=hp` and the reference inputs. SCM remastering, site schedule controls, and Classic pool administration have the separate ownership and qualification requirements below. |
+
+The local rollback rehearsal restores the previous package and reopens a
+candidate failure from the shared store. It checks the journal, original
+baseline and retained objects. An operator can switch one named schedule by
+changing its timer and keeping the prior launcher and results available.
+B02 verification remains on the separate computer. [Rollback evidence](package-result.json)
+
 ## What can move to the native dashboard
 
 | Classic workflow | Qualified native path | Boundary for retirement |
@@ -21,7 +43,7 @@ The packaged `regression-sync-add-fetch-gcc` and `regression-sync-fetch-add-gcc`
 
 ## Why production Perl and CGI are still present
 
-The [source inventory](inventory.json) records 147 production infrastructure files, including 21 CGI endpoints (14 use Perl), 33 Perl modules and six Perl programs outside the usual file extensions. It lists symlink aliases separately, including the `www/bin` link. It excludes archived validation copies and third-party suite source. Static references for CGI, Perl modules and Perl programs cover literal basenames and simple Perl imports in infrastructure and suite option/configuration files. They include parsers that recognize old links. Deployed bookmarks, service timers, dynamic dispatch and external scripts require a site ownership and usage check.
+The [source inventory](inventory.json) records 147 production infrastructure files, including 21 CGI endpoints (14 use Perl), 33 Perl modules and six Perl programs outside the usual file extensions. It lists symlink aliases separately, including the `www/bin` link. It excludes archived validation copies, Markdown documentation and third-party suite source. Static references for CGI, Perl modules and Perl programs cover literal basenames and simple Perl imports in infrastructure and suite option/configuration files. They include parsers that recognize old links. Deployed bookmarks, service timers, dynamic dispatch and external scripts require a site ownership and usage check.
 
 - The native catalog can still opt into `cti/adapters/legacy_options.pl` for a trusted Classic options file. That reader imports `CTI_lib.pm`, which in turn uses dTM configuration. Convert each campaign to approved literal native options and compare case selection, commands, verdicts and baseline hashes. The isolated package qualified here uses no Perl interpreter and leaves that compatibility path in the checkout. [Native release and legacy reader](../perl-free/README.md), [dynamic option qualification](../cutover-followup/README.md)
 - Stock `TM.pl`, its regression/application/script drivers, and suite hooks under `Scripts/utils` still implement contracts used by the Classic manager. `TM.py` qualifies local regression runs and reads source-backed options for its declared scope. Python-first helpers still have Classic callers, for example `scriptDriver.pm` imports `refineTestList.pm`. Confirm the caller uses the Python path for the campaign and qualify its full harness before removing the fallback. [Local Test Manager](../../doc/guide/running-tests.md), [script selection](../classic-script-selection/README.md)
