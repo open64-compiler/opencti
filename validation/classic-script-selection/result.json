@@ -1,0 +1,19 @@
+{
+  "classic_reference": "9fe9a5d",
+  "empty_selection_matched": true,
+  "enumeration_matched_execution": true,
+  "execution_order": [
+    "delta.z",
+    "beta.z"
+  ],
+  "failed_helper_discarded_and_fell_back": true,
+  "input_fixture_unchanged": true,
+  "literal_names_and_duplicates_matched": true,
+  "platform": "linux/arm64",
+  "tests_and_qualified_skip_precedence_matched": true,
+  "unrepresentable_argv_kept_classic_selection": true,
+  "verdicts": {
+    "beta": "SuccessExec",
+    "delta": "DiffPgmOut"
+  }
+}

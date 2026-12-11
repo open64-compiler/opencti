@@ -12,3 +12,5 @@ python3 -B validation/classic-diagnostic-promotion/check.py
 ```
 
 Use the local [Classic validation image](../phase0/legacy/README.md) or set `CTI_CLASSIC_DIAGNOSTIC_IMAGE` to another cached compatible Linux ARM64 image. Set `CTI_CLASSIC_RERUN_IMAGE` for the native image and `CTI_CHROME_PATH` for a nonstandard Chromium installation. [Compact evidence](result.json)
+
+Pass `--phase link` to qualify a successful compile followed by an expected linker rejection. This checks that the compiler warning stream stays separate from the linker master, that compile failure and unexpected link success are rejected, and that a later plan preserves the reviewed linker phase. It also opens a fresh Docker debugging session from the saved bundle and verifies the replayed linker diagnostic, original master, and retained bundle checksum. [Linker evidence](linker-result.json)

@@ -82,6 +82,10 @@ Master names start with the test base name and the configured suffix (`out` or `
 
 Use `SELECTIONS` for the unit and `TESTS` for a specific test filename. Run locally with `CLEAN=false`, inspect compile/link/run commands, and confirm that the intended failure or output comparison is exercised before adding it to broad selections.
 
+## Classic script-suite selection
+
+For a Classic unit using `script-driver.pl`, the configured collection hook supplies the initial case list. `TESTS` selects literal case names. `SKIP_SELECTIONS` then excludes exact `unit/case` names. Both settings take whitespace-separated names. Filtering retains the driver's collected order for enumeration and execution. The driver prefers the [Python selector](../../Scripts/drivers/lib/refine_test_list.py) and retains the Perl fallback for older deployments. [Isolated parity check](../../validation/classic-script-selection/README.md)
+
 ## Application wrapper contract
 
 The [application driver](../../Scripts/drivers/lib/applicationDriver.pm) operates on one application unit, populates a work directory, customizes options, and generates scripts calling GNU make. Set the wrapper filename in the application's `tmconfig`:

@@ -125,7 +125,7 @@ def call(argv, directory, env, code=0):
     return result.stdout
 
 
-def packaged(root, inputs, archive, image):
+def packaged(root, inputs, archive, image, *, state=None):
     restricted = root / "path"
     restricted.mkdir()
     for name in ("docker", "python3"):
@@ -137,6 +137,10 @@ def packaged(root, inputs, archive, image):
     install = root / "installed"
     bootstrap = [sys.executable, "-B", ROOT / "tools/setup-opencti", "--install-dir", install,
                  "--archive", archive, "--port", "0"]
+    if state is not None:
+        bootstrap.extend(["--state-dir", state])
+    else:
+        state = install / "state"
     digest = sha256(archive.read_bytes())
     call([*bootstrap, "--sha256", "0" * 64], root, env, code=1)
     assert not (install / "start-dashboard").exists()
@@ -144,7 +148,6 @@ def packaged(root, inputs, archive, image):
     launcher = install / "start-dashboard"
     assert launcher.read_bytes().startswith(b"#!/usr/bin/env python3\n")
     package, = (install / "releases").iterdir()
-    state = install / "state"
     assert not (package / "cti/adapters/legacy_options.pl").exists()
     entries = dict(inputs)
     test = f"{UNIT}/{NAMES[0]}.c"

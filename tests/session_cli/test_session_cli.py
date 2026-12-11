@@ -47,6 +47,27 @@ class SessionContracts(unittest.TestCase):
         with self.assertRaisesRegex(SessionError,'Unsupported session fields'):
             normalize(self.spec)
 
+    def test_extended_native_compile_recipes_keep_the_declared_order(self):
+        self.spec['capture_profile'] = 'phase3-native'
+        stages = ('setup', 'aux-build', 'pgo-instrument', 'pgo-link', 'pgo-train', 'pgo-save', 'compile', 'link')
+        recipes = [f'one.test.{stage}.sh' for stage in stages]
+        self.spec['phases'] = {'compile': recipes, 'run': ['one.test.run.sh', 'one.test.post-run.sh']}
+        self.assertEqual(normalize(self.spec)['phases']['compile'], recipes)
+        for invalid in (recipes[::-1], recipes[:-1] + [recipes[0]], recipes[:-1] + ['other.link.sh'],
+                        recipes[:-1] + ['one.test.unrecognized.sh'], recipes + ['one.test.another.sh']):
+            with self.subTest(recipes=invalid):
+                self.spec['phases']['compile'] = invalid
+                with self.assertRaisesRegex(SessionError, 'Invalid portable phase recipes'):
+                    normalize(self.spec)
+        self.spec['phases'] = {'run': recipes}
+        with self.assertRaisesRegex(SessionError, 'Invalid portable phase recipes'):
+            normalize(self.spec)
+        self.spec.update(capture_profile='phase2-local', phases={'compile': recipes})
+        with self.assertRaisesRegex(SessionError, 'Invalid portable phase recipes'):
+            normalize(self.spec)
+        self.spec['phases'] = {'compile': ['previous-compile.sh', 'previous-link.sh']}
+        self.assertEqual(normalize(self.spec)['phases']['compile'], self.spec['phases']['compile'])
+
     def test_overlapping_writable_mounts_are_rejected(self):
         child=copy.deepcopy(self.spec['trees'][0])
         child.update(id='child',destination='/work/nested')

@@ -39,8 +39,8 @@ def comparison(store, attempt_id, records):
     if data["raw_tag"] == "DiagnosticMismatch":
         phase = next(phase for phase in recipe["phases"] if phase["mode"] == "diagnostic_baseline")
         report = data["native_result"]["phases"][-1]
-        if report["steps"][-1]["returncode"] != phase["diagnostic"]["exit_code"]:
-            raise ValueError("The compiler exit differs from the declared diagnostic exit")
+        if report["phase"] != phase["name"] or report["steps"][-1]["returncode"] != phase["diagnostic"]["exit_code"]:
+            raise ValueError("The diagnostic phase or tool exit differs from the declared rejection")
         observed = recipe["stem"] + ".err"
     else:
         observed = next(phase["output"] for phase in recipe["phases"] if phase.get("output"))

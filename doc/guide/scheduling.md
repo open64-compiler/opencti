@@ -151,6 +151,18 @@ This workflow also handles a checked negative C compile with one primary source 
 
 In the qualified native regression suite, declare `diagnostic` with the `<test>.err` baseline and the expected negative compiler exit. A retained `DiagnosticMismatch` qualifies when the compile reached that exit and the native compiler stderr matches the saved Classic diagnostic byte for byte. Classic `errDiff.pl` ignores whitespace, and the native diagnostic comparison uses exact stderr bytes. The archive must show a mismatch in each system. The React review shows the stderr artifact and expected compiler exit. A fresh plan using the staged generation must keep the same qualified comparison and exit code. The original attempt retains its original baseline. [Isolated diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
 
+### Promote a linker diagnostic baseline
+
+For a checked executable link rejection after a successful single-source C compile, use a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_CHECK_EXIT`, `LT_NEG`, `LINK_TESTS` and `LINK_TESTS_EXE`. Set `CT_NEG` and `RUN_TESTS` to false. Use the stock `errDiff.pl` comparison, ordinary compiler-driver link and default diagnostic filenames. Keep the link, compile, comparison and driver scripts, the `DiffCcLdMsg` result, and the diagnostic and original master. Leave hooks, iterations, alternate linkers, explicit include and library search paths, and diagnostic filters unset.
+
+Set `phase` to `link` in the native regression suite's diagnostic declaration. An omitted phase still selects compiler diagnostics.
+
+```json
+{"diagnostic": {"phase": "link", "baseline": "negative.err", "exit_code": 1}}
+```
+
+Open **Review baseline promotion** for the linked Classic failure. The review requires a successful native compile, the declared linker rejection and matching native linker stderr and saved Classic diagnostic bytes. It shows the compared artifact and expected linker exit. Native compile output remains available separately. A fresh plan using the staged generation keeps the reviewed phase, baseline path and expected exit. A batch review can stage linker diagnostic and runtime masters from the same saved Classic summary. [Isolated linker diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
+
 ## Promote several baselines from a saved Classic run
 
 Register each failure with its own `--classic-rerun` binding. In **Classic failures**, select a schedule and open **Review baseline promotions**. You can also choose **Review multiple baselines** on a saved details page to start with that case selected. Choose a **Saved run** and select 2–32 linked comparison failures. A batch can include runtime and diagnostic baselines across regression units. The failures must come from the same saved summary and each case must target a distinct Git master. The saved links still work after the original log and work directories are gone.

@@ -154,12 +154,14 @@ def decide(phase, steps, actual, work, stderr=b""):
     if phase.get('compiler_phase') and rejected and (last['signal'] is not None
             or b'internal compiler error:' in stderr.lower()
             or b'### Assertion failure' in stderr or b'Segmentation fault in ' in stderr
-            or b'Signal: Illegal instruction in ' in stderr):
+            or b'Signal: Illegal instruction in ' in stderr
+            or (mode == 'diagnostic_baseline' and phase['name'] == 'link'
+                and (b'terminated with signal' in stderr.lower() or b'linker command failed due to signal' in stderr.lower()))):
         return 'failed', 'CompilerCrash'
     if mode == 'diagnostic_baseline':
         expected = phase['diagnostic']
         if not rejected:
-            return 'failed', 'CompileBadPass'
+            return 'failed', 'LinkBadPass' if phase['name'] == 'link' else 'CompileBadPass'
         if last['returncode'] == expected['exit_code'] and stderr == (work / expected['baseline']).read_bytes():
             return 'expected_rejection', 'SuccessExec'
         return 'failed', 'DiagnosticMismatch'
@@ -367,8 +369,12 @@ def main(cancellation=None, base_environment=None, *, live_progress=False):
                 output += f"{stem} exit status: {steps[-1]['returncode']}\n".encode()
             (work / phase['output']).write_bytes(output)
         if name in ('compile', 'link'):
-            with (work / f'{stem}.err').open('ab') as diagnostics:
-                diagnostics.write(err if phase['mode'] == 'diagnostic_baseline' else out + err)
+            diagnostics = work / f'{stem}.err'
+            if phase['mode'] == 'diagnostic_baseline':
+                diagnostics.write_bytes(err)
+            else:
+                with diagnostics.open('ab') as stream:
+                    stream.write(out + err)
         disposition, tag = decide(phase, steps, out, work, err)
         if (not full_output and (phase.get('output') or phase['mode'] in {'compare', 'diagnostic', 'diagnostic_baseline'})
                 and disposition != 'cancelled' and not steps[-1]['timed_out']):

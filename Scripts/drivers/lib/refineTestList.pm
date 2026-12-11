@@ -30,9 +30,14 @@ use vars qw( @ISA @EXPORT $VERSION );
 $VERSION = "1.00";
 
 use FindBin;
+use File::Basename qw(dirname);
+use File::Spec;
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use cti_error;
+use invokeScript qw(readPythonOutput);
+
+my $PYTHON_REFINER = File::Spec->rel2abs(File::Spec->catfile(dirname(__FILE__), "refine_test_list.py"));
 
 # Private subroutine: apply_evar
 #
@@ -52,6 +57,20 @@ sub apply_evar {
 
   my $var_contents = getEnvVar($var);
   if ($var_contents ne "") {
+    my @arguments = ($mode, $unit, $var_contents, @test_list);
+    my $converted;
+    if (!grep { index($_, "\0") >= 0 || utf8::is_utf8($_) } @arguments) {
+      $converted = readPythonOutput($PYTHON_REFINER, @arguments);
+    }
+    if (defined($converted) && ($converted eq "" || $converted =~ /\0\z/)) {
+      my @pruned = split /\0/, $converted, -1;
+      pop @pruned;
+      my $tl = join " ", @pruned;
+      verbose("after incorporating $var, test list is $tl");
+      return @pruned;
+    }
+
+    # Older deployments and failed helpers retain the Classic selection.
     my %h;
     my @vlist = split /\s+/, $var_contents;
     my $s;

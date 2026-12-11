@@ -140,39 +140,54 @@ def comparison_output(store, rows, attempt, native, test, entries, baseline):
 
 
 def comparison_diagnostic(store, rows, attempt, native, test, entries, baseline, master_path):
-    """Read the stderr-only artifact from one qualified negative compilation."""
+    """Read the exact stderr from a qualified compile or link rejection."""
     recipe, report, artifacts, files = captured_comparison(store, rows, attempt, native, baseline)
     declared = test.get("regression_extension", {})
     profile = registration(entries)
-    diagnostic = declared.get("diagnostic")
+    diagnostic = declared.get("diagnostic", {})
+    name_of_phase = diagnostic.get("phase", "compile")
+    linker = name_of_phase == "link"
+    role = "linker" if linker else "compiler"
     stem = PurePosixPath(test["name"]).stem
     master = stem + ".err.master"
     name = stem + ".err"
     original = {key: value for key, value in recipe.items() if key not in {"core_bytes", "capture_limit"}}
     phases = recipe["phases"]
+    expected_phases = ["compile", "link"] if linker else ["compile"]
     if (not diagnostic or profile["unit"] != test["unit"] or profile["cases"].get(test["name"]) != declared
             or original != build_recipe(test, entries, native_only=True)
             or recipe["unit"] != test["unit"] or recipe["stem"] != stem
             or recipe["baseline"] != {master: master_path}
-            or recipe["files"] != [[test["sources"][0]["path"], test["name"]]] or len(phases) != 1
-            or phases[0]["name"] != "compile" or phases[0]["mode"] != "diagnostic_baseline"
-            or not phases[0].get("compiler_phase") or len(phases[0]["argv"]) != 1
-            or phases[0]["diagnostic"] != {"baseline": master, "exit_code": diagnostic["exit_code"]}
+            or recipe["files"] != [[test["sources"][0]["path"], test["name"]]]
+            or [phase["name"] for phase in phases] != expected_phases
+            or phases[-1]["mode"] != "diagnostic_baseline"
+            or not phases[-1].get("compiler_phase") or len(phases[-1]["argv"]) != 1
+            or phases[-1]["diagnostic"] != {"baseline": master, "exit_code": diagnostic["exit_code"]}
             or diagnostic["baseline"] != name):
-        conflict("classic_promotion_comparator", "Promotion requires the qualified single-compile diagnostic comparison.")
-    observed = report["phases"][0]
+        conflict("classic_promotion_comparator", f"Promotion requires the qualified {role} diagnostic comparison.")
+    if linker:
+        compiled = report["phases"][0]
+        object_name = stem + ".o"
+        object_bytes = manifest_bytes(object_name, artifacts, files)
+        if (compiled["disposition"] != "continue" or compiled["tag"] is not None or not compiled["exit_check"]
+                or len(compiled["steps"]) != 1 or not completed_step(compiled["steps"][0], 0)
+                or compiled.get("crash") or compiled.get("diagnostic_signal") or not object_bytes
+                or compiled.get("outputs") != {object_name: len(object_bytes)}):
+            raise ValueError("The saved compilation must have succeeded before the linker rejection")
+    observed = report["phases"][-1]
     step = observed["steps"][0]
     if not completed_step(step, diagnostic["exit_code"]):
-        conflict("classic_promotion_diagnostic_exit", "The compiler did not complete with the declared rejection exit.")
+        conflict("classic_promotion_diagnostic_exit", f"The {role} did not complete with the declared rejection exit.")
     if (observed["disposition"] != "failed" or observed["tag"] != "DiagnosticMismatch"
             or not observed["exit_check"] or observed.get("crash") or observed.get("diagnostic_signal")
             or step.get("crash") or manifest_bytes(master, artifacts, files) != baseline):
         raise ValueError("The saved native return does not confirm a complete negative diagnostic comparison")
-    stderr = store.read_object(artifacts["compile.0.stderr"], max_bytes=MAX_FILE)
-    stdout = store.read_object(artifacts["compile.0.stdout"], max_bytes=MAX_FILE)
-    if (not stderr or stdout or stderr == baseline or step["stderr"] != "compile.0.stderr"
-            or step["stdout"] != "compile.0.stdout" or manifest_bytes(name, artifacts, files) != stderr):
-        raise ValueError("The captured diagnostic could not be verified against the compiler stderr")
+    stderr_name, stdout_name = f"{name_of_phase}.0.stderr", f"{name_of_phase}.0.stdout"
+    stderr = store.read_object(artifacts[stderr_name], max_bytes=MAX_FILE)
+    stdout = store.read_object(artifacts[stdout_name], max_bytes=MAX_FILE)
+    if (not stderr or stdout or stderr == baseline or step["stderr"] != stderr_name
+            or step["stdout"] != stdout_name or manifest_bytes(name, artifacts, files) != stderr):
+        raise ValueError(f"The captured diagnostic could not be verified against the {role} stderr")
     return name, stderr, diagnostic
 
 
@@ -190,22 +205,38 @@ def stock_commands(pack, record, name, author):
     return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
-def classic_negative_compile(compile_script, filename, stem):
-    """Recognize a stock primary compiler invocation with a negative exit check."""
+def classic_checked_compile(compile_script, filename, stem, negative):
+    """Recognize a stock primary compiler invocation with an exit check."""
     if len(compile_script) != 14:
         return None
     remove = PurePosixPath(compile_script[6].split()[0])
     if not remove.is_absolute() or remove.name != "rm":
         return None
     tools = remove.parent
+    operator, failure = ("=", "CompileBadPass") if negative else ("!=", "CompileErr")
     expected = [f". ./{stem}.env 2>/dev/null", 'INCLUDE=""', 'EXTRA_ARGS="$*"',
                 f"ERRFILE=./{stem}.err", f"ERRFILE1=./{stem}.err.1", f"ERRFILE2=./{stem}.err.2",
                 f"{tools}/rm -f $ERRFILE", f"{tools}/cp /dev/null $ERRFILE",
                 "$CC $CC_OPTIONS $DATA_MODE_FLAG ${CTI_OPT_SIGN}O$OPT_LEVEL -c "
                 f"$INCLUDE {filename} $EXTRA_ARGS 1> $ERRFILE1 2> $ERRFILE2",
                 "RET=$?", "cat $ERRFILE1 $ERRFILE2 >> $ERRFILE", f"{tools}/rm -f $ERRFILE1 $ERRFILE2",
-                f"if (test $RET = 0) then echo CompileBadPass > {stem}.result ; exit 1; fi", "exit 0"]
+                f"if (test $RET {operator} 0) then echo {failure} > {stem}.result ; exit 1; fi", "exit 0"]
     return tools if compile_script == expected else None
+
+
+def classic_negative_link(link_script, stem, tools):
+    """Recognize the stock checked executable link of the primary object."""
+    if len(link_script) != 10:
+        return False
+    expected = [f". ./{stem}.env 2>/dev/null", f"ERRFILE=./{stem}.err", f"ERRFILE1=./{stem}.err.1",
+                f"ERRFILE2=./{stem}.err.2",
+                "$CC $CC_OPTIONS $DATA_MODE_FLAG ${CTI_OPT_SIGN}O$OPT_LEVEL "
+                f"-o ./{stem} {stem}.o $LIBS 1> $ERRFILE1 2> $ERRFILE2",
+                "RET=$?", "cat $ERRFILE1 $ERRFILE2 >> $ERRFILE", f"{tools}/rm -f $ERRFILE1 $ERRFILE2",
+                f"if (test $RET = 0) then echo LinkBadPass > {stem}.result ; exit 1; fi", "exit 0"]
+    # The generator emits extra spaces when its optional search path is empty.
+    return (link_script[:4] == expected[:4] and link_script[4].split() == expected[4].split()
+            and link_script[5:] == expected[5:])
 
 
 def classic_diagnostic_compare(compare_script, filename, stem, tools):
@@ -228,12 +259,16 @@ def classic_diagnostic_compare(compare_script, filename, stem, tools):
     ]
 
 
-def classic_diagnostic_driver(driver, stem, tools):
-    """Confirm Classic reached the diagnostic comparison directly after the compile."""
+def classic_diagnostic_driver(driver, stem, tools, linker):
+    """Check Classic's required phase sequence from its saved top-level script."""
+    phases = [(f"{stem}.compile.sh $*", "LongCompilation")]
+    if linker:
+        phases.append((f"{stem}.link.sh $*", "LongLinking"))
+    phases.append((f"{stem}.compare-err.sh", "LongCompare"))
     for prefix in ("", "$LIMIT -m$TIME_LIMIT ", "$LIMIT -f$FILESIZE_LIMIT ",
                    "$LIMIT -m$TIME_LIMIT -f$FILESIZE_LIMIT "):
         expected = [f"{tools}/rm -f {stem}.result", f". ./{stem}.env"]
-        for filename, stop in ((f"{stem}.compile.sh $*", "LongCompilation"), (f"{stem}.compare-err.sh", "LongCompare")):
+        for filename, stop in phases:
             expected.extend([f"{prefix}./{filename}", "RET=$?"])
             if prefix:
                 expected.extend([f"if (test $RET -eq 142) then echo {stop} > {stem}.result ; exit 1 ; fi",
@@ -245,16 +280,20 @@ def classic_diagnostic_driver(driver, stem, tools):
     return False
 
 
-def verify_classic_diagnostic(pack, record, filename, stem):
+def verify_classic_diagnostic(pack, record, filename, stem, diagnostic):
+    linker = diagnostic.get("phase") == "link"
     compile_script = stock_commands(pack, record, stem + ".compile.sh", "#       and by: regressionDriver:")
     compare_script = stock_commands(pack, record, stem + ".compare-err.sh", "# generated by: generateCompareScript")
     driver = stock_commands(pack, record, stem + ".sh", "#       and by: generateMetaScript:")
-    tools = classic_negative_compile(compile_script, filename, stem)
+    tools = classic_checked_compile(compile_script, filename, stem, negative=not linker)
+    link_script = stock_commands(pack, record, stem + ".link.sh", "#       and by: regressionDriver:") if linker else None
     if (tools is None or record["cores"] or not classic_diagnostic_compare(compare_script, filename, stem, tools)
-            or not classic_diagnostic_driver(driver, stem, tools)
+            or (linker and not classic_negative_link(link_script, stem, tools))
+            or not classic_diagnostic_driver(driver, stem, tools, linker)
             or saved_working(pack, record, stem + ".result") != b"DiffCcLdMsg\n"):
+        requirement = ("one successful compile and one checked negative link" if linker else "one checked negative compile")
         conflict("classic_promotion_classic_comparator",
-                 "The saved Classic scripts must show one checked negative compile followed by stock errDiff, with a diagnostic difference result.")
+                 f"The saved Classic scripts must show {requirement} followed by stock errDiff, with a diagnostic difference result.")
 
 
 def verify_classic_filtered_compare(pack, record, filename, output, filters):
@@ -400,11 +439,11 @@ class ClassicPromotion:
                 name, compared, candidate, filters = comparison_output(store, rows, attempt, native, test, entries, baseline)
                 diagnostic = None
             if saved_working(pack, record, name) != candidate:
-                message = ("The saved Classic diagnostic is missing or differs from the native compiler stderr."
+                message = ("The saved Classic diagnostic is missing or differs from the native stderr."
                            if diagnostic else "The saved Classic comparison output is missing or differs from the native output.")
                 conflict("classic_promotion_actual", message)
             if diagnostic:
-                verify_classic_diagnostic(pack, record, filename, stem)
+                verify_classic_diagnostic(pack, record, filename, stem, diagnostic)
             elif filters:
                 verify_classic_filtered_compare(pack, record, filename, name, filters)
             if len(candidate) > MAX_FILE:

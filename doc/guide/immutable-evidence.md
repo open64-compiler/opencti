@@ -33,7 +33,7 @@ A change to the approved recipe belongs to a new attempt.
 
 ## Promote a baseline for future runs
 
-For saved Classic comparison failures linked to verified native evidence, use the [React promotion review](scheduling.md#promote-a-saved-output-baseline-in-react) to stage one case or [several cases from the same run](scheduling.md#promote-several-baselines-from-a-saved-classic-run). Select that generation explicitly when resolving a fresh plan with the reviewed sources and original masters. For filtered output, include the recorded executable filters and preserve their order. For a [compiler diagnostic baseline](scheduling.md#promote-a-compiler-diagnostic-baseline), retain the same diagnostic comparison and expected rejection exit. The review stages the exact archived bytes used by the native comparison.
+For saved Classic comparison failures linked to verified native evidence, use the [React promotion review](scheduling.md#promote-a-saved-output-baseline-in-react) to stage one case or [several cases from the same run](scheduling.md#promote-several-baselines-from-a-saved-classic-run). Select that generation explicitly when resolving a fresh plan with the reviewed sources and original masters. For filtered output, include the recorded executable filters and preserve their order. For a diagnostic baseline, retain the reviewed [compile](scheduling.md#promote-a-compiler-diagnostic-baseline) or [link](scheduling.md#promote-a-linker-diagnostic-baseline) phase, baseline path and expected rejection exit. The review stages the exact archived bytes used by the native comparison.
 
 1. Review the proposed expected output or oracle in the test repository,
    using the site's normal Git review process.
@@ -55,7 +55,7 @@ Open the attempt's Terminal session from the dashboard or open its retained
 bundle with the [session CLI](debugging-sessions.md). Each fresh session
 restores independent writable source and work volumes as declared by the
 capture. Replay baselines and dependencies declared read-only remain read-only
-in Docker. Native attempts retain the resolved executable prerequisites from the recipe. Application setup scripts replay before compilation, and restored source entries retain saved executable permissions. Attach to the same session ID to continue editing, or open another
+in Docker. Native attempts retain the resolved executable prerequisites from the recipe. The saved compile group can replay setup, auxiliary builds, profile generation, compilation and linking in recorded order. Restored source entries retain saved executable permissions. Attach to the same session ID to continue editing, or open another
 from the original capture to get a clean copy. An exported edited workspace is
 a separate derivative.
 

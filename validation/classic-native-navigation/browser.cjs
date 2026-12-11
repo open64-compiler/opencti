@@ -32,7 +32,7 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
 
         await page.getByRole("searchbox", {name: "Find lines"}).fill("NEW COPIED RUN");
         await page.getByRole("button", {name: "Refresh preview"}).click();
-        await page.locator("pre").filter({hasText: "# New copied run"}).waitFor();
+        await page.locator("pre").filter({hasText: /^# New copied run\s*$/}).waitFor();
         assert.equal(await page.locator("pre").textContent(), "# New copied run\n");
         const direct = await page.getByRole("link", {name: "Download original"}).getAttribute("href");
         assert.deepEqual(await (await page.request.get(origin + direct)).body(), fs.readFileSync(log));

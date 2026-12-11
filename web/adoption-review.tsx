@@ -3,7 +3,7 @@ type Change = {path: string; role: string; diff: string[] | null; before: {mode:
     mode: number; after_sha256: string};
 type PromotionCase = {schedule: string; case: string; native_attempt: string; test: string;
     before_sha256: string; candidate_sha256: string; comparison_artifact?: string; filters?: {path: string}[];
-    diagnostic?: {baseline: string; exit_code: number}};
+    diagnostic?: {baseline: string; exit_code: number; phase?: "compile" | "link"}};
 type Promotion = {reviewer: string; reason: string} &
     (PromotionCase | {cases: (PromotionCase & {master_path: string})[]});
 export type Review = {id: string; unit: string; base_revision: string; state: State; changes: Change[];
@@ -45,12 +45,13 @@ export function ChangeDiff({change}: {change: Change}) {
 
 function CaseProvenance({item}: {item: PromotionCase}) {
     const classic = "/classic-failure-details?" + new URLSearchParams({schedule: item.schedule, case: item.case});
+    const tool = item.diagnostic?.phase === "link" ? "linker" : "compiler";
     return <>
         <dt>Saved failure</dt><dd><a href={classic}>{item.test}</a></dd>
         <dt>Native attempt ID</dt><dd><code>{item.native_attempt}</code></dd>
-        {item.comparison_artifact && <><dt>{item.diagnostic ? "Compared compiler stderr" : "Compared output"}</dt>
+        {item.comparison_artifact && <><dt>{item.diagnostic ? `Compared ${tool} stderr` : "Compared output"}</dt>
             <dd><code>{item.comparison_artifact}</code></dd></>}
-        {item.diagnostic && <><dt>Expected compiler exit</dt><dd>{item.diagnostic.exit_code}</dd></>}
+        {item.diagnostic && <><dt>Expected {tool} exit</dt><dd>{item.diagnostic.exit_code}</dd></>}
         {item.filters?.length ? <><dt>Output filters</dt><dd><ol>
             {item.filters.map(filter => <li key={filter.path}><code>{filter.path}</code></li>)}
         </ol></dd></> : null}

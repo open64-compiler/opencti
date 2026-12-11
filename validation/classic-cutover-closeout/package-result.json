@@ -1,0 +1,35 @@
+{
+  "active_launcher_sequence": [
+    "previous",
+    "candidate",
+    "previous"
+  ],
+  "both_packages_submitted_and_replayed": [
+    "DiffPgmOut",
+    "DiffPgmOut"
+  ],
+  "campaign_parity": {
+    "cases": {
+      "Regression/lno/bug15841.c": {
+        "baseline_sha256": "b0f1b3c0f41c041af603c6642710cf8443f46ce4e31ddee5a6f9415350725b91",
+        "verdict": "SuccessExec"
+      },
+      "Regression/lno/bug16160.c": {
+        "baseline_sha256": "6af1eea3975ad33115bee43c1222e91349ddcff7db7f7335f1dcc0ddc22b240a",
+        "verdict": "SuccessExec"
+      }
+    },
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+  },
+  "candidate_failure_replayed_after_rollback": {
+    "compare": 1,
+    "compile": 0,
+    "run": 0
+  },
+  "controller_perl_on_path": false,
+  "journal_head_and_retained_objects_unchanged_by_switch_and_rollback": true,
+  "offline_checksum_verified_for_both_releases": true,
+  "platform": "linux/arm64",
+  "rollback_source_revision": "9fe9a5d",
+  "worker_perl_on_path": false
+}

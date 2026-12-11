@@ -3,10 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("../../web/node_modules/playwright-core");
 
-const [origin, state, rawCases, oldHash, actualHash] = process.argv.slice(2);
+const [origin, state, rawCases, oldHash, actualHash, phase, diagnosticLine] = process.argv.slice(2);
 const cases = JSON.parse(rawCases);
 const diagnostic = "Regression/DiagnosticPromotion/negative.c";
 const runtime = "Regression/DiagnosticPromotion/runtime.c";
+const phaseLabel = phase === "link" ? "linker" : "compiler";
 const action = name => "/v1/classic-details/demo/" + cases[name] + "/baseline-promotion";
 const batchAction = "/v1/classic-details/demo/baseline-promotions";
 const reviewInput = {reviewer: "Fixture Maintainer", reason: "Review the captured diagnostic and runtime output."};
@@ -42,7 +43,7 @@ async function check() {
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(origin + "/classic-failure-details?schedule=demo&case=" + cases.matching);
         await page.getByText("The original log slot has changed or is unavailable.", {exact: false}).waitFor();
-        for (const [variant, code] of [
+        const rejectedCases = [
             ["wrong-stderr", "classic_promotion_actual"],
             ["missing-stderr", "classic_promotion_actual"],
             ["wrong-compiler-exit", "classic_promotion_diagnostic_exit"],
@@ -52,7 +53,14 @@ async function check() {
             ["missing-meta-script", "classic_promotion_classic_comparator"],
             ["wrong-compile-guard", "classic_promotion_classic_comparator"],
             ["wrong-classic-result", "classic_promotion_classic_comparator"],
-        ]) {
+        ];
+        if (phase === "link") rejectedCases.push(
+            ["compile-failed", "classic_promotion_evidence"],
+            ["missing-link-script", "classic_promotion_classic_comparator"],
+            ["wrong-link-guard", "classic_promotion_classic_comparator"],
+            ["compile-contaminated-stderr", "classic_promotion_actual"],
+        );
+        for (const [variant, code] of rejectedCases) {
             const rejected = await authenticated(page, action(variant), reviewInput);
             assert.equal(rejected.status, 409, JSON.stringify({variant, ...rejected}));
             assert.equal(rejected.envelope.error.code, code, JSON.stringify({variant, ...rejected}));
@@ -68,11 +76,12 @@ async function check() {
         assert.equal(single.changes[0].path, "cti_groups/" + diagnostic.replace("/negative.c", "/Masters/negative.err"));
         assert.equal(single.changes[0].before.sha256, oldHash);
         assert.equal(single.changes[0].after_sha256, actualHash);
-        assert.deepEqual(single.promotion.diagnostic, {baseline: "negative.err", exit_code: 1});
+        const expectedDiagnostic = {baseline: "negative.err", exit_code: 1, ...(phase === "link" && {phase})};
+        assert.deepEqual(single.promotion.diagnostic, expectedDiagnostic);
         assert.equal(single.promotion.comparison_artifact, "negative.err");
-        await page.getByText("Compared compiler stderr", {exact: true}).waitFor();
-        await page.getByText("Expected compiler exit", {exact: true}).waitFor();
-        await page.getByText("+negative.c:2:2: error: #error fixture compiler diagnostic", {exact: false}).waitFor();
+        await page.getByText("Compared " + phaseLabel + " stderr", {exact: true}).waitFor();
+        await page.getByText("Expected " + phaseLabel + " exit", {exact: true}).waitFor();
+        await page.getByText("+" + diagnosticLine, {exact: false}).waitFor();
         empty("staging");
         empty("ready");
 
@@ -87,12 +96,12 @@ async function check() {
         assert.deepEqual(stagedDiagnostic.diagnostic, single.promotion.diagnostic);
         assert.equal(stagedDiagnostic.candidate_sha256, actualHash);
         assert.equal(batch.promotion.cases.find(item => item.test === runtime).diagnostic, undefined);
-        await page.getByText("Compared compiler stderr", {exact: true}).waitFor();
+        await page.getByText("Compared " + phaseLabel + " stderr", {exact: true}).waitFor();
         await page.getByText("+observed runtime", {exact: false}).waitFor();
         await page.getByRole("button", {name: "Stage baseline generation", exact: true}).click();
         await page.getByRole("link", {name: "Open saved generation review", exact: true}).click();
         await page.getByText("Ready to use", {exact: true}).waitFor();
-        await page.getByText("Expected compiler exit", {exact: true}).waitFor();
+        await page.getByText("Expected " + phaseLabel + " exit", {exact: true}).waitFor();
         assert.deepEqual(fs.readdirSync(path.join(state, "ready")), [batch.id + ".json"]);
         const saved = await authenticated(page, "/v1/adoption-plans/" + batch.id + "/review");
         assert.equal(saved.status, 200);
@@ -100,7 +109,8 @@ async function check() {
         assert.deepEqual(errors, []);
         console.log(JSON.stringify({plan: batch.id, exact_stderr_previewed: true,
             wrong_or_missing_stderr_rejected: true, incorrect_exit_and_unexpected_success_rejected: true,
-            changed_or_missing_classic_scripts_rejected: true, mixed_diagnostic_and_runtime_generation: true}));
+            changed_or_missing_classic_scripts_rejected: true, mixed_diagnostic_and_runtime_generation: true,
+            ...(phase === "link" && {compile_failure_and_contaminated_diagnostic_rejected: true})}));
     } finally {
         await browser.close();
     }
