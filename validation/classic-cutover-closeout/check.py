@@ -26,8 +26,9 @@ QUALIFICATION = runpy.run_path(str(ROOT / "validation/native-release-cutover/che
 def package_previous(root, archive):
     subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", ROOT, root], check=True)
     subprocess.run(["git", "-C", root, "update-ref", "HEAD", PREVIOUS], check=True)
-    paths = sorted(set(RELEASE["DIRS"]) | set(RELEASE["FILES"])
-                   | {"web", "validation/h20-pilot", "validation/perl-free/build_release.py"})
+    files = {path for path in RELEASE["FILES"] if not path.startswith("cti_regression/")}
+    paths = sorted(set(RELEASE["DIRS"]) | files | {"cti_regression", "web", "validation/h20-pilot",
+                                                     "validation/perl-free/build_release.py"})
     source = subprocess.check_output(["git", "-C", root, "archive", PREVIOUS, "--", *paths])
     subprocess.run(["tar", "-xf", "-", "-C", root], input=source, check=True)
     subprocess.run([sys.executable, "-B", root / "validation/perl-free/build_release.py", "--output", archive],

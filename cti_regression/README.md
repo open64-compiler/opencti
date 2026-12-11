@@ -1,4 +1,6 @@
-# Run the native Regression/lno GCC campaign
+# Packaged native regression campaigns
+
+## Run the native Regression/lno GCC campaign
 
 The native release includes the **regression-lno-gcc** daily campaign for
 `Regression/lno/bug15841.c` and `Regression/lno/bug16160.c`. It uses local Linux
@@ -63,3 +65,35 @@ For rollback, stop the new trigger, record its last run ID and restore the
 preserved launcher and original trigger. Keep both stores and all new attempt
 records available. The archive-based rollback procedure and the reference
 campaign parity are documented separately. [Cutover and rollback](https://github.com/open64-compiler/opencti/tree/master/validation/classic-cutover-closeout) · [Campaign parity](https://github.com/open64-compiler/opencti/tree/master/validation/native-release-cutover)
+
+## Run the native Regression/sync add-and-fetch campaign
+
+The **regression-sync-add-fetch-gcc** campaign covers the five tracked
+`__sync_add_and_fetch` C cases, including the explicit 1-, 2-, 4-, and 8-byte
+variants. The installed package includes the sources and their original
+compile-only unit settings from Git revision
+`2204d66a9d537af16d6cbb494db25e6d2eae48ad`. It uses the qualified local Linux
+ARM64 GCC worker. The remaining SYNC families and the broader Open64/dTM
+campaign keep their existing schedule and toolchain settings.
+
+Use the same offline installation instructions above. From the installed
+package directory, set `SYNC_SCHEDULE_JSON` to a new private path and run:
+
+```sh
+python3 -B -m cti_regression.native_sync_schedule \
+  --state-dir "$CTI_STATE" --image "$QUALIFIED_GCC_IMAGE" \
+  --timezone "$SITE_TIMEZONE" --at 02:00 --config "$SYNC_SCHEDULE_JSON"
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$SYNC_SCHEDULE_JSON" preview
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$SYNC_SCHEDULE_JSON" run-due
+```
+
+The schedule produces one run per local day. **Results** shows the five compiler
+verdicts and **Submit tests** offers the same cases for the selected worker.
+Open a failed attempt to inspect its compiler diagnostic and start a private
+debugging session. The saved session provides **compile**. The tracked cases
+stop before linking and have no runtime result or output master.
+
+The packaged Python schedule replaces the Classic schedule launcher and stock
+Perl test manager for this slice. The native dashboard and session CLI replace
+the Classic CGI result, log and debugger paths. Use the same site ownership,
+timer handoff and rollback procedure as the LNO campaign above. [Isolated qualification](https://github.com/open64-compiler/opencti/tree/master/validation/sync-native-cutover)
