@@ -1,0 +1,21 @@
+{
+  "test": "gcc.target/riscv/amo-table-a-6-subword-amo-add-1.c",
+  "catalog_cases": 397,
+  "cases_without_runnable_worker_before_plan_registration": 310,
+  "visible_from_both_catalog_views": true,
+  "unconfigured_worker_reason_visible": true,
+  "desktop_and_mobile": true,
+  "qualified_local_build": {
+    "worker": "linux/arm64",
+    "target": "rv64gc/lp64d",
+    "result": "SuccessExec",
+    "elf_machine": "RISC-V",
+    "assembly_counts": {
+      "lr.w": 1,
+      "sc.w": 1
+    },
+    "phases": ["compile"],
+    "remote_submissions": 0
+  },
+  "retained_results_unchanged": true
+}

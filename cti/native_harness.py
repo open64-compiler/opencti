@@ -317,10 +317,10 @@ class NativeHarness:
             probe_owner = f"{self.scope[:16]}-{identifier[:12]}"
             if self.dsl:
                 native_dsl.check_worker(self.worker, recipe["dsl"]["tools"])
-            elif self.plan.get("regression_worker"):
-                regression_preflight(self.worker, self.plan["regression_worker"], probe_owner, recipe.get("tools", ()))
             elif self.plan.get("compile_profile"):
                 build_preflight(self.worker, self.plan["compile_profile"], probe_owner)
+            elif self.plan.get("regression_worker"):
+                regression_preflight(self.worker, self.plan["regression_worker"], probe_owner, recipe.get("tools", ()))
             elif recipe.get("application") and self.plan.get("resources"):
                 application_preflight(self.worker, probe_owner)
             elif self.plan.get("options_reader") == NATIVE_OPTIONS:

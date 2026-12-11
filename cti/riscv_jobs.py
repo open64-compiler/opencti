@@ -30,6 +30,30 @@ CHECK_TTL = 300
 TERMINAL = {'completed', 'error', 'preflight_failed'}
 
 
+def retained_descriptors(catalog):
+    cases = {}
+    campaigns = {row["key"][0] for row in catalog.records
+                 if row["kind"] == "campaign" and row["data"].get("group") == "riscv-gcc"}
+    for record in catalog.records:
+        if record["kind"] != "attempt" or record["key"][0] not in campaigns:
+            continue
+        key = record["key"]
+        attempt = identity("attempt", key)
+        entries = {entry["path"]: entry["sha256"] for entry in catalog.manifests.get(attempt, {}).get("entries", [])}
+        if not entries.get("case/result.json"):
+            continue
+        try:
+            case = json.loads(catalog.store.read_object(entries["case/result.json"], BINARY_LIMIT))
+            source_digest = entries.get("source/" + case["source"])
+        except (OSError, ValueError, KeyError, TypeError):
+            # The catalog still shows the retained test without an execution binding.
+            continue
+        profile = profile_id(case)
+        cases[key[2], profile] = {"case": case, "source_sha256": source_digest, "original_attempt": attempt,
+                                  "profile": profile, "test": key[2]}
+    return cases
+
+
 class RiscvJobs:
     machine_id = "riscv-ssh"
 
@@ -156,23 +180,9 @@ class RiscvJobs:
         for source in self.sources:
             try:
                 catalog = Catalog(source)
-                records = catalog.records
-            except (OSError, ValueError): continue
-            campaigns = {r['key'][0] for r in records if r['kind']=='campaign' and r['data'].get('group')=='riscv-gcc'}
-            for record in records:
-                if record['kind'] != 'attempt' or record['key'][0] not in campaigns: continue
-                key = record['key']; aid = identity('attempt', key)
-                entries = {e['path']: e['sha256'] for e in catalog.manifests.get(aid, {}).get('entries', [])}
-                if not entries.get('case/result.json'): continue
-                try:
-                    case = json.loads(source.read_object(entries['case/result.json'], BINARY_LIMIT))
-                    source_digest = entries.get('source/' + case['source'])
-                except (OSError, ValueError, KeyError, TypeError):
-                    # The catalog still shows the retained test without an execution binding.
-                    continue
-                profile = profile_id(case)
-                cases[key[2], profile] = {'case': case, 'source_sha256': source_digest, 'original_attempt': aid,
-                                         'profile': profile, 'test': key[2]}
+            except (OSError, ValueError):
+                continue
+            cases.update(retained_descriptors(catalog))
         return cases
 
     def catalog(self):

@@ -35,8 +35,11 @@ class TestInventory:
                     for index, store in enumerate(stores)])
 
     def add(self, test, *, label=None):
-        return self.tests.setdefault(test, {"id": test, "label": label or test,
-                                             "group": test.rpartition("/")[0] or "Retained tests", "histories": []})
+        entry = self.tests.setdefault(test, {"id": test, "label": label or test,
+                                            "group": test.rpartition("/")[0] or "Retained tests", "histories": []})
+        if label and entry["label"] == test:
+            entry["label"] = label
+        return entry
 
     def register(self, tests):
         for test, group in tests.items():

@@ -30,6 +30,22 @@
           <button id="name-selection" type="button" disabled>Save as group</button>
         </div>
       </div>
+      <div class="launch-filters">
+        <div class="field">
+          <label for="search">Filter by name</label>
+          <input type="search" id="search" placeholder="Test name or group">
+        </div>
+        <div class="field">
+          <label for="availability">Availability</label>
+          <select id="availability">
+            <option value="all">All tests</option>
+            <option value="unavailable">No runnable worker</option>
+            <option value="compile-only">Compile-only plans</option>
+            <option value="runnable">Runnable with these settings</option>
+          </select>
+        </div>
+        <p id="catalog-count" class="launch-catalog-count" role="status"></p>
+      </div>
       <div id="group-editor" class="launch-group-editor" hidden>
         <label for="group-name">Group name</label>
         <div class="launch-name-fields">
@@ -52,14 +68,6 @@
         <span id="page"></span>
         <button id="next" type="button">Next</button>
       </div>
-      <details class="launch-filters">
-        <summary>Filter tests</summary>
-        <div class="launch-filter-fields">
-          <label for="search">Filter by name</label>
-          <input type="search" id="search" placeholder="Test name or group">
-          <label class="browse-all"><input type="checkbox" id="show-all" checked> Include tests without a matching plan</label>
-        </div>
-      </details>
     </section>
     <section class="panel" aria-labelledby="settings-title">
       <div class="panel-head"><h2 id="settings-title">Run settings</h2></div>

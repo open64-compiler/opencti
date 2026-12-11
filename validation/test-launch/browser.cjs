@@ -21,10 +21,7 @@ const [url, compiler, test, output] = process.argv.slice(2);
         const picker = page.getByLabel("Compiler version");
         await picker.selectOption(compiler);
         const testBox = page.getByRole("checkbox", {name: "Select " + test, exact: true});
-        if (!await testBox.isVisible()) {
-            await page.getByText("Filter tests", {exact: true}).click();
-            await page.getByLabel("Filter by name").fill(test);
-        }
+        if (!await testBox.isVisible()) await page.getByLabel("Filter by name").fill(test);
         await testBox.check();
         await page.getByText("1 test across 1 group").waitFor();
         await page.getByLabel("Optimization", {exact: true}).selectOption("2");

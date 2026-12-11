@@ -35,9 +35,9 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </ol>
 <p>   with that test in the filter and its group expanded.</p>
 <ol>
-<li>Choose the target, compiler profile, and preset. Read the eligibility</li>
+<li>In **Submit tests**, use the name filter above the list. **Availability**</li>
 </ol>
-<p>   message under the test name. Unavailable rows stay visible with their    checkboxes disabled. Uncheck **Include tests without a matching plan**    when you only want cases selectable for the current settings.</p>
+<p>   defaults to **All tests**, including cases with disabled checkboxes.    Choose **No runnable worker** to find cases with no eligible configuration    on any worker, or **Runnable with these settings** to narrow the list to    the selected target, compiler, and preset. Choose **Compile-only plans** to    find cases that can build locally. The counts reflect the filters.    Read the reason below an unavailable case. A case registered for another    worker can show that worker&#x27;s prerequisite message even when a different    target is selected.</p>
 <ol>
 <li>Use **Check worker prerequisites** where the target offers that action.</li>
 </ol>
@@ -48,6 +48,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td>RISC-V SSH</td><td>A fresh check found an approved recipe with matching source bytes and declared profile prerequisites.</td><td>A missing worker, approval, source snapshot, or prerequisite. A mismatched source or expired check also disables the case.</td></tr>
 <tr><td>Demo</td><td>The case has a registered simulated recipe.</td><td>A retained case without a demo recipe stays available for browsing.</td></tr>
 </tbody></table>
+<p>If a case offers **Use compile only**, select it to load the qualified local cross-build profile. Confirm with **Submit compile-only run**. The result records the compiler and compile checks without a target runtime. For a supported retained RISC-V GCC case, the <a href="riscv-regression.html#compile-a-retained-case-locally">local compile-only guide</a> shows how to register that build profile.</p>
 <p>A results-only service exposes the inventory while disabling submission. If a result store is temporarily unavailable, the dashboard identifies the missing history and continues to show the available stores and registrations.</p>
 <h2 id="provider-contract">Provider contract</h2>
 <p>The same catalog response used by **Submit tests** supplies the inventory and eligibility for **All tests**. Results are grouped by logical ID for membership and linked to the original store when displaying attempt details. Providers identify supported choices by test ID, machine, compiler profile, and preset. Case checks provide a state, a reason code and a user-facing message. Providers can also supply a target-specific reason for tests with no matching binding. The catalog reserves no resources and runs no compiler when opened. Submission independently validates the selected configuration.</p>

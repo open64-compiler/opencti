@@ -204,9 +204,13 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         reject_perl_inputs(entries)
     qualification = None
     if regression_suite.MANIFEST in entries:
-        if not native_only or compile_profile is not None or resource_profile is not None:
+        if not native_only or resource_profile is not None:
             fail("incompatible_regression_suite", "Use native-only options and the registered regression worker")
         qualification = regression_suite.registration(entries)
+        if compile_profile is not None and (
+                any("assembly" not in case for case in qualification["cases"].values())
+                or any(qualification["worker"][key] != compile_profile[key] for key in ("compiler", "platform"))):
+            fail("incompatible_regression_suite", "A cross-build profile must match the registered assembly-check worker")
     file_bytes(entries, "run.opt")
     packet = pack(entries)
     before = dict(setting(value, f"-px #{number}") for number, value in enumerate(early, 1))
@@ -267,15 +271,15 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if native_only:
         tools = {tool for test in catalog["tests"]
                  for tool in build_recipe(test, entries, native_only=True).get("tools", [])}
-        if qualification is not None:
+        if compile_profile is not None:
+            build_preflight(worker, compile_profile, uuid.uuid4().hex)
+        elif qualification is not None:
             regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
-        elif compile_profile is None and worker_profile and all(
+        elif worker_profile and all(
                 test.get("driver") == "application" for test in catalog["tests"]):
             application_preflight(worker, uuid.uuid4().hex)
-        elif compile_profile is None:
-            worker.preflight(uuid.uuid4().hex, native_only=True)
         else:
-            build_preflight(worker, compile_profile, uuid.uuid4().hex)
+            worker.preflight(uuid.uuid4().hex, native_only=True)
     if any(test.get("driver") == "application" for test in catalog["tests"]):
         code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/make" if native_only else "/usr/bin/gmake", "--version"], [], timeout=5)
         if state != "exited" or code != 0:

@@ -14,18 +14,16 @@
 .launch-group-status { color: var(--muted); font-size: .9rem; }
 #saved-groups-panel { border-bottom: 1px solid var(--line); }
 #saved-groups-title { border-bottom: 0; }
-.launch-settings, .launch-filter-fields { display: grid; gap: .5rem; padding: .85rem 1rem; }
+.launch-settings { display: grid; gap: .5rem; padding: .85rem 1rem; }
 .launch-picker-help { color: var(--muted); padding: .7rem 1rem; font-size: .92rem; }
-.launch-filters { border-top: 1px solid var(--line); background: #f8fafc; }
-.launch-filters summary { cursor: pointer; color: var(--link); padding: .7rem 1rem; font-size: .9rem; }
-.launch-filters summary:focus-visible { outline: 3px solid #0d8496; outline-offset: -3px; }
-.launch-filter-fields { padding-top: 0; }
-.launch-filters label { font-size: .9rem; color: var(--muted); font-weight: 600; }
-.launch-filters input[type="search"], .launch-settings select, .launch-settings input[type="text"] { width: 100%; min-width: 0; }
+.launch-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: .5rem 1rem; padding: .85rem 1rem; border-bottom: 1px solid var(--line); background: #f8fafc; }
+.launch-catalog-count { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .85rem; }
+.launch-filters input[type="search"], .launch-filters select,
+.launch-settings select, .launch-settings input[type="text"] { width: 100%; min-width: 0; }
 .launch-settings input[type="text"] { font: inherit; font-size: .92rem; color: inherit; border: 1px solid #9eb1c0; border-radius: .33rem; padding: .48rem .62rem; }
 .launch-settings input:focus-visible, .launch-layout input[type="checkbox"]:focus-visible { outline: 3px solid #0d8496; outline-offset: 2px; }
 .launch-layout input[type="checkbox"] { accent-color: var(--link); margin: 0; width: 1rem; height: 1rem; flex: none; }
-.browse-all { display: flex; align-items: center; gap: .45rem; }
 .launch-group { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .launch-group-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .55rem; padding: .35rem .85rem; background: #f4f7fa; }
 .launch-group-controls { display: flex; align-items: center; gap: .4rem; }

@@ -8,7 +8,7 @@ from .regression_catalog import fail, path_name
 from ..worker_profiles import PLATFORMS
 
 MANIFEST = "regression-suite.json"
-CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides", "pgo", "tools"}
+CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides", "pgo", "tools", "assembly"}
 
 
 def image_path(path):
@@ -42,6 +42,10 @@ def registration(entries):
             basename(name)
             if not isinstance(spec, dict) or not spec or set(spec) - CASE_KEYS:
                 raise ValueError(f"{name}: unsupported or empty case declaration")
+            if "assembly" in spec:
+                if set(spec) - {"assembly", "allow_overrides"} or spec.get("allow_overrides"):
+                    raise ValueError(f"{name}: assembly checks require a fixed, standalone compile-only case")
+                assembly_checks(spec["assembly"])
             tools = spec.get("tools", [])
             if (not isinstance(tools, list) or len(tools) > 8 or any(not image_path(path) for path in tools)
                     or len(set(tools)) != len(tools)):
@@ -54,6 +58,17 @@ def registration(entries):
         return value
     except ValueError as exc:
         fail("invalid_regression_suite", f"{MANIFEST}: {exc}")
+
+
+def assembly_checks(rules):
+    if (not isinstance(rules, list) or not 1 <= len(rules) <= 8
+            or any(not isinstance(rule, dict) or set(rule) != {"mnemonic", "count"}
+                   or not isinstance(rule["mnemonic"], str)
+                   or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,31}", rule["mnemonic"])
+                   or type(rule["count"]) is not int or not 0 <= rule["count"] <= 1000
+                   for rule in rules)
+            or len({rule["mnemonic"] for rule in rules}) != len(rules)):
+        raise ValueError("Assembly checks require one to eight distinct literal mnemonics and counts")
 
 
 def basename(name):

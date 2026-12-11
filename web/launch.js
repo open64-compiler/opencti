@@ -9,6 +9,7 @@ const optimization = find("optimization");
 const flags = find("flags");
 const selected = new Set();
 const groupExpansion = new Map();
+const searchExpansion = new Map();
 const groupLimit = 15;
 const visibleByDefault = 16;
 const selectionLimit = 40;
@@ -66,6 +67,32 @@ function currentTarget() {
     return catalog?.machines.find(item => item.id === machine.value);
 }
 
+function targetLabel(id) {
+    return catalog.machines.find(item => item.id === id)?.label || id;
+}
+
+function caseStatus(test, choice) {
+    if (catalog.catalog_only) return test.availability;
+    const checks = test.checks || [];
+    const current = checks.filter(check => check.machine === machine.value);
+    const status = current.find(check => check.compiler === compiler.value && check.preset === preset.value)
+        || current.find(check => check.compiler === compiler.value && !check.preset)
+        || (!compiler.value && current.length === 1 ? current[0] : undefined);
+    if (choice || (status && status.state !== "eligible")) return status?.message;
+
+    if (test.choices.some(option => option.machine === machine.value)) {
+        return "Choose a compatible compiler or options preset for this target.";
+    }
+    if (test.choices.length) {
+        const targets = new Set(test.choices.map(option => targetLabel(option.machine)));
+        return "Available with matching settings on " + [...targets].join(", ") + ".";
+    }
+
+    const reasons = new Set(checks.filter(check => check.state !== "eligible" && check.message)
+        .map(check => targetLabel(check.machine) + " · " + check.message));
+    return [...reasons].join(" · ") || test.availability || "No matching execution plan.";
+}
+
 function submitLabel() {
     return currentTarget()?.simulated ? "Submit demo run" : "Submit run";
 }
@@ -112,6 +139,7 @@ function selectTests(ids, checked) {
 function groupCard(group, rows, position, filtering, saved = null) {
     const name = saved?.name ?? group;
     const expansionKey = saved ? "saved:" + saved.id : group;
+    const expansion = filtering && !saved ? searchExpansion : groupExpansion;
     const ids = rows.filter(matches).map(test => test.id);
     const count = ids.filter(id => selected.has(id)).length;
     const allRunnable = !saved || ids.length === rows.length;
@@ -126,7 +154,7 @@ function groupCard(group, rows, position, filtering, saved = null) {
     label.append(groupBox, element("span", name));
     const list = element("div", undefined, "launch-cases");
     list.id = "launch-cases-" + position;
-    list.hidden = !(groupExpansion.get(expansionKey) ?? (rows.length <= visibleByDefault));
+    list.hidden = !(expansion.get(expansionKey) ?? (rows.length <= visibleByDefault));
     const action = list.hidden ? "Show tests" : "Hide tests";
     const toggle = element("button", action, "launch-group-toggle");
     toggle.id = "launch-group-toggle-" + position;
@@ -135,11 +163,10 @@ function groupCard(group, rows, position, filtering, saved = null) {
     toggle.setAttribute("aria-controls", list.id);
     toggle.setAttribute("aria-expanded", String(!list.hidden));
     toggle.addEventListener("click", () => {
-        groupExpansion.set(expansionKey, list.hidden);
+        expansion.set(expansionKey, list.hidden);
         render();
     });
-    let countLabel = ids.length ? ids.length + (ids.length === 1 ? " test" : " tests") : "No runnable tests";
-    if (!allRunnable) countLabel = ids.length + " of " + rows.length + " runnable";
+    const countLabel = ids.length + " of " + rows.length + " runnable";
     const countText = count && allRunnable ? count + " of " + ids.length + " selected" : countLabel;
     const controls = element("div", undefined, "launch-group-controls");
     controls.append(element("small", countText), toggle);
@@ -148,7 +175,8 @@ function groupCard(group, rows, position, filtering, saved = null) {
     if (!list.hidden) {
         for (const test of rows) {
             const item = element("label", undefined, "launch-case");
-            const enabled = Boolean(matches(test));
+            const choice = matches(test);
+            const enabled = Boolean(choice);
             const prefix = test.group + "/";
             const title = test.label && test.label !== test.id ? test.label : test.id.startsWith(prefix) ? test.id.slice(prefix.length) : test.id;
             const caption = element("span", undefined, "launch-case-content");
@@ -157,14 +185,10 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const itemLabel = "Select " + test.id + (saved ? " in " + name : "");
             item.append(checkbox(itemLabel, !busy && enabled, selected.has(test.id),
                 checked => selectTests([test.id], checked)), caption);
-            const checks = (test.checks || []).filter(check => check.machine === machine.value);
-            const status = checks.find(check => check.compiler === compiler.value && check.preset === preset.value)
-                || checks.find(check => check.compiler === compiler.value && !check.preset)
-                || (!compiler.value && checks.length === 1 ? checks[0] : undefined);
-            const message = catalog.catalog_only ? test.availability : status?.message ||
-                (!enabled && (currentTarget()?.unavailable || test.availability || "No matching plan."));
+            const message = caseStatus(test, choice);
             if (message) caption.append(element("small", message, "launch-case-status"));
-            const build = !enabled && !busy && (test.choices || []).find(choice => choice.scope === "compile-only");
+            const build = !busy && choice?.scope !== "compile-only"
+                && test.choices.find(option => option.scope === "compile-only");
             if (build) {
                 const button = element("button", "Use compile only");
                 button.type = "button";
@@ -193,19 +217,27 @@ function groupCard(group, rows, position, filtering, saved = null) {
 function render() {
     if (!catalog) return;
     const query = find("search").value.trim().toLowerCase();
-    const showAll = find("show-all").checked;
+    const availability = find("availability").value;
     const groups = new Map();
+    let matchingCount = 0;
+    let runnableCount = 0;
     const panel = find("groups");
     const savedPanel = find("saved-groups");
     const focusedPanel = [panel, savedPanel].find(container => container.contains(document.activeElement));
     const focused = focusedPanel ? document.activeElement : null;
     for (const test of catalog.tests) {
-        if ((!query || test.id.toLowerCase().includes(query) || (test.label || "").toLowerCase().includes(query) || test.group.toLowerCase().includes(query))
-            && (showAll || matches(test))) {
-            if (!groups.has(test.group)) groups.set(test.group, []);
-            groups.get(test.group).push(test);
-        }
+        if (query && ![test.id, test.label || "", test.group].some(value => value.toLowerCase().includes(query))) continue;
+        const runnable = Boolean(matches(test));
+        if (availability === "runnable" && !runnable) continue;
+        if (availability === "unavailable" && test.choices.length) continue;
+        if (availability === "compile-only" && !test.choices.some(choice => choice.scope === "compile-only")) continue;
+        if (!groups.has(test.group)) groups.set(test.group, []);
+        groups.get(test.group).push(test);
+        matchingCount++;
+        if (runnable) runnableCount++;
     }
+    find("catalog-count").textContent = matchingCount.toLocaleString() + (matchingCount === 1 ? " test" : " tests")
+        + " · " + runnableCount.toLocaleString() + " runnable with these settings";
     const visible = [...groups].slice(offset, offset + groupLimit);
     panel.replaceChildren(...visible.map(([group, rows], index) => groupCard(group, rows, offset + index, Boolean(query))));
     savedPanel.replaceChildren(...savedGroups.map(saved => {
@@ -340,11 +372,14 @@ async function submit(event) {
     }
 }
 
-find("search").addEventListener("input", reset);
+find("search").addEventListener("input", () => {
+    searchExpansion.clear();
+    reset();
+});
 find("search").addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.isComposing) event.preventDefault();
 });
-find("show-all").addEventListener("change", reset);
+find("availability").addEventListener("change", reset);
 machine.addEventListener("change", () => {
     optimization.value = "";
     flags.value = "";
@@ -393,9 +428,7 @@ Promise.all([api("/v1/test-launch/catalog"), classicReview]).then(([data, review
     const requested = new URLSearchParams(location.search).get("test");
     if (requested && testsById.has(requested)) {
         find("search").value = requested;
-        find("show-all").checked = true;
-        find("search").closest("details").open = true;
-        groupExpansion.set(testsById.get(requested).group, true);
+        searchExpansion.set(testsById.get(requested).group, true);
     }
     optionList(machine, data.machines, "No target machine configured");
     if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
@@ -423,7 +456,6 @@ Promise.all([api("/v1/test-launch/catalog"), classicReview]).then(([data, review
                 find("launch-intro").textContent += " Select a smaller batch to submit.";
             }
         }
-        find("show-all").checked = false;
     } else if (review?.error) {
         error(review.error);
     }
