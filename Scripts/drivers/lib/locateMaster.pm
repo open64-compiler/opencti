@@ -30,9 +30,14 @@ use vars qw( @ISA @EXPORT $VERSION );
 $VERSION = "1.00";
 
 use FindBin;
+use File::Basename qw(dirname);
+use File::Spec;
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use cti_error;
+use invokeScript qw(readPythonOutput);
+
+my $PYTHON_LOOKUP = File::Spec->rel2abs(File::Spec->catfile(dirname(__FILE__), "locate_master.py"));
 
 
 # Subroutine: locateMaster
@@ -57,6 +62,13 @@ sub locateMaster {
   my $qual_var = shift;       # qualifier variable
   my $unit_src_dir = shift;   # unit source directory
 
+  my $converted = readPythonOutput($PYTHON_LOOKUP, $test, $driver, $tag, $qual_var, $unit_src_dir);
+  if (defined($converted)) {
+    my @result = split(/\0/, $converted, -1);
+    return @result if @result == 4;
+  }
+
+  # Keep Classic diagnostics and the lookup for Perl-only deployments.
   # 
   # See how the error/output file is supposed to be qualified. 
   #

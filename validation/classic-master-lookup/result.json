@@ -1,0 +1,17 @@
+{
+  "classic_reference": "0cbb1e5",
+  "diagnostic_master_links_match": true,
+  "failed_helper_discarded_and_fell_back": true,
+  "fortran_compiler_qualifier_omitted": true,
+  "input_fixture_unchanged": true,
+  "invalid_settings_preserve_classic_diagnostics": true,
+  "missing_master_path_and_message_match": true,
+  "platform": "linux/arm64",
+  "qualified_relative_and_absolute_precedence": true,
+  "verdicts": {
+    "absolute": "SuccessExec",
+    "diagnostic": "DiffCcLdMsg",
+    "missing": "NoMasterOut",
+    "relative": "SuccessExec"
+  }
+}

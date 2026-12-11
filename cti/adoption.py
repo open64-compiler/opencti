@@ -470,15 +470,26 @@ class Adoption:
             output[packet_path] = Entry(change["mode"], raw)
         return output
 
-    def check_promotion_filters(self, plan_id, tests):
-        """Ensure any affected tests selected in this plan keep the reviewed filter sequence."""
+    def check_promotion_comparisons(self, plan_id, tests):
+        """Keep the reviewed comparison for affected tests selected in a new plan."""
         plan = stored(self.paths(plan_id)[0], plan_id)
-        required = {case["test"]: [PurePosixPath(item["path"]).name for item in case["filters"]]
-                    for case in promotion_cases(plan) if case.get("filters")}
+        reviewed = {case["test"]: case for case in promotion_cases(plan)}
         for test in tests:
             name = test["id"]
-            if name in required and test.get("regression_extension", {}).get("output_filters") != required[name]:
-                conflict("precondition_changed", f"The ordered output filters differ from the reviewed comparison for {name}")
+            case = reviewed.get(name, {})
+            extension = test.get("regression_extension", {})
+            if filters := case.get("filters"):
+                required = [PurePosixPath(item["path"]).name for item in filters]
+                if extension.get("output_filters") != required:
+                    conflict("precondition_changed", f"The ordered output filters differ from the reviewed comparison for {name}")
+            if diagnostic := case.get("diagnostic"):
+                source = "groups/" + case["source_path"].removeprefix("cti_groups/")
+                if (extension.get("diagnostic") != diagnostic
+                        or set(extension) - {"diagnostic", "allow_overrides", "tools"}
+                        or test.get("driver", "regression") != "regression"
+                        or [entry["path"] for entry in test["sources"]] != [source]
+                        or test.get("auxiliary")):
+                    conflict("precondition_changed", f"The qualified diagnostic comparison differs from the reviewed master for {name}")
 
     def rollback(self, plan_id):
         """Withdraw readiness and keep published generation bytes for existing readers."""

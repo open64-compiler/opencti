@@ -33,7 +33,7 @@ A change to the approved recipe belongs to a new attempt.
 
 ## Promote a baseline for future runs
 
-For saved Classic output failures linked to verified native evidence, use the [React promotion review](scheduling.md#promote-a-saved-output-baseline-in-react) to stage one case or [several cases from the same run](scheduling.md#promote-several-baselines-from-a-saved-classic-run). Select that generation explicitly when resolving a fresh plan with the reviewed sources and original masters. For a filtered comparison, include the recorded executable filters and preserve their order. The review stages the exact archived output that reached the comparator.
+For saved Classic comparison failures linked to verified native evidence, use the [React promotion review](scheduling.md#promote-a-saved-output-baseline-in-react) to stage one case or [several cases from the same run](scheduling.md#promote-several-baselines-from-a-saved-classic-run). Select that generation explicitly when resolving a fresh plan with the reviewed sources and original masters. For filtered output, include the recorded executable filters and preserve their order. For a [compiler diagnostic baseline](scheduling.md#promote-a-compiler-diagnostic-baseline), retain the same diagnostic comparison and expected rejection exit. The review stages the exact archived bytes used by the native comparison.
 
 1. Review the proposed expected output or oracle in the test repository,
    using the site's normal Git review process.

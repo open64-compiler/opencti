@@ -3,13 +3,14 @@
 import base64
 import json
 from pathlib import PurePosixPath
+import re
 from tarfile import TarError
 
 from .adapters.native_recipe import build_recipe
 from .adapters.regression_suite import registration
 from .adoption import MAX_FILE, checked_path, conflict, invalid
 from .api import APIError
-from .classic_details import artifact_bytes, case_id, manifest_for
+from .classic_details import COMPARISON_FAILURES, artifact_bytes, case_id, manifest_for
 from .classic_failures import valid_digest
 from .harness_result import verify_return
 from .ingest import BINARY_LIMIT
@@ -68,8 +69,8 @@ def completed_step(step, code):
             and not step["timed_out"] and step["launch_error"] is None and not step.get("cancelled"))
 
 
-def comparison_output(store, rows, attempt, native, test, entries, baseline):
-    """Read the compared file from the acknowledged, digest-bound native return."""
+def captured_comparison(store, rows, attempt, native, baseline):
+    """Bind the saved attempt, recipe, input packet and complete worker return."""
     key, saved = attempt["key"], attempt["data"]
     manifest = next(row["data"] for row in reversed(rows) if row["kind"] == "manifest" and row["key"] == key)
     if manifest.get("state") != "verified":
@@ -84,6 +85,21 @@ def comparison_output(store, rows, attempt, native, test, entries, baseline):
     if artifacts["recipe.json"] != recipe_digest:
         raise ValueError("Retained recipe differs from the dispatched recipe")
     recipe = json.loads(store.read_object(recipe_digest, max_bytes=BINARY_LIMIT))
+    observation = store.read_object(artifacts["observation.json"], max_bytes=BINARY_LIMIT)
+    archive = store.read_object(pin["roles"]["results.tar"], max_bytes=BINARY_LIMIT)
+    report, files = verify_return(recipe, recipe_digest, observation, archive)
+    if (report != saved["native_result"] or report["verdict"] != "failed" or report["tag"] != saved["raw_tag"]
+            or len(report["phases"]) != len(recipe["phases"])
+            or any(len(observed["steps"]) != len(phase["argv"])
+                   for observed, phase in zip(report["phases"], recipe["phases"]))):
+        raise ValueError("The saved native return does not confirm the complete comparison")
+    return recipe, report, artifacts, files
+
+
+def comparison_output(store, rows, attempt, native, test, entries, baseline):
+    """Read the exact runtime file consumed by the saved comparison."""
+    recipe, report, artifacts, files = captured_comparison(store, rows, attempt, native, baseline)
+    saved = attempt["data"]
     phases = recipe["phases"]
     unit, stem = test["unit"], PurePosixPath(test["name"]).stem
     name = stem + ".out"
@@ -101,14 +117,8 @@ def comparison_output(store, rows, attempt, native, test, entries, baseline):
         compared, filters = name, []
     else:
         conflict("classic_promotion_comparator", "Promotion requires a standard native output comparison.")
-    observation = store.read_object(artifacts["observation.json"], max_bytes=BINARY_LIMIT)
-    archive = store.read_object(pin["roles"]["results.tar"], max_bytes=BINARY_LIMIT)
-    report, files = verify_return(recipe, recipe_digest, observation, archive)
-    if (report != saved["native_result"] or report["verdict"] != "failed" or report["tag"] != "DiffPgmOut"
-            or len(report["phases"]) != len(phases)
-            or any(len(observed["steps"]) != len(phase["argv"]) for observed, phase in zip(report["phases"], phases))
-            or any(observed["disposition"] != "continue" or not all(completed_step(step, 0) for step in observed["steps"])
-                   for observed in report["phases"][:-1])
+    if (any(observed["disposition"] != "continue"
+            or not all(completed_step(step, 0) for step in observed["steps"]) for observed in report["phases"][:-1])
             or files[master] != baseline):
         raise ValueError("The saved native return does not confirm an output-only mismatch")
     final = report["phases"][-1]
@@ -129,10 +139,122 @@ def comparison_output(store, rows, attempt, native, test, entries, baseline):
     return name, compared, candidate, filters
 
 
+def comparison_diagnostic(store, rows, attempt, native, test, entries, baseline, master_path):
+    """Read the stderr-only artifact from one qualified negative compilation."""
+    recipe, report, artifacts, files = captured_comparison(store, rows, attempt, native, baseline)
+    declared = test.get("regression_extension", {})
+    profile = registration(entries)
+    diagnostic = declared.get("diagnostic")
+    stem = PurePosixPath(test["name"]).stem
+    master = stem + ".err.master"
+    name = stem + ".err"
+    original = {key: value for key, value in recipe.items() if key not in {"core_bytes", "capture_limit"}}
+    phases = recipe["phases"]
+    if (not diagnostic or profile["unit"] != test["unit"] or profile["cases"].get(test["name"]) != declared
+            or original != build_recipe(test, entries, native_only=True)
+            or recipe["unit"] != test["unit"] or recipe["stem"] != stem
+            or recipe["baseline"] != {master: master_path}
+            or recipe["files"] != [[test["sources"][0]["path"], test["name"]]] or len(phases) != 1
+            or phases[0]["name"] != "compile" or phases[0]["mode"] != "diagnostic_baseline"
+            or not phases[0].get("compiler_phase") or len(phases[0]["argv"]) != 1
+            or phases[0]["diagnostic"] != {"baseline": master, "exit_code": diagnostic["exit_code"]}
+            or diagnostic["baseline"] != name):
+        conflict("classic_promotion_comparator", "Promotion requires the qualified single-compile diagnostic comparison.")
+    observed = report["phases"][0]
+    step = observed["steps"][0]
+    if not completed_step(step, diagnostic["exit_code"]):
+        conflict("classic_promotion_diagnostic_exit", "The compiler did not complete with the declared rejection exit.")
+    if (observed["disposition"] != "failed" or observed["tag"] != "DiagnosticMismatch"
+            or not observed["exit_check"] or observed.get("crash") or observed.get("diagnostic_signal")
+            or step.get("crash") or manifest_bytes(master, artifacts, files) != baseline):
+        raise ValueError("The saved native return does not confirm a complete negative diagnostic comparison")
+    stderr = store.read_object(artifacts["compile.0.stderr"], max_bytes=MAX_FILE)
+    stdout = store.read_object(artifacts["compile.0.stdout"], max_bytes=MAX_FILE)
+    if (not stderr or stdout or stderr == baseline or step["stderr"] != "compile.0.stderr"
+            or step["stdout"] != "compile.0.stdout" or manifest_bytes(name, artifacts, files) != stderr):
+        raise ValueError("The captured diagnostic could not be verified against the compiler stderr")
+    return name, stderr, diagnostic
+
+
 def saved_working(pack, record, name):
     matches = [item for item in record["artifacts"] if item["role"] == "working"
                and item["name"] == name and item["status"] == "saved"]
     return artifact_bytes(pack, matches[0]) if len(matches) == 1 else None
+
+
+def stock_commands(pack, record, name, author):
+    script = saved_working(pack, record, name)
+    lines = script.decode("utf-8", errors="replace").splitlines() if script is not None else []
+    if not any(line.startswith(author) for line in lines):
+        return []
+    return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def classic_negative_compile(compile_script, filename, stem):
+    """Recognize a stock primary compiler invocation with a negative exit check."""
+    if len(compile_script) != 14:
+        return None
+    remove = PurePosixPath(compile_script[6].split()[0])
+    if not remove.is_absolute() or remove.name != "rm":
+        return None
+    tools = remove.parent
+    expected = [f". ./{stem}.env 2>/dev/null", 'INCLUDE=""', 'EXTRA_ARGS="$*"',
+                f"ERRFILE=./{stem}.err", f"ERRFILE1=./{stem}.err.1", f"ERRFILE2=./{stem}.err.2",
+                f"{tools}/rm -f $ERRFILE", f"{tools}/cp /dev/null $ERRFILE",
+                "$CC $CC_OPTIONS $DATA_MODE_FLAG ${CTI_OPT_SIGN}O$OPT_LEVEL -c "
+                f"$INCLUDE {filename} $EXTRA_ARGS 1> $ERRFILE1 2> $ERRFILE2",
+                "RET=$?", "cat $ERRFILE1 $ERRFILE2 >> $ERRFILE", f"{tools}/rm -f $ERRFILE1 $ERRFILE2",
+                f"if (test $RET = 0) then echo CompileBadPass > {stem}.result ; exit 1; fi", "exit 0"]
+    return tools if compile_script == expected else None
+
+
+def classic_diagnostic_compare(compare_script, filename, stem, tools):
+    """Recognize the stock comparison of unfiltered diagnostics and their master."""
+    if len(compare_script) != 13 or not compare_script[7].startswith("COMPARESCRIPT="):
+        return False
+    comparator = compare_script[7].removeprefix("COMPARESCRIPT=")
+    perl = PurePosixPath(compare_script[8].split()[0])
+    if (not comparator.startswith("/") or not comparator.endswith("/Scripts/utils/errDiff.pl")
+            or not perl.is_absolute() or not re.fullmatch(r"perl[0-9.]*", perl.name)):
+        return False
+    captured = stem + ".err"
+    return compare_script == [
+        f". ./{stem}.env 2>/dev/null", f"MASTER=./{captured}.master",
+        'if (test "$1" != "") then', "FILE=$1", "else", f"FILE={captured}", "fi", f"COMPARESCRIPT={comparator}",
+        f"{perl} -w $COMPARESCRIPT {filename} $FILE $MASTER 1> {captured}.res",
+        f"if (test $? -ne 0) then {tools}/rm -f {captured}.res ; echo CompareInternalError > {stem}.result ; exit 1 ; fi",
+        f"if (test -s {captured}.res) then {tools}/mv -f {captured}.res {stem}.result ; exit 1 ; fi",
+        f"{tools}/rm -f {captured}.res", "exit 0",
+    ]
+
+
+def classic_diagnostic_driver(driver, stem, tools):
+    """Confirm Classic reached the diagnostic comparison directly after the compile."""
+    for prefix in ("", "$LIMIT -m$TIME_LIMIT ", "$LIMIT -f$FILESIZE_LIMIT ",
+                   "$LIMIT -m$TIME_LIMIT -f$FILESIZE_LIMIT "):
+        expected = [f"{tools}/rm -f {stem}.result", f". ./{stem}.env"]
+        for filename, stop in ((f"{stem}.compile.sh $*", "LongCompilation"), (f"{stem}.compare-err.sh", "LongCompare")):
+            expected.extend([f"{prefix}./{filename}", "RET=$?"])
+            if prefix:
+                expected.extend([f"if (test $RET -eq 142) then echo {stop} > {stem}.result ; exit 1 ; fi",
+                                 f"if (test $RET -eq 143) then echo LimitInternalError > {stem}.result ; exit 1 ; fi"])
+            expected.append("if (test $RET -ne 0) then exit 1 ; fi")
+        expected.extend([f"echo SuccessExec > {stem}.result", "exit 0"])
+        if driver == expected:
+            return True
+    return False
+
+
+def verify_classic_diagnostic(pack, record, filename, stem):
+    compile_script = stock_commands(pack, record, stem + ".compile.sh", "#       and by: regressionDriver:")
+    compare_script = stock_commands(pack, record, stem + ".compare-err.sh", "# generated by: generateCompareScript")
+    driver = stock_commands(pack, record, stem + ".sh", "#       and by: generateMetaScript:")
+    tools = classic_negative_compile(compile_script, filename, stem)
+    if (tools is None or record["cores"] or not classic_diagnostic_compare(compare_script, filename, stem, tools)
+            or not classic_diagnostic_driver(driver, stem, tools)
+            or saved_working(pack, record, stem + ".result") != b"DiffCcLdMsg\n"):
+        conflict("classic_promotion_classic_comparator",
+                 "The saved Classic scripts must show one checked negative compile followed by stock errDiff, with a diagnostic difference result.")
 
 
 def verify_classic_filtered_compare(pack, record, filename, output, filters):
@@ -208,7 +330,7 @@ class ClassicPromotion:
                 record = manifest_for(pack, identifier, definition)
             except (OSError, ValueError, RecursionError):
                 continue
-            if record["type"] != "OUTPUT DIFFERENCE FAILURES":
+            if record["type"] not in COMPARISON_FAILURES:
                 continue
             log, digest = record["log"], record["log_sha256"]
             key = log, digest
@@ -247,7 +369,7 @@ class ClassicPromotion:
         candidates.sort(key=lambda pair: pair[0]["path"])
         changes = [change for change, _ in candidates]
         if len({change["path"].casefold() for change in changes}) != len(changes):
-            conflict("classic_promotion_duplicate_master", "Two selected failures target the same output master.")
+            conflict("classic_promotion_duplicate_master", "Two selected failures target the same master.")
         draft = {"backend": "git", "family": "regression", "unit": "Regression", "base_revision": revision,
                  "changes": changes}
         promotion = {"reviewer": reviewer, "reason": reason, "cases": [item for _, item in candidates]}
@@ -260,19 +382,30 @@ class ClassicPromotion:
         store = self.reruns.store
         try:
             attempt, test, entries, baseline = self.reruns.verify(pack, record, native, rows)
+            _, suffix = COMPARISON_FAILURES[record["type"]]
             unit, filename = test["id"].rsplit("/", 1)
             stem = PurePosixPath(filename).stem
             source_path = test["sources"][0]["path"]
             master_path = attempt["data"]["native_replay"]["baseline_path"]
             if (not unit.startswith("Regression/") or test["unit"] != unit
                     or source_path != f"groups/{unit}/Src/{filename}"
-                    or master_path != f"groups/{unit}/Masters/{stem}.out"
+                    or master_path != f"groups/{unit}/Masters/{stem}.{suffix}"
                     or any(entries[path].link is not None for path in (source_path, master_path))):
-                conflict("classic_promotion_master", "Promotion requires a regular per-test Git output master in Masters/.")
-            name, compared, candidate, filters = comparison_output(store, rows, attempt, native, test, entries, baseline)
+                conflict("classic_promotion_master", "Promotion requires a regular per-test Git comparison master in Masters/.")
+            if suffix == "err":
+                name, candidate, diagnostic = comparison_diagnostic(store, rows, attempt, native, test, entries,
+                                                                    baseline, master_path)
+                compared, filters = name, []
+            else:
+                name, compared, candidate, filters = comparison_output(store, rows, attempt, native, test, entries, baseline)
+                diagnostic = None
             if saved_working(pack, record, name) != candidate:
-                conflict("classic_promotion_actual", "The saved Classic comparison output is missing or differs from the native output.")
-            if filters:
+                message = ("The saved Classic diagnostic is missing or differs from the native compiler stderr."
+                           if diagnostic else "The saved Classic comparison output is missing or differs from the native output.")
+                conflict("classic_promotion_actual", message)
+            if diagnostic:
+                verify_classic_diagnostic(pack, record, filename, stem)
+            elif filters:
                 verify_classic_filtered_compare(pack, record, filename, name, filters)
             if len(candidate) > MAX_FILE:
                 conflict("classic_promotion_size", "The candidate baseline exceeds the Git review size limit.")
@@ -290,6 +423,8 @@ class ClassicPromotion:
                       "source_before": {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644}}
         if filters:
             provenance.update(comparison_artifact=compared, filters=filters)
+        if diagnostic:
+            provenance.update(comparison_artifact=compared, diagnostic=diagnostic)
         change = {"role": "master", "path": "cti_" + master_path, "before_sha256": before_sha256,
                   "mode": 0o755 if entries[master_path].mode & 0o100 else 0o644,
                   "content_base64": base64.b64encode(candidate).decode("ascii")}

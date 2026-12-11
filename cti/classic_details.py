@@ -31,6 +31,10 @@ MANIFEST_LIMIT = 512 * 1024
 EXTENSIONS = ("list", "z", "cm", "cpp", "gr", "r0", "gm", "gc", "rd")
 SPECIAL_FILES = {"real_hardware.out", "time.out", "compare.results"}
 STATUSES = {"saved", "missing", "outside_roots", "unreadable", "too_large"}
+COMPARISON_FAILURES = {
+    "OUTPUT DIFFERENCE FAILURES": ("DiffPgmOut", "out"),
+    "COMPILER or LINKER DIFFERENCE FAILURES": ("DiagnosticMismatch", "err"),
+}
 
 
 def case_id(log, digest, test):
@@ -343,34 +347,37 @@ class ClassicReruns:
         # The saved case, not the live weekday slot, supplies identity and originals.
         log = artifact_bytes(pack, record["artifacts"][0]).decode("utf-8", errors="replace")
         test_id = record["test"]
-        if (record["type"] != "OUTPUT DIFFERENCE FAILURES"
-                or summary_failures(log).get(test_id) != record["type"]):
-            raise ValueError("Expected a saved output difference")
+        comparison = COMPARISON_FAILURES.get(record["type"])
+        if comparison is None or summary_failures(log).get(test_id) != record["type"]:
+            raise ValueError("Expected a saved comparison difference")
+        tag, suffix = comparison
         if rows is None:
             rows = self.store.records()
         attempt = next((row for row in reversed(rows) if row["kind"] == "attempt"
                         and identity("attempt", row["key"]) == native), None)
         if (not attempt or attempt["key"][2] != test_id or attempt["data"].get("status") != "failed"
-                or attempt["data"].get("raw_tag") != "DiffPgmOut"):
-            raise ValueError("Expected a matching native output difference")
+                or attempt["data"].get("raw_tag") != tag):
+            raise ValueError("Expected a matching native comparison difference")
         saved = attempt["data"]
         plan = retained_plan(self.store, saved.get("native_plan_id"), rows)
         require_runnable(plan)
         test = next((test for test in plan["tests"] if test["id"] == test_id), None)
         replay = saved.get("native_replay", {})
+        source_name = Path(test_id).name
+        master_name = f"{Path(source_name).stem}.{suffix}.master"
+        work_master = master_name if suffix == "err" else None
         if (not test or not isinstance(replay, dict) or plan.get("options_reader") != NATIVE_OPTIONS or plan.get("compile_profile")
                 or test.get("driver", "regression") != "regression" or len(test.get("sources", ())) != 1
                 or not valid_digest(replay.get("baseline_sha256")) or not replay.get("baseline_path")
-                or replay.get("baseline_workfile") or replay.get("inputs_sha256") != plan["inputs_sha256"]):
-            raise ValueError("Expected a native regression plan with a saved output master")
-        source_name = Path(test_id).name
+                or replay.get("baseline_workfile") != work_master or replay.get("inputs_sha256") != plan["inputs_sha256"]):
+            raise ValueError("Expected a native regression plan with a saved comparison master")
         source_path = test["sources"][0]["path"]
         original = self.store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
         entries = archive_entries(original, allow_links=True)
         baseline = self.store.read_object(replay["baseline_sha256"], max_bytes=ARTIFACT_LIMIT)
         if (Path(source_path).name != source_name
                 or saved_source(pack, record, source_name) != file_bytes(entries, source_path)
-                or saved_source(pack, record, Path(source_name).stem + ".out.master") != baseline
+                or saved_source(pack, record, master_name) != baseline
                 or file_bytes(entries, replay["baseline_path"]) != baseline):
             raise ValueError("The saved Classic source or master differs from the native inputs")
         return attempt, test, entries, baseline
@@ -384,7 +391,7 @@ class ClassicReruns:
             href = "/?" + urlencode({"run": identity("run", row["key"][:2])}) + "#attempt-" + attempt
             return {"href": href, "error": None}
         except (ValueError, OSError, RecursionError, TarError):
-            return {"href": None, "error": "The linked native attempt or matching saved source and output master could not be verified."}
+            return {"href": None, "error": "The linked native attempt or matching saved source and master could not be verified."}
 
 
 class ClassicDetails:

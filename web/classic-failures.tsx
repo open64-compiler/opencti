@@ -206,7 +206,7 @@ function BatchPromotion({schedule, initialCase, initialOpen}: {schedule: string;
         </div>
         {open && <div className="batch-promotion-body" id="batch-promotion-body">
             {error ? <p role="alert">{error}</p> : !runs ? <p role="status">Loading linked failures…</p> :
-                !run ? <p>No saved run has two linked output failures.</p> : <>
+                !run ? <p>No saved run has two linked comparison failures.</p> : <>
                     <label className="field">Saved run
                         <select value={selectedRun} onChange={event => {
                             setSelectedRun(event.target.value);
