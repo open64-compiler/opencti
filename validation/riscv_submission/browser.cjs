@@ -12,7 +12,6 @@ const [origin,output]=process.argv.slice(2);
   await page.goto(origin+'/launch');
   await page.getByLabel('Target machine',{exact:true}).selectOption('riscv-ssh');
   await page.locator('#worker-status').filter({hasText:'SSH worker not configured'}).waitFor();
-  await page.locator('details').first().locator('summary').click();
   await page.locator('#search').fill('_Float16');
   const cases=page.locator('.launch-case');await cases.first().waitFor();
   assert.ok(await cases.count());

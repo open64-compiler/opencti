@@ -32,7 +32,6 @@ const [origin, campaignPath, failurePath, failedId, baseline, image, artifact, t
         await page.getByLabel("Target machine").selectOption("local");
         await page.getByLabel("Compiler version").selectOption(image);
         const filter = page.getByLabel("Filter by name");
-        if (!await filter.isVisible()) await page.getByText("Filter tests", {exact: true}).click();
         const group = tests[0].slice(0, tests[0].lastIndexOf("/"));
         await filter.fill(group);
         const expand = page.getByRole("button", {name: "Show tests in " + group, exact: true});

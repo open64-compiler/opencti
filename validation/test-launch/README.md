@@ -10,6 +10,11 @@ python3 -B -m cti.serve --state-dir "$state" --enable-launcher --enable-replay
 
 Open the printed address followed by `/launch`. Choose a **Target machine** and **Compiler version**, then tick the boxes beside test names or group names. Small groups show their individual tests by default. Use **Show tests** to expand larger groups. **Filter tests** is optional. A submission runs on one selected machine. Run the same tests again with a different machine to compare platforms. The available compiler builds and tests follow the selected target. Use **View run in Run matrix** to see queued, running, and completed jobs as they update. Completed results appear in the regular group history. A purple pass count opens regressions from comparable runs. The **Results** link opens the attempts and their retained evidence.
 
+Use **Filter by name** to find a case by filename, test ID, or group.
+**Availability** defaults to **All tests**. Select **No runnable worker** to
+find cases without an eligible worker configuration. Their checkboxes stay
+disabled and the reason appears under the test name.
+
 ## Save a named test group
 
 Check tests from one or more catalog groups, choose **Save as group**, enter a name, and select **Save group**. The new group appears under **Saved test groups** and is available when you reopen the page. Check its name to select all its tests. The page shows how many members are runnable for the chosen machine and compiler. Saving records the selection in the dashboard's state directory.
@@ -95,6 +100,17 @@ The browser H20 path runs the registered CUDA launcher. The [Open64-to-CUDA quic
 ```sh
 python3 -B -m unittest discover -s validation/test-launch -p 'test_*.py'
 ```
+
+For the unavailable-case browser check, start a live-capable dashboard with a
+read-only copy of the retained RISC-V results registered as an overview
+source, with no RISC-V SSH configuration and at least one qualified local
+plan. Run `node validation/test-launch/availability.cjs BASE_URL`.
+The check only browses Submit tests and All tests through the loopback
+dashboard. After registering the example through the
+[local compile-only guide](../../doc/guide/riscv-regression.md#compile-a-retained-case-locally),
+run `node validation/test-launch/compile-only.cjs BASE_URL` to submit it in
+an isolated store and verify the RISC-V ELF object, assembly checks and
+compile-only result without an SSH worker.
 
 The integration check exercises two simulated H20 machines, authorization, route and flag pinning, idempotent retries, Slurm progress, and result collection. To verify a real Linux run, start a disposable launcher as above and run `node validation/test-launch/browser.cjs BASE_URL IMAGE_ID TEST_ID OUTPUT_DIRECTORY` with a passable native regression test. Set `CTI_PLAYWRIGHT_MODULE` and `CTI_CHROME_PATH` if using a separate Playwright installation and browser.
 

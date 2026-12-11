@@ -18,10 +18,15 @@ Demo mode has its sample registrations and the attached result stores.
    history rows, where comparisons stay within their campaign and store.
 2. Open **Submission options** next to the test. OpenCTI opens **Submit tests**
    with that test in the filter and its group expanded.
-3. Choose the target, compiler profile, and preset. Read the eligibility
-   message under the test name. Unavailable rows stay visible with their
-   checkboxes disabled. Uncheck **Include tests without a matching plan**
-   when you only want cases selectable for the current settings.
+3. In **Submit tests**, use the name filter above the list. **Availability**
+   defaults to **All tests**, including cases with disabled checkboxes.
+   Choose **No runnable worker** to find cases with no eligible configuration
+   on any worker, or **Runnable with these settings** to narrow the list to
+   the selected target, compiler, and preset. Choose **Compile-only plans** to
+   find cases that can build locally. The counts reflect the filters.
+   Read the reason below an unavailable case. A case registered for another
+   worker can show that worker's prerequisite message even when a different
+   target is selected.
 4. Use **Check worker prerequisites** where the target offers that action.
    It updates what the catalog knows about that configuration. A verified
    prerequisite check is distinct from a passing test result.
@@ -32,6 +37,13 @@ Demo mode has its sample registrations and the attached result stores.
 | H20 / Slurm | The site registered a recipe for that machine and CUDA profile. The case can queue. | No recipe for that binding. The allocated worker checks the actual GPU and toolchain before executing. |
 | RISC-V SSH | A fresh check found an approved recipe with matching source bytes and declared profile prerequisites. | A missing worker, approval, source snapshot, or prerequisite. A mismatched source or expired check also disables the case. |
 | Demo | The case has a registered simulated recipe. | A retained case without a demo recipe stays available for browsing. |
+
+If a case offers **Use compile only**, select it to load the qualified local
+cross-build profile. Confirm with **Submit compile-only run**. The result
+records the compiler and compile checks without a target runtime. For a
+supported retained RISC-V GCC case, the
+[local compile-only guide](riscv-regression.md#compile-a-retained-case-locally)
+shows how to register that build profile.
 
 A results-only service exposes the inventory while disabling submission.
 If a result store is temporarily unavailable, the dashboard identifies the

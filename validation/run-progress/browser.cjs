@@ -21,7 +21,6 @@ async function selectTest(page, name) {
     const option = page.getByRole("checkbox", {name: "Select " + name, exact: true});
     if (!await option.isVisible()) {
         const nameFilter = page.getByLabel("Filter by name");
-        if (!await nameFilter.isVisible()) await page.getByText("Filter tests", {exact: true}).click();
         await nameFilter.fill("Regression/Progress");
     }
     await option.check();

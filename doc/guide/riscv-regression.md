@@ -165,3 +165,46 @@ verification was performed. Live connection, prerequisite, detached-job recovery
 and collection acceptance remain pending until the operator configures the worker.
 
 [Submission validation and configuration contract](../../validation/riscv_submission/README.md)
+
+## Compile a retained case locally
+
+The local Linux Docker worker can cross-compile a qualified case when the
+RISC-V SSH worker is unavailable. Use a pinned image containing a RISC-V
+GCC cross compiler and its sysroot. Save the build settings as a private
+JSON file. For example, these settings use an ARM64 build worker and match the retained case's
+RISC-V target.
+
+```json
+{
+  "name": "riscv64-local",
+  "platform": "linux/arm64",
+  "compiler": "/usr/bin/riscv64-linux-gnu-gcc",
+  "sysroot": "/usr/riscv64-linux-gnu",
+  "march": "rv64gc",
+  "abi": "lp64d"
+}
+```
+
+Register the local plan against your writable result store, with the
+retained store as a separate read-only input. Run from the installed
+package or checkout.
+
+```sh
+python3 -B -m cti.riscv_compile --state-dir "$CTI_STATE" \
+  --retained-state-dir "$RETAINED_RISCV_STATE" \
+  --test gcc.target/riscv/amo-table-a-6-subword-amo-add-1.c \
+  --image "$PINNED_IMAGE_ID" --compile-profile "$BUILD_PROFILE_JSON"
+```
+
+Open **Submit tests**, select **Compile-only plans** in **Availability**,
+and find the case by name. **Use compile only** selects the local image
+and preset. **Submit compile-only run** records the output and compile
+checks under the same test ID as the retained result.
+
+This registration accepts captured single-source C compile cases with
+standard optimization flags, matching ISA and ABI, and literal
+`scan-assembler-times` mnemonic counts. The example checks one `lr.w`
+and one `sc.w`. The result retains the RISC-V object, compiler assembly
+and check log. Cases with other GCC directives or toolchain requirements
+need a separately qualified plan. Local compile-only results carry their
+own scope, and the original retained results remain available.

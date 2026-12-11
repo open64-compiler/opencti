@@ -1,6 +1,7 @@
 """Translate pinned regression options into independent native phase recipes."""
 
 from pathlib import PurePosixPath
+import json
 import posixpath
 import re
 import shlex
@@ -201,6 +202,25 @@ def link_command(test, opts, flags, binary, objects, unit_source):
             *objects, *libpaths, *opts.tokens('LIBS')]
 
 
+ASSEMBLY_CHECK = """
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+
+tokens = (line.split(maxsplit=1) for line in Path(sys.argv[1]).read_text().splitlines())
+counts = Counter(parts[0] for parts in tokens if parts)
+ok = True
+for rule in json.loads(sys.argv[2]):
+    mnemonic = rule["mnemonic"]
+    expected = rule["count"]
+    observed = counts[mnemonic]
+    print(f"{mnemonic}: expected {expected}, observed {observed}")
+    ok = ok and expected == observed
+sys.exit(0 if ok else 1)
+"""
+
+
 def regression_recipe(test, entries, *, native_only=False):
     opts = Options(test)
     unit, name = test['unit'], test['name']
@@ -295,6 +315,19 @@ def regression_recipe(test, entries, *, native_only=False):
                                 diagnostic={'baseline': master, 'exit_code': exit_code}))
             return {'unit': unit, 'stem': stem, 'files': files, 'environment': opts.environment(),
                     'baseline': baseline, 'phases': phases}
+    assembly = declared.spec.get("assembly") if declared else None
+    if assembly is not None:
+        if not test.get("compile_only") or len(compile_commands) != 1 or mode != "checked":
+            declared.invalid("assembly checks require one checked C compile and no runtime phases")
+        rules = json.dumps(assembly, sort_keys=True, separators=(",", ":"))
+        filename = stem + ".s"
+        if filename in {destination for _, destination in files}:
+            declared.invalid("generated assembly would overwrite a captured input")
+        source = PurePosixPath(test["sources"][0]["path"]).name
+        compile_commands.append([compile_commands[0][0], *opts.tokens("CC_OPTIONS"), *flags,
+                                 "-S", *include, source, "-o", filename])
+        compile_commands.append(["/usr/bin/python3", "-c", ASSEMBLY_CHECK, filename, rules])
+        objects.append(filename)
     phases.append(stage('compile', compile_commands, timeout, mode, unexpected='CompileBadPass',
                         **({'compiler_phase': True} if declared else {})))
     if test.get('compile_only') and mode == 'checked':
