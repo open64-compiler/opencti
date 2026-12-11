@@ -1,0 +1,29 @@
+{
+  "campaign": "regression-lno-case1-gcc",
+  "classic_and_native_parity": {
+    "commands_outputs_verdicts_and_masters": true,
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+  },
+  "classic_inventory_absent_from_installed_campaign": true,
+  "classic_reader_flags_rejected": true,
+  "dashboard_and_standalone_replay": {
+    "compare": 1,
+    "compile": 0,
+    "run": 0
+  },
+  "dashboard_results_and_submit_inventory_verified": true,
+  "input_git_revision": "2204d66a9d537af16d6cbb494db25e6d2eae48ad",
+  "inventory_cgi_endpoints_unserved": 21,
+  "native_daily_run": {
+    "duplicate_day_resumed": true,
+    "passed": 1
+  },
+  "original_baseline_sha256": "1b4fb5ed2cd4268313f10d6bc401f62c3ac007d770e44902a39dea5c17a0b747",
+  "original_journal_and_failure_bundle_preserved": true,
+  "platform": "linux/arm64",
+  "pre_cutover_failure": "DiffPgmOut",
+  "runtime_requires_no_git_perl_or_web_server": true,
+  "tests": [
+    "Regression/lno/bug15855_case1.c"
+  ]
+}

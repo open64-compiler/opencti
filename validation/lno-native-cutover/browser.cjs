@@ -15,11 +15,17 @@ const [origin, campaignPath, failurePath, failedId, baseline, image, artifact, t
         });
         await page.goto(origin + campaignPath);
         const results = page.locator("#attempt-rows");
-        for (const test of tests) {
-            const row = results.getByRole("row").filter({hasText: test});
-            await row.getByText("SuccessExec", {exact: true}).waitFor();
+        const pageSize = tests.length > 25 ? 50 : 25;
+        if (pageSize === 50) await page.getByLabel("Per page").selectOption("50");
+        for (let start = 0; start < tests.length; start += pageSize) {
+            const pageTests = tests.slice(start, start + pageSize);
+            for (const test of pageTests) {
+                const row = results.getByRole("row").filter({hasText: test});
+                await row.getByText("SuccessExec", {exact: true}).waitFor();
+            }
+            assert.equal(await results.getByRole("row").count(), pageTests.length);
+            if (start + pageSize < tests.length) await page.getByRole("button", {name: "Next page", exact: true}).click();
         }
-        assert.equal(await results.getByRole("row").count(), tests.length);
 
         // Check that the exact scheduled cases are also available for manual submission.
         await page.getByRole("link", {name: "Submit tests", exact: true}).click();

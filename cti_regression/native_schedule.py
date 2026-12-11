@@ -31,18 +31,21 @@ def prepare(store, image, zone, at, *, name, tests, packet):
             "schedules": [{"name": name, "plan": plan["id"], "weekdays": list(WEEKDAYS), "at": at}]}
 
 
-def schedule_cli(description, prepare_schedule):
+def schedule_cli(description, prepare_schedule, *, campaigns=()):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--state-dir", type=Path, required=True, help="existing OpenCTI result store")
     parser.add_argument("--image", required=True, help="pinned Linux ARM64 GCC worker image ID")
     parser.add_argument("--timezone", required=True)
     parser.add_argument("--at", required=True, help="local time in HH:MM")
     parser.add_argument("--config", type=Path, required=True, help="new private schedule JSON path")
+    if campaigns:
+        parser.add_argument("--campaign", choices=campaigns, required=True, help="select a qualified packaged campaign")
     args = parser.parse_args()
     try:
         if args.config.exists() or args.config.is_symlink():
             raise FileExistsError(f"Schedule already exists: {args.config}")
-        config = prepare_schedule(Store(args.state_dir), args.image, args.timezone, args.at)
+        selection = {"campaign": args.campaign} if campaigns else {}
+        config = prepare_schedule(Store(args.state_dir), args.image, args.timezone, args.at, **selection)
         data = json.dumps(config, indent=2) + "\n"
         # Publish without overwriting a parallel operator's schedule review.
         temporary = args.config.with_name(f".{args.config.name}.{uuid4().hex}.tmp")

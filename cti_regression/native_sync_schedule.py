@@ -18,10 +18,14 @@ RELEASE_PACKET = "cti_regression/sync-add-fetch-inputs.tar"
 
 def git_packet(checkout, *, cases=CASES):
     """Snapshot the tracked compile-only configuration and qualified C inputs."""
-    paths = ["cti_groups/Regression/tmconfig", f"cti_groups/{UNIT}/tmconfig"]
-    paths.extend(f"cti_groups/{UNIT}/Src/{case}.c" for case in cases)
+    return compile_packet(checkout, UNIT, cases, (f"cti_groups/{UNIT}/tmconfig",))
+
+
+def compile_packet(checkout, unit, cases, configurations):
+    paths = ["cti_groups/Regression/tmconfig", *configurations]
+    paths.extend(f"cti_groups/{unit}/Src/{case}.c" for case in cases)
     names = " ".join(f"{case}.c" for case in cases)
-    options = f"""export SELECTIONS={UNIT}
+    options = f"""export SELECTIONS={unit}
 export TESTS="{names}"
 export DATA_MODE=
 export DATA_MODE_CHECK=false
@@ -31,7 +35,7 @@ export CT_CHECK_EXIT=true
 """.encode()
     registration = {
         "schema": "opencti.regression-suite/v1",
-        "unit": UNIT,
+        "unit": unit,
         "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
         "cases": {f"{case}.c": {"allow_overrides": False} for case in cases},
     }

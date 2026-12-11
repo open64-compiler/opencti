@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shlex
 import shutil
@@ -20,11 +21,16 @@ from cti.native_catalog import prepare, resolve_plan
 from cti.native_harness import execute
 from cti.snapshots import Entry, archive_entries, pack
 from cti.store import Store, sha256
-from cti_regression import native_sync_fetch_schedule, native_sync_schedule
+from cti_regression import native_local_schedule, native_sync_fetch_schedule, native_sync_schedule
 
 CUTOVER = runpy.run_path(str(ROOT / "validation/lno-native-cutover/check.py"))
 SUPPORT = CUTOVER["SUPPORT"]
 MARKER = b"opencti isolated sync compiler failure"
+CAMPAIGNS = {
+    "add-and-fetch": native_sync_schedule,
+    "fetch-and-add": native_sync_fetch_schedule,
+}
+LOCAL = {campaign.name: campaign for campaign in native_local_schedule.CAMPAIGNS.values() if not campaign.runtime}
 
 
 def stock_result(worker, entries, expected):
@@ -42,9 +48,12 @@ def seed_failure(store, entries, worker, stock_worker, tests):
     unit, filename = tests[0].rsplit("/", 1)
     source = f"groups/{unit}/Src/{filename}"
     original = entries[source]
-    changed = {**entries, source: Entry(original.mode, b"#error " + MARKER + b"\n" + original.data)}
-    expected = dict.fromkeys(tests, "SuccessExec")
-    expected[tests[0]] = "CompileErr"
+    options = entries["run.opt"]
+    selection, matches = re.subn(rb'^export TESTS=.*$', f'export TESTS="{filename}"'.encode(), options.data, flags=re.M)
+    assert matches == 1
+    changed = {**entries, "run.opt": Entry(options.mode, selection),
+               source: Entry(original.mode, b"#error " + MARKER + b"\n" + original.data)}
+    expected = {tests[0]: "CompileErr"}
     stock_result(stock_worker, changed, expected)
     plan = resolve_plan(store, pack(changed), worker, native_only=True)
     staged = prepare(store, plan["id"], "sync-pre-cutover-failure")
@@ -66,9 +75,20 @@ def verify_parity(store, run_key, stock, tests):
         script = stock[test.removesuffix(".c") + ".compile.sh"].decode()
         command = shlex.split(next(line[2:] for line in script.splitlines() if line.startswith("# /usr/bin/gcc ")))
         assert argv[0] == command[0] == "/usr/bin/gcc"
+        opt, = [argument for argument in argv if argument.startswith("-O")]
+        assert [argument for argument in command if argument.startswith("-O")] == [opt]
         for arguments in (argv, command):
-            assert {"-O2", "-c"} <= set(arguments)
+            assert "-c" in arguments
             assert Path(test).name in {Path(argument).name for argument in arguments}
+
+
+def verify_sync_membership():
+    tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", native_local_schedule.REVISION,
+                                       "--", "cti_groups/Regression/sync/Src"], cwd=ROOT, text=True)
+    sources = {Path(path).stem for path in tracked.splitlines() if path.endswith(".c")}
+    cases = [*native_sync_schedule.CASES, *native_sync_fetch_schedule.CASES, *native_local_schedule.SYNC.cases]
+    assert len(cases) == len(set(cases)) == len(sources) == 81
+    assert set(cases) == sources
 
 
 def replay(release, registry, session, diagnostic, env):
@@ -82,10 +102,19 @@ def replay(release, registry, session, diagnostic, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", choices=("add-and-fetch", "fetch-and-add"), default="add-and-fetch")
-    family = parser.parse_args().family
-    campaign = {"add-and-fetch": native_sync_schedule, "fetch-and-add": native_sync_fetch_schedule}[family]
-    tests = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
+    parser.add_argument("--family", choices=(*CAMPAIGNS, *LOCAL), default="add-and-fetch")
+    choice = parser.parse_args().family
+    module = None
+    if choice in LOCAL:
+        campaign = LOCAL[choice]
+        tests, campaign_name, revision = campaign.tests, campaign.name, native_local_schedule.REVISION
+        module = native_local_schedule.__name__
+    else:
+        campaign = CAMPAIGNS[choice]
+        tests = [f"{campaign.UNIT}/{case}.c" for case in campaign.CASES]
+        campaign_name, revision = campaign.NAME, campaign.REVISION
+    if campaign is native_local_schedule.SYNC:
+        verify_sync_membership()
     worker, platform = SUPPORT["inspect"](os.environ.get("CTI_SYNC_NATIVE_IMAGE", "opencti:b06-regression"))
     stock, stock_platform = SUPPORT["inspect"](os.environ.get("CTI_SYNC_STOCK_IMAGE", "opencti:phase0-legacy-ft01-ft03"))
     assert platform == stock_platform == "linux/arm64"
@@ -117,14 +146,14 @@ def main():
         assert set(spec["phases"]) == {"compile"} and all(tree["id"] != "baseline" for tree in spec["trees"])
         original_journal = {path: sha256(path.read_bytes()) for path in (store.root / "journal").glob("*.json")}
         launcher, release, inventory = CUTOVER["install"](root, store, env)
-        scheduled = CUTOVER["run_schedule"](release, root, store, worker, packet, env, campaign)
+        scheduled = CUTOVER["run_schedule"](release, root, store, worker, packet, env, campaign, module=module)
         verify_parity(store, scheduled["run_key"], stock_files, tests)
         browser_sessions, standalone = store.root / "debug-sessions", root / "standalone-sessions"
         cli, call = release / "tools/cti-session", CUTOVER["call"]
         try:
             session, saved, urls = CUTOVER["browser_review"](
                 root, launcher, inventory, scheduled, old_run, failed, None, worker, env,
-                tests=tests, artifact=campaign.CASES[0] + ".err", tag="CompileErr",
+                tests=tests, artifact=Path(tests[0]).stem + ".err", tag="CompileErr",
             )
             assert saved == original
             replay(release, browser_sessions, session, diagnostic, env)
@@ -143,7 +172,7 @@ def main():
         assert final.replay.bundle(failed, final.portable[failed])[1] == original
         assert all(sha256(path.read_bytes()) == digest for path, digest in original_journal.items())
         print(json.dumps({
-            "campaign": campaign.NAME, "platform": platform, "input_git_revision": campaign.REVISION, "tests": tests,
+            "campaign": campaign_name, "platform": platform, "input_git_revision": revision, "tests": tests,
             "classic_and_native_gcc": gcc, "case_selection_compile_arguments_and_verdicts_matched": True,
             "both_engines_reported_compile_err": True, "runtime_and_output_master_not_required": True,
             "native_daily_run": {"passed": len(tests), "duplicate_day_resumed": True},

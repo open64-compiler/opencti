@@ -1,0 +1,25 @@
+{
+  "both_engines_reported_compile_err": true,
+  "campaign": "regression-wopt-compile-gcc",
+  "case_selection_compile_arguments_and_verdicts_matched": true,
+  "classic_and_native_gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "classic_inventory_absent_from_installed_campaign": true,
+  "classic_reader_flags_rejected": true,
+  "dashboard_and_standalone_replay": {
+    "compile": 1,
+    "diagnostic_reproduced": true
+  },
+  "dashboard_results_and_submit_inventory_verified": true,
+  "input_git_revision": "2204d66a9d537af16d6cbb494db25e6d2eae48ad",
+  "inventory_cgi_endpoints_unserved": 21,
+  "native_daily_run": {
+    "duplicate_day_resumed": true,
+    "passed": 1
+  },
+  "original_journal_and_failure_bundle_preserved": true,
+  "platform": "linux/arm64",
+  "runtime_and_output_master_not_required": true,
+  "tests": [
+    "Regression/wopt/bug707.c"
+  ]
+}

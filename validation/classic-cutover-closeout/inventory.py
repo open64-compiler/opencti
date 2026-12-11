@@ -14,6 +14,8 @@ PERL_SHEBANG = re.compile(rb"^#!.*\bperl[0-9.]*(?:\s|$)")
 
 
 def source_path(path):
+    if path.suffix == ".md":
+        return False
     if path.parts[0] == "cti_groups":
         return path.name == "tmconfig" or path.suffix == ".opt"
     return path.parts[0] in SOURCE_DIRS or path in {Path("configure.pl"), Path("configure.py")}

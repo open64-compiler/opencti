@@ -122,3 +122,34 @@ saved failure in its own Docker workspace. The replay runs the saved compile
 recipe. These cases require no executable, runtime result, or output master.
 Use the established timer handoff and rollback steps for this campaign.
 [Isolated cutover evidence](https://github.com/open64-compiler/opencti/blob/master/validation/sync-native-cutover/fetch-and-add-result.json)
+
+## Run the remaining qualified local GCC campaigns
+
+The native release packages these campaigns with the same pinned Git revision
+and Linux ARM64 GCC 13.3 profile as the earlier local campaigns.
+
+| Campaign | Cases | Saved failure replay |
+| --- | --- | --- |
+| `regression-sync-remaining-gcc` | 71 cases, including both compare-and-swap families, all other remaining built-ins, and the synchronization barrier | Compile and inspect the exact saved diagnostic |
+| `regression-fe-c-compile-gcc` | `Regression/fe/bug585_case1.c` and `bug585_case3.c` | Compile and inspect the exact saved diagnostic |
+| `regression-wopt-compile-gcc` | `Regression/wopt/bug707.c` | Compile and inspect the exact saved diagnostic |
+| `regression-lno-case1-gcc` | `Regression/lno/bug15855_case1.c` | Compile, run and compare against the preserved Git master |
+
+The three SYNC schedules together cover all 81 tracked SYNC C sources, with
+each test in exactly one schedule. Each campaign gets its own daily run key.
+
+From the installed package directory, select a campaign name from the table
+and use a new private JSON path for each configuration.
+
+```sh
+python3 -B -m cti_regression.native_local_schedule \
+  --campaign "$CAMPAIGN" --state-dir "$CTI_STATE" --image "$QUALIFIED_GCC_IMAGE" \
+  --timezone "$SITE_TIMEZONE" --at 02:00 --config "$CAMPAIGN_SCHEDULE_JSON"
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$CAMPAIGN_SCHEDULE_JSON" preview
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$CAMPAIGN_SCHEDULE_JSON" run-due
+```
+
+Open each Results link to see its recorded case set. Submit tests lists the
+same cases and can submit up to 40 at a time. Use the daily schedule to
+dispatch the complete batch of 71. Preserve the prior launcher, timer and
+results store before switching an approved campaign's trigger. [Local retirement scope and rollback](https://github.com/open64-compiler/opencti/blob/master/validation/classic-cutover-closeout/README.md#local-cutover-disposition)
