@@ -1,40 +1,65 @@
-# Native `Regression/lno` schedule pilot
+# Run the native Regression/lno GCC campaign
 
-The legacy `cti_regression.sched` consumes `cti_regression.opt`, runs every
-day, and sends a broad regression campaign through the default dTM pool.
-This native schedule carries over the daily cadence for just `bug15841.c`
-and `bug16160.c` on local Linux ARM64 GCC. The schedule operator supplies its
-wall-clock time and timezone. These are the cases with verified stock and
-native verdict, command, output, and master parity in the [RC1 qualification](https://github.com/open64-compiler/opencti/tree/3333e95986c6db317b75924a276ba1d833494623/validation/native-release-cutover).
+The native release includes the **regression-lno-gcc** daily campaign for
+`Regression/lno/bug15841.c` and `Regression/lno/bug16160.c`. It uses local Linux
+ARM64 Docker with GCC and the existing native dashboard. The packet contains
+the sources, per-test settings, and approved masters from Git revision
+`2204d66a9d537af16d6cbb494db25e6d2eae48ad`. Building the release derives the
+packet from Git. The installed campaign runs with Python, SQLite, and Docker.
 
-The helper captures sources, per-case settings, and masters from the exact
-qualification revision. It pins the native plan against the supplied local
-Docker image and writes a private, non-overwriting schedule file. It does not
-register an operating-system job. Use a private store and a worker matching
-the qualified ARM64 GCC image for the first run.
+## Install and run
+
+Use a native release that includes this campaign, or build and checksum a
+candidate from a full source checkout. The older RC1 download predates this
+bundled campaign. Set `NATIVE_ARCHIVE`, `CTI_INSTALL`, and `CTI_STATE` to
+absolute paths for the archive, installation, and private results store. The
+installer prints the installed package directory and the results directory.
 
 ```sh
-# From a source checkout with the pinned Git revision available.
-export PYTHONPATH=.
-python3 -B cti_regression/native_lno_schedule.py \
+python3 -B validation/perl-free/build_release.py --output "$NATIVE_ARCHIVE"
+ARCHIVE_SHA256=$(shasum -a 256 "$NATIVE_ARCHIVE" | cut -d ' ' -f 1)
+python3 -B tools/setup-opencti --archive "$NATIVE_ARCHIVE" --sha256 "$ARCHIVE_SHA256" \
+  --install-dir "$CTI_INSTALL" --state-dir "$CTI_STATE"
+"$CTI_INSTALL/start-dashboard"
+```
+
+From the installed package directory, use the full `sha256:…` ID of the
+qualified local ARM64 GCC worker. Use a private path for the schedule JSON.
+The time is interpreted in the named IANA timezone.
+
+```sh
+python3 -B -m cti_regression.native_lno_schedule \
   --state-dir "$CTI_STATE" --image "$QUALIFIED_GCC_IMAGE" \
   --timezone "$SITE_TIMEZONE" --at 02:00 --config "$SCHEDULE_JSON"
 python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$SCHEDULE_JSON" preview
 python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$SCHEDULE_JSON" run-due
 ```
 
-`preview` should list exactly the two case IDs. When the schedule is due,
-`run-due` records an attempt for each case and returns a Results link. A
-second call on the same local date reuses the same run. The isolated ARM64
-Docker rehearsal passed both cases, retained both Git master byte sequences,
-and produced one run with two attempts after two due invocations. If a site
-chooses to deploy this schedule, its scheduler can invoke `run-due` periodically.
+`preview` lists the two qualified cases and the pinned plan. Configure the
+site's scheduler to invoke `run-due` periodically from the installed package.
+It dispatches once per local day and returns a **Results** link. You can also
+launch either case on the qualified worker through **Submit tests**. From a
+failed attempt in **Results**, use **Open debugging session** or **Download
+replay bundle**. The replay uses a private Docker workspace and the attempt's
+original baseline.
 
-The original Perl schedule also handles other units, Open64-specific
-options, dTM placement, and legacy reporting controls. Keep those routes
-until their own selection, outputs, and rollback are verified. Confirm the
-deployed consumers, cutover owner, and rollback operator before removing
-either case from a stock campaign. Roll back by stopping new submissions
-from the native trigger, reconciling existing attempt IDs, and restoring
-the previously recorded stock schedule. Preserve both result stores and
-retained evidence.
+## Campaign retirement record
+
+| Retired dependency for `regression-lno-gcc` | Replacement |
+| --- | --- |
+| Classic schedule authoring and launch through `TestInfo.pm`, `show-schedule.cgi` and `start_tests.cgi` | The packaged Python campaign prepares a named schedule and the native scheduler dispatches the pinned plan. |
+| `TM.pl`, its regression driver and Perl options reader | The native regression harness runs two exact cases from the bundled Git packet. The packaged controller rejects both compatibility-reader switches. |
+| Classic failure, cache, artifact and Terminal CGI links | Results shows the attempts and retained artifacts. The native browser session action and standalone session CLI open independent replay workspaces. |
+
+The local retirement covers the exact two-case ARM64 GCC schedule. The broad
+`cti_regression.sched` and `cti_regression.opt` serve the separate Classic
+Open64/dTM configuration, whose selection, compiler and placement differ.
+Record the site's scheduler job, old bookmarks and operators before switching
+a deployment. The campaign operator owns activation, and the deployment
+operator owns restoring the saved launcher and timer. Assign named operators
+for the site and preserve the old schedule and results before changing a timer.
+
+For rollback, stop the new trigger, record its last run ID and restore the
+preserved launcher and original trigger. Keep both stores and all new attempt
+records available. The archive-based rollback procedure and the reference
+campaign parity are documented separately. [Cutover and rollback](https://github.com/open64-compiler/opencti/tree/master/validation/classic-cutover-closeout) · [Campaign parity](https://github.com/open64-compiler/opencti/tree/master/validation/native-release-cutover)

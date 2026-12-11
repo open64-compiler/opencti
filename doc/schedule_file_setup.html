@@ -24,8 +24,10 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <nav><a href="guide/index.html">CTI documentation</a></nav>
 <h1 id="schedules-and-performance-runs">Schedules and performance runs</h1>
 <p><a href="guide/index.html">Documentation home</a></p>
+<h2 id="run-the-native-regression-lno-gcc-schedule">Run the native Regression/lno GCC schedule</h2>
+<p>The native package can prepare and dispatch the qualified two-case **regression-lno-gcc** campaign from its bundled Git inputs. The dispatcher returns a Results link for the scheduled run. The native dashboard opens saved failures in Docker with their original baseline. <a href="../cti_regression/README.md">Install and run the native campaign</a></p>
 <h2 id="schedule-format">Schedule format</h2>
-<p>A schedule is executable Perl, loaded with <code>do</code>, which creates <code>TestInfo</code> objects. Copy <a href="../cti_regression/cti_regression.sched">cti_regression.sched</a> or <a href="../cti_perf/perf.sched">perf.sched</a>, then update all site-specific paths and settings. Finish the file with <code>1;</code>.</p>
+<p>A Classic schedule is executable Perl, loaded with <code>do</code>, which creates <code>TestInfo</code> objects. Copy <a href="../cti_regression/cti_regression.sched">cti_regression.sched</a> or <a href="../cti_perf/perf.sched">perf.sched</a>, then update all site-specific paths and settings. Finish the file with <code>1;</code>.</p>
 <pre><code>TestInfo-&gt;new(
     DAYS        =&gt; [&quot;mon&quot;, &quot;tue&quot;, &quot;wed&quot;, &quot;thu&quot;, &quot;fri&quot;],
     MACHINE     =&gt; &quot;&quot;,

@@ -2,9 +2,13 @@
 
 [Documentation home](index.md)
 
+## Run the native Regression/lno GCC schedule
+
+The native package can prepare and dispatch the qualified two-case **regression-lno-gcc** campaign from its bundled Git inputs. The dispatcher returns a Results link for the scheduled run. The native dashboard opens saved failures in Docker with their original baseline. [Install and run the native campaign](../../cti_regression/README.md)
+
 ## Schedule format
 
-A schedule is executable Perl, loaded with `do`, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.
+A Classic schedule is executable Perl, loaded with `do`, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.
 
 ```perl
 TestInfo->new(
