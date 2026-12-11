@@ -211,6 +211,12 @@ def promotion_cases(plan):
     return promotion.get("cases", [promotion]) if promotion else ()
 
 
+def promotion_inputs(case):
+    yield "source", case["source_path"], case["source_before"]
+    for item in case.get("filters", ()):
+        yield "filter", item["path"], {"sha256": item["sha256"], "mode": item["mode"]}
+
+
 def public_review(plan_id, plan, state):
     changes = [{key: value for key, value in change.items() if key != "content_base64"}
                for change in plan["changes"]]
@@ -285,10 +291,10 @@ class Adoption:
             if current(self.checkout, change["path"]) != change["before"]:
                 conflict("precondition_changed", f"Active checkout changed at {change['path']}")
         for case in promotion_cases(plan):
-            path = case["source_path"]
-            actual, _ = git_file(self.checkout, plan["base_revision"], path)
-            if actual != case["source_before"] or current(self.checkout, path) != actual:
-                conflict("precondition_changed", f"Git source differs from the captured test at {path}")
+            for role, path, before in promotion_inputs(case):
+                actual, _ = git_file(self.checkout, plan["base_revision"], path)
+                if actual != before or current(self.checkout, path) != actual:
+                    conflict("precondition_changed", f"Git {role} differs from the captured test at {path}")
 
     def preview(self, request):
         if set(request) != {"draft"} or not isinstance(request["draft"], str) or not DRAFT.fullmatch(request["draft"]):
@@ -444,12 +450,12 @@ class Adoption:
         path, _, _, _ = self.paths(plan_id)
         plan = stored(path, plan_id)
         for case in promotion_cases(plan):
-            name = "groups/" + case["source_path"].removeprefix("cti_groups/")
-            source = entries.get(name)
-            if (source is None or source.data is None or source.link is not None
-                    or {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644}
-                    != case["source_before"]):
-                conflict("precondition_changed", f"The packet source differs from the captured test at {name}")
+            for role, path, before in promotion_inputs(case):
+                name = "groups/" + path.removeprefix("cti_groups/")
+                entry = entries.get(name)
+                if (entry is None or entry.data is None or entry.link is not None
+                        or {"sha256": sha256(entry.data), "mode": 0o755 if entry.mode & 0o100 else 0o644} != before):
+                    conflict("precondition_changed", f"The packet {role} differs from the captured test at {name}")
         output = dict(entries)
         for change in plan["changes"]:
             name = change["path"]
@@ -463,6 +469,16 @@ class Adoption:
                 conflict("staging_conflict", f"The selected generation changed at {name}")
             output[packet_path] = Entry(change["mode"], raw)
         return output
+
+    def check_promotion_filters(self, plan_id, tests):
+        """Ensure any affected tests selected in this plan keep the reviewed filter sequence."""
+        plan = stored(self.paths(plan_id)[0], plan_id)
+        required = {case["test"]: [PurePosixPath(item["path"]).name for item in case["filters"]]
+                    for case in promotion_cases(plan) if case.get("filters")}
+        for test in tests:
+            name = test["id"]
+            if name in required and test.get("regression_extension", {}).get("output_filters") != required[name]:
+                conflict("precondition_changed", f"The ordered output filters differ from the reviewed comparison for {name}")
 
     def rollback(self, plan_id):
         """Withdraw readiness and keep published generation bytes for existing readers."""

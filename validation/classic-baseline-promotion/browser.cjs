@@ -37,7 +37,7 @@ async function check() {
         for (const identifier of [wrongMaster, wrongActual, filtered]) {
             const mismatch = await authenticated(page, promotion(identifier), reviewInput);
             assert.equal(mismatch.status, 409, JSON.stringify(mismatch));
-            if (identifier === filtered) assert.equal(mismatch.data.error.code, "classic_promotion_comparator");
+            if (identifier === filtered) assert.equal(mismatch.data.error.code, "classic_promotion_actual");
         }
         const originalSource = fs.readFileSync(sourceFile);
         try {

@@ -2,7 +2,7 @@ export type State = "prepared" | "staging" | "ready" | "rolling_back" | "aborted
 type Change = {path: string; role: string; diff: string[] | null; before: {mode: number; sha256: string} | null;
     mode: number; after_sha256: string};
 type PromotionCase = {schedule: string; case: string; native_attempt: string; test: string;
-    before_sha256: string; candidate_sha256: string};
+    before_sha256: string; candidate_sha256: string; comparison_artifact?: string; filters?: {path: string}[]};
 type Promotion = {reviewer: string; reason: string} &
     (PromotionCase | {cases: (PromotionCase & {master_path: string})[]});
 export type Review = {id: string; unit: string; base_revision: string; state: State; changes: Change[];
@@ -47,6 +47,10 @@ function CaseProvenance({item}: {item: PromotionCase}) {
     return <>
         <dt>Saved failure</dt><dd><a href={classic}>{item.test}</a></dd>
         <dt>Native attempt ID</dt><dd><code>{item.native_attempt}</code></dd>
+        {item.comparison_artifact && <><dt>Compared output</dt><dd><code>{item.comparison_artifact}</code></dd></>}
+        {item.filters?.length ? <><dt>Output filters</dt><dd><ol>
+            {item.filters.map(filter => <li key={filter.path}><code>{filter.path}</code></li>)}
+        </ol></dd></> : null}
         <dt>Original SHA-256</dt><dd><code>{item.before_sha256}</code></dd>
         <dt>Proposed SHA-256</dt><dd><code>{item.candidate_sha256}</code></dd>
     </>;

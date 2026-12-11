@@ -43,6 +43,8 @@ The root `.all.` selection reads root `CHILDREN`, which is absent from this dist
 - Test files are `Src/<test-base>.tmconfig`, with the source extension stripped. Their settings take precedence over matching `tmconfig.env` entries.
 - Only names listed in `conf/TestLevelCustomizableOptions.conf`, and the recognized customization variants, are accepted in these files.
 
+The Classic option customizer and saved-environment checks prefer the [Python registry reader](../../Scripts/drivers/lib/read_customizable_options.py) and retain the Perl fallback for older deployments. A key is the literal text before the first `@`. Put comments in the first column and keep every key unique. Duplicate definitions and unreadable registries retain their Classic diagnostics. [Isolated parity check](../../validation/classic-customizable-options/README.md)
+
 Level-specific environment names join path components with underscores. For example, to override `OPT_LEVEL` at `Regression/apo`, set:
 
 ```sh

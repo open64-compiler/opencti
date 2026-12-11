@@ -12,3 +12,5 @@ python3 -B validation/classic-batch-promotion/check.py
 ```
 
 Set `CTI_CHROME_PATH` for a nonstandard Chromium installation. Set `CTI_CLASSIC_RERUN_IMAGE` to use a cached compatible Linux ARM64 image. [Compact evidence](result.json)
+
+Pass `--with-filter` to include one filtered case in the same promotion as an unfiltered case from another unit. [Mixed batch evidence](mixed-result.json)

@@ -5,6 +5,8 @@ import json
 from pathlib import PurePosixPath
 from tarfile import TarError
 
+from .adapters.native_recipe import build_recipe
+from .adapters.regression_suite import registration
 from .adoption import MAX_FILE, checked_path, conflict, invalid
 from .api import APIError
 from .classic_details import artifact_bytes, case_id, manifest_for
@@ -27,7 +29,46 @@ def review_text(request, extra=()):
     return values
 
 
-def comparison_output(store, rows, attempt, native, unit, stem, baseline):
+def manifest_bytes(name, artifacts, files):
+    data = files[name]
+    if artifacts.get(name) != sha256(data):
+        raise ValueError(f"The captured comparison file could not be verified: {name}")
+    return data
+
+
+def filtered_evidence(recipe, test, entries):
+    """Verify the qualified filter chain against the original native input packet."""
+    declared = test.get("regression_extension", {})
+    names = declared.get("output_filters")
+    profile = registration(entries)
+    if not names or profile["unit"] != test["unit"] or profile["cases"].get(test["name"]) != declared:
+        conflict("classic_promotion_comparator", "Promotion requires an ordered filter chain from the qualified native suite.")
+    original = {key: value for key, value in recipe.items() if key not in {"core_bytes", "capture_limit"}}
+    if original != build_recipe(test, entries, native_only=True):
+        conflict("classic_promotion_comparator", "The captured comparison recipe differs from the qualified native inputs.")
+    filters = []
+    for name in names:
+        source = f"groups/{test['unit']}/Src/{name}"
+        entry = entries[source]
+        if (entry.data is None or entry.link is not None or not entry.mode & 0o100
+                or [source, name] not in recipe["files"]):
+            conflict("classic_promotion_comparator", f"Filter {name} must be a regular executable in the native input packet.")
+        filters.append({"path": str(checked_path("cti_" + source)), "sha256": sha256(entry.data), "mode": 0o755})
+    # qualified_comparison emits one filter per declared helper, then diff.
+    commands = recipe["phases"][-1]["argv"]
+    output = recipe["phases"][-2]["output"]
+    compared = commands[-1][4]
+    if len(commands) != len(names) + 1 or compared != commands[-2][-1] or compared != f"{output}.filter-{len(names)}":
+        conflict("classic_promotion_comparator", "The native comparison must consume the final ordered filter result.")
+    return compared, filters
+
+
+def completed_step(step, code):
+    return (type(step["returncode"]) is int and step["returncode"] == code and step["signal"] is None
+            and not step["timed_out"] and step["launch_error"] is None and not step.get("cancelled"))
+
+
+def comparison_output(store, rows, attempt, native, test, entries, baseline):
     """Read the compared file from the acknowledged, digest-bound native return."""
     key, saved = attempt["key"], attempt["data"]
     manifest = next(row["data"] for row in reversed(rows) if row["kind"] == "manifest" and row["key"] == key)
@@ -36,35 +77,108 @@ def comparison_output(store, rows, attempt, native, unit, stem, baseline):
     artifacts = {entry["path"]: entry["sha256"] for entry in manifest["entries"]}
     pin = next(row["data"] for row in reversed(rows)
                if row["kind"] == "pin" and row["key"] == ["native-retention:" + native])
-    if pin["sha256"] != saved["native_plan_id"] or pin["roles"]["expected.out"] != sha256(baseline):
+    if (pin["sha256"] != saved["native_plan_id"] or pin["roles"]["expected.out"] != sha256(baseline)
+            or pin["roles"]["inputs.tar"] != saved["native_replay"]["inputs_sha256"]):
         raise ValueError("Retained native baseline differs from its pin")
     recipe_digest = saved["native_dispatch"]["recipe_sha256"]
     if artifacts["recipe.json"] != recipe_digest:
         raise ValueError("Retained recipe differs from the dispatched recipe")
     recipe = json.loads(store.read_object(recipe_digest, max_bytes=BINARY_LIMIT))
     phases = recipe["phases"]
+    unit, stem = test["unit"], PurePosixPath(test["name"]).stem
     name = stem + ".out"
     master = name + ".master"
     command = ["/bin/bash", "-c", 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$1.diff"',
                "opencti-diff", name, master]
     if (recipe["unit"] != unit or recipe["stem"] != stem or [phase["name"] for phase in phases]
             != ["compile", "link", "run", "compare"] or phases[2].get("output") != name
-            or recipe.get("baseline") != {master: saved["native_replay"]["baseline_path"]}
-            or phases[-1].get("mode") != "exit_compare" or phases[-1]["argv"] != [command]):
-        conflict("classic_promotion_comparator", "Promotion requires a standard unfiltered native output comparison.")
+            or recipe.get("baseline") != {master: saved["native_replay"]["baseline_path"]}):
+        conflict("classic_promotion_comparator", "Promotion requires a standard native output comparison.")
+    compare = phases[-1]
+    if compare.get("mode") == "filtered_compare":
+        compared, filters = filtered_evidence(recipe, test, entries)
+    elif compare.get("mode") == "exit_compare" and compare["argv"] == [command]:
+        compared, filters = name, []
+    else:
+        conflict("classic_promotion_comparator", "Promotion requires a standard native output comparison.")
     observation = store.read_object(artifacts["observation.json"], max_bytes=BINARY_LIMIT)
     archive = store.read_object(pin["roles"]["results.tar"], max_bytes=BINARY_LIMIT)
     report, files = verify_return(recipe, recipe_digest, observation, archive)
     if (report != saved["native_result"] or report["verdict"] != "failed" or report["tag"] != "DiffPgmOut"
             or len(report["phases"]) != len(phases)
-            or report["phases"][2]["steps"][-1]["returncode"] != 0
-            or report["phases"][-1]["steps"][-1]["returncode"] != 1
+            or any(len(observed["steps"]) != len(phase["argv"]) for observed, phase in zip(report["phases"], phases))
+            or any(observed["disposition"] != "continue" or not all(completed_step(step, 0) for step in observed["steps"])
+                   for observed in report["phases"][:-1])
             or files[master] != baseline):
         raise ValueError("The saved native return does not confirm an output-only mismatch")
-    candidate = files[name]
-    if artifacts[name] != sha256(candidate) or candidate == baseline:
+    final = report["phases"][-1]
+    steps = final["steps"]
+    if (final["disposition"] != "failed" or final["tag"] != "DiffPgmOut"
+            or not completed_step(steps[-1], 1) or not all(completed_step(step, 0) for step in steps[:-1])):
+        raise ValueError("The saved native return does not confirm a complete comparison")
+    if filters:
+        for helper in filters:
+            helper_name = PurePosixPath(helper["path"]).name
+            if sha256(manifest_bytes(helper_name, artifacts, files)) != helper["sha256"]:
+                raise ValueError("The returned filter differs from the pinned native input")
+        for output in [name, *(step[-1] for step in compare["argv"][:-2])]:
+            manifest_bytes(output, artifacts, files)
+    candidate = manifest_bytes(compared, artifacts, files)
+    if candidate == baseline:
         raise ValueError("The captured native comparison input could not be verified")
-    return name, candidate
+    return name, compared, candidate, filters
+
+
+def saved_working(pack, record, name):
+    matches = [item for item in record["artifacts"] if item["role"] == "working"
+               and item["name"] == name and item["status"] == "saved"]
+    return artifact_bytes(pack, matches[0]) if len(matches) == 1 else None
+
+
+def verify_classic_filtered_compare(pack, record, filename, output, filters):
+    """Recognize the ordered stock Classic filter and compare block without running it."""
+    stem = output.removesuffix(".out")
+    script = saved_working(pack, record, stem + ".compare-out.sh")
+    lines = script.decode("utf-8", errors="replace").splitlines() if script is not None else []
+    shell = lines[0].removeprefix("#!") if lines and lines[0].startswith("#!") else ""
+    body = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    comparators = [line.removeprefix("COMPARESCRIPT=") for line in body if line.startswith("COMPARESCRIPT=")]
+    files = [line for line in body if line.startswith("FILE=")]
+    masters = [line for line in body if line.startswith("MASTER=")]
+    message = ("The saved Classic compare script must verify the ordered filters, original master and stock outDiff comparison.")
+    if ("# generated by: generateCompareScript" not in lines or not PurePosixPath(shell).is_absolute()
+            or files != ["FILE=$1", "FILE=" + output] or masters != ["MASTER=./" + output + ".master"]
+            or len(comparators) != 1 or not comparators[0].startswith("/")
+            or not comparators[0].endswith("/Scripts/utils/outDiff.pl")):
+        conflict("classic_promotion_classic_comparator", message)
+    comparator = comparators[0]
+    utils = PurePosixPath(comparator).parent
+    commands = [line.split() for line in body]
+    invoke = ["$COMPARESCRIPT", filename, "$FILE", "$MASTER", "1>", output + ".res"]
+    moves = [(index, args[0]) for index, args in enumerate(commands)
+             if PurePosixPath(args[0]).is_absolute() and PurePosixPath(args[0]).name == "mv"
+             and args[1:] == ["-f", output, stem + ".raw.out"]]
+    if len(moves) != 1:
+        conflict("classic_promotion_classic_comparator", message)
+    start, move = moves[0]
+    end = start + 1 + 2 * len(filters)
+    perl = commands[end + 2][:2] if len(commands) > end + 2 else []
+    if (len(perl) != 2 or not PurePosixPath(perl[0]).is_absolute()
+            or not PurePosixPath(perl[0]).name.startswith("perl") or perl[1] != "-w"):
+        conflict("classic_promotion_classic_comparator", message)
+    expected = []
+    previous = stem + ".raw.out"
+    on_failure = ["if", "(test", "$?", "-ne", "0)", "then", "echo", "FilterInternalError",
+                  ">", stem + ".result", ";", "exit", "1", ";", "fi"]
+    for index, item in enumerate(filters, 1):
+        filter_name = PurePosixPath(item["path"]).name
+        interpreter = [shell] if filter_name.endswith(".sh") else perl if filter_name.endswith(".pl") else []
+        filtered = f"{output}.filt.{index}"
+        expected.extend([[*interpreter, str(utils / filter_name), previous, "1>", filtered], on_failure])
+        previous = filtered
+    expected.extend([[move, "-f", previous, output], ["COMPARESCRIPT=" + comparator], [*perl, *invoke]])
+    if commands[start + 1:end + 3] != expected or body.index("FILE=" + output) >= start:
+        conflict("classic_promotion_classic_comparator", message)
 
 
 class ClassicPromotion:
@@ -155,11 +269,11 @@ class ClassicPromotion:
                     or master_path != f"groups/{unit}/Masters/{stem}.out"
                     or any(entries[path].link is not None for path in (source_path, master_path))):
                 conflict("classic_promotion_master", "Promotion requires a regular per-test Git output master in Masters/.")
-            name, candidate = comparison_output(store, rows, attempt, native, unit, stem, baseline)
-            matches = [item for item in record["artifacts"] if item["role"] == "working"
-                       and item["name"] == name and item["status"] == "saved"]
-            if len(matches) != 1 or artifact_bytes(pack, matches[0]) != candidate:
+            name, compared, candidate, filters = comparison_output(store, rows, attempt, native, test, entries, baseline)
+            if saved_working(pack, record, name) != candidate:
                 conflict("classic_promotion_actual", "The saved Classic comparison output is missing or differs from the native output.")
+            if filters:
+                verify_classic_filtered_compare(pack, record, filename, name, filters)
             if len(candidate) > MAX_FILE:
                 conflict("classic_promotion_size", "The candidate baseline exceeds the Git review size limit.")
         except APIError:
@@ -174,6 +288,8 @@ class ClassicPromotion:
                       "before_sha256": before_sha256, "candidate_sha256": sha256(candidate),
                       "source_path": str(checked_path("cti_" + source_path)),
                       "source_before": {"sha256": sha256(source.data), "mode": 0o755 if source.mode & 0o100 else 0o644}}
+        if filters:
+            provenance.update(comparison_artifact=compared, filters=filters)
         change = {"role": "master", "path": "cti_" + master_path, "before_sha256": before_sha256,
                   "mode": 0o755 if entries[master_path].mode & 0o100 else 0o644,
                   "content_base64": base64.b64encode(candidate).decode("ascii")}

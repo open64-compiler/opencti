@@ -1,0 +1,19 @@
+{
+  "active_checkout_and_original_evidence_unchanged": true,
+  "changed_selection_requires_review": true,
+  "changed_source_in_second_case_blocked_staging": true,
+  "details_handoff_preselects_saved_case": true,
+  "different_packet_source_blocked": true,
+  "duplicate_mixed_and_invalid_selections_blocked": true,
+  "durable_multi_case_review_reopened": true,
+  "missing_ready_reference_after_interruption": true,
+  "mixed_filtered_and_unfiltered_generation": true,
+  "old_and_new_plans_compared_independently": true,
+  "pinned_plans_survived_withdrawal": true,
+  "platform": "linux/arm64",
+  "retry_published_one_complete_generation": true,
+  "reviewed_selection_is_order_independent": true,
+  "separate_units_promoted": 2,
+  "unselected_baseline_unchanged": true,
+  "withdrawal_preserved_staged_files": true
+}

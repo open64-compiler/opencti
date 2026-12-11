@@ -1,0 +1,15 @@
+{
+  "active_checkout_unchanged": true,
+  "changed_git_helper_rejected": true,
+  "classic_filter_chain_used_final_output": true,
+  "failed_native_filter_rejected": true,
+  "future_packet_filter_edit_mode_and_reordering_rejected": true,
+  "native_filter_chain_used_final_output": true,
+  "new_plan_passed": true,
+  "original_evidence_unchanged": true,
+  "original_plan_reproduced_failure": true,
+  "platform": "linux/arm64",
+  "raw_intermediate_and_missing_output_rejected": true,
+  "recipe_and_final_operand_visible_in_review": true,
+  "unsupported_or_missing_classic_comparator_rejected": true
+}
