@@ -8,7 +8,7 @@ Use Python 3.9 or later with SQLite and curl. Run this in a macOS or Linux termi
 
 ```sh
 (opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
-  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.1/setup-opencti -o "$opencti_setup" &&
+  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.2/setup-opencti -o "$opencti_setup" &&
   python3 "$opencti_setup" --demo --start)
 ```
 

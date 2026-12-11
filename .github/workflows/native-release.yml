@@ -1,0 +1,48 @@
+name: Perl-free native release
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Verify Perl-free release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      DOCKER_CLI: docker@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the release assets
+        run: |
+          mkdir "$RUNNER_TEMP/opencti-release"
+          python3 -B doc/tools/build_docs.py --check
+          python3 -B validation/perl-free/build_release.py \
+            --output "$RUNNER_TEMP/opencti-release/opencti-native.tar.gz" --checksum
+          cp tools/setup-opencti "$RUNNER_TEMP/opencti-release/setup-opencti"
+      - name: Prepare the ARM64 worker and controller
+        run: |
+          docker build --platform linux/arm64 -t opencti:rc-gcc-base \
+            -f validation/perl-free/arm64-gcc.Dockerfile validation/perl-free
+          docker build --pull=false --network none --platform linux/arm64 \
+            --build-arg OPEN64_IMAGE=opencti:rc-gcc-base --build-arg COMPILER=/usr/bin/gcc \
+            -t opencti:rc-gcc-perl-free -f tools/native-worker.Dockerfile tools
+          docker pull --platform linux/arm64 "$DOCKER_CLI"
+      - name: Run the Perl-free release gate
+        run: |
+          python3 -B validation/perl-free/release_gate.py \
+            --assets "$RUNNER_TEMP/opencti-release" --worker opencti:rc-gcc-perl-free \
+            --cli-image "$DOCKER_CLI" > "$RUNNER_TEMP/opencti-release/release-gate.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: opencti-native-${{ github.sha }}
+          path: ${{ runner.temp }}/opencti-release/
+          if-no-files-found: error

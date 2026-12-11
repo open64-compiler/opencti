@@ -15,7 +15,7 @@ import tempfile
 import tarfile
 from urllib.request import urlopen
 
-RELEASE_TAG = "native-v0.1.0-rc.1"
+RELEASE_TAG = "native-v0.1.0-rc.2"
 ASSET = "opencti-native.tar.gz"
 RELEASE_URL = f"https://github.com/open64-compiler/opencti/releases/download/{RELEASE_TAG}"
 MAX_ARCHIVE = 16 * 1024 * 1024

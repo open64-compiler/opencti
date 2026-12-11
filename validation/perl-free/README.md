@@ -25,7 +25,7 @@ campaign whose native migration still needs qualification.
 
 ## Install and run the native release
 
-Download **setup-opencti** from the [pinned native prerelease](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.1)
+Download **setup-opencti** from the [pinned native prerelease](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.2)
 and run **python3 setup-opencti --start**. The installer downloads the
 versioned archive and verifies the published SHA-256 before installation.
 Alternatively, pass **--archive PATH --sha256 DIGEST** for an offline install,
@@ -66,6 +66,43 @@ test sources and qualified input packets in your Git-owned suite checkout.
 The packaged local GCC campaigns include the full tracked SYNC unit and the
 qualified FE, WOPT and LNO slices. Their pinned Git packets work with the
 native daily schedule entry points. [Campaign guide](https://github.com/open64-compiler/opencti/tree/master/cti_regression)
+
+## Release gate for RC2
+
+GitHub Actions runs the gate on an ARM64 runner and uploads an artifact named
+`opencti-native-<commit>` after it passes. The gate checks the archive and every
+bundled campaign packet for Perl files and Classic CGI entry points. It tests the
+default installer's pinned download paths against a loopback mirror of the staged
+assets. A separate clean install verifies checksum rejection, submits a case
+through the dashboard, collects a deliberate comparison failure, and replays it
+in fresh Docker after the dashboard stops. Both controller and worker are
+scanned for Perl executables, modules and libraries. [Release workflow](https://github.com/open64-compiler/opencti/actions/workflows/native-release.yml)
+
+To reproduce the gate locally, use a Linux ARM64 Docker engine and a qualified
+GCC image cleaned by `tools/native-worker.Dockerfile`. For example, use
+`opencti:b06-regression` as the cached base. Set `RELEASE_DIR` to a new absolute
+directory accessible to Docker and run these commands from the checkout.
+
+```sh
+mkdir "$RELEASE_DIR"
+docker build --pull=false --network none --platform linux/arm64 \
+  --build-arg OPEN64_IMAGE=opencti:b06-regression --build-arg COMPILER=/usr/bin/gcc \
+  -t opencti:rc-gcc-perl-free -f tools/native-worker.Dockerfile tools
+docker pull --platform linux/arm64 docker@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
+python3 -B validation/perl-free/build_release.py \
+  --output "$RELEASE_DIR/opencti-native.tar.gz" --checksum
+cp tools/setup-opencti "$RELEASE_DIR/setup-opencti"
+python3 -B validation/perl-free/release_gate.py \
+  --assets "$RELEASE_DIR" --worker opencti:rc-gcc-perl-free > "$RELEASE_DIR/release-gate.json"
+```
+
+The controller uses the local Docker socket to run sibling workers in disposable
+workspaces. Controller and worker networking are disabled during the check.
+Use the successful artifact from the exact merged commit to publish
+`opencti-native.tar.gz`, `opencti-native.tar.gz.sha256`, and `setup-opencti` under
+`native-v0.1.0-rc.2`. After publication, verify the real GitHub download with the
+default installer. RC1 remains available for rollback. B02 live verification runs
+on the separate verification computer.
 
 ## Reproduce release acceptance
 
