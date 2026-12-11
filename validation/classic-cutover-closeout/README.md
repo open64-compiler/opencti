@@ -2,6 +2,8 @@
 
 The native package can replace the Classic dashboard and test manager for a qualified campaign with registered plans, Git-owned sources and retained evidence. The two-case `Regression/lno` qualification compares Classic and native case selection, primary compiler arguments, verdicts and baseline digests. Checksum-verified previous and candidate packages both submitted a failure, collected it locally and replayed it on an isolated Linux ARM64 worker. The restored previous package reopened and replayed the candidate's saved failure. [Package evidence](package-result.json)
 
+The qualified `regression-lno-gcc` campaign now has its own installed Python entry point and bundled Git inputs. It retires the listed Classic schedule, test-manager and CGI dependencies for that campaign. [Campaign retirement record](../../cti_regression/README.md) · [Isolated cutover evidence](../lno-native-cutover/README.md)
+
 ## What can move to the native dashboard
 
 | Classic workflow | Qualified native path | Boundary for retirement |

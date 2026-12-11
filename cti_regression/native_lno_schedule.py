@@ -19,9 +19,10 @@ REVISION = "2204d66a9d537af16d6cbb494db25e6d2eae48ad"
 UNIT = "Regression/lno"
 CASES = ("bug15841", "bug16160")
 NAME = "regression-lno-gcc"
+RELEASE_PACKET = "cti_regression/lno-inputs.tar"
 
 
-def native_packet():
+def git_packet(checkout):
     """Keep the test source, per-case options and masters pinned in Git."""
     paths = ["cti_groups/Regression/tmconfig"] + [
         f"cti_groups/{UNIT}/{folder}/{case}.{extension}"
@@ -46,10 +47,17 @@ export RUN_TESTS_PAD_OUTPUT=true
         "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
         "cases": {f"{case}.c": {"allow_overrides": False} for case in CASES},
     }
-    return pack(capture_git_inputs(ROOT, REVISION, paths, {
+    return pack(capture_git_inputs(checkout, REVISION, paths, {
         "run.opt": Entry(0o644, options),
         "regression-suite.json": Entry(0o644, json.dumps(registration).encode()),
     }))
+
+
+def native_packet():
+    if (ROOT / "cti/release-tests.json").is_file():
+        # The verified release includes the Git-derived packet and needs no source checkout.
+        return (ROOT / RELEASE_PACKET).read_bytes()
+    return git_packet(ROOT)
 
 
 def prepare_schedule(store, image, zone, at):

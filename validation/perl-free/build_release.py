@@ -14,10 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from cti.test_launcher import repository_tests
+from cti_regression.native_lno_schedule import RELEASE_PACKET, git_packet
 
 DIRS = ("cti", "tools/cti_session", "tools/cti_reservation")
 FILES = (
     "bin/TM.py",
+    "cti_regression/README.md", "cti_regression/native_lno_schedule.py",
     "lib/cti_dashboard_metadata.py", "lib/cti_artifact_cgi.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
     "tools/native-worker.Dockerfile", "tools/cti_reservation/README.md",
@@ -52,6 +54,7 @@ def package(root, archive):
     files = list(release_files(root))
     catalog = json.dumps(repository_tests(root), sort_keys=True, indent=2).encode() + b"\n"
     files.append(("cti/release-tests.json", catalog, 0o644))
+    files.append((RELEASE_PACKET, git_packet(root), 0o644))
     files.append(("README.md", (root / "validation/perl-free/README.md").read_bytes(), 0o644))
     with archive.open("xb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as target:

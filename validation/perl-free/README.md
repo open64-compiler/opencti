@@ -63,6 +63,8 @@ On a source checkout, build the distribution with
 `python3 -B validation/perl-free/build_release.py --output /absolute/path/opencti-native.tar.gz`.
 The standalone release retains the Git-derived test inventory. Keep your
 test sources and qualified input packets in your Git-owned suite checkout.
+Packages built with the qualified `regression-lno-gcc` campaign include its
+pinned two-case packet and native daily schedule entry point. [Campaign guide](https://github.com/open64-compiler/opencti/tree/master/cti_regression)
 
 ## Reproduce release acceptance
 
