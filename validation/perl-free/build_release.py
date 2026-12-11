@@ -14,13 +14,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from cti.test_launcher import repository_tests
-from cti_regression import native_lno_schedule, native_sync_schedule
+from cti_regression import native_lno_schedule, native_sync_fetch_schedule, native_sync_schedule
 
 DIRS = ("cti", "tools/cti_session", "tools/cti_reservation")
 FILES = (
     "bin/TM.py",
     "cti_regression/README.md", "cti_regression/native_lno_schedule.py",
     "cti_regression/native_schedule.py", "cti_regression/native_sync_schedule.py",
+    "cti_regression/native_sync_fetch_schedule.py",
     "lib/cti_dashboard_metadata.py", "lib/cti_artifact_cgi.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
     "tools/native-worker.Dockerfile", "tools/cti_reservation/README.md",
@@ -55,7 +56,7 @@ def package(root, archive):
     files = list(release_files(root))
     catalog = json.dumps(repository_tests(root), sort_keys=True, indent=2).encode() + b"\n"
     files.append(("cti/release-tests.json", catalog, 0o644))
-    for campaign in (native_lno_schedule, native_sync_schedule):
+    for campaign in (native_lno_schedule, native_sync_schedule, native_sync_fetch_schedule):
         files.append((campaign.RELEASE_PACKET, campaign.git_packet(root), 0o644))
     files.append(("README.md", (root / "validation/perl-free/README.md").read_bytes(), 0o644))
     with archive.open("xb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed:

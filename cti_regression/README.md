@@ -73,8 +73,8 @@ The **regression-sync-add-fetch-gcc** campaign covers the five tracked
 variants. The installed package includes the sources and their original
 compile-only unit settings from Git revision
 `2204d66a9d537af16d6cbb494db25e6d2eae48ad`. It uses the qualified local Linux
-ARM64 GCC worker. The remaining SYNC families and the broader Open64/dTM
-campaign keep their existing schedule and toolchain settings.
+ARM64 GCC worker. The broader Classic Open64/dTM campaign keeps its existing
+schedule and toolchain settings.
 
 Use the same offline installation instructions above. From the installed
 package directory, set `SYNC_SCHEDULE_JSON` to a new private path and run:
@@ -97,3 +97,28 @@ The packaged Python schedule replaces the Classic schedule launcher and stock
 Perl test manager for this slice. The native dashboard and session CLI replace
 the Classic CGI result, log and debugger paths. Use the same site ownership,
 timer handoff and rollback procedure as the LNO campaign above. [Isolated qualification](https://github.com/open64-compiler/opencti/tree/master/validation/sync-native-cutover)
+
+## Run the native Regression/sync fetch-and-add campaign
+
+**regression-sync-fetch-add-gcc** packages the unsuffixed
+`__sync_fetch_and_add` case and its 1-, 2-, 4-, and 8-byte variants from the
+same Git revision and compile-only unit configuration. The isolated cutover
+compared both harnesses on ARM64 GCC 13.3. The original sources and compiler
+settings are in the release packet.
+
+From the installed package directory, use a private configuration path
+distinct from the add-and-fetch schedule.
+
+```sh
+python3 -B -m cti_regression.native_sync_fetch_schedule \
+  --state-dir "$CTI_STATE" --image "$QUALIFIED_GCC_IMAGE" \
+  --timezone "$SITE_TIMEZONE" --at 02:00 --config "$FETCH_ADD_SCHEDULE_JSON"
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$FETCH_ADD_SCHEDULE_JSON" preview
+python3 -B -m cti.schedule --state-dir "$CTI_STATE" --config "$FETCH_ADD_SCHEDULE_JSON" run-due
+```
+
+Use the Results link from `run-due` to inspect compiler verdicts or open a
+saved failure in its own Docker workspace. The replay runs the saved compile
+recipe. These cases require no executable, runtime result, or output master.
+Use the established timer handoff and rollback steps for this campaign.
+[Isolated cutover evidence](https://github.com/open64-compiler/opencti/blob/master/validation/sync-native-cutover/fetch-and-add-result.json)
