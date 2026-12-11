@@ -27,7 +27,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <h2 id="one-command-laptop-setup">One-command laptop setup</h2>
 <p>Use Python 3.9 or later with SQLite and curl. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with sample submissions and saved example results.</p>
 <pre><code>(opencti_setup=$(mktemp) &amp;&amp; trap &#x27;rm -f &quot;$opencti_setup&quot;&#x27; EXIT &amp;&amp;
-  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.1/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
+  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.2/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
   python3 &quot;$opencti_setup&quot; --demo --start)</code></pre>
 <p>Open **Submit tests demo** or the **Run matrix** using the URLs printed by setup. Ctrl-C stops the dashboard. On macOS, the versioned release, private result store and <code>start-dashboard</code> launcher are under <code>~/Library/Application Support/OpenCTI/laptop</code>. On Linux, the default is <code>$XDG_DATA_HOME/opencti/laptop</code>, or <code>~/.local/share/opencti/laptop</code> when that variable is unset.</p>
 <p>From a checkout that includes the installer, use the local script to reuse that checkout.</p>

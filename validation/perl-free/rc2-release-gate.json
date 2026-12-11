@@ -1,0 +1,23 @@
+{
+  "archive_sha256": "8f8999be0200cf0cae1f11d2f3f139313e1a104a8f3e0ce6f4adc0312c7b58e6",
+  "b02": "separate_verification_computer",
+  "controller_and_worker_without_perl": true,
+  "installer_pin": "native-v0.1.0-rc.2",
+  "local_workflow": {
+    "archive_sha256": "8f8999be0200cf0cae1f11d2f3f139313e1a104a8f3e0ce6f4adc0312c7b58e6",
+    "checksum_rejection": true,
+    "collected_verdict": "DiffPgmOut",
+    "controller_perl_on_path": false,
+    "dashboard_submitted": "Regression/lno/bug15841.c",
+    "original_master_preserved": true,
+    "private_session_replayed": {
+      "compare": 1,
+      "compile": 0,
+      "run": 0
+    },
+    "python_launcher": true
+  },
+  "perl_free_campaign_packets": 7,
+  "release_download_checked_against_staged_assets": true,
+  "worker_image": "sha256:772b701d48f0d49edbedeecbd82e91ef182acd5860ae1768e2d55ace7bd337ed"
+}

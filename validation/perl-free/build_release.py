@@ -2,9 +2,11 @@
 
 import argparse
 import gzip
+from hashlib import sha256
 from io import BytesIO
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import stat
 import subprocess
 import sys
@@ -14,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from cti.test_launcher import repository_tests
+from cti.snapshots import archive_entries
 from cti_regression import native_lno_schedule, native_local_schedule, native_sync_fetch_schedule, native_sync_schedule
 
 DIRS = ("cti", "tools/cti_session", "tools/cti_reservation")
@@ -34,6 +37,19 @@ FILES = (
 LEGACY = {"cti/test_manager.py", "cti/docker_jobs.py", "cti/docker_collection.py", "cti/campaign_routes.py"}
 
 
+def verify_perl_free_entry(name, raw):
+    filename = PurePosixPath(name.lower()).name
+    perl_filename = filename.startswith("libperl.") or re.fullmatch(r"perl[0-9.]*", filename)
+    perl_shebang = raw.startswith(b"#!") and b"perl" in raw.partition(b"\n")[0].lower()
+    if filename.endswith((".pl", ".pm", ".cgi")) or perl_filename or perl_shebang:
+        raise ValueError(f"Classic or Perl entry point in native release: {name}")
+
+
+def verify_campaign_packet(name, packet):
+    for path, entry in archive_entries(packet, allow_links=True).items():
+        verify_perl_free_entry(f"{name}/{path}", entry.data or b"")
+
+
 def release_files(root):
     runtime = (file for name in DIRS for file in (root / name).rglob("*.py"))
     web = (file for file in (root / "web").iterdir() if file.suffix in (".css", ".js", ".html"))
@@ -48,8 +64,7 @@ def release_files(root):
             raise ValueError(f"Expected a regular release file: {name}")
         mode = 0o755 if path.stat().st_mode & stat.S_IXUSR else 0o644
         raw = path.read_bytes()
-        if name.endswith((".pl", ".pm", ".cgi")) or (raw.startswith(b"#!") and b"perl" in raw.partition(b"\n")[0].lower()):
-            raise ValueError(f"Perl entry point in native release: {name}")
+        verify_perl_free_entry(name, raw)
         yield name, raw, mode
 
 
@@ -61,6 +76,9 @@ def package(root, archive):
         files.append((campaign.RELEASE_PACKET, campaign.git_packet(root), 0o644))
     for campaign in native_local_schedule.CAMPAIGNS.values():
         files.append((campaign.release_packet, campaign.git_packet(root), 0o644))
+    for name, data, _ in files:
+        if name.endswith(".tar"):
+            verify_campaign_packet(name, data)
     files.append(("README.md", (root / "validation/perl-free/README.md").read_bytes(), 0o644))
     with archive.open("xb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as target:
@@ -74,10 +92,19 @@ def package(root, archive):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--checksum", action="store_true", help="write a SHA-256 sidecar beside the archive")
     parser.add_argument("--compare-ref", help="Compare against a full Git source archive")
     args = parser.parse_args()
+    sidecar = args.output.with_name(args.output.name + ".sha256")
+    if args.checksum and (sidecar.exists() or sidecar.is_symlink() or any(c.isspace() for c in args.output.name)):
+        parser.error("A checksum requires a new sidecar and an archive filename without whitespace")
     count = package(ROOT, args.output)
     status = {"path": str(args.output), "files": count, "bytes": args.output.stat().st_size}
+    if args.checksum:
+        digest = sha256(args.output.read_bytes()).hexdigest()
+        with sidecar.open("x", encoding="ascii") as stream:
+            stream.write(f"{digest}  {args.output.name}\n")
+        status.update(sha256=digest, checksum_file=str(sidecar))
     if args.compare_ref:
         source = subprocess.check_output(["git", "-C", str(ROOT), "archive", "--format=tar", args.compare_ref])
         status["full_source_gzip_bytes"] = len(gzip.compress(source, mtime=0))
