@@ -6,6 +6,8 @@
 
 The native package can prepare and dispatch the qualified two-case **regression-lno-gcc** campaign from its bundled Git inputs. The dispatcher returns a Results link for the scheduled run. The native dashboard opens saved failures in Docker with their original baseline. [Install and run the native campaign](../../cti_regression/README.md)
 
+The native package also includes **regression-sync-add-fetch-gcc**, a five-case ARM64 GCC schedule for the tracked add-and-fetch built-ins. It preserves the suite's compile-only behavior, and failed attempts reopen with their saved compiler command and diagnostics. [Run the SYNC campaign](../../cti_regression/README.md#run-the-native-regressionsync-add-and-fetch-campaign)
+
 ## Schedule format
 
 A Classic schedule is executable Perl, loaded with `do`, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.

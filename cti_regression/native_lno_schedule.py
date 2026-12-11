@@ -1,18 +1,12 @@
 """Prepare a native daily schedule for the qualified Regression/lno cases."""
 
-import argparse
 import json
-import os
 from pathlib import Path
-from uuid import uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cti.adoption import capture_git_inputs
-from cti.api import APIError
-from cti.native_catalog import resolve_plan
-from cti.schedule import HOUR_MINUTE, SCHEMA, WEEKDAYS
 from cti.snapshots import Entry, pack
-from cti.store import Store
+
+from cti_regression.native_schedule import packet_for, prepare, schedule_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "2204d66a9d537af16d6cbb494db25e6d2eae48ad"
@@ -54,47 +48,16 @@ export RUN_TESTS_PAD_OUTPUT=true
 
 
 def native_packet():
-    if (ROOT / "cti/release-tests.json").is_file():
-        # The verified release includes the Git-derived packet and needs no source checkout.
-        return (ROOT / RELEASE_PACKET).read_bytes()
-    return git_packet(ROOT)
+    return packet_for(ROOT, RELEASE_PACKET, git_packet)
 
 
 def prepare_schedule(store, image, zone, at):
-    if not HOUR_MINUTE.fullmatch(at):
-        raise ValueError("Use HH:MM for the local schedule time")
-    ZoneInfo(zone)
-    plan = resolve_plan(store, native_packet(), image, native_only=True)
-    if {test["id"] for test in plan["tests"]} != {f"{UNIT}/{case}.c" for case in CASES}:
-        raise ValueError("The pinned plan did not resolve the qualified case list")
-    return {"schema": SCHEMA, "timezone": zone,
-            "schedules": [{"name": NAME, "plan": plan["id"], "weekdays": list(WEEKDAYS), "at": at}]}
+    return prepare(store, image, zone, at, name=NAME, tests=[f"{UNIT}/{case}.c" for case in CASES],
+                   packet=native_packet)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state-dir", type=Path, required=True, help="existing OpenCTI result store")
-    parser.add_argument("--image", required=True, help="pinned Linux ARM64 GCC worker image ID")
-    parser.add_argument("--timezone", required=True)
-    parser.add_argument("--at", required=True, help="local time in HH:MM")
-    parser.add_argument("--config", type=Path, required=True, help="new private schedule JSON path")
-    args = parser.parse_args()
-    try:
-        if args.config.exists() or args.config.is_symlink():
-            raise FileExistsError(f"Schedule already exists: {args.config}")
-        config = prepare_schedule(Store(args.state_dir), args.image, args.timezone, args.at)
-        data = json.dumps(config, indent=2) + "\n"
-        # Publish without overwriting a parallel operator's schedule review.
-        temporary = args.config.with_name(f".{args.config.name}.{uuid4().hex}.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, "w") as file:
-                file.write(data)
-            os.link(temporary, args.config)
-        finally:
-            temporary.unlink()
-    except (APIError, OSError, ValueError, ZoneInfoNotFoundError) as exc:
-        parser.exit(2, f"{exc}\n")
+    schedule_cli(__doc__, prepare_schedule)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const {chromium} = require(process.env.CTI_PLAYWRIGHT_MODULE || "../../web/node_modules/playwright-core");
 
-const [origin, campaignPath, failurePath, failedId, baseline, image, ...tests] = process.argv.slice(2);
+const [origin, campaignPath, failurePath, failedId, baseline, image, artifact, tag, ...tests] = process.argv.slice(2);
 
 (async () => {
     const browser = await chromium.launch({headless: true, executablePath: process.env.CTI_CHROME_PATH});
@@ -27,7 +27,10 @@ const [origin, campaignPath, failurePath, failedId, baseline, image, ...tests] =
         await page.getByLabel("Compiler version").selectOption(image);
         const filter = page.getByLabel("Filter by name");
         if (!await filter.isVisible()) await page.getByText("Filter tests", {exact: true}).click();
-        await filter.fill("Regression/lno");
+        const group = tests[0].slice(0, tests[0].lastIndexOf("/"));
+        await filter.fill(group);
+        const expand = page.getByRole("button", {name: "Show tests in " + group, exact: true});
+        if (await expand.isVisible()) await expand.click();
         for (const test of tests) {
             const option = page.getByRole("checkbox", {name: "Select " + test, exact: true});
             await option.waitFor();
@@ -35,10 +38,11 @@ const [origin, campaignPath, failurePath, failedId, baseline, image, ...tests] =
         }
 
         await page.goto(origin + failurePath);
-        const failed = results.locator('a[href="#attempt-' + failedId + '"]');
+        const failed = page.locator('a[href="#attempt-' + failedId + '"]');
+        await results.getByRole("row").filter({has: failed}).getByText(tag, {exact: true}).waitFor();
         await failed.click();
         await page.locator("#detail-heading").filter({hasText: tests[0]}).waitFor();
-        await page.locator("#artifacts").getByRole("link", {name: "bug15841.out", exact: true}).waitFor();
+        await page.locator("#artifacts").getByRole("link", {name: artifact, exact: true}).waitFor();
         const bundle = page.getByRole("link", {name: "Download replay bundle"});
         const bundlePath = "/v1/attempts/" + failedId + "/session-bundle";
         assert.equal(await bundle.getAttribute("href"), bundlePath);
@@ -46,7 +50,7 @@ const [origin, campaignPath, failurePath, failedId, baseline, image, ...tests] =
         const endpoint = "/v1/attempts/" + failedId;
         const before = await page.request.get(origin + endpoint + "/baseline");
         assert.equal(before.status(), 200);
-        assert.equal((await before.json()).data.original.sha256, baseline);
+        assert.equal((await before.json()).data.original?.sha256 ?? null, baseline || null);
         const [opened] = await Promise.all([
             page.waitForResponse(response => response.url() === origin + endpoint + "/session"
                 && response.request().method() === "POST"),

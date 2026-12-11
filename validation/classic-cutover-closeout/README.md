@@ -4,6 +4,8 @@ The native package can replace the Classic dashboard and test manager for a qual
 
 The qualified `regression-lno-gcc` campaign now has its own installed Python entry point and bundled Git inputs. It retires the listed Classic schedule, test-manager and CGI dependencies for that campaign. [Campaign retirement record](../../cti_regression/README.md) · [Isolated cutover evidence](../lno-native-cutover/README.md)
 
+The packaged `regression-sync-add-fetch-gcc` campaign advances the same retirement for five compile-only cases. Its saved compiler failures replay independently with no runtime baseline prerequisite. [SYNC cutover qualification](../sync-native-cutover/README.md)
+
 ## What can move to the native dashboard
 
 | Classic workflow | Qualified native path | Boundary for retirement |
