@@ -28,7 +28,9 @@ FILES = (
     "cti_regression/native_local_schedule.py",
     "lib/cti_dashboard_metadata.py", "lib/cti_artifact_cgi.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
-    "tools/native-worker.Dockerfile", "tools/cti_reservation/README.md",
+    "tools/native-worker.Dockerfile", "tools/dtm-provider.Dockerfile", "tools/dtm-provider-worker",
+    "dtm/conf/dTM_conf.xml", "tools/cti_reservation/README.md",
+    "doc/guide/dtm-native-provider.md", "doc/guide/dtm-native-provider.html",
     "conf/TestLevelCustomizableOptions.conf", "conf/TestResultTypes.conf",
     "conf/SavedOptions.conf", "conf/UnsavedOptions.conf",
     "doc/guide/h20-gemm-quickstart.html", "doc/guide/installation.html",
@@ -55,7 +57,7 @@ def release_files(root):
     web = (file for file in (root / "web").iterdir() if file.suffix in (".css", ".js", ".html"))
     pilot = (file for file in (root / "validation/h20-pilot").iterdir() if file.is_file() and not file.name.startswith("."))
     paths = {*runtime, *web, *pilot, *(root / name for name in FILES),
-             root / "tools/cti_session/interactive.bash"}
+             root / "tools/cti_session/interactive.bash", *(root / "dtm/src").glob("*.java")}
     for path in sorted(paths):
         name = path.relative_to(root).as_posix()
         if name in LEGACY:

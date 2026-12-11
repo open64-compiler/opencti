@@ -5,6 +5,7 @@ import re
 from typing import Optional, Protocol, TypedDict
 
 from .api import APIError, Route
+from .dtm_provider import TARGET as DTM
 from .records import StoreError, identity
 from .riscv_jobs import CAMPAIGN as SSH_CAMPAIGN
 from .test_launcher import LOCAL, QUEUE
@@ -117,7 +118,7 @@ def job_lifecycle(provider, job, publication):
     elif state == "cancelled" and submission == "recorded":
         submission = "withdrawn"
 
-    if provider == "local-docker":
+    if provider in {"local-docker", DTM}:
         transfer = "local"
     elif provider == "slurm" and job.get("remote_ack") in {"pending", "acknowledged"}:
         transfer = "verified"
@@ -144,7 +145,7 @@ def describe_job(provider, ticket, jobs, public_receipts=None) -> ProviderJob:
             "run_id": job["run_id"], "state": aliases.get(job["state"], job["state"]),
             "tests": job["tests"], "cancel_requested": job.get("cancel_requested", False),
             "message": job.get("error"),
-            "scheduler_job": job.get("slurm_job"),
+            "scheduler_job": job.get("scheduler_job") or job.get("slurm_job"),
             "lifecycle": job_lifecycle(provider, job, public_receipts.get(job["run_id"], "pending")),
         })
     return {"provider": provider, "id": ticket, "state": state_summary([j["state"] for j in children]),
@@ -243,6 +244,8 @@ class WebQueueProvider:
     def machines(self):
         if self.target == LOCAL:
             return set() if self.launcher.demo else {LOCAL}
+        if self.target == DTM:
+            return {DTM} if self.launcher.dtm else set()
         return set(self.launcher.h20.machines) if self.launcher.h20 else set()
 
     def capabilities(self):
@@ -258,6 +261,8 @@ class WebQueueProvider:
         machine, compiler = check_selection(selection, self.machines())
         if self.target == LOCAL:
             return self.launcher.probe_local({"compiler": compiler})
+        if self.target == DTM:
+            return self.launcher.dtm.probe(compiler, self.launcher)
         info = self.launcher.h20.machines[machine]
         if compiler is not None and compiler not in info["toolchains"]:
             raise APIError(400, "unknown_profile", "Choose a registered Slurm compiler profile.")

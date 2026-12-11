@@ -10,7 +10,7 @@ import re
 import subprocess
 from threading import Event, Thread
 
-from . import demo_launch
+from . import demo_launch, dtm_provider
 from .adapters import native_dsl
 from .adapters.native_recipe import build_recipe
 from .adapters.regression_catalog import ResolutionError
@@ -123,7 +123,7 @@ class TestLauncher:
     __test__ = False
 
     def __init__(self, root, store, sources, labels, presets=None, h20=None, remote=None, *,
-                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=(), inventory_sources=None):
+                 demo=False, result_prefix="", riscv=None, catalog_only=False, providers=(), inventory_sources=None, dtm=None):
         self.store = store
         self.sources = sources
         self.inventory_sources = inventory_sources
@@ -131,13 +131,15 @@ class TestLauncher:
         self.docker_checks = {}
         self.presets = presets or {}
         self.h20 = h20
+        self.dtm = dtm
         self.demo = demo
         self.external_providers = (*providers, riscv) if riscv is not None else tuple(providers)
         self.catalog_only = catalog_only
         self.result_prefix = result_prefix
         self.queued_providers = {} if demo else {QUEUE: H20Queue(store, remote)}
         self.repository = {} if demo else repository_tests(root)
-        kinds = () if catalog_only else ("demo",) if demo else (LOCAL, *self.queued_providers)
+        kinds = () if catalog_only else ("demo",) if demo else (
+            LOCAL, *self.queued_providers, *((dtm_provider.TARGET,) if dtm else ()))
         self.wake = {kind: Event() for kind in kinds}
         self.stop = Event()
         if self.demo:
@@ -188,13 +190,18 @@ class TestLauncher:
                             inventory.checks.setdefault(test["id"], []).append(
                                 {"machine": LOCAL, "compiler": image, **check("blocked", exc.code, str(exc))})
                     continue
+                targets = (LOCAL,)
+                if self.dtm and dtm_provider.eligible(plan):
+                    targets += (dtm_provider.TARGET,)
+                    compilers[dtm_provider.TARGET, image] = compilers[LOCAL, image]
                 for test in plan["tests"]:
                     test_id = test["id"]
                     profile = plan.get("compile_profile")
                     options = (f"Compile only · {profile['name']}",) if profile else (
                         DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ())))
                     for preset in options:
-                        bindings.setdefault((test_id, LOCAL, image, preset), ("local", store, plan, can_override(test)))
+                        for target in targets:
+                            bindings.setdefault((test_id, target, image, preset), (target, store, plan, can_override(test)))
         if queued_catalog is None and self.h20 is not None:
             queued_catalog = self.h20.catalog()
         if queued_catalog is not None:
@@ -247,12 +254,14 @@ class TestLauncher:
                          "unavailable": "No qualified local Docker plan for this test and selection.",
                          "status": check("unchecked", "docker_not_checked", "Docker engine and image are checked before launch."),
                          **({} if self.catalog_only else {"probe_url": "/v1/test-launch/probe"})}]
+            if self.dtm:
+                machines.append(self.dtm.machine(not self.catalog_only))
             if queued_catalog:
                 machines.extend(queued_catalog["machines"])
                 default_machine = queued_catalog["default_machine"] or LOCAL
 
         labels = [{"machine": machine, "id": key, "label": label,
-                   **(self.docker_checks[key] if machine == LOCAL and key in self.docker_checks else {})}
+                   **(self.docker_checks[key] if machine in (LOCAL, dtm_provider.TARGET) and key in self.docker_checks else {})}
                   for (machine, key), label in compilers.items()]
         availability, statuses = {}, []
         for provider in self.external_providers:
@@ -293,7 +302,7 @@ class TestLauncher:
                 "compilers": labels, "default_preset": DEFAULT_PRESET, "tests": entries}, inventory
 
     def binding_status(self, target, compiler):
-        if target == LOCAL:
+        if target in (LOCAL, dtm_provider.TARGET):
             observation = self.docker_checks.get(compiler, {})
             connection = observation.get("connection", {})
             profile = observation.get("status", {})
@@ -301,6 +310,8 @@ class TestLauncher:
                 return {**connection, "state": "blocked"}
             if profile.get("state") == "blocked":
                 return profile
+            if target == dtm_provider.TARGET:
+                return self.dtm.readiness()
             return check("eligible", "local_plan", "Registered plan. Docker and compiler checks run before execution.")
         if target == QUEUE:
             return check("eligible", "registered_slurm_recipe",
@@ -404,7 +415,10 @@ class TestLauncher:
                      "candidate": compiler == "demo-candidate", "tests": selection["tests"]}]
             self.write_ticket(ticket, selection, compiler_label, demo_launch.MACHINE["label"], jobs)
             return
-        machine_label = LOCAL_LABEL if machine == LOCAL else self.h20.machines[machine]["label"]
+        if machine == dtm_provider.TARGET:
+            machine_label = dtm_provider.LABEL
+        else:
+            machine_label = LOCAL_LABEL if machine == LOCAL else self.h20.machines[machine]["label"]
         native = defaultdict(set)
         plans, remote = {}, []
         for test in selection["tests"]:
@@ -428,9 +442,10 @@ class TestLauncher:
         for parent_id in sorted(plans):
             source, original = plans[parent_id]
             packet, plan = selected_native_plan(source, original, native[parent_id], compiler_label, preset, optimization, flags)
+            plan["launch_settings"].update(target_machine=machine_label, target_id=machine)
             pinned = pin_plan(self.store, packet, plan)
             campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
-            jobs.append({"target": "local", "campaign": campaign, "plan_id": pinned["id"],
+            jobs.append({"target": machine, "campaign": campaign, "plan_id": pinned["id"],
                          "tests": [test["id"] for test in plan["tests"]]})
         for test in remote:
             job, captured = self.h20.queue_job(test, machine, compiler, optimization, flags)
@@ -478,8 +493,7 @@ class TestLauncher:
                         cancellation.setdefault(key[0].removeprefix(prefix), set()).add(prefix)
         return runs, attempts, errors, cancellation
 
-    @staticmethod
-    def job_status(job, index, result_prefix=""):
+    def job_status(self, job, index, result_prefix=""):
         runs, attempts, errors, cancellation = index
         run = runs.get(job["run_id"])
         error = errors.get(job["run_key"])
@@ -499,12 +513,23 @@ class TestLauncher:
             state = "cancelled"
         elif markers and state in ACTIVE and state != "unknown":
             state = "cancelling"
-        if error:
+        dtm = {}
+        if job.get("target") == dtm_provider.TARGET:
+            if self.dtm:
+                dtm = self.dtm.status(job, state)
+                state = dtm["state"]
+                error = error or dtm["message"]
+            elif state in ACTIVE:
+                state = "unknown"
+            if run and run["state"] == "incomplete" and CANCEL_REQUEST in markers and NATIVE_CANCEL in markers:
+                state = "cancelled"
+        if error and state != "unknown":
             state = "error"
         return {"run_key": job["run_key"], "run_id": job["run_id"], "tests": job["tests"],
                 "target": job.get("target", "local"), "machine": job.get("machine", LOCAL_LABEL),
                 "state": state, "error": error, "cancel_requested": bool(markers or scheduler.get("cancel_requested")),
-                "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": scheduler.get("state"),
+                "slurm_job": (scheduler.get("slurm") or {}).get("job_id"), "observed": dtm.get("observed", scheduler.get("state")),
+                **({"scheduler_job": dtm.get("scheduler_job")} if dtm else {}),
                 "reservation_id": (run or {}).get("remote_plan", {}).get("reservation_id"),
                 "submission_started": remote.get("submission_started", False),
                 "allocation": scheduler.get("allocation"), "remote_ack": remote.get("remote_ack"),
@@ -552,6 +577,8 @@ class TestLauncher:
                 demo_launch.start(self.store, job)
             if not self.stop.wait(4):
                 demo_launch.complete(self.store, job)
+        elif job.get("target") == dtm_provider.TARGET:
+            self.dtm.advance(job, CANCEL_REQUEST in index[3].get(job["run_key"], ()), index[0].get(job["run_id"]))
         elif job.get("target") in self.queued_providers:
             provider = self.queued_providers[job["target"]]
             markers = index[3].get(job["run_key"], ())
@@ -583,7 +610,7 @@ class TestLauncher:
                     pass
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
-                wake.wait(POLL_SECONDS if kind in self.queued_providers else 3)
+                wake.wait(.4 if kind == dtm_provider.TARGET else POLL_SECONDS if kind in self.queued_providers else 3)
 
     def work_once(self, kind):
         records = self.store.records()
@@ -597,7 +624,7 @@ class TestLauncher:
                 status = self.job_status(job, index)
                 attempt = index[1].get(job["run_key"], {})
                 needs_ack = attempt.get("remote_status", {}).get("remote_ack") == "pending"
-                if status["state"] not in ACTIVE and not (needs_ack and not status["error"]):
+                if kind != dtm_provider.TARGET and status["state"] not in ACTIVE and not (needs_ack and not status["error"]):
                     continue
                 try:
                     self.run_job(job, index)
@@ -772,6 +799,12 @@ class TestLauncher:
             identifier = match[1]
             return Route(read=lambda: self.h20_replay_status(identifier),
                          write=lambda body: self.submit_h20_replay(identifier, body), json_body=True)
+        if path == "/v1/test-launch/probe-dtm" and self.dtm and not self.catalog_only:
+            def probe(body):
+                if set(body) != {"compiler"} or not isinstance(body["compiler"], str):
+                    raise APIError(400, "unknown_profile", "Choose a registered ARM64 dTM worker image.")
+                return self.dtm.probe(body["compiler"], self)
+            return Route(write=probe, json_body=True)
         if path == "/v1/test-launch/probe":
             return Route(write=self.probe_local, json_body=True)
         if path == "/v1/test-launch/catalog":

@@ -1,0 +1,52 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run native regressions through Java dTM — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="run-native-regressions-through-java-dtm">Run native regressions through Java dTM</h1>
+<p>The **Java dTM · Local ARM64 Docker** target schedules qualified native regression plans from **Submit tests**. The Java scheduler handles one to four concurrent plan jobs. Each job runs its selected cases through the same Python harness, pinned Linux ARM64 compiler image, resource policy, and result store as **Local Linux worker**. A selection spanning several plans becomes several dTM jobs. Cases within a plan job run in sequence. Submit up to 40 cases at a time.</p>
+<h2 id="start-the-scheduler">Start the scheduler</h2>
+<p>Use a Linux ARM64 Docker engine, including Docker Desktop on Apple silicon. Build the scheduler image from an OpenCTI source checkout or an installed native package containing this provider.</p>
+<pre><code>docker build --platform linux/arm64 -f tools/dtm-provider.Dockerfile -t opencti:dtm-scheduler .
+umask 077
+mkdir -p &quot;$HOME/.opencti-dtm&quot;
+docker run --rm --name opencti-dtm --platform linux/arm64 --network none --read-only \
+  --user &quot;$(id -u):$(id -g)&quot; --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev \
+  --mount &quot;type=bind,source=$HOME/.opencti-dtm,target=/bridge&quot; \
+  opencti:dtm-scheduler --slots 4</code></pre>
+<p>Keep the scheduler running in its terminal. The spool is private to the operator and belongs to one configured dashboard. Use a canonical path outside the checkout and results directory. Only the spool is mounted into the scheduler. Java listens on loopback inside the container. The Python dashboard on the MacBook runs the actual compiler containers through its local Docker engine. The scheduler and regression worker images are separate.</p>
+<h2 id="register-plans-and-enable-submit-tests">Register plans and enable Submit tests</h2>
+<p>Use a qualified Linux ARM64 compiler image ID. The <a href="../../cti_regression/README.md">bundled campaign guide</a> lists the shipped packets. Register approved packets in your existing results store. Existing registrations for the same inputs and image can be reused.</p>
+<pre><code>python3 -B -m cti.native_catalog --state-dir &quot;$CTI_STATE&quot; resolve \
+  --archive cti_regression/lno-inputs.tar --image &quot;$QUALIFIED_GCC_IMAGE&quot; --native-only</code></pre>
+<p>Start the dashboard with its current settings and add the dTM spool option. For the installed laptop launcher, append the option when you start it.</p>
+<pre><code>&quot;$HOME/Library/Application Support/OpenCTI/laptop/start-dashboard&quot; \
+  --dtm-provider-root &quot;$HOME/.opencti-dtm&quot;</code></pre>
+<p>In **Submit tests**, select **Java dTM · Local ARM64 Docker**, choose a compiler and preset, and select the cases. **Check worker prerequisites** checks the scheduler and the pinned local image. The catalog reports why the target is unavailable when the scheduler is stopped. Test names and existing results remain visible.</p>
+<h2 id="follow-a-run-cancel-and-reopen-a-failure">Follow a run, cancel, and reopen a failure</h2>
+<p>After submitting, open **View run in Run matrix**. The submission records each child run and its Java task ID. **Cancel submission** requests cancellation for its queued and running child jobs. A queued cancellation releases the queue entry without starting a compiler container. A running cancellation ends the current worker process and retains available phase output. A run that already completed keeps its verdict.</p>
+<p>Open **Results** to inspect case artifacts. Use **Open debugging session** on a replayable failure. The new Docker workspace uses the captured source, scripts, environment, baseline, and pinned compiler image. Replay uses the local debugging session and remains available after the scheduler stops.</p>
+<p>The <a href="execution-providers.html">execution-provider API</a> exposes capabilities, checks, submission, status, cancellation, and results under <code>/v1/execution-providers/java-dtm</code>. Submissions are durable in the laptop results store. Reconnecting the dashboard to the same spool resumes observation. If the Java process is replaced before it confirms a job, that ticket is marked **Connection unknown**. Review its saved state before submitting another run. Java’s in-memory queue cannot be recovered from the spool. Keep the spool for diagnosis and keep retained results in their existing store.</p>
+<p>The <a href="dtm-native-pilot.html">fixed-fixture dTM pilot</a> remains available for testing the Java scheduler in isolation. This provider is for qualified local ARM64 regressions. Site dTM pools, SSH workers, Slurm allocations, and B02 follow their own deployment and verification procedures.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

@@ -1,0 +1,7 @@
+#!/usr/bin/python3
+"""Fixed launcher invoked by Java dTM in the isolated provider container."""
+import os
+import sys
+
+os.chdir("/opt/opencti-dtm")
+os.execv(sys.executable, [sys.executable, "-B", "-m", "cti.dtm_scheduler", "worker", *sys.argv[1:]])

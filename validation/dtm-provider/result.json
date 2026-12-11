@@ -1,0 +1,30 @@
+{
+  "architecture": "linux/arm64",
+  "scheduler": "Java dTM",
+  "slots": 4,
+  "campaigns": 7,
+  "cases": 87,
+  "successful": 87,
+  "submissions": 8,
+  "cancellation": {
+    "queued": "cancelled",
+    "running": "cancelled",
+    "running_evidence": "partial"
+  },
+  "failure": {
+    "tag": "DiffPgmOut",
+    "phases": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1
+    },
+    "original_evidence_unchanged": true
+  },
+  "approved_packets_unchanged": true,
+  "browser": {
+    "chromium_submit": true,
+    "run_matrix_cancel": true,
+    "confirmed_after_reload": true
+  },
+  "scheduler_image_perl_free_scan": true
+}
