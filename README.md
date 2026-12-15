@@ -34,6 +34,10 @@ Run the Add_test demo in another terminal from the checkout.
 
 [Full Add_test walkthrough](doc/guide/adding-tests.md#try-the-add-test-demo-on-your-laptop)
 
+## Compiler-testing skill for AI coding tools
+
+Use the [compiler-testing standard](doc/guide/compiler-testing-standard.md) to onboard a compiler and acquired suites, preserve per-test results and compare compatible baselines. The [portable skill](skills/opencti-compiler-testing/SKILL.md) includes focused workflow references. Download the [PDF](output/pdf/compiler-testing-standard.pdf) or [skill ZIP](output/skills/opencti-compiler-testing.zip). These are instructional contracts; live adapters and workers require deployment-specific qualification.
+
 ## Add_test skill for AI coding tools
 
 Add the [`opencti-add-test` skill folder](skills/opencti-add-test/) to your tool's skills directory if it supports `SKILL.md` skills. For a tool that accepts reusable instructions, give it [`SKILL.md`](skills/opencti-add-test/SKILL.md) and point it at your OpenCTI checkout. The skill explains how to review Git enrollment, preserve expected outputs, and verify discovery before execution.
@@ -59,6 +63,13 @@ Rebuild the documentation with Python 3 (standard library only):
 
     python3 doc/tools/build_docs.py
     python3 doc/tools/build_docs.py --check
+
+The compiler-testing PDF and skill ZIP have a separate builder. Install ReportLab in your documentation Python environment, then run:
+
+```sh
+python3 doc/tools/build_compiler_testing_standard.py
+python3 doc/tools/build_compiler_testing_standard.py --check
+```
 
 The build refreshes the reference catalog from conf/*.conf and renders the
 Markdown guides as static HTML. No CTI server or web server is needed to

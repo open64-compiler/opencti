@@ -1,0 +1,148 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCTI compiler testing standard — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="opencti-compiler-testing-standard">OpenCTI compiler testing standard</h1>
+<p>Version 1.1 - December 14, 2026</p>
+<p><a href="../../output/pdf/compiler-testing-standard.pdf">PDF</a> | <a href="../../skills/opencti-compiler-testing/SKILL.md">Portable skill</a> | <a href="../../output/skills/opencti-compiler-testing.zip">Skill ZIP</a></p>
+<h2 id="opencti-compiler-testing-standard-1">OpenCTI compiler testing standard</h2>
+<p>From a new compiler and acquired suites to per-test regression evidence</p>
+<p>A new compiler developer supplies a compiler and project-owned or third-party tests. The testing subagent establishes verified compiler and suite profiles, uses supported execution adapters, collects individual case results and compares compatible runs against immutable baselines. OpenCTI is the test-management and evidence system; the skill supplies the operating procedure.</p>
+<table><thead><tr><th>Owner</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td>Developer / parent agent</td><td>Set the testing goal, provide the candidate build and delegate a bounded task. Own compiler changes and baseline promotion within the project&#x27;s authorization.</td></tr>
+<tr><td>Testing subagent</td><td>Onboard identities and prerequisites, select cases, use adapters/workers, reconcile per-case results, triage failures and return reproducible evidence.</td></tr>
+<tr><td>OpenCTI / suite adapters</td><td>Use deployed catalog, launch, result and replay services. Preserve the original harness and expose supported case-level discovery and result mapping.</td></tr>
+</tbody></table>
+<h3 id="the-new-developer-journey">The new-developer journey</h3>
+<p>&gt; Introduce compiler -&gt; onboard suites -&gt; verify per-test collection -&gt; establish baseline -&gt; test changes -&gt; classify regressions -&gt; retain evidence.</p>
+<p>Manage all tests as an inventory with explicit support and coverage states. This does not mean every test can execute on every worker or every change must rerun the entire inventory. Keep compile-only, execution, numerical and performance claims separate.</p>
+<h3 id="status-and-scope-of-this-design">Status and scope of this design</h3>
+<p>Version 1.1 adds compiler onboarding, third-party suite integration, a per-test result contract and baseline/regression management. The companion skill implements instructions and references. Profile fields, adapter operations and report contracts below are proposed integration requirements, not a claim that a deployed OpenCTI API already accepts them.</p>
+<p>Existing documented capabilities include test enrollment/discovery, compatible native-worker registration, configured H20 launch/reservation paths, results and captured-failure sessions. Availability depends on the deployment. No universal importer, new service, installation or live execution is delivered by this document.</p>
+<p>Version 1.1 | December 14, 2026 | Agent-neutral practice; Codex installation is an example. This revision extends the initial workflow with onboarding and per-test baseline contracts.</p>
+<h2 id="1-compiler-onboarding">1. Compiler onboarding</h2>
+<p>Input: a source checkout and build, or supplied compiler products, plus intended languages and targets. Output: a versioned compiler profile, an immutable tested-build identity, a prerequisite report and retained smoke evidence. A display name or --version string alone is insufficient.</p>
+<table><thead><tr><th>Profile field</th><th>Contract</th></tr></thead><tbody>
+<tr><td>Profile and build identity</td><td>Keep a stable logical compiler/profile ID. Record the exact revision, dirty diff, product/library digests or immutable image identity separately for each build.</td></tr>
+<tr><td>Invocation</td><td>Record compiler/driver paths, working directory, argument vectors, language modes, optimization/debug options, environment and response-file inputs. Preserve the normal driver path.</td></tr>
+<tr><td>Host and target</td><td>Identify host architecture/OS, target ISA/triple, ABI, data model, sysroot, linker/binutils and runtimes. Distinguish native, cross-compiled, emulated and hardware execution.</td></tr>
+<tr><td>Dependencies and capability</td><td>Record plugins, auxiliary tools, supported modes and worker/toolchain profiles. A missing runtime blocks execution claims, not necessarily compilation.</td></tr>
+<tr><td>Operational settings</td><td>Declare checkout/state/evidence locations, resource limits, reservations where required, time/retry budget and authorized mutation scope. Keep secrets outside shared profiles.</td></tr>
+</tbody></table>
+<h3 id="verify-before-registering-large-suites">Verify before registering large suites</h3>
+<p>**1. Resolve identity.** Inspect the actual products and inputs. If a rebuild is authorized, record its source/options and resulting products; otherwise preserve the supplied build and identify gaps.</p>
+<p>**2. Probe the claimed path.** Use a known source and expected result to check invocation and compilation. Check link and execution independently when required and available. Verify a known expected-diagnostic/negative case so a zero process exit cannot hide a broken oracle.</p>
+<p>**3. Record readiness.** Mark each language/target/mode as verified, unsupported, blocked or not yet tested. Do not extrapolate one smoke result to all optimization levels, ABIs or target hardware.</p>
+<p>**4. Freeze and reuse.** Associate the verified profile with the exact build identity and evidence. Revalidate affected prerequisites when products, dependencies, options or targets change; reuse authenticated evidence only when its recorded inputs still match.</p>
+<p>Use the deployed worker contract. The OpenCTI CPU guide describes a compatible native Linux/amd64 Docker path and additional compiler prerequisites. A generic profile does not bypass those checks. An absent compiler/target adapter is an explicit integration gap.</p>
+<h2 id="2-third-party-suite-integration">2. Third-party suite integration</h2>
+<p>Keep acquired suites in their original repositories or versioned archives. Preserve their harness, directives, expected outputs, diagnostic patterns, numerical policies and target-dependent expectations. OpenCTI manages registration and results through an adapter; the skill should not duplicate the harness&#x27;s semantics.</p>
+<table><thead><tr><th>Suite profile</th><th>Required facts</th></tr></thead><tbody>
+<tr><td>Provenance</td><td>Suite ID, upstream location, revision/archive digest, local patches and prerequisite files. Preserve applicable distribution/license metadata when copying or sharing inputs.</td></tr>
+<tr><td>Harness and adapter</td><td>Harness/version, adapter/version, entry points, discovery/selection capabilities and supported compiler/worker combinations.</td></tr>
+<tr><td>Test contracts</td><td>Per-case flags, language/mode, fixtures, setup/teardown, timeouts, expected diagnostics/output/exit and numerical comparison rules.</td></tr>
+<tr><td>Expectations and scope</td><td>Target-specific XFAIL/unsupported rules, selection filters, stable-ID/variant mapping, discovered inventory digest and expected selected set.</td></tr>
+</tbody></table>
+<h3 id="two-honest-integration-levels">Two honest integration levels</h3>
+<p>**Suite-level wrapper.** An application wrapper or external command can report one suite invocation and its logs. Label it run-level coverage if the individual cases are not exposed. An overall success must not be presented as evidence that all internal cases passed.</p>
+<p>**Per-test adapter.** Reuse a supported adapter or implement the missing boundary within authorization. A DejaGNU-, lit- or other harness-based suite may need such an adapter; do not assume its format is natively imported. Record discovery and verdict semantics explicitly.</p>
+<h3 id="proposed-adapter-responsibilities">Proposed adapter responsibilities</h3>
+<p>**Discover** cases and supported variants without requiring full execution; **select** the requested subset with stable IDs; **execute** through the original harness and configured worker; **collect** original per-case outputs/statuses; **normalize** with a versioned status mapping; **reconcile** against the frozen selected inventory; and retain replayable inputs/evidence.</p>
+<p>Test the adapter with known success, failure, expected failure, unexpected success, unsupported/skip and interrupted/partial output. Preserve case-sensitive names. If required case-level export is absent, return an integration gap or a clearly labeled suite-level pilot, rather than claiming complete per-test management.</p>
+<p>These are design responsibilities, not new executable subcommands or endpoint names. Use the actual deployed CLI/API and its authorization; no universal adapter implementation is supplied in this package.</p>
+<h2 id="3-per-test-results-and-completeness">3. Per-test results and completeness</h2>
+<p>A logical case ID should remain stable across compiler builds. Combine a suite namespace, original harness case identity and stable variant key; keep source-content digests and mutable build/run IDs in provenance fields. Preserve original IDs and a mapping for any intentional renames.</p>
+<table><thead><tr><th>Per-test record</th><th>Minimum content</th></tr></thead><tbody>
+<tr><td>Identity and scope</td><td>Suite/case/variant ID, run and attempt IDs, suite/adapter/inventory versions, and membership in the selected set.</td></tr>
+<tr><td>Configuration</td><td>Compiler profile and product digests, host/target/ABI/runtime, relevant options, worker/toolchain and numerical/expectation policy.</td></tr>
+<tr><td>Observed outcome</td><td>Original harness status and expectation, normalized status plus mapping version, stage, exit/signal/timeout and reason.</td></tr>
+<tr><td>Evidence and claims</td><td>Command/stdout/stderr, expected/actual comparison, relevant IR/assembly/native products and receipt references; separate discovery, compile, execute, correctness and timing.</td></tr>
+</tbody></table>
+<h3 id="preserve-verdict-semantics">Preserve verdict semantics</h3>
+<p>Retain PASS, FAIL, XFAIL, XPASS, UNSUPPORTED, SKIPPED and native error/abort distinctions where the harness supplies them. Add explicit blocked, not-run or inconclusive reporting when appropriate. These are conceptual categories; retain the actual native spelling and map it without losing information. XFAIL is not an ordinary PASS, and XPASS needs expectation review under the suite&#x27;s strictness policy.</p>
+<h3 id="reconcile-before-declaring-success">Reconcile before declaring success</h3>
+<p>Freeze discovered and selected inventories before execution. Account for every selected case/variant exactly once in the reconciled result set. A missing record becomes explicit NOT_RUN or collection error with a reason; duplicate IDs, malformed/truncated records and unaccounted selection prevent a complete per-test success claim. Keep raw records; do not fabricate a harness verdict.</p>
+<p>Distinguish discovered, selected, attempted, completed and qualified counts. Outside-selection cases are outside this run&#x27;s scope; they are not successful tests or silently removed coverage. A job exit of zero cannot override missing or failing case records.</p>
+<p>Illustration: 100 selected cases, 95 collected verdicts and a successful wrapper exit still leave five cases unaccounted. Return an incomplete collection with five explicit unresolved/not-run entries, not a 100-test PASS. The report contract is a proposed integration boundary, not a new OpenCTI wire schema.</p>
+<h2 id="4-baselines-and-regression-management">4. Baselines and regression management</h2>
+<p>A baseline is an immutable, identified result/evidence manifest for a declared compiler build, suite version and execution configuration. It may contain known failures; those remain failures recorded in the baseline. Do not turn them into XFAIL expectations simply to obtain a green starting point.</p>
+<h3 id="establish-a-trustworthy-comparison">Establish a trustworthy comparison</h3>
+<p>Verify the compiler and adapter first, then run the agreed inventory/configuration matrix. Record known failures, unsupported cases, incomplete collection and unqualified measurements. A candidate comparison names the exact baseline manifest; an active baseline pointer is a convenience, never its identity.</p>
+<p>Match each common case/variant using compatible suite/oracle/adapter semantics, language/options, target/ABI/runtime and comparison policy. Candidate compiler build identity is the intended variable. A scoped candidate run can compare its selected intersection with a broader baseline; it must state partial coverage and cannot claim a full-suite result.</p>
+<table><thead><tr><th>Observed transition</th><th>Interpretation when contracts are comparable</th></tr></thead><tbody>
+<tr><td>PASS -&gt; FAIL</td><td>Functional regression; retain diagnostics, reproducer and before/after evidence.</td></tr>
+<tr><td>FAIL -&gt; PASS</td><td>Improvement relative to the known baseline; confirm the oracle and exercised path.</td></tr>
+<tr><td>XFAIL -&gt; XPASS</td><td>Unexpected success / expectation review. Apply the suite&#x27;s strictness policy; do not silently rewrite the expectation or label it an ordinary PASS.</td></tr>
+<tr><td>PASS -&gt; skip/not-run/error</td><td>Coverage loss or infrastructure gap; distinguish it from a proven compiler miscompilation.</td></tr>
+<tr><td>New / absent / changed case</td><td>Report added/newly covered, removed/renamed or incomparable cases explicitly; do not silently drop them from denominators.</td></tr>
+</tbody></table>
+<h3 id="control-baseline-changes">Control baseline changes</h3>
+<p>Changed suite inputs, oracle, target or incompatible options require a new comparison context, versioned migration mapping or explicit INCOMPARABLE result. Do not compare aggregate pass rates from different selections as if they were identical coverage. Preserve raw and normalized results on both sides.</p>
+<p>Baseline promotion is a separate, explicitly authorized action. Preserve the old manifest and record the reason, comparison, acceptance policy, reviewer/authority and new pointer. Never promote a failing candidate automatically to erase regressions. Performance baselines additionally require compatible frozen protocols/resources and qualified noise/uncertainty results.</p>
+<h2 id="5-execute-measure-and-retain-evidence">5. Execute, measure and retain evidence</h2>
+<h3 id="run-the-smallest-sound-selection">Run the smallest sound selection</h3>
+<p>Use the project&#x27;s impact selector or reviewed coverage map, including reproducible failures, boundary/negative cases and baseline controls. Expand for uncertain or shared-service impact. Record reuse versus fresh execution. Submission acknowledgment is not completion; retain plan/run/reservation IDs and verify terminal outcomes.</p>
+<p>Respect the compiler&#x27;s phase, numerical and optimization contracts. Distinguish host compilation, target execution, emulation and hardware. Offline assembly or host-only results cannot establish GPU correctness or speed. Missing hardware remains blocked/unsupported for the corresponding claim.</p>
+<h3 id="resources-and-performance">Resources and performance</h3>
+<p>Honor configured concurrency and reservations. Coordinate the entire measurement interval and record load before, during and after; a quiet preflight or informal promise alone does not prove isolation. Use deployed hardware reservation identities for recovery from uncertain submission rather than creating duplicate jobs.</p>
+<p>Predeclare corpus, baseline/candidate products, flags, warmups, samples/order, aggregation, noise and regression limits. Keep every observation and attempt. A noisy or incomplete window is inconclusive under the declared policy; do not discard samples, relax limits or retry indefinitely for a favorable outcome. Preserve each repeat separately and stop at the agreed budget/retry boundary.</p>
+<h3 id="failure-triage-and-evidence">Failure triage and evidence</h3>
+<p>Classify compiler, test/oracle, infrastructure, prerequisite and uncertain-measurement failures separately. Inspect the original harness output and expected/actual comparison; reduce a reproducer or use a private captured-failure session. Modify source/tests only within delegated authorization. Preserve genuine expected-behavior changes with semantic justification, never by silently rewriting masters.</p>
+<p>Retain source/build/suite identities, exact commands/environment, inventories, native and normalized per-case records, baseline references, raw logs, comparisons, generated products and failure artifacts. Publish complete checksums/manifests to the project&#x27;s durable review root and reopen/verify final-path evidence. Keep prior accepted receipts immutable.</p>
+<p>Open64-specific trace work retains .B, separate-process ir_b2a -st -src .T, source at the DST pathname and requested phase traces. Other compilers use their own IR/evidence contracts. This practice introduces no compiler IR, dependency or option changes.</p>
+<h2 id="6-adopt-the-skill-and-report-the-result">6. Adopt the skill and report the result</h2>
+<h3 id="portable-package-and-configuration">Portable package and configuration</h3>
+<p>The repository skill and downloadable ZIP contain SKILL.md and focused references for onboarding, suite integration/results, baselines and shared testing practice. The editable design and PDF are generated from the same content. Configure the deployed OpenCTI checkout/state, suite roots, compiler/worker profiles and evidence root. Keep site credentials outside the package.</p>
+<p>Use the coding agent&#x27;s supported skill location. Current Codex documentation describes personal ~/.agents/skills and repository .agents/skills locations. Set opencti_root to your absolute OpenCTI checkout path. The following installation example is not executed by this guide.</p>
+<pre><code>opencti_root=/absolute/path/to/opencti
+mkdir -p &quot;$HOME/.agents/skills&quot;
+ln -s &quot;$opencti_root/skills/opencti-compiler-testing&quot; \
+  &quot;$HOME/.agents/skills/opencti-compiler-testing&quot;</code></pre>
+<h3 id="new-developer-handoff">New-developer handoff</h3>
+<p>&gt; Use the OpenCTI compiler-testing skill. Onboard this compiler and these project-owned and third-party suites, preserve their harness/oracle semantics, establish per-test inventory and result collection, and create a reviewed baseline. Then validate changes against that baseline. Report adapter/prerequisite gaps, regressions, improvements, coverage losses and retained evidence separately.</p>
+<h3 id="required-return-to-the-development-agent">Required return to the development agent</h3>
+<pre><code>Candidate: source/change set; compiler profile and product digests
+Suites: upstream/version/patches; adapter and inventory identities
+Run: selected IDs/configurations; worker; plan/run/reservation IDs
+Cases: native + normalized status; completeness; claim stages
+Baseline: manifest; comparable scope; per-case transitions
+Summary: regressions | improvements | coverage losses | unknowns
+Evidence: durable receipt, raw logs, artifacts and limitations
+Next action: focused fix, adapter/prerequisite work, or completion</code></pre>
+<p>The same workflow can be used by one coding agent or a dedicated testing subagent. Follow existing authorization; this package does not install itself, provision workers, change a team&#x27;s baseline, publish a PR or run live tests. An MCP interface is optional and is not supplied here.</p>
+<h2 id="7-acceptance-and-implementation-boundaries">7. Acceptance and implementation boundaries</h2>
+<h3 id="pilot-the-complete-lifecycle">Pilot the complete lifecycle</h3>
+<p>**Compiler:** verify a known compilation, a required link/runtime path and an intentional negative diagnostic. Show which language/target combinations remain unsupported, blocked or untested.</p>
+<p>**Third-party adapter:** preserve directives and native expectations; check deterministic discovery/selection and case IDs. Exercise PASS/FAIL/XFAIL/XPASS, skip/unsupported, timeout and interrupted output. Verify missing/duplicate results prevent a complete success claim.</p>
+<p>**Baseline:** demonstrate PASS-to-FAIL, FAIL-to-PASS, unexpected success, coverage loss, newly covered cases and incompatible configurations. Verify old receipts survive promotion and no baseline is switched without task authorization.</p>
+<p>**Evidence:** confirm build/suite identity, per-case source/log joins, final-path manifests, private replay and honest claim levels. Qualify performance handling separately under the project&#x27;s frozen protocol and actual resource conditions.</p>
+<table><thead><tr><th>Delivered by v1.1</th><th>Still requires deployment/integration work</th></tr></thead><tbody>
+<tr><td>Design, PDF and portable instructions</td><td>No universal third-party importer or new backend profile/result schema implementation is asserted.</td></tr>
+<tr><td>Proposed profile/adapter/result contracts</td><td>Use existing supported services; implement and qualify missing adapters or persistence/comparison features in their owning components.</td></tr>
+<tr><td>Document/format and scenario review</td><td>Live compiler onboarding, scheduler, harness adapter and baseline service acceptance must be exercised on the actual deployment.</td></tr>
+</tbody></table>
+<h3 id="sources-and-operating-references">Sources and operating references</h3>
+<p>OpenCTI: <a href="https://github.com/open64-compiler/opencti/blob/master/README.md">README</a>; <a href="https://github.com/open64-compiler/opencti/blob/master/skills/opencti-add-test/SKILL.md">existing add-test skill</a>; <a href="https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.html">CPU/H20 quickstart</a>; <a href="https://github.com/open64-compiler/opencti/blob/master/doc/guide/adding-tests.html">suite/wrapper contracts</a>; <a href="https://github.com/open64-compiler/opencti/blob/master/doc/guide/debugging-sessions.html">captured-failure sessions</a>; <a href="https://github.com/open64-compiler/opencti/blob/master/tools/cti_reservation/README.md">H20 reservations</a>. Verify deployed interfaces when adopting.</p>
+<p>Codex: <a href="https://learn.chatgpt.com/docs/build-skills">skill structure, discovery and invocation</a>; <a href="https://developers.openai.com/plugins/concepts/skills">skills and tool responsibilities</a>. Agent-neutral contracts above are design requirements, not framework API spellings. Version 1.1 reviewed December 14, 2026.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

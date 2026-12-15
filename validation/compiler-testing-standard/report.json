@@ -1,0 +1,100 @@
+{
+  "status": "PASS",
+  "scope": "Instructional standard/skill and documentation products only; no live deployment qualification",
+  "base": "029662a",
+  "tooling": {
+    "python": "3.12.16",
+    "reportlab": "4.4.10"
+  },
+  "checks": [
+    "existing docs links/staleness:60 files",
+    "PDF/ZIP byte reproducibility",
+    "stale ZIP rejection and restored PASS",
+    "skill format validator",
+    "ZIP census/CRC/source bytes/stable metadata/safe paths",
+    "eight PDF pages, text/bounds and visual inspection",
+    "portable paths/references/no tabs",
+    "manual file-by-file semantic review"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "06a3ec008a69f9dad00868af43c88a3ac1eb0dae2bb5f687ef4146be0c4cb0ba",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/compiler-testing-standard.md",
+      "sha256": "8b656aaeb37b11a6d0ebd63303675ade6121fabecffab187084d389bdcf1524a",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/compiler-testing-standard.html",
+      "sha256": "65107fbf4d2ad4c78ef106e89190ee4a83e2b1efa6038f4d3ecb6e961b6eba10",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/index.md",
+      "sha256": "384f36c7d7be9083d022aa49d2760d4c725f6d6af68f2c772f307e7ae2ced64a",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/index.html",
+      "sha256": "06dc947a2460ed5800749124d52ba81365ded749758980d3fcdacf9e1cfb7dba",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/index.html",
+      "sha256": "951763cab44c0be784e9799fca76b886709d8403af499d9e1a0f9285d9f3b8df",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/tools/build_compiler_testing_standard.py",
+      "sha256": "d88415fb03ef994c6e08e42b46fb071881fbab879cac68c4d493e60be845b958",
+      "review": "PASS"
+    },
+    {
+      "path": "output/pdf/compiler-testing-standard.pdf",
+      "sha256": "a1b3435898f290b4339c1bcef1a84a67dadb61d5e0bc3c49c796c14463728fa5",
+      "review": "PASS"
+    },
+    {
+      "path": "output/skills/opencti-compiler-testing.zip",
+      "sha256": "e4fd065839dde1ab282b09617638d7d2e18520ebbd18f894c01caa44017bc9c2",
+      "review": "PASS"
+    },
+    {
+      "path": "validation/compiler-testing-standard/README.md",
+      "sha256": "d4c1751dc0bb2981b70e1868404760acbb1023d47443d63c94af93a60aac7665",
+      "review": "PASS"
+    },
+    {
+      "path": "skills/opencti-compiler-testing/SKILL.md",
+      "sha256": "267a10775b8df053b3dfc8f4dff85920ca6194f058f011707f928400a09463f3",
+      "review": "PASS"
+    },
+    {
+      "path": "skills/opencti-compiler-testing/references/baselines.md",
+      "sha256": "d8343b4f6895c389dbf93889756c5b28906dd8528dbd43a18934bc19ef9e17d1",
+      "review": "PASS"
+    },
+    {
+      "path": "skills/opencti-compiler-testing/references/compiler-onboarding.md",
+      "sha256": "31b221ab412447cced870da9c2f1eeffba9d1b7b24398caae55b8161ba0faa3b",
+      "review": "PASS"
+    },
+    {
+      "path": "skills/opencti-compiler-testing/references/practice.md",
+      "sha256": "f14ba905be3f45afe498105f099fd942ef71430423d066dd3cee69a3a39f38f5",
+      "review": "PASS"
+    },
+    {
+      "path": "skills/opencti-compiler-testing/references/suite-integration.md",
+      "sha256": "160c77ff76b32146cd05281f416b22dc19ed02df42632ad37e1ef04986ba1b03",
+      "review": "PASS"
+    }
+  ],
+  "limitations": [
+    "No live compiler onboarding, target jobs, universal importer or new backend schema implemented",
+    "macOS case-collision checkout noise excluded from staged paths"
+  ]
+}
