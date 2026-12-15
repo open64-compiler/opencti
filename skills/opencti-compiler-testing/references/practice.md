@@ -56,14 +56,26 @@ Open64-specific trace work retains .B, separate-process ir_b2a -st -src .T, sour
 
 The repository skill and downloadable ZIP contain SKILL.md and focused references for onboarding, suite integration/results, baselines and shared testing practice. The editable design and PDF are generated from the same content. Configure the deployed OpenCTI checkout/state, suite roots, compiler/worker profiles and evidence root. Keep site credentials outside the package.
 
-Use the coding agent's supported skill location. Current Codex documentation describes personal ~/.agents/skills and repository .agents/skills locations. Set opencti_root to your absolute OpenCTI checkout path. The following installation example is not executed by this guide.
+Install the complete skill folder in the location your coding agent scans. For Codex, use the personal ~/.agents/skills directory or the repository .agents/skills directory.
 
-```text
+**From a checkout.** Set opencti_root to the absolute path to your OpenCTI checkout.
+
+```sh
 opencti_root=/absolute/path/to/opencti
 mkdir -p "$HOME/.agents/skills"
 ln -s "$opencti_root/skills/opencti-compiler-testing" \
   "$HOME/.agents/skills/opencti-compiler-testing"
 ```
+
+**From the ZIP.** Download the [skill ZIP](https://raw.githubusercontent.com/open64-compiler/opencti/master/output/skills/opencti-compiler-testing.zip) and set skill_zip to its location. For a first install, extract the entire folder so SKILL.md and references stay together. For an update, review your existing skill before replacing it.
+
+```sh
+skill_zip="$HOME/Downloads/opencti-compiler-testing.zip"
+mkdir -p "$HOME/.agents/skills"
+unzip -n "$skill_zip" -d "$HOME/.agents/skills"
+```
+
+Users of the packaged laptop installation can get the ZIP and instructions from the [hosted compiler-testing guide](https://github.com/open64-compiler/opencti/blob/master/doc/guide/compiler-testing-standard.md).
 
 ### New-developer handoff
 
@@ -104,6 +116,6 @@ The same workflow can be used by one coding agent or a dedicated testing subagen
 
 ### Sources and operating references
 
-OpenCTI: [README](https://github.com/open64-compiler/opencti/blob/master/README.md); [existing add-test skill](https://github.com/open64-compiler/opencti/blob/master/skills/opencti-add-test/SKILL.md); [CPU/H20 quickstart](https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.md); [suite/wrapper contracts](https://github.com/open64-compiler/opencti/blob/master/doc/guide/adding-tests.md); [captured-failure sessions](https://github.com/open64-compiler/opencti/blob/master/doc/guide/debugging-sessions.md); [H20 reservations](https://github.com/open64-compiler/opencti/blob/master/tools/cti_reservation/README.md). Verify deployed interfaces when adopting.
+OpenCTI: [README](https://github.com/open64-compiler/opencti/blob/master/README.md); [existing add-test skill](https://github.com/open64-compiler/opencti/blob/master/skills/opencti-add-test/SKILL.md); [Test your own compiler](https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.md#test-your-own-compiler); [suite/wrapper contracts](https://github.com/open64-compiler/opencti/blob/master/doc/guide/adding-tests.md); [captured-failure sessions](https://github.com/open64-compiler/opencti/blob/master/doc/guide/debugging-sessions.md); [H20 reservations](https://github.com/open64-compiler/opencti/blob/master/tools/cti_reservation/README.md). Verify deployed interfaces when adopting.
 
 Codex: [skill structure, discovery and invocation](https://learn.chatgpt.com/docs/build-skills); [skills and tool responsibilities](https://developers.openai.com/plugins/concepts/skills). Agent-neutral contracts above are design requirements, not framework API spellings. Version 1.1 reviewed December 14, 2026.

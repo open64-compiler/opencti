@@ -10,7 +10,7 @@ Use [Java dTM in Submit tests](doc/guide/dtm-native-provider.md) to schedule qua
 
 For retained Open64 RISC-V GCC results and SSH-only verification, use the [RISC-V dashboard guide](doc/guide/riscv-regression.md). Tests remain visible in Submit tests even when the worker is unavailable.
 
-Already have a compiler and test suite? Follow the [CPU and GPU starter guide](doc/guide/web-dashboard-quickstart.md) to register one test per target, submit both from the browser, and find their results in the Run matrix.
+Already have a compiler and test suite? [Test your own compiler](doc/guide/web-dashboard-quickstart.md#test-your-own-compiler) with one case on a qualified worker. Check its verdict in the Run matrix before enrolling the rest of the suite.
 
 | Demo | Script | What it does |
 | --- | --- | --- |
@@ -64,9 +64,10 @@ Rebuild the documentation with Python 3 (standard library only):
     python3 doc/tools/build_docs.py
     python3 doc/tools/build_docs.py --check
 
-The compiler-testing PDF and skill ZIP have a separate builder. Install ReportLab in your documentation Python environment, then run:
+The compiler-testing PDF and skill ZIP have a separate builder. Install its build dependency in your documentation Python environment and run the builder.
 
 ```sh
+python3 -m pip install -r doc/tools/compiler-testing-requirements.txt
 python3 doc/tools/build_compiler_testing_standard.py
 python3 doc/tools/build_compiler_testing_standard.py --check
 ```

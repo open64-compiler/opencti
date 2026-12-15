@@ -10,12 +10,13 @@ A baseline is an immutable, identified result/evidence manifest for a declared c
 
 Verify the compiler and adapter first, then run the agreed inventory/configuration matrix. Record known failures, unsupported cases, incomplete collection and unqualified measurements. A candidate comparison names the exact baseline manifest; an active baseline pointer is a convenience, never its identity.
 
-Match each common case/variant using compatible suite/oracle/adapter semantics, language/options, target/ABI/runtime and comparison policy. Candidate compiler build identity is the intended variable. A scoped candidate run can compare its selected intersection with a broader baseline; it must state partial coverage and cannot claim a full-suite result.
+Match common case/variant IDs under compatible suite, oracle, adapter, flags, target, ABI, and runtime settings. Compare two builds of the same compiler to track regressions. When using another compiler as the reference, report observed differences against that reference. Name the failed phase and qualify each claim against that phase. A scoped run reports the selected intersection and its partial coverage.
 
 | Observed transition | Interpretation when contracts are comparable |
 | --- | --- |
-| PASS -> FAIL | Functional regression; retain diagnostics, reproducer and before/after evidence. |
-| FAIL -> PASS | Improvement relative to the known baseline; confirm the oracle and exercised path. |
+| PASS -> FAIL, same compiler | Regression in the failed phase. Retain diagnostics, a reproducer, and before/after evidence. |
+| PASS -> FAIL, different reference compiler | Reference gap in the failed phase. Verify the oracle and the prerequisites. |
+| FAIL -> PASS | Improvement against the prior build or reference. Confirm the oracle and exercised phase. |
 | XFAIL -> XPASS | Unexpected success / expectation review. Apply the suite's strictness policy; do not silently rewrite the expectation or label it an ordinary PASS. |
 | PASS -> skip/not-run/error | Coverage loss or infrastructure gap; distinguish it from a proven compiler miscompilation. |
 | New / absent / changed case | Report added/newly covered, removed/renamed or incomparable cases explicitly; do not silently drop them from denominators. |

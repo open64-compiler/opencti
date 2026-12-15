@@ -19,13 +19,19 @@ Keep acquired suites in their original repositories or versioned archives. Prese
 
 **Per-test adapter.** Reuse a supported adapter or implement the missing boundary within authorization. A DejaGNU-, lit- or other harness-based suite may need such an adapter; do not assume its format is natively imported. Record discovery and verdict semantics explicitly.
 
+### Prepare and enroll an external suite
+
+**1. Prepare an OpenCTI-shaped copy.** Preserve the upstream revision, inputs, and verdict rules. For a custom harness, qualify an adapter for case selection and results.
+
+**2. Review enrollment and qualify the staged unit.** Use [Add tests](https://github.com/open64-compiler/opencti/blob/master/doc/guide/adding-tests.md#review-git-enrollment-in-the-dashboard) to review a Git draft for one unit at a time. Resolve a plan from the staged generation and verify one case and its evidence before expanding coverage.
+
 ### Proposed adapter responsibilities
 
 **Discover** cases and supported variants without requiring full execution; **select** the requested subset with stable IDs; **execute** through the original harness and configured worker; **collect** original per-case outputs/statuses; **normalize** with a versioned status mapping; **reconcile** against the frozen selected inventory; and retain replayable inputs/evidence.
 
 Test the adapter with known success, failure, expected failure, unexpected success, unsupported/skip and interrupted/partial output. Preserve case-sensitive names. If required case-level export is absent, return an integration gap or a clearly labeled suite-level pilot, rather than claiming complete per-test management.
 
-These are design responsibilities, not new executable subcommands or endpoint names. Use the actual deployed CLI/API and its authorization; no universal adapter implementation is supplied in this package.
+Use the deployed CLI or API to carry out the supported adapter operations.
 
 ## 3. Per-test results and completeness
 
@@ -44,8 +50,8 @@ Retain PASS, FAIL, XFAIL, XPASS, UNSUPPORTED, SKIPPED and native error/abort dis
 
 ### Reconcile before declaring success
 
-Freeze discovered and selected inventories before execution. Account for every selected case/variant exactly once in the reconciled result set. A missing record becomes explicit NOT_RUN or collection error with a reason; duplicate IDs, malformed/truncated records and unaccounted selection prevent a complete per-test success claim. Keep raw records; do not fabricate a harness verdict.
+Freeze the discovered and selected inventories. Account for each selected case/variant once in the reconciled summary and retain all raw attempts. Record NOT_RUN only when the harness or scheduler confirms the case never started. When execution is unknown or a verdict is missing, record an unresolved outcome or a collection error with its reason. Reconcile the original ticket and collect available output before retrying. Conflicting IDs or incomplete output prevent a complete success claim.
 
 Distinguish discovered, selected, attempted, completed and qualified counts. Outside-selection cases are outside this run's scope; they are not successful tests or silently removed coverage. A job exit of zero cannot override missing or failing case records.
 
-Illustration: 100 selected cases, 95 collected verdicts and a successful wrapper exit still leave five cases unaccounted. Return an incomplete collection with five explicit unresolved/not-run entries, not a 100-test PASS. The report contract is a proposed integration boundary, not a new OpenCTI wire schema.
+If a wrapper exits successfully with 95 verdicts for 100 selected cases, report five unresolved outcomes pending reconciliation. Mark any of those cases NOT_RUN once there is evidence they never started. These are proposed report statuses.

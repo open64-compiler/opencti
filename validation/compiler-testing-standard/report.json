@@ -1,35 +1,53 @@
 {
   "status": "PASS",
-  "scope": "Instructional standard/skill and documentation products only; no live deployment qualification",
+  "scope": "Documentation and skill artifacts with one isolated local ARM64 walkthrough smoke test",
   "base": "029662a",
   "tooling": {
     "python": "3.12.16",
-    "reportlab": "4.4.10"
+    "reportlab": "4.4.10",
+    "linux": "Ubuntu 24.04 x86-64, Python 3.12.3, zlib 1.3"
   },
   "checks": [
-    "existing docs links/staleness:60 files",
-    "PDF/ZIP byte reproducibility",
-    "stale ZIP rejection and restored PASS",
-    "skill format validator",
-    "ZIP census/CRC/source bytes/stable metadata/safe paths",
-    "eight PDF pages, text/bounds and visual inspection",
-    "portable paths/references/no tabs",
-    "manual file-by-file semantic review"
+    "all 60 generated documentation files and their local links/fragments",
+    "hosted Markdown URLs preserved in generated HTML",
+    "identical PDF and ZIP bytes on macOS and Ubuntu 24.04 x86-64; repeated builds match",
+    "deliberately stale PDF and ZIP each rejected; restored artifacts pass",
+    "portable skill installs from ZIP with all five files matching source",
+    "ZIP census, CRC, source bytes, metadata and safe paths",
+    "all eight PDF pages rendered and visually inspected",
+    "disposable Add tests staged Git enrollment and discovered the new case",
+    "ARM64 Java dTM worker checked; one registered test passed and appeared in Run matrix and saved progress",
+    "manual review of run reconciliation, reference gaps, and external suite preparation and enrollment"
   ],
   "files": [
     {
-      "path": "README.md",
-      "sha256": "06a3ec008a69f9dad00868af43c88a3ac1eb0dae2bb5f687ef4146be0c4cb0ba",
+      "path": ".github/workflows/compiler-testing-docs.yml",
+      "sha256": "d49c21a1f5d59f79a9ea2dae2c1b6b77f4824ee0c3cce874599f553bbca08ccc",
       "review": "PASS"
     },
     {
-      "path": "doc/guide/compiler-testing-standard.md",
-      "sha256": "8b656aaeb37b11a6d0ebd63303675ade6121fabecffab187084d389bdcf1524a",
+      "path": "README.md",
+      "sha256": "db78280b791ecbadead4f97f8ab071b9b9346107536980f177adafaf64e36530",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/application_dependencies.html",
+      "sha256": "f5105e30e056750f5ba99fc1cdeea8d488b98cdb14e282faacac0b226a47b68c",
       "review": "PASS"
     },
     {
       "path": "doc/guide/compiler-testing-standard.html",
-      "sha256": "65107fbf4d2ad4c78ef106e89190ee4a83e2b1efa6038f4d3ecb6e961b6eba10",
+      "sha256": "a92034e64905bb499c5e05669e2ab73d1112aba9a691615021eaa5dd5d87362e",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/compiler-testing-standard.md",
+      "sha256": "712888a14f2a0fb13399ac8111b550859e0452416ca83394bf920396c234fcd5",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/index.html",
+      "sha256": "06dc947a2460ed5800749124d52ba81365ded749758980d3fcdacf9e1cfb7dba",
       "review": "PASS"
     },
     {
@@ -38,8 +56,28 @@
       "review": "PASS"
     },
     {
-      "path": "doc/guide/index.html",
-      "sha256": "06dc947a2460ed5800749124d52ba81365ded749758980d3fcdacf9e1cfb7dba",
+      "path": "doc/guide/installation.html",
+      "sha256": "62b5024dbac707bf8272411da8e14975a8a5a29877f8f5d3aa96f5aba563ac65",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/installation.md",
+      "sha256": "397c48d5bf530d1025e1d0e1768592201f2a092dd25c34744ba75b4147859b34",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/legacy-modernization-audit.html",
+      "sha256": "74563161b1fed6436a798b8ca9c69abb9a625a5fbd2de1e3a791b5e98d0749fd",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/web-dashboard-quickstart.html",
+      "sha256": "fef1b7571a7a0cbaf6c6878da8d568a5ef61f72b3e127cf290a4501815457e38",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/guide/web-dashboard-quickstart.md",
+      "sha256": "2d5987160b8952c04748838771f69922f931592198130a5138a3536e53913a4f",
       "review": "PASS"
     },
     {
@@ -53,48 +91,58 @@
       "review": "PASS"
     },
     {
+      "path": "doc/tools/build_docs.py",
+      "sha256": "06ae792b5a6ba26004e39d508c383cc709e2321e2434dc4832c385796f773147",
+      "review": "PASS"
+    },
+    {
+      "path": "doc/tools/compiler-testing-requirements.txt",
+      "sha256": "96f03dbe53b7e1c94b9d0287f4cf11506510ac1c18db3076856d5ea20c03e0bc",
+      "review": "PASS"
+    },
+    {
       "path": "output/pdf/compiler-testing-standard.pdf",
-      "sha256": "a1b3435898f290b4339c1bcef1a84a67dadb61d5e0bc3c49c796c14463728fa5",
+      "sha256": "8cd327dfa456abcf88c6f39770fad922ee6918e52724342dbdabc08f44ee7c86",
       "review": "PASS"
     },
     {
       "path": "output/skills/opencti-compiler-testing.zip",
-      "sha256": "e4fd065839dde1ab282b09617638d7d2e18520ebbd18f894c01caa44017bc9c2",
-      "review": "PASS"
-    },
-    {
-      "path": "validation/compiler-testing-standard/README.md",
-      "sha256": "d4c1751dc0bb2981b70e1868404760acbb1023d47443d63c94af93a60aac7665",
+      "sha256": "5ec67b8128c5b407909c837a487c3c2cbada371bd5a5a7aef33f84863a0f890f",
       "review": "PASS"
     },
     {
       "path": "skills/opencti-compiler-testing/SKILL.md",
-      "sha256": "267a10775b8df053b3dfc8f4dff85920ca6194f058f011707f928400a09463f3",
+      "sha256": "cd3f83a798f32cb3a1c3d88c6c41a85996c63ed138c9bff7f8c4f077b9f1b610",
       "review": "PASS"
     },
     {
       "path": "skills/opencti-compiler-testing/references/baselines.md",
-      "sha256": "d8343b4f6895c389dbf93889756c5b28906dd8528dbd43a18934bc19ef9e17d1",
+      "sha256": "14d22b0fce9898ad3000a71821bb1bd42bb2e05815774618a528314e8f58fd5f",
       "review": "PASS"
     },
     {
       "path": "skills/opencti-compiler-testing/references/compiler-onboarding.md",
-      "sha256": "31b221ab412447cced870da9c2f1eeffba9d1b7b24398caae55b8161ba0faa3b",
+      "sha256": "144a4351141d3ad732f97b59b108182f4a74ef16dfb443469d21de0f0d532b51",
       "review": "PASS"
     },
     {
       "path": "skills/opencti-compiler-testing/references/practice.md",
-      "sha256": "f14ba905be3f45afe498105f099fd942ef71430423d066dd3cee69a3a39f38f5",
+      "sha256": "a0e5da96a5f5dbb2f84b9eca681f4d6342923c5de75edcf48fc472581255ccc4",
       "review": "PASS"
     },
     {
       "path": "skills/opencti-compiler-testing/references/suite-integration.md",
-      "sha256": "160c77ff76b32146cd05281f416b22dc19ed02df42632ad37e1ef04986ba1b03",
+      "sha256": "b3e41260d361ba31e50a4b2c61fbc078a205214f395ddcca8c41797fb36415cd",
+      "review": "PASS"
+    },
+    {
+      "path": "validation/compiler-testing-standard/README.md",
+      "sha256": "6273a7a383312b4eeefa5ada5de28bc726f1c6a955d57ae619d8730081b452bb",
       "review": "PASS"
     }
   ],
   "limitations": [
-    "No live compiler onboarding, target jobs, universal importer or new backend schema implemented",
-    "macOS case-collision checkout noise excluded from staged paths"
+    "One local ARM64 smoke test; no general third-party importer, new backend schema, remote runtime, or B02 verification",
+    "macOS case-collision checkout paths are excluded"
   ]
 }

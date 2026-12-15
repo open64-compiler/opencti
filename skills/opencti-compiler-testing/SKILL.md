@@ -21,7 +21,7 @@ Read repository instructions. Resolve authorized changes, compiler source/revisi
 
 Keep a stable logical compiler profile separate from each immutable build identity. Verify known compilation and any required link/execution path independently, plus a meaningful negative diagnostic. Record unsupported, blocked and untested combinations; a smoke pass is not universal language/target qualification.
 
-Preserve acquired suite provenance and its original harness, directives, fixtures, expected diagnostics/output, numerical rules and target-specific expectations. Use a supported adapter or report the precise integration gap; implement missing integration only within task authorization. A whole-suite wrapper reports run-level coverage until individual cases and verdicts are exposed.
+Preserve acquired suite provenance and its original harness, directives, fixtures, expected diagnostics/output, numerical rules and target-specific expectations. Prepare an OpenCTI-shaped copy first and qualify any adapter needed for the original harness. Then use Add tests to review and stage the Git-owned units and resolve a plan from the reviewed generation. Report remaining gaps in selection, execution, or verdict mapping. A whole-suite wrapper reports run-level coverage until individual cases and verdicts are exposed.
 
 An adapter must discover and select stable case/variant IDs, execute through the original harness, collect native results/evidence, normalize through a versioned mapping, and reconcile the frozen selected inventory. Preserve original case IDs and explicit rename mappings; store changing content/build/run digests separately from logical IDs.
 
@@ -29,7 +29,7 @@ An adapter must discover and select stable case/variant IDs, execute through the
 
 Freeze discovered and selected inventories. Record each selected case/variant exactly once with configuration/build/suite/adapter identities, native status/expectation, normalized status/mapping version, stage, exit/signal/timeout/reason and evidence references.
 
-Preserve PASS/FAIL/XFAIL/XPASS/UNSUPPORTED/SKIPPED and native error distinctions where supplied. XFAIL is not an ordinary PASS; XPASS requires expectation/strictness review. Missing records become explicit NOT_RUN or collection error with reasons, not fabricated harness passes. Duplicate IDs, truncated output and unaccounted selected cases block a complete per-test success claim even if the wrapper exits zero. Keep discovered, selected, attempted, completed and qualified counts distinct; outside-selection coverage is not a successful test.
+Preserve PASS/FAIL/XFAIL/XPASS/UNSUPPORTED/SKIPPED and native error distinctions where supplied. XFAIL is not an ordinary PASS; XPASS requires expectation/strictness review. Use NOT_RUN when the harness or scheduler confirms the case never started. Record missing verdicts as unresolved or collection errors, and reconcile the original ticket before retrying. Duplicate IDs, truncated output and unaccounted selected cases block a complete per-test success claim even if the wrapper exits zero. Keep discovered, selected, attempted, completed and qualified counts distinct; outside-selection coverage is not a successful test.
 
 ## Establish baselines and compare changes
 
@@ -37,7 +37,7 @@ Use an immutable identified baseline manifest with its exact build, suite, inven
 
 Compare common case/variant IDs only under compatible contracts; the candidate compiler build is the intended variable. Explicitly scope partial selections. Changed suite/oracle/target or incompatible options require a new comparison context, reviewed mapping or INCOMPARABLE classification. Do not compare unlike aggregate pass-rate denominators.
 
-Report PASS-to-FAIL regressions, FAIL-to-PASS improvements, XFAIL-to-XPASS expectation review, lost execution/coverage, infrastructure/collection failures and new/absent/renamed cases separately. Preserve both native and normalized results and before/after evidence. Do not promote a candidate baseline automatically; promotion requires applicable task authorization, reason, acceptance policy, comparison, authority and a new immutable manifest while preserving the old one.
+A PASS-to-FAIL change across builds of the same compiler is a regression. With a different compiler as the reference, report a reference gap. Name the affected phase, and report improvements, expectation changes, coverage loss, collection errors, and inventory changes separately. Preserve both native and normalized results and before/after evidence. Do not promote a candidate baseline automatically; promotion requires applicable task authorization, reason, acceptance policy, comparison, authority and a new immutable manifest while preserving the old one.
 
 ## Execute, qualify and return evidence
 

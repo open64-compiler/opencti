@@ -52,7 +52,7 @@ Input: a source checkout and build, or supplied compiler products, plus intended
 
 **4. Freeze and reuse.** Associate the verified profile with the exact build identity and evidence. Revalidate affected prerequisites when products, dependencies, options or targets change; reuse authenticated evidence only when its recorded inputs still match.
 
-Use the deployed worker contract. The OpenCTI CPU guide describes a compatible native Linux/amd64 Docker path and additional compiler prerequisites. A generic profile does not bypass those checks. An absent compiler/target adapter is an explicit integration gap.
+Choose a deployed worker and qualify one test first. The [dashboard quickstart](https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.md#test-your-own-compiler) covers Local Docker, Java dTM on ARM64, and a qualified local compile-only plan for a retained RISC-V case.
 
 ## 2. Third-party suite integration
 
@@ -71,13 +71,19 @@ Keep acquired suites in their original repositories or versioned archives. Prese
 
 **Per-test adapter.** Reuse a supported adapter or implement the missing boundary within authorization. A DejaGNU-, lit- or other harness-based suite may need such an adapter; do not assume its format is natively imported. Record discovery and verdict semantics explicitly.
 
+### Prepare and enroll an external suite
+
+**1. Prepare an OpenCTI-shaped copy.** Preserve the upstream revision, inputs, and verdict rules. For a custom harness, qualify an adapter for case selection and results.
+
+**2. Review enrollment and qualify the staged unit.** Use [Add tests](https://github.com/open64-compiler/opencti/blob/master/doc/guide/adding-tests.md#review-git-enrollment-in-the-dashboard) to review a Git draft for one unit at a time. Resolve a plan from the staged generation and verify one case and its evidence before expanding coverage.
+
 ### Proposed adapter responsibilities
 
 **Discover** cases and supported variants without requiring full execution; **select** the requested subset with stable IDs; **execute** through the original harness and configured worker; **collect** original per-case outputs/statuses; **normalize** with a versioned status mapping; **reconcile** against the frozen selected inventory; and retain replayable inputs/evidence.
 
 Test the adapter with known success, failure, expected failure, unexpected success, unsupported/skip and interrupted/partial output. Preserve case-sensitive names. If required case-level export is absent, return an integration gap or a clearly labeled suite-level pilot, rather than claiming complete per-test management.
 
-These are design responsibilities, not new executable subcommands or endpoint names. Use the actual deployed CLI/API and its authorization; no universal adapter implementation is supplied in this package.
+Use the deployed CLI or API to carry out the supported adapter operations.
 
 ## 3. Per-test results and completeness
 
@@ -96,11 +102,11 @@ Retain PASS, FAIL, XFAIL, XPASS, UNSUPPORTED, SKIPPED and native error/abort dis
 
 ### Reconcile before declaring success
 
-Freeze discovered and selected inventories before execution. Account for every selected case/variant exactly once in the reconciled result set. A missing record becomes explicit NOT_RUN or collection error with a reason; duplicate IDs, malformed/truncated records and unaccounted selection prevent a complete per-test success claim. Keep raw records; do not fabricate a harness verdict.
+Freeze the discovered and selected inventories. Account for each selected case/variant once in the reconciled summary and retain all raw attempts. Record NOT_RUN only when the harness or scheduler confirms the case never started. When execution is unknown or a verdict is missing, record an unresolved outcome or a collection error with its reason. Reconcile the original ticket and collect available output before retrying. Conflicting IDs or incomplete output prevent a complete success claim.
 
 Distinguish discovered, selected, attempted, completed and qualified counts. Outside-selection cases are outside this run's scope; they are not successful tests or silently removed coverage. A job exit of zero cannot override missing or failing case records.
 
-Illustration: 100 selected cases, 95 collected verdicts and a successful wrapper exit still leave five cases unaccounted. Return an incomplete collection with five explicit unresolved/not-run entries, not a 100-test PASS. The report contract is a proposed integration boundary, not a new OpenCTI wire schema.
+If a wrapper exits successfully with 95 verdicts for 100 selected cases, report five unresolved outcomes pending reconciliation. Mark any of those cases NOT_RUN once there is evidence they never started. These are proposed report statuses.
 
 ## 4. Baselines and regression management
 
@@ -110,12 +116,13 @@ A baseline is an immutable, identified result/evidence manifest for a declared c
 
 Verify the compiler and adapter first, then run the agreed inventory/configuration matrix. Record known failures, unsupported cases, incomplete collection and unqualified measurements. A candidate comparison names the exact baseline manifest; an active baseline pointer is a convenience, never its identity.
 
-Match each common case/variant using compatible suite/oracle/adapter semantics, language/options, target/ABI/runtime and comparison policy. Candidate compiler build identity is the intended variable. A scoped candidate run can compare its selected intersection with a broader baseline; it must state partial coverage and cannot claim a full-suite result.
+Match common case/variant IDs under compatible suite, oracle, adapter, flags, target, ABI, and runtime settings. Compare two builds of the same compiler to track regressions. When using another compiler as the reference, report observed differences against that reference. Name the failed phase and qualify each claim against that phase. A scoped run reports the selected intersection and its partial coverage.
 
 | Observed transition | Interpretation when contracts are comparable |
 | --- | --- |
-| PASS -> FAIL | Functional regression; retain diagnostics, reproducer and before/after evidence. |
-| FAIL -> PASS | Improvement relative to the known baseline; confirm the oracle and exercised path. |
+| PASS -> FAIL, same compiler | Regression in the failed phase. Retain diagnostics, a reproducer, and before/after evidence. |
+| PASS -> FAIL, different reference compiler | Reference gap in the failed phase. Verify the oracle and the prerequisites. |
+| FAIL -> PASS | Improvement against the prior build or reference. Confirm the oracle and exercised phase. |
 | XFAIL -> XPASS | Unexpected success / expectation review. Apply the suite's strictness policy; do not silently rewrite the expectation or label it an ordinary PASS. |
 | PASS -> skip/not-run/error | Coverage loss or infrastructure gap; distinguish it from a proven compiler miscompilation. |
 | New / absent / changed case | Report added/newly covered, removed/renamed or incomparable cases explicitly; do not silently drop them from denominators. |
@@ -154,14 +161,26 @@ Open64-specific trace work retains .B, separate-process ir_b2a -st -src .T, sour
 
 The repository skill and downloadable ZIP contain SKILL.md and focused references for onboarding, suite integration/results, baselines and shared testing practice. The editable design and PDF are generated from the same content. Configure the deployed OpenCTI checkout/state, suite roots, compiler/worker profiles and evidence root. Keep site credentials outside the package.
 
-Use the coding agent's supported skill location. Current Codex documentation describes personal ~/.agents/skills and repository .agents/skills locations. Set opencti_root to your absolute OpenCTI checkout path. The following installation example is not executed by this guide.
+Install the complete skill folder in the location your coding agent scans. For Codex, use the personal ~/.agents/skills directory or the repository .agents/skills directory.
 
-```text
+**From a checkout.** Set opencti_root to the absolute path to your OpenCTI checkout.
+
+```sh
 opencti_root=/absolute/path/to/opencti
 mkdir -p "$HOME/.agents/skills"
 ln -s "$opencti_root/skills/opencti-compiler-testing" \
   "$HOME/.agents/skills/opencti-compiler-testing"
 ```
+
+**From the ZIP.** Download the [skill ZIP](https://raw.githubusercontent.com/open64-compiler/opencti/master/output/skills/opencti-compiler-testing.zip) and set skill_zip to its location. For a first install, extract the entire folder so SKILL.md and references stay together. For an update, review your existing skill before replacing it.
+
+```sh
+skill_zip="$HOME/Downloads/opencti-compiler-testing.zip"
+mkdir -p "$HOME/.agents/skills"
+unzip -n "$skill_zip" -d "$HOME/.agents/skills"
+```
+
+Users of the packaged laptop installation can get the ZIP and instructions from the [hosted compiler-testing guide](https://github.com/open64-compiler/opencti/blob/master/doc/guide/compiler-testing-standard.md).
 
 ### New-developer handoff
 

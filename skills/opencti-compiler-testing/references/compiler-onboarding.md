@@ -24,4 +24,4 @@ Input: a source checkout and build, or supplied compiler products, plus intended
 
 **4. Freeze and reuse.** Associate the verified profile with the exact build identity and evidence. Revalidate affected prerequisites when products, dependencies, options or targets change; reuse authenticated evidence only when its recorded inputs still match.
 
-Use the deployed worker contract. The OpenCTI CPU guide describes a compatible native Linux/amd64 Docker path and additional compiler prerequisites. A generic profile does not bypass those checks. An absent compiler/target adapter is an explicit integration gap.
+Choose a deployed worker and qualify one test first. The [dashboard quickstart](https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.md#test-your-own-compiler) covers Local Docker, Java dTM on ARM64, and a qualified local compile-only plan for a retained RISC-V case.
