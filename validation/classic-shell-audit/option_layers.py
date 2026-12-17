@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from collection_scripts import run_driver, verdict
 from generated_hooks import REGRESSION, regression_setup
+from tm_campaign_paths import run_with_options
 
 
 def write(path, content):
@@ -153,6 +154,48 @@ print encode_json($ENV{CC_OPTIONS});
     return "applied normalized bracket and dotted-test overrides, respected historical exact keys and kept neighbors separate"
 
 
+def colliding_scoped_names(root, home):
+    dashed, underscored = "paired-one", "paired_one"
+    unit = regression_setup(root, (dashed, underscored))
+    source = unit / "Src"
+    for name, choice in ((dashed, 7), (underscored, 8)):
+        write(source / f"{name}.c",
+              f'#include <stdio.h>\n#if CASE_FLAG != {choice}\n#error wrong case option\n#endif\n'
+              'int main(void) { puts("ran test"); return 0; }\n')
+    dash_options = write(source / f"{dashed}.tmconfig", "CC_OPTIONS=-DCASE_FLAG=7\n")
+    override = {"Regression_GeneratedHooks_paired_one_CC_OPTIONS": "-DCASE_FLAG=8"}
+
+    def assert_case(work, name, flag):
+        assert verdict(work, REGRESSION, name) == "SuccessExec"
+        environment = (work / REGRESSION / f"{name}.env").read_text()
+        assert f'export CC_OPTIONS="-DCASE_FLAG={flag}"' in environment, environment
+
+    work, log = run_driver(root, home, REGRESSION, "both", overrides=override)
+    assert "TOTAL TESTS=2,  PASS=2,  FAIL=0" in log, log
+    assert_case(work, dashed, 7)
+    assert_case(work, underscored, 8)
+
+    selected, log = run_driver(root, home, REGRESSION, "selected", overrides={
+        **override, "TESTS": f"{dashed}.c",
+    })
+    assert "TOTAL TESTS=1,  PASS=1,  FAIL=0" in log, log
+    assert (selected / "TMmsgs/enumfile.1").read_text() == f"{REGRESSION}/{dashed}.c\n"
+    assert_case(selected, dashed, 7)
+
+    # A literal override for the dashed basename still takes precedence over
+    # its case file, even when both names belong to the same normalized key.
+    dash_options.write_text("CC_OPTIONS=-DCASE_FLAG=9\n")
+    explicit, explicit_log = root / "exact", root / "exact.log"
+    result = run_with_options(
+        root, home, root / "both.opt", explicit, explicit_log,
+        "-x", "Regression_GeneratedHooks_paired-one_CC_OPTIONS=-DCASE_FLAG=7",
+    )
+    assert result.returncode == 0 and "TOTAL TESTS=2,  PASS=2,  FAIL=0" in explicit_log.read_text(), result
+    assert_case(explicit, dashed, 7)
+    assert_case(explicit, underscored, 8)
+    return "kept independent GCC flags for dashed and underscored cases in full, filtered, and literal-override runs"
+
+
 def iteration_options(root, home):
     unit = root / "groups/Regression/Fixture"
     write(unit / "Src/pair.tmconfig",
@@ -198,7 +241,7 @@ print encode_json([@ENV{qw(CC_OPTIONS CXX_OPTIONS OPT_LEVEL DATA_MODE)}]);
 
 CHECKS = (
     conditional_options, failed_preprocessing, literal_assignments, pattern_options,
-    multi_source_enumeration, scoped_names, iteration_options,
+    multi_source_enumeration, scoped_names, colliding_scoped_names, iteration_options,
 )
 
 

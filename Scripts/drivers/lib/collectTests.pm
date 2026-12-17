@@ -43,7 +43,8 @@ use openFile;
 # 
 # Subroutine: collectTests
 #
-# Usage: my %testhash = collectTests($unit, $srcdir);
+# Usage: my %testhash = collectTests($unit, $srcdir, \@discovered);
+# The optional third argument receives the test names before filtering.
 #
 # This function collects all of the individual tests in a specified
 # unit source directory. It uses a combination of the LANG_TYPE
@@ -55,6 +56,7 @@ use openFile;
 sub collectTests {
   my $unit = shift;
   my $dir = shift;
+  my $discovered = shift;
   
   if (!defined($dir) || $dir eq "") { 
     error("collectTests: bad directory parameter");
@@ -143,6 +145,7 @@ sub collectTests {
   }
 
   close DIR;
+  @$discovered = keys %testhash if defined $discovered;
 
   # If TESTS is set, delete anything in the hashtable that is *not* in TESTS.
 

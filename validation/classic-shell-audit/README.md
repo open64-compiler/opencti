@@ -533,8 +533,10 @@ invalid TMUnits entries leave the existing summary intact.
 Use the [Classic result reporting container setup](#classic-result-reporting)
 with `-B /src/validation/classic-shell-audit/option_layers.py --classic-home /opt/cti`
 as the final arguments. The fixture runs the existing `/opt/cti/bin/filepp`.
-The seven cases cover literal preprocessor arguments, failed preprocessing,
+The eight cases cover literal preprocessor arguments, failed preprocessing,
 assignment parsing, per-test pattern selection, explicit multi-source cases,
-scoped environment names, and per-iteration options. The fixture executes
-two local GCC campaigns and rebuilds a saved compile recipe from a copy.
+scoped environment names, normalized-key collisions, and per-iteration options.
+The GCC collision fixture checks full and filtered runs and a literal override
+for the dashed case. The multi-source fixture rebuilds a saved compile recipe
+from a copy.
 [ARM64 observations](option-layers-arm64.json)

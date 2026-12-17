@@ -119,7 +119,8 @@ sub regressionDriver {
   #
   # Collect list of tests to process
   #
-  my %test_hash = collectTests($this_unit, $unit_src_dir);
+  my @discovered;
+  my %test_hash = collectTests($this_unit, $unit_src_dir, \@discovered);
   my @test_list = keys %test_hash;
   my $ntests = scalar @test_list;
 
@@ -134,13 +135,14 @@ sub regressionDriver {
     #
     # Main loop over all tests
     #
+    my $shared = sharedTestOptionComponents(\@discovered);
     my $test;
     for $test (@test_list) {
       verbose("regressionDriver.pm: processing test $test");
       $test_name = $test;
       saveTestName($test_name);
       my @source_list = @{$test_hash{$test}};
-      processTest($test, @source_list);
+      processTest($test, $shared, @source_list);
     }
     $test_name = "";
     saveTestName($test_name);
@@ -954,6 +956,7 @@ CROSS_TRANSFER
 #
 sub processTest {
   my $test = shift;
+  my $shared = shift;
   my @test_list = @_;
 
   # Issue a warning if we can't find all source files.
@@ -980,7 +983,7 @@ sub processTest {
   # Customize options for the test before deriving its KEEP settings.
   #
   my %save_env = %ENV;
-  customizeOptions($this_unit, $test, 0);
+  customizeOptions($this_unit, $test, 0, $shared);
 
   my $do_triage = doTriage();
   $ENV{"HP_BE_DEBUG"} = "KEEP=$testbase.keep:NOCOPY" if $do_triage;
@@ -1052,7 +1055,7 @@ sub processTest {
     if (! $single_iter) {
       unCustomizeOptions(\%save_env);
       $ENV{"ITERATION"} = "$i";
-      customizeOptions($this_unit, $test, 0);
+      customizeOptions($this_unit, $test, 0, $shared);
       $iterdesc = " (iteration $i)";
       $itertag = ".iter_$i";
     }

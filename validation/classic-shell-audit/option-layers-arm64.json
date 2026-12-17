@@ -1,4 +1,5 @@
 {
+  "colliding_scoped_names": "kept independent GCC flags for dashed and underscored cases in full, filtered, and literal-override runs",
   "conditional_options": "preprocessed application options through literal installation and suite paths with the original include lookup",
   "failed_preprocessing": "all three configuration consumers discarded records from a preprocessor that exited nonzero",
   "iteration_options": "carried scoped iteration overrides and pre/post additions to the leaf, with empty overrides and resolved qualifiers",

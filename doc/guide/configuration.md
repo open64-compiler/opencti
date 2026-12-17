@@ -51,7 +51,7 @@ Level-specific environment names join path components with underscores. For exam
 export Regression_apo_OPT_LEVEL=2
 ```
 
-Use underscores for punctuation in group, unit, and test names. A normalized test override takes precedence when a historical literal test override is also present. At the same level, scoped environment values take precedence over the corresponding file assignments.
+Use underscores for punctuation in group, unit, and test names. A unique normalized test override takes precedence over a historical literal test override. If two test basenames in one unit normalize to the same key, each uses its exact basename for scoped overrides. This also applies when running a subset of the unit. At the same level, scoped environment values take precedence over the corresponding file assignments.
 
 `EXTRA_PRE_NAME` and `EXTRA_POST_NAME` add text before and after an option. For multi-iteration tests, `NAME_ITERATION_N` and the corresponding pre/post additions carry through the group and unit levels. An explicit empty iteration setting clears the base value before additions. `NAME_QUALIFIERS` and `NAME_XQUALIFIERS` append the final values of the named options, with a dot for the first form and directly for the second.
 

@@ -32,7 +32,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&customizeOptions &unCustomizeOptions);
+@EXPORT = qw(&customizeOptions &unCustomizeOptions &sharedTestOptionComponents);
 $VERSION = "1.00";
 
 use FindBin;
@@ -418,9 +418,29 @@ sub customizeForLevel {
   }
 }
 
+sub normalizeOptionComponent {
+  my ($name) = @_;
+  $name =~ s/[^A-Za-z0-9_]/_/g;
+  return $name;
+}
+
+# A normalized key is an alias only when it identifies one test basename.
+# Use the discovered unit membership before any run selection is applied.
+sub sharedTestOptionComponents {
+  my ($tests) = @_;
+  my (%first, %shared);
+  for my $test (@$tests) {
+    my $name = chopSrcExtension($test);
+    my $component = normalizeOptionComponent($name);
+    $first{$component} //= $name;
+    $shared{$component} = 1 if $first{$component} ne $name;
+  }
+  return \%shared;
+}
+
 # Subroutine: customizeOptions
 #
-# Usage: customizeOptions($groupandunit, $test)     # for test in unit
+# Usage: customizeOptions($groupandunit, $test, 0, $shared) # for test in unit
 #        customizeOptions($groupandunit, "", $nonleaf) # for unit
 #
 # Customizes options for a particular unit or test. First parameter
@@ -439,6 +459,7 @@ sub customizeOptions
   my $groupandunit = shift;
   my $test = shift;
   my $nonleaf = shift;
+  my $shared = shift;
 
   my %tco_hash = readTestLevelCustomizableOptions();
 
@@ -453,10 +474,7 @@ sub customizeOptions
     #
     for $comp (@components) {
       $path = (($path eq "") ? $comp : "${path}/$comp");
-      my $ecomp = $comp;
- 
-      # Replace all but the alphanumerics with "_" char #
-      $ecomp =~ s/[^A-Za-z0-9_]/_/g;
+      my $ecomp = normalizeOptionComponent($comp);
       $epath = (($epath eq "") ? $ecomp : "${epath}_$ecomp");
       my $leaf = 0;
       if (! $nonleaf && ($path eq $groupandunit)) {
@@ -478,13 +496,11 @@ sub customizeOptions
     my $testname = chopSrcExtension($test);
     for $comp (@components) {
       $path = (($path eq "") ? $comp : "${path}/$comp");
-      my $ecomp = $comp;
-      # Replace all but the alphanumerics with "_" char #
-      $ecomp =~ s/[^A-Za-z0-9_]/_/g;
+      my $ecomp = normalizeOptionComponent($comp);
       $epath = (($epath eq "") ? $ecomp : "${epath}_$ecomp");
     }
-    my $test_component = $testname;
-    $test_component =~ s/[^A-Za-z0-9_]/_/g;
+    my $test_component = normalizeOptionComponent($testname);
+    $test_component = $testname if defined($shared) && $shared->{$test_component};
     my $legacy_path = $test_component ne $testname ? "${epath}_${testname}" : undef;
     customizeForLevel($path, $testname, "${epath}_${test_component}", \%tco_hash, 1, $legacy_path);
   }
