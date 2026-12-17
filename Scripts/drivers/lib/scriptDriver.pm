@@ -216,7 +216,8 @@ sub processTest {
   # to everything in the dir, otherwise we pick up only the test
   # itself plus whatever is mentioned in TEST_AUXFILES.
   #
-  if (-d "$unit_src_dir/$test") {
+  my $directory_test = -d "$unit_src_dir/$test";
+  if ($directory_test) {
     CTI::treelink("$unit_src_dir/$test", "$unit_work_dir/$testbase");
   } else {
     my @file_list = "$test";
@@ -312,7 +313,7 @@ sub processTest {
   # (keep_dir is created only for triaging by setting HP_BE_DEBUG=KEEP)
   #
   my $keep_dir = getHpBeDebugKeepDir();
-  fixTriageKeepDirectory($keep_dir, $this_unit, $testbase) if $keep_dir;
+  fixTriageKeepDirectory($keep_dir, $this_unit, $testbase, $directory_test ? $test : undef) if $keep_dir;
 
   #
   # Remove TESTNAME settings.
@@ -330,7 +331,7 @@ sub processTest {
     #
     # Relocate everything in test dir to the parent. 
     #
-    if (-d "$unit_src_dir/$test") {
+    if ($directory_test) {
       #
       # If the original test was a directory, then just rename
       # the subdir (if needed).

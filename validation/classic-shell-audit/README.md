@@ -498,3 +498,17 @@ that produced numeric output. It also checks the order and exit status of
 literal post-processing hooks and verifies that message preparation,
 retention, and cleanup apply to the selected work root.
 [ARM64 observations](tm-campaign-paths-arm64.json)
+
+## Classic triage KEEP paths
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+with `-B /src/validation/classic-shell-audit/triage_keep_paths.py --classic-home /opt/cti`
+as the final arguments.
+
+The fixture qualifies unit-local application triage, case-local regression
+triage, and an explicit external KEEP path with spaces, brackets, quotes,
+escaped dollar signs, and an unescaped directory reference. It checks that passing cleanup preserves
+a neighboring KEEP directory, failing cleanup keeps visible and hidden symlink payloads, and
+a directory-script build log follows the case into its saved directory.
+The application, regression, and directory-script scenarios replay from
+isolated copies. [ARM64 observations](triage-keep-paths-arm64.json)

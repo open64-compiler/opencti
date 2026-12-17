@@ -1,0 +1,9 @@
+{
+  "application_options": "unit-configured TRIAGE captured KEEP and replayed the application mismatch from a copy",
+  "directory_script": "recorded the renamed saved directory and replayed its invoker from a copy",
+  "explicit_keep": "preserved quotes, spaces, and escaped dollars while resolving the unescaped directory variable",
+  "failure_cleanup": "pruned regenerable files while preserving build inputs and visible and hidden symlink payloads",
+  "passing_cleanup": "removed only the passing application's exact automatic KEEP directory",
+  "platform": "Linux/aarch64",
+  "regression_options": "test-configured TRIAGE captured only the selected case and replayed from a copy"
+}
