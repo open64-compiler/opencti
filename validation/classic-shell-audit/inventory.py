@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEANUP = {"bin/CTItmpclean.sh", "Scripts/utils/cleanupFlowCollectHook.sh",
-           "Scripts/utils/removeDotOsHook.sh", "Scripts/utils/gzipAllDotSHook.sh",
+           "Scripts/utils/removeDotOsHook.sh",
            "Scripts/utils/gzipSomeFiles.sh"}
 LAUNCHERS = {"bin/inview.sh", "dtm/bin/inview.sh", "dtm/bin/osarch_exec.sh",
              "dtm/bin/rsh.sh", "Scripts/drivers/legacyTmUnitDriver.sh",
@@ -52,8 +52,6 @@ def family(name):
         return "1-host-or-workspace-cleanup"
     if name in LAUNCHERS:
         return "1-worker-launch"
-    if name == "bin/ping_machines.sh":
-        return "2-classic-machine-selection"
     if name == "validation/h20-pilot/run-cti-test.sh":
         return "2-released-python-launcher"
     if name.startswith(("bin/www/", "www/cgi-bin/")):

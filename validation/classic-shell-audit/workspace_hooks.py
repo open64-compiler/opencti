@@ -15,7 +15,6 @@ HOOKS = ROOT / "Scripts/utils"
 FLOW = "cleanupFlowCollectHook.sh"
 OBJECTS = "removeDotOsHook.sh"
 GZIP = "gzipSomeFiles.sh"
-ALIAS = "gzipAllDotSHook.sh"
 
 
 def tree(folder):
@@ -81,7 +80,7 @@ def failed_or_unknown(base):
         if name == "partial":
             Path(env["CTI_MSGS_FILE"]).with_name("enumfile.1").write_bytes(b"Perf/case/a\nPerf/case/b\n")
         before = tree(unit)
-        for hook in (FLOW, OBJECTS, GZIP, ALIAS):
+        for hook in (FLOW, OBJECTS, GZIP):
             invoke(hook, unit, env)
             assert tree(unit) == before, (name, hook)
     unit, env = fixture(base / "linked-verdict", None, b"Perf/case SuccessExec\n")
@@ -114,7 +113,7 @@ def scheduler_cancellation(base):
             messages = local_messages
         files(messages, {"dtm_cancel.1": b"Perf/case\n", "enumfile.1": b"Perf/case\n"})
         before, saved_before = tree(unit), tree(messages)
-        for hook in (FLOW, OBJECTS, GZIP, ALIAS):
+        for hook in (FLOW, OBJECTS, GZIP):
             invoke(hook, unit, env)
             assert tree(unit) == before and tree(messages) == saved_before, (separate, hook)
 
@@ -132,7 +131,7 @@ def saved_enumeration(base):
         if kind == "local-subset":
             Path(env["CTI_MSGS_FILE"]).with_name("enumfile.1").write_bytes(b"Perf/case/passed.c\n")
         before = tree(unit)
-        for hook in (FLOW, OBJECTS, GZIP, ALIAS):
+        for hook in (FLOW, OBJECTS, GZIP):
             invoke(hook, unit, env)
             assert tree(unit) == before, (kind, hook)
 
@@ -142,7 +141,7 @@ def saved_enumeration(base):
     files(saved / "TMmsgs", {"enumfile.1": expected, "dtm_cancel.2": b"Perf/another-case\n"})
     saved_before = tree(saved)
     invoke(OBJECTS, unit, env)
-    invoke(ALIAS, unit, env)
+    invoke(GZIP, unit, env)
     invoke(FLOW, unit, env)
     assert not (unit / "run/compiler output.o").exists()
     assert gzip.decompress((unit / "all.s.gz").read_bytes()) == b"assembly\n"
@@ -219,23 +218,22 @@ def objects(base):
 
 
 def compression(base):
-    for hook in (GZIP, ALIAS):
-        unit, env = fixture(base / hook, None, b"Perf/case/a SuccessExec\nPerf/case/b SuccessExec\n")
-        Path(env["CTI_MSGS_FILE"]).with_name("enumfile.1").write_bytes(b"Perf/case/a\nPerf/case/b\n")
-        source = unit / "all.s"
-        source.chmod(0o640)
-        os.utime(source, (1600000000, 1600000000))
-        invoke(hook, unit, env)
-        assert not source.exists() and not (unit / "all.list").exists()
-        compressed = unit / "all.s.gz"
-        assert gzip.decompress(compressed.read_bytes()) == b"assembly\n"
-        assert gzip.decompress((unit / "all.list.gz").read_bytes()) == b"listing\n"
-        assert stat.S_IMODE(compressed.stat().st_mode) == 0o640 and compressed.stat().st_mtime == 1600000000
-        assert (unit / "comp.err").read_bytes() == b"compiler diagnostics\n"
-        assert (unit / "run/core").read_bytes() == b"crash evidence\n"
-        retained = tree(unit)
-        invoke(hook, unit, env)
-        assert tree(unit) == retained
+    unit, env = fixture(base / "pass", None, b"Perf/case/a SuccessExec\nPerf/case/b SuccessExec\n")
+    Path(env["CTI_MSGS_FILE"]).with_name("enumfile.1").write_bytes(b"Perf/case/a\nPerf/case/b\n")
+    source = unit / "all.s"
+    source.chmod(0o640)
+    os.utime(source, (1600000000, 1600000000))
+    invoke(GZIP, unit, env)
+    assert not source.exists() and not (unit / "all.list").exists()
+    compressed = unit / "all.s.gz"
+    assert gzip.decompress(compressed.read_bytes()) == b"assembly\n"
+    assert gzip.decompress((unit / "all.list.gz").read_bytes()) == b"listing\n"
+    assert stat.S_IMODE(compressed.stat().st_mode) == 0o640 and compressed.stat().st_mtime == 1600000000
+    assert (unit / "comp.err").read_bytes() == b"compiler diagnostics\n"
+    assert (unit / "run/core").read_bytes() == b"crash evidence\n"
+    retained = tree(unit)
+    invoke(GZIP, unit, env)
+    assert tree(unit) == retained
 
     outside = files(base / "retained", {"all.s": b"retained source\n", "all.list": b"retained listing\n",
                                         "output.gz": b"existing evidence\n"})
@@ -255,7 +253,7 @@ def compression(base):
 
     unit, env = fixture(base / "manual")
     output = Path(env["CTI_MSGS_FILE"]).with_name("run.1.Post")
-    result = subprocess.run([HOOKS / ALIAS, "Perf/case", unit, output],
+    result = subprocess.run([HOOKS / GZIP, "Perf/case", unit, output],
                             env={key: value for key, value in env.items() if key not in {"TEST_WORK_DIR", "CTI_MSGS_FILE"}},
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0 and gzip.decompress((unit / "all.s.gz").read_bytes()) == b"assembly\n", result

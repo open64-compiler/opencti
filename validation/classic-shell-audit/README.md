@@ -1,6 +1,6 @@
 # Classic shell audit verification
 
-Run the Python operator parity suite on loopback and disposable results stores. It checks the Classic selector's status codes, finite candidate traversal, busy fallback, and its portable shell entry point.
+Run the Python operator parity suite on loopback and disposable results stores. It checks the Classic selector's status codes, finite candidate traversal, busy fallback, and the documented direct Python command.
 
 ```sh
 python3 -B validation/python-operator-tools/check.py
@@ -601,5 +601,5 @@ the stock compiler extension map and all languages. Omitting
 all six cases. The shipped Classic Add tests command sent both a source
 and a master to an offline mock SVN client with the old ClearCase wrapper
 absent. The B13 fixture checks both retired paths and the retained compatibility
-sources. Deployment checks use the
+sources. The gzip and selector retirement checks compare the archived alias and\nwrapper against their canonical replacements in disposable campaign workspaces\nand on loopback TCP fixtures. Deployment checks use the
 [closeout handoff](../../doc/audits/classic-shell-audit.md#site-handoff-and-rollback).
