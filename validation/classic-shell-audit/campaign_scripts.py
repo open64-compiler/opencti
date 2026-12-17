@@ -106,7 +106,7 @@ def perf_campaign(root):
             # The real-hardware test/train caller prepares an empty marker before
             # invoking the local run wrapper.
             (work / "compare.results").touch()
-        result = validate(work, f"SPECIN={dataset}", f"SPECOUT={dataset}") if dataset != "ref" else validate(work)
+        result = validate(work, f"SPECIN={dataset}") if dataset != "ref" else validate(work)
         assert result.returncode == 0, (dataset, result)
         assert (work / "compare.results").read_bytes() == b""
         assert (work / "run/00000001/ex1.out").read_bytes() == (src / f"data/{dataset}/output/ex1.out").read_bytes()
@@ -174,13 +174,46 @@ def classic_perf_driver(root, home):
     user_home = root / "home"
     user_home.mkdir()
     env = {**os.environ, "CTI_HOME": str(home), "HOME": str(user_home)}
-    outcome = run(["/usr/bin/perl", home / "bin/TM.pl", "-nod", "-nomail", "-f", optfile,
-                   "-w", root / "work", "-l", root / "perf.log", "run"], root, env)
-    unit = root / "work/Perf/ex1"
-    result = unit / "ex1.result"
-    assert outcome.returncode == 0 and result.is_file() and result.read_text().strip() == "SuccessExec", outcome
-    assert (unit / "run/00000001/ex1.out").read_bytes() == (groups / "Perf/ex1/Src/data/ref/output/ex1.out").read_bytes()
-    return "SuccessExec"
+    for prefix in ("", "Perf_", "Perf_ex1_"):
+        env.pop(prefix + "SPECIN", None)
+        env.pop(prefix + "SPECOUT", None)
+    data = groups / "Perf/ex1/Src/data"
+
+    outcomes = {}
+    for case, input_override, output_override in (
+        ("default_ref", None, None),
+        ("test_input_only", "test", None),
+        ("train_input_only", "train", None),
+        ("test_explicit_train_output", "test", "train"),
+        ("train_explicit_test_output", "train", "test"),
+    ):
+        work = root / case
+        options = []
+        if input_override:
+            options.extend(("-x", f"Perf_ex1_SPECIN={input_override}"))
+        if output_override:
+            options.extend(("-x", f"Perf_ex1_SPECOUT={output_override}"))
+        outcome = run(["/usr/bin/perl", home / "bin/TM.pl", "-nod", "-nomail", "-f", optfile,
+                       "-w", work, "-l", root / f"{case}.log", *options, "run"], root, env)
+        unit = work / "Perf/ex1"
+        result = unit / "ex1.result"
+        assert outcome.returncode == 0 and result.is_file(), (case, outcome)
+        observed = result.read_text().strip()
+        verdict = "DiffPgmOut" if output_override else "SuccessExec"
+        report = (unit / "compare.results").read_bytes()
+        assert observed == verdict, (case, observed, report)
+
+        input_data = input_override or "ref"
+        expected_output = (data / input_data / "output/ex1.out").read_bytes()
+        assert (unit / "run/00000001/ex1.out").read_bytes() == expected_output, case
+        if output_override:
+            output_master = (data / output_override / "output/ex1.out").read_bytes().rstrip(b"\n")
+            assert b"> " + output_master + b"\n" in report, (case, report)
+            assert (unit / f"run.{input_data}.{output_override}.sh").is_file(), case
+        else:
+            assert report == b"" and (unit / f"run.{input_data}.sh").is_file(), (case, report)
+        outcomes[case] = observed
+    return outcomes
 
 
 def main():

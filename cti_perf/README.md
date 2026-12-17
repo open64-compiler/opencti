@@ -22,8 +22,10 @@ The shipped `Perf/ex1` unit selects `Makefile.perf`. Its local `validate`
 target builds `ex1.cc` and saves a replayable shell recipe for the
 selected input and output datasets. Set `UNITSRCPATH` to the absolute
 path of the unit's `Src` directory. `SPECIN` defaults to `ref`, and
-`SPECOUT` defaults to the input selection. A separate output selection
-uses its own master and its own saved recipe.
+`SPECOUT` defaults to the input selection. The shipped Classic options
+leave `SPECOUT` unset so an input-only override still uses that dataset's
+master. An explicit output selection uses its own master and its own
+saved recipe.
 
 Run validation in a fresh work directory. A pass creates an empty
 `compare.results` file. An output difference produces a nonempty

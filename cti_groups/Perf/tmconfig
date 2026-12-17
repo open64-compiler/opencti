@@ -16,7 +16,6 @@ UNIT_DRIVER=application.pl
 #
 MAKEWRAPPER=Makefile.perf
 #
-# Default input set
+# Default input set. Leave SPECOUT unset to compare against the selected input set.
 #
 SPECIN=ref
-SPECOUT=ref

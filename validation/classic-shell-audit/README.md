@@ -80,4 +80,6 @@ reopens recipes for the three recorded datasets, and checks explicit
 and prior-workspace preservation. Use the existing offline ARM64
 Docker command with `campaign_scripts.py --classic-home /opt/cti`
 as the Python entry point arguments to also verify the reference case
-through the configured Classic application driver. [ARM64 observations](campaign-scripts-arm64.json) · [macOS observations](campaign-scripts-macos.json)
+through the configured Classic application driver. The driver checks
+cover input-only overrides for both `test` and `train` and explicit
+overrides that intentionally select the other dataset's master. [ARM64 observations](campaign-scripts-arm64.json) · [macOS observations](campaign-scripts-macos.json)

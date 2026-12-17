@@ -15,5 +15,11 @@
     "missing_master": "failed and kept output",
     "generation_failure": "failed without publishing a partial recipe"
   },
-  "perf_ex1_classic_driver": "SuccessExec"
+  "perf_ex1_classic_driver": {
+    "default_ref": "SuccessExec",
+    "test_input_only": "SuccessExec",
+    "train_input_only": "SuccessExec",
+    "test_explicit_train_output": "DiffPgmOut",
+    "train_explicit_test_output": "DiffPgmOut"
+  }
 }
