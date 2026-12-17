@@ -594,10 +594,12 @@ tail -n +2 doc/audits/classic-shell-disposition.tsv | cut -f1 | LC_ALL=C sort > 
 diff -u "$lab/tracked" "$lab/disposition"
 ```
 
-The retirement candidate check copied the shipped `Regression/lno` unit to a
+The retirement check copied the shipped `Regression/lno` unit to a
 disposable ARM64 workspace and ran the Classic `collectTests` reader twice with
 the stock compiler extension map and all languages. Omitting
 `Src/struct_split_regression.sh` produced identical case-to-source mappings for
-all six cases. The old web check-in wrapper was evaluated by tracing the
-shipped Add tests code and the B13 fixture. Deployment checks use the
+all six cases. The shipped Classic Add tests command sent both a source
+and a master to an offline mock SVN client with the old ClearCase wrapper
+absent. The B13 fixture checks both retired paths and the retained compatibility
+sources. Deployment checks use the
 [closeout handoff](../../doc/audits/classic-shell-audit.md#site-handoff-and-rollback).
