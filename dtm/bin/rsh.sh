@@ -20,13 +20,30 @@
 # MA  02110-1301, USA.
 #
 # ====================================================================
-set -u
-
-HOST=$1
+if [ "$#" -lt 2 ]; then
+   printf 'Usage: rsh.sh host command [argument ...]\n' >&2
+   exit 2
+fi
+host=$1
 shift
+case "$host" in
+   ''|-*|*[!a-zA-Z0-9_.@:%-]*)
+      printf 'rsh.sh: invalid SSH destination: %s\n' "$host" >&2
+      exit 2 ;;
+esac
+if [ -z "$1" ]; then
+   printf 'rsh.sh: command is empty\n' >&2
+   exit 2
+fi
 
-/usr/bin/ssh $HOST -n "$*"
-RET=$?
-
-exit $RET 
-
+# OpenSSH sends one command line to the worker's login shell.
+command_line=exec
+for argument do
+   command_line="$command_line '"
+   while [ "${argument#*\'}" != "$argument" ]; do
+      command_line=$command_line${argument%%\'*}"'\\''"
+      argument=${argument#*\'}
+   done
+   command_line=$command_line$argument"'"
+done
+exec "${CTI_SSH:-ssh}" -n -- "$host" "$command_line"

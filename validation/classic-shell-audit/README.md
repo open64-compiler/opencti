@@ -28,3 +28,17 @@ docker run --rm --pull=never --network none --read-only \
 The launcher checks use a disposable command with spaces in its path, a mock ClearCase client that runs the quoted command through `/bin/sh`, and a dummy driver reached through the Classic schedule command. The load-daemon checks invoke a copied dispatcher through a `loadd` symlink and exercise zero and empty arguments, exit status, missing and non-executable variants, and simulated HP-UX mapping. The [ARM64 observations](arm64-results.json) record these checks. These fixtures use neither a ClearCase server nor a running load daemon.
 
 The [audit](../../doc/audits/classic-shell-audit.md) gives the cutover priorities. The [inventory](../../doc/audits/classic-shell-inventory.tsv) combines the Linux checks with the macOS interpreter checks and source references. Syntax checks do not execute the audited scripts.
+
+## Classic SSH and real-hardware recipes
+
+Run the mock-worker scenarios in the same container. The test invokes the current SSH wrapper, generates and executes the saved performance recipe, uses the checked-in Perf/ex1 run and comparison helpers, and exercises the Classic Perl limiter. Its SSH, copy, and lock-service executables are local stubs. The mock maps worker operations to a private directory and records calls and lock state there.
+
+~~~sh
+docker run --rm --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,mode=1777 --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$(pwd -P),target=/src,readonly" \
+  --entrypoint /usr/bin/python3 opencti:phase0-legacy-ft01-ft03 \
+  -B /src/validation/classic-shell-audit/remote_recipes.py
+~~~
+
+The [ARM64 results](remote-recipes-arm64.json) cover literal arguments, parallel copies and comparison, lock denial and bypass, directory collisions, interrupted staging, nonzero benchmarks, retained worker evidence, and failed cleanup and lock release. The lock-race cases send `SIGTERM` to the isolated recipe process group during a grant and during a denial. They verify one release after a grant and no worker staging in either case. The abort case terminates the benchmark with `SIGABRT` and checks the local stdout, stderr and timing files, the synthetic crash artifact on the worker, and lock release. The HP-UX scenario exercises the alternate command shape with local stubs in Linux. A live Classic host, SSH/SCP authentication, and the real scheduler lock service need separate site checks.
