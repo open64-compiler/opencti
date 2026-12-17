@@ -34,7 +34,7 @@ use Sys::Hostname;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use readTmConfigFile;
-use getEnvVar;
+use getEnvVar ();
 use cti_error;
 
 ##################################################################################
@@ -55,7 +55,7 @@ sub readTestResultTypes
   # to prevent reread and to speed up
   return if (%resultTypes);
  
-  my $res = getEnvVar("CTI_HOME") . "/conf/TestResultTypes.conf";
+  my $res = getEnvVar::getEnvVar("CTI_HOME") . "/conf/TestResultTypes.conf";
 
   local(*FILE);
   open (FILE, "<$res") or cti_error::error("readTestResultTypes: can't open $res");
@@ -147,7 +147,7 @@ sub recordUnitResult
   }
 
   # write the unit test result string to the messages file.
-  my $file = getRequiredEnvVar("CTI_MSGS_FILE");
+  my $file = getEnvVar::getRequiredEnvVar("CTI_MSGS_FILE");
   local (*FILE);
   open (FILE, ">$file") or cti_error::error("recordUnitResult: can't open $file");
   print FILE "UNIT $unit $res\n";

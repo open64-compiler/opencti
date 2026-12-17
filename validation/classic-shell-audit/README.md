@@ -462,3 +462,19 @@ fixture uses `saved[1]` and `saved1` to check that only the selected work
 root gets shared debugger permissions. It checks the legacy core mode,
 group directory access, and the modes of an archived core and a linked
 core target. [ARM64 observations](source-workspace-paths-arm64.json)
+
+## Classic meta-driver workspace
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+with `-B /src/validation/classic-shell-audit/meta_workspace.py --classic-home /opt/cti`
+as the final arguments.
+
+The fixture runs both Classic driver debug launchers twice from copied
+recipes. It verifies exact environment bytes, independent workspaces, and
+the original campaign result. A separate empty-unit run writes its
+enumeration marker to the literal work root and leaves a matching
+neighbor's enumeration alone. The two scratch scenarios check
+`TMmsgs` and unit artifacts independently, then reopen the failure in a
+copy. The disk-pressure scenario uses the Classic copy fault flag and
+checks both the published evidence and the retained worker scratch.
+[ARM64 observations](meta-workspace-arm64.json)

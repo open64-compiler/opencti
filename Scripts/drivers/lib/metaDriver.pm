@@ -32,6 +32,8 @@ use File::Basename;
 use Getopt::Long;
 use FindBin;
 use File::Path;
+use File::Spec;
+use File::Temp qw(tempfile);
 
 use lib "$FindBin::Bin/lib";
 use cti_error;
@@ -112,61 +114,50 @@ sub execute_run_hooks {
 }
 
 #
-# helper for implementing driver debugging
-#
-sub dump_driver_debug {
-  my $tag = shift;
-  my $dpath = shift;
-  my $douidarg = shift;
-
-  #
-  # Derive parent of unit dir. We don't want to actually dump anything 
-  # in the unit dir itself.
-  #
-  my $uparent_dir = dirname("${testWorkDir}/${theUnit}");
-  chdir $uparent_dir or 
-      error("can't change to dir $uparent_dir");
-  my $here = "${uparent_dir}";
-  my $unit = basename($theUnit);
-
-  #
-  # Prior to saving the environment, we munge the setting for the
-  # cumulative messages file, since by the time we run the debugdriver
-  # script, the file will have been deleted by TM.
-  #
-  my $cmsg_save = $ENV{"CTI_MSGS_FILE"};
-  $ENV{"CTI_MSGS_FILE"} = "${here}/${unit}.cmsgs";
-
-  # Save environment. This has to be all the environment, not the
-  # pruned version that we source into the generated *.sh scripts.
-  # Also, this environment has to reflect options customization
-  # up to this point.
-  unlink("./${unit}.env");
-  local(*OUT);
-  open (OUT, "> ./${unit}.env") or 
-      error("can't write to $uparent_dir/${unit}.env");
-  my $e;
-  for $e (keys %ENV) {
-    my $v = $ENV{ $e };
-    print OUT "export ${e}=\"${v}\"\n";
+# Publish the launcher and the private environment without writing through
+# an existing saved file or leaving an incomplete recipe at its final name.
+sub write_debug_file {
+  my ($path, $mode, $contents) = @_;
+  my ($out, $temporary) = tempfile(".cti-debug-file.XXXXXX", DIR => dirname($path));
+  my $written = print {$out} $contents;
+  my $closed = close($out);
+  unless ($written && $closed && chmod($mode, $temporary) && rename($temporary, $path)) {
+    my $reason = $!;
+    unlink($temporary);
+    error("cannot publish debug file $path: $reason");
   }
-  close OUT;
-  chmod 0555, ("./${unit}.env");
+}
 
-  # Write script to invoke driver properly
-  my $uidstring = ($douidarg ? " -uid $uId" : "");
-  local(*F);
-  my $p = "debug${tag}driver.${unit}.sh";
-  open(F, "> $p") or
-      error("can't write ./$p in group work dir");
-  print F "\#!/bin/sh\n";
-  print F ". ./${unit}.env\n";
-  print F "rm -rf $unit\n";
-  print F "mkdir $unit\n";
-  print F "exec $dpath -unit $theUnit${uidstring}";
-  print F "\n";
-  close(F);
-  chmod 0775, ("./$p");
+sub dump_driver_debug {
+  my ($tag, $driver, $include_uid) = @_;
+  my $parent = dirname("$testWorkDir/$theUnit");
+  my $unit = basename($theUnit);
+  my $env = "$unit.env";
+
+  # Keep shell-compatible environment names and serialize their exact values.
+  my $contents = join "", map { "export $_=" . shell_literal($ENV{$_}) . "\n" }
+                     grep { /\A[A-Za-z_][A-Za-z0-9_]*\z/ } sort keys %ENV;
+  write_debug_file("$parent/$env", 0600, $contents);
+
+  my @command = (File::Spec->rel2abs($driver), "-unit", $theUnit);
+  push(@command, "-uid", $uId) if $include_uid;
+  my $recipe = "#!/bin/sh\n";
+  $recipe .= <<'DEBUG_SETUP';
+CDPATH= cd "$(dirname "$0")" || exit 1
+DEBUG_SETUP
+  $recipe .= ". " . shell_literal("./$env") . " || exit 1\n";
+  $recipe .= <<'DEBUG_WORKSPACE';
+debug_parent=$(pwd -P) || exit 1
+debug_work=$(mktemp -d "$debug_parent/.cti-debug.XXXXXX") || exit 1
+export TEST_WORK_DIR="$debug_work"
+export SAVED_TEST_WORK_DIR="$debug_work"
+export CTI_MSGS_FILE="$debug_work/driver.cmsgs"
+export DTM_USE_REAL_WORKDIR=true
+printf 'Classic debug workspace: %s\n' "$debug_work"
+DEBUG_WORKSPACE
+  $recipe .= 'mkdir -p "$TEST_WORK_DIR"/' . shell_literal($theUnit) . " || exit 1\n";
+  $recipe .= "exec " . join(" ", map { shell_literal($_) } @command) . "\n";
+  write_debug_file("$parent/debug${tag}driver.$unit.sh", 0755, $recipe);
   recordUnitResult($theUnit, "DebugDriverRun");
   exit 0;
 }
@@ -211,8 +202,10 @@ sub metaDriver
   # redirect enumeration file to a unit enumeration file
   my $Opt_enum = getEnvVar('CTI_ENUMFILE');
   if ($Opt_enum) {
-  $ENV{'CTI_ENUMFILE'} = "$MsgsDir/enumfile.$uId";
-  system("touch $MsgsDir/enumfile.$uId");
+    my $enumeration = "$MsgsDir/enumfile.$uId";
+    open(my $marker, ">>", $enumeration) or error("cannot open enumeration $enumeration: $!");
+    close($marker) or error("cannot close enumeration $enumeration: $!");
+    $ENV{'CTI_ENUMFILE'} = $enumeration;
   }
 
   #
@@ -430,15 +423,16 @@ sub metaDriver
     }
     error("Can't create dir: $saveUnitWorkDir") unless (-d $saveUnitWorkDir);
 
-    # relocate contents of work and msgs directories
-    cpioFiles($MsgsDir, $saveMsgsDir, "$saveWorkDir/cpio.msgs.$uId", 1);
-
-    if (-d $unitWorkDir) {
+    # Publish both parts independently. Leave scratch available if either
+    # copy stopped before the saved campaign received all of its evidence.
+    my $messages_saved = cpioFiles($MsgsDir, $saveMsgsDir, "$saveWorkDir/cpio.msgs.$uId", 1);
+    my $artifacts_saved = ! -d $unitWorkDir ||
       cpioFiles($unitWorkDir, $saveUnitWorkDir, "$saveWorkDir/cpio.workdir.$uId", 0);
+    if ($messages_saved && $artifacts_saved) {
+      system("rm", "-rf", $testWorkDir);
+    } else {
+      warning("retained worker scratch after incomplete collection: $testWorkDir");
     }
-
-    # Now we can remove our tmp work directory
-    system("rm -rf $testWorkDir");
   }
 
   trace("completed unit $theUnit");
@@ -451,8 +445,16 @@ sub cpioFiles
    # system call and fail if we have problems.
 
    my ($src, $dest, $via, $isMSgs) = @_;  # srcDir, destDir, viaFile, msgsFlag
-   my $rc = system("cd $src; find . -depth -print | ( cpio -pmd $dest 2>> $via 1>&2 )");
-   unlink $via;
+   my ($list, $manifest) = eval { tempfile(".cti-copy.XXXXXX", DIR => dirname($src)) };
+   my $rc = -1;
+   if ($list) {
+     if (close($list)) {
+       $rc = system("/bin/sh", "-c", 'cd "$1" && find . -depth -print > "$3" &&
+         cpio -pmd "$2" < "$3" 2>> "$4" 1>&2', "cti-copy", $src, $dest, $manifest, $via);
+       unlink($via);
+     }
+     unlink($manifest);
+   }
 
    #
    # Nobody wants to fill up a disk in order to do testing of the code
@@ -487,20 +489,16 @@ sub cpioFiles
      warning("unable to relocate $src to $dest via $via");
 
      my $df = $ENV{CTI_DF};
-     my $du = qx($df $dest | tail -1); 
+     my $destination = shell_literal($dest);
+     my $du = qx($df $destination);
+     error("$df command returned non-zero in sub-routine cpioFiles") if $?;
      verbose("$df on work dir $dest returns:\n$du");
 
-     # If non-zero exit code, then flag an error
-     if ( $? ) {
-       error("$df command returned non-zero in sub-routine cpioFiles");
-     }
-     my @elem=split /\s+/, $du;
-     my $availableSpace=$elem[3];
-     
-     # If nondigit , then flag an error
-     if ( $availableSpace =~ /\D/ ) {
-       error("$df command returned non-digit in sub-routine cpioFiles");
-     }
+     my @lines = grep { /\S/ } split /\n/, $du;
+     my @fields = @lines ? split(' ', $lines[-1]) : ();
+     my $availableSpace = $fields[3];
+     error("$df did not report available space for $dest")
+       unless defined($availableSpace) && $availableSpace =~ /\A\d+\z/;
 
      #
      # Debugging; see comment above.
@@ -509,20 +507,12 @@ sub cpioFiles
        $availableSpace = 0;
      }
 
-     if ( $availableSpace == 0 ) {
-       # If we are copying a unit work dir, remove the partially
-       # created dir in the destination, since partial results
-       # can be misleading, and since we need to at least some free
-       # space to record results in the MSGS dir.
-       if (! $isMSgs) {
-	 system("rm -rf $dest");
-       }
-       recordUnitResult($theUnit, "CopyFailNoDisk");
-     }
-     else {
-       recordUnitResult($theUnit, "CopyFailUnknown");
-     } 
+     # Keep any files already published in the saved campaign. The result
+     # marks the collection incomplete and the remaining copy stays in scratch.
+     recordUnitResult($theUnit, $availableSpace == 0 ? "CopyFailNoDisk" : "CopyFailUnknown");
+     return 0;
    }
+   return 1;
 }
 
 1;
