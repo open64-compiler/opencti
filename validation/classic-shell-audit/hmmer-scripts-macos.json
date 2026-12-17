@@ -1,0 +1,23 @@
+{
+  "platform": "Darwin/x86_64",
+  "host_detection": {
+    "aarch64": "aarch64-unknown-linux-gnu",
+    "x86_64": "x86_64-unknown-linux-gnu",
+    "aarch64-linux-gnu": "aarch64-unknown-linux-gnu"
+  },
+  "recursive_make": {
+    "squid-all": "failure propagated",
+    "squid-module": "failure propagated",
+    "src-all": "failure propagated",
+    "src-module": "failure propagated",
+    "testsuite-all": "failure propagated",
+    "success": "all five steps in order",
+    "missing_directories": "check and clean stopped before submake"
+  },
+  "classic_verdict": {
+    "pass": "empty marker published and preserved on a repeated pass",
+    "failed_exercise": "returned failure with and without memory checking and recorded stderr",
+    "linked_marker": "target content and timestamp preserved",
+    "earlier_difference": "prior verdict preserved"
+  }
+}

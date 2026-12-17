@@ -8,6 +8,9 @@ Some tests are compiled programs. To compile them:
 Once they're compiled, to run the whole test suite, do:
    % ./sqc 2 exercises.sqc . ../src
 
+The runner uses Perl's core Getopt::Std module. It exits nonzero when an
+exercise fails and writes the failed exercise's diagnostics to stderr
+for collection by the caller.
 
 #####################################################################
 List of compiled test drivers.
@@ -75,8 +78,8 @@ Other test scripts.
 
 test1-conversion.py
 	Requires Python 3. Checks that hmmconvert produces identical HMMs
-	from byteswapped binary HMM files. The sqc runner still requires Perl
-	and its compatibility modules. To run the original conversion check
+	from byteswapped binary HMM files. The sqc runner requires Perl.
+	To run the original conversion check
 	from this directory, use: perl test1-conversion.pl ../src/hmmconvert
 
 

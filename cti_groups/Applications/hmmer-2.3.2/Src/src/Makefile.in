@@ -25,7 +25,7 @@ LIBS     = @LIBS@ -lm
 #  only used for building the testsuite anyway... e.g. we
 #  make a "libhmmer.a" library for building the testsuite.
 #
-AR     = @AR@ rcv 
+AR     = @AR@
 RANLIB = @RANLIB@
 
 # Configuration for optional pthreads multiprocessor support

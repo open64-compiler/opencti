@@ -6,21 +6,23 @@ CMP_FILE=compare.results
 INST_DIR=$(PWD)/target
 
 # environment override
-export CC       = $(CC)
+export CC AR ARFLAGS
 export CFLAGS   = $(EXTRA_FLAGS) $(EXTRA_CFLAGS)
-export AR=$(AR)
-export ARFLAGS
 
 compile:
 	$(APP_CONFIGFILE)
-	$(MAKE) -f $(APP_MKFILE)
+	$(MAKE) -f "$(APP_MKFILE)"
 
 validate: run_tests
 
 run_tests:
-	$(MAKE) -f $(APP_MKFILE) check --quiet
-	touch $(CMP_FILE)
+	$(MAKE) -f "$(APP_MKFILE)" check --quiet
+	@if [ -L "$(CMP_FILE)" ] || { [ -e "$(CMP_FILE)" ] && { [ ! -f "$(CMP_FILE)" ] || [ -s "$(CMP_FILE)" ]; }; }; then \
+	  printf 'Existing comparison evidence at %s\n' "$(CMP_FILE)" >&2; exit 1; \
+	elif [ ! -e "$(CMP_FILE)" ]; then \
+	  (set -C; : > "$(CMP_FILE)"); \
+	fi
 
 clean:
-	$(MAKE) -s -f $(APP_MKFILE) clean
+	$(MAKE) -s -f "$(APP_MKFILE)" clean
 

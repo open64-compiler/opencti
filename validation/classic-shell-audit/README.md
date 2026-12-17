@@ -100,3 +100,20 @@ The check runs the full bundled `make check` suite, verifies the empty
 Classic comparison marker, and then exercises the configured Automake
 histogram target with a program that prints the expected output and
 exits with status `7`. [ARM64 observations](gsl-scripts-arm64.json) · [macOS observations](gsl-scripts-macos.json)
+
+## Classic HMMER campaign
+
+Run `python3 -B validation/classic-shell-audit/hmmer_scripts.py` with
+Make and Perl for the disposable shell fixtures. They exercise the
+shipped configure helpers, recursive Make recipes, and SQC runner.
+The fixtures check that a failed build stops at its failing stage,
+that failed directory changes stop before launching another Make,
+and that a failed exercise returns failure with its diagnostic in the
+validation log. They also verify that linked and nonempty comparison
+markers keep their existing contents.
+
+Add `--campaign` in offline ARM64 Docker to configure, build, and validate
+a copy of the shipped HMMER tree through `Makefile.CTI`. The full
+application suite passed all 120 bundled exercises and published an empty
+comparison marker. A separate run through the configured Classic `TM.pl`
+application driver returned `SuccessExec`. [ARM64 observations](hmmer-scripts-arm64.json) · [macOS observations](hmmer-scripts-macos.json)
