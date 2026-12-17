@@ -149,19 +149,17 @@ class ClassicOperatorTests(unittest.TestCase):
             self.assertEqual(choose(["offline", "busy"], 5010), "busy")
             self.assertIsNone(choose(["offline", " "], 5010))
 
-    def test_shell_selector_works_without_ksh_and_preserves_arguments(self):
-        executable = ROOT / "bin/ping_machines.sh"
+    def test_selector_command_accepts_a_literal_host_list(self):
         home = self.root / "configured CTI"
         probe = home / "bin/get_load_info.py"
         probe.parent.mkdir(parents=True)
-        probe.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
-        environment = {**self.env, "CTI_HOME": str(home)}
-        selected = subprocess.run([executable, "", "worker1", "worker2", "worker1"], capture_output=True,
-                                  text=True, env=environment, timeout=5)
-        self.assertEqual(selected.returncode, 0, selected.stderr)
-        self.assertEqual(json.loads(selected.stdout), ["--select-workers", "--", "", "worker1", "worker2", "worker1"])
-        environment.pop("CTI_HOME")
-        empty = subprocess.run([executable, "", " "], capture_output=True, text=True, env=environment, timeout=5)
+        probe.write_bytes((ROOT / "bin/get_load_info.py").read_bytes())
+        command = [sys.executable, probe, "--select-workers"]
+        with reply(b"97:15:3&Sys=Linux") as port:
+            selected = subprocess.run([*command, "--port", port, "--", "", "127.0.0.1", "127.0.0.1", " "],
+                                      capture_output=True, text=True, timeout=5)
+        self.assertEqual((selected.returncode, selected.stdout.strip()), (0, "127.0.0.1"), selected.stderr)
+        empty = subprocess.run([*command, "--", "", " "], capture_output=True, text=True, timeout=5)
         self.assertEqual((empty.returncode, empty.stdout.strip()), (1, "ALLDOWN!"), empty.stderr)
 
     def test_spec_options_with_normal_and_profile_passes(self):

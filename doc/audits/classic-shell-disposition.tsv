@@ -48,7 +48,6 @@ Scripts/utils/findDotcmFiles.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/findDotzFiles.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/findrw_toolsh_new.sh	site-confirmation	external-language-harnesses
 Scripts/utils/flowLocationHook.sh	site-confirmation	profiling-and-application
-Scripts/utils/gzipAllDotSHook.sh	site-confirmation	workspace-hooks
 Scripts/utils/gzipSomeFiles.sh	site-confirmation	workspace-hooks
 Scripts/utils/ir2c_hook.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/ldst2ErrFilter.sh	site-confirmation	other-filters-and-harnesses
@@ -77,7 +76,6 @@ Scripts/utils/writeErrFile.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/zinRegression15158.sh	retain-caller	bundled-campaigns
 bin/CTItmpclean.sh	site-confirmation	host-operators
 bin/inview.sh	retain-caller	classic-execution
-bin/ping_machines.sh	site-confirmation	host-operators
 cti_groups/Applications/gsl-1.14/Src/autogen.sh	retain-caller	bundled-campaigns
 cti_groups/Applications/gsl-1.14/Src/ltmain.sh	retain-caller	bundled-campaigns
 cti_groups/Applications/gsl-1.14/Src/siman/siman_test_driver.sh	retain-distribution	vendor-distribution

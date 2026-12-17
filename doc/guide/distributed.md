@@ -87,14 +87,15 @@ An optional final positive integer overrides the 500,000,000-byte threshold for 
 
 ## Check a worker and clean Classic scratch
 
-\`\`\`sh
+```sh
 python3 "$CTI_HOME/bin/get_load_info.py" --machine worker1 --port 5010
+python3 "$CTI_HOME/bin/get_load_info.py" --select-workers -- worker1 worker2
 python3 "$CTI_HOME/dtm/bin/cleanup_workdirs.py" --days 30 /srv/dtm/scratch
-\`\`\`
+```
 
 The load check succeeds when CPU idle is above 2%, disk use is below 95%, and swap use is below 90%. The scratch command previews aged entries. Add `--remove` to remove the listed entries, or use `--keep keep.txt` for a list of protected entry names in the scratch directory. A keep list can be a symlink to a regular file. If cleanup cannot read the specified list, it stops before removing entries from that directory. The Classic Java scheduler runs scratch maintenance through this Python command. Use a real directory path and the Classic worker account.
 
-For a Classic host list, use `bin/ping_machines.sh worker1 worker2`. The historical entry point checks TCP `loadd` on port 5010. It prefers an available worker, accepts a valid busy worker as a fallback, and prints `ALLDOWN!` when no worker supplies usable measurements. For a single-host probe, status 0 means available, 1 means busy, and 255 means a connection or measurement failure. H20 readiness uses the scheduler allocation and worker preflight. [Classic shell audit](../audits/classic-shell-audit.md)
+For a Classic host list, use `--select-workers`. Replace calls to the historical `bin/ping_machines.sh` with the host-list command above. It checks TCP `loadd` on port 5010. It prefers an available worker and accepts a valid busy worker as a fallback. If no worker supplies usable measurements, the command prints `ALLDOWN!` and exits with status 1. For a single-host probe, status 0 means available, 1 means busy, and 255 means a connection or measurement failure. H20 readiness uses the scheduler allocation and worker preflight. [Classic shell audit](../audits/classic-shell-audit.md)
 
 The Classic host sweeper at `bin/CTItmpclean.sh` requires Bash. It skips `dTM` directories and their contents, including a cleanup root that resolves under `dTM`. Use `-cleandir=DIR` to select one explicit scratch directory. The Classic worker's scratch cleaner handles dTM's own directory policy.
 
