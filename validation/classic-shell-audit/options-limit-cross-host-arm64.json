@@ -1,0 +1,8 @@
+{
+  "platform": "Linux/aarch64",
+  "options": "real TM -f and -xf, multiline Korn shell exports, failed source rejected, prior snapshot retained",
+  "limiter": "POSIX launch, literal argv and explicit shell, bounded file output, group and tree timeout",
+  "cross_host": "both Windows/HP-UX routes staged saved inputs, preserved linked output and two core files",
+  "cross_failures": "invalid lease, unavailable worker, transfer, execution and cleanup failures stayed scoped",
+  "cross_campaign": "real Classic regression compared collected output against its master and replayed from a relocated copy"
+}

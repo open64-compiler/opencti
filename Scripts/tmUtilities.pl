@@ -23,6 +23,7 @@
 use strict;
 use FindBin;
 use File::Basename qw(dirname);
+use File::Temp ();
 use lib dirname(__FILE__) . "/drivers/lib";
 use invokeScript qw(readPythonOutput);
 use lib "$FindBin::Bin/../lib";
@@ -116,21 +117,15 @@ sub countTotalTests
 sub loadOptions
 {
    my $optfile = shift;
-   my $tmpfile = "/tmp/TMtmp.savedEnv.out.$$";
-   my $envfile = "/tmp/TMtmp.savedEnv.$$";
-
-   system("$CTI_lib::CTI_HOME/Scripts/saveOpt2Env $optfile $envfile > $tmpfile 2>&1");
-   my $ret = $?;
-   local (*TMPF);
-   if (-s $tmpfile) {
-      open(TMPF, "<$tmpfile") || die "Can't open file $tmpfile";
-      while (<TMPF>) { print $_; }
-      close(TMPF);
-   }
-   unlink $tmpfile;
+   my $temp = File::Temp->newdir("cti-options-XXXXXXXX", TMPDIR => 1);
+   my $envfile = $temp->dirname . "/environment";
+   my $program = "$CTI_lib::CTI_HOME/Scripts/saveOpt2Env";
+   my $status = system {$program} $program, "--null", $^X, $optfile, $envfile;
+   die "Cannot execute $program: $!\n" if $status == -1;
+   die "Options loader for '$optfile' was killed by signal " . ($status & 127) . "\n" if $status & 127;
+   die "Options loader for '$optfile' exited with status " . ($status >> 8) . "\n" if $status;
+   die "Options loader for '$optfile' produced no environment\n" unless -s $envfile;
    restoreExportedEnv($envfile);
-
-   unlink $envfile;
 }
 
 ##############################################################################
@@ -205,10 +200,8 @@ sub saveEnv {
 #    Sets the environment variables from the specified file or in the
 #    %unsavedList (except for '_'). 
 #
-#    This function is only used in the loadOptions() function in this file.
-#    There is a simlir function named restoreEnv(), defined and referenced
-#    in the distributed dtm_runUTM script. If you change the format of the
-#    envfile, remember to modify the function in dtm_runUTM accordingly.
+#    Only loadOptions() reads this NUL-separated snapshot. Classic dTM's
+#    restoreEnv() reads its own separately generated environment file.
 #
 ##############################################################################
 sub restoreExportedEnv {
@@ -221,12 +214,14 @@ sub restoreExportedEnv {
   } 
 
   # restore from the env file
-  open(FILE,"<$envFile") || die "Unable to open file $envFile: $@";
-  while ( <FILE> ) {
-    /^(\w+)=(.*)$/;
-    $newENV{$1} = $2 if ($1 ne '_');
+  open(my $file, "<:raw", $envFile) or die "Unable to open file $envFile: $!";
+  local $/ = "\0";
+  while (my $record = <$file>) {
+    chomp $record or die "Incomplete environment record in $envFile";
+    next unless $record =~ /\A(\w+)=(.*)\z/s;
+    $newENV{$1} = $2 if $1 ne '_';
   }
-  close FILE;
+  close($file) or die "Unable to close file $envFile: $!";
 
   # overwrite the current %ENV. This way the ones that are not shown up
   # in an options file will be removed from the %ENV.

@@ -596,7 +596,12 @@ sub generateRunScript {
   my ($run_script, $test, $runout_file, $esave_file, $run_options) = @_;
   open(my $script, ">", $run_script) or error("can't open $run_script: $!");
   emitScriptPreamble($script, $test, "run", $me_fullpath, $esave_file);
+  emitRuntimeBody($script, $test, $runout_file, $run_options);
+  close($script) or error("can't close $run_script: $!");
+}
 
+sub emitRuntimeBody {
+  my ($script, $test, $runout_file, $run_options, $setup) = @_;
   my $exec_ext = getEnvVar("RUN_TESTS_EXEC_EXTENSION");
   my $executable = $exec_ext eq "" ? $test : "$test.$exec_ext";
   my $command = '$SIMULATOR ' . shell_literal("./$executable");
@@ -700,7 +705,9 @@ archive_cores previous-cores
 CORE_CAPTURE
   }
 
-  print {$script} "{\n  $command $run_options\n  RET=\$?\n";
+  print {$script} "{\n";
+  print {$script} "  $setup\n" if defined($setup);
+  print {$script} "  $command $run_options\n  RET=\$?\n";
   print {$script} "} $input_options > \"\$run_dir/stdout\" 2> \"\$run_dir/stderr\" || ",
                    "run_capture_error 'Cannot open runtime input or output files'\n";
   print {$script} "archive_cores cores\n" if $check_core;
@@ -737,131 +744,199 @@ APPEND_RESULTS
   print {$script} "#\n# variable-expanded run cmd:\n";
   print {$script} "# ", readTmConfigFile::sourceItOut("$command $run_options $input_options"), "\n#\n";
   print {$script} "finish_run '' 0\n";
-  close($script) or error("can't close $run_script: $!");
 }
 
 #==============
 #
-# Generate the historical cross-host run and transfer script
+# Generate the cross-host runtime recipe and its worker-side phase.
 #
-sub generateCrossRunScript
-{
-  my $run_script = shift;   # script name
-  my $test = shift;         # test name
-  my $runout_file = shift;  # error output file name
-  my $esave_file = shift;   # env save file name
-  my $run_options = shift;  # test input arguments
- 
-  # Preamble
-  local *SCRIPT;
-  open (SCRIPT, "> $run_script") or 
-      error("can't open $run_script (out of disk space?)");
-  emitScriptPreamble(\*SCRIPT, $test, "run", $me_fullpath, $esave_file);
+sub generateCrossRunScript {
+  my ($run_script, $test, $runout_file, $esave_file, $run_options) = @_;
+  my $worker_script = $run_script;
+  $worker_script =~ s/\.run\.sh$/.remote-run.sh/ or error("unexpected cross-host run recipe name $run_script");
 
-  my $d = '\$';
-  print SCRIPT qq(cat > $test.remote.sh <<EOF\n);
-  emitScriptPreamble(\*SCRIPT, $test, "run", $me_fullpath, $esave_file);
+  my $setup;
+  if ($Cross_Windows_Linux) {
+    # Keep the historical Windows lane's worker-side resource settings.
+    my $memory = getEnvVar("FILESIZE_LIMIT") || 4096;
+    my $minutes = getEnvVar("TIME_LIMIT") || 10;
+    error("invalid Windows cross-host resource limits") unless $memory =~ /^\d+$/ && $minutes =~ /^\d+$/;
+    $setup = "ulimit -m $memory -t " . ($minutes * 60);
+  }
+  open(my $worker, ">", $worker_script) or error("can't open $worker_script: $!");
+  emitScriptPreamble($worker, $test, "cross-host worker run", $me_fullpath);
+  print {$worker} '. ', shell_literal($esave_file), ' || exit 1', "\n";
+  emitRuntimeBody($worker, $test, $runout_file, $run_options, $setup);
+  close($worker) or error("can't close $worker_script: $!");
+  chmod(0755, $worker_script) or error("can't make $worker_script executable: $!");
+
+  open(my $script, ">", $run_script) or error("can't open $run_script: $!");
+  emitScriptPreamble($script, $test, "cross-host run", $me_fullpath);
+  print {$script} '. ', shell_literal($esave_file), ' || exit 1', "\n";
+  error("invalid Classic SSH connection timeout") unless $connect_timeout =~ /^\d+$/;
+  print {$script} "connect_timeout=$connect_timeout\n";
+  print {$script} "output_file=", shell_literal($runout_file), "\n";
+  print {$script} "result_file=", shell_literal("$test.result"), "\n";
+  print {$script} "runtime_prefix=", shell_literal(".$test.run."), "\n";
+  print {$script} <<'CROSS_SETUP';
+machine=${CTI_RUN_HOSTNAME:-}
+workspace=
+collected=false
+staging=$(mktemp -d ./.cti-cross.XXXXXX) || exit 1
+
+cross_failure() {
+    printf '%s\n' "$1" >&2
+    printf '%s\n' DriverInternalError > "$staging/$result_file" &&
+        mv -f "$staging/$result_file" .
+    exit 1
+}
+
+remote() {
+    ssh -n -o "ConnectTimeout=$connect_timeout" -o BatchMode=yes -- "$machine" "$1"
+}
+
+transfer() {
+    scp -prq -o "ConnectTimeout=$connect_timeout" -o BatchMode=yes -- "$@"
+}
+
+finish_cross_run() {
+    final_status=$?
+    trap - 0
+    trap '' HUP INT TERM
+    if [ -n "$workspace" ]; then
+        if [ "$collected" = true ] && [ "$final_status" -eq 0 ]; then
+            if ! remote "rm -rf '$workspace'"; then
+                cross_failure "Could not remove worker directory $machine:$workspace"
+            fi
+        else
+            printf 'Worker evidence retained at %s:%s\n' "$machine" "$workspace" >&2
+        fi
+    fi
+    if [ "$collected" = true ]; then
+        rm -rf "$staging"
+    else
+        printf 'Local cross-host staging retained in %s\n' "$staging" >&2
+    fi
+    exit "$final_status"
+}
+
+trap finish_cross_run 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Site connection options belong to the existing SSH configuration.
+case "$machine" in
+    ''|-*|*[!A-Za-z0-9_.@-]*) cross_failure 'Invalid Classic cross-host SSH destination' ;;
+esac
+
+stage_input() {
+    name=${1#./}
+    case "$name" in
+        ''|/*|..|../*|*/..|*/../*) cross_failure "Invalid cross-host input path $1" ;;
+    esac
+    [ -f "./$name" ] || cross_failure "Missing cross-host input $name"
+    target="$staging/case/$name"
+    mkdir -p "${target%/*}" && cp -p "./$name" "$target" ||
+        cross_failure "Cannot stage cross-host input $name"
+}
+CROSS_SETUP
 
   my $exec_ext = getEnvVar("RUN_TESTS_EXEC_EXTENSION");
-  my $cmd = "\$SIMULATOR ";
-
-  # temporary work around to take care of generated huge file (~45 GB)
-  if ($Cross_Windows_Linux) {
-       my $filesize_limit = $ENV{FILESIZE_LIMIT} || 4096; # number of 512 bytes
-       my $time_limit     = $ENV{TIME_LIMIT}     || 10;   # number of minutes
-       $time_limit *= 60;
-       $cmd = "ulimit -m $filesize_limit -t $time_limit; \$SIMULATOR ";
+  my $executable = $exec_ext eq "" ? $test : "$test.$exec_ext";
+  for my $name ($executable, $esave_file, getEnvVar("RUN_STDIN_INPUT"), split(" ", getEnvVar("TEST_AUXFILES"))) {
+    print {$script} "stage_input ", shell_literal($name), "\n" if $name ne "";
   }
+  print {$script} "cp -p ", shell_literal("./$worker_script"), ' "$staging/worker.sh" || cross_failure ',
+                   shell_literal("Cannot stage the cross-host worker recipe"), "\n";
 
-  $cmd .= (($exec_ext eq "") ? "./$test" : "./${test}.$exec_ext");
-  my $runout_1 = "${runout_file}.1";
-  my $runout_2 = "${runout_file}.2";
+  print {$script} "cat > \"\$staging/collect.sh\" <<'CROSS_WORKER' || cross_failure 'Cannot stage the worker collector'\n";
+  print {$script} "output_file=", shell_literal($runout_file), "\n";
+  print {$script} "result_file=", shell_literal("$test.result"), "\n";
+  print {$script} "runtime_prefix=", shell_literal(".$test.run."), "\n";
+  print {$script} <<'CROSS_WORKER_BODY';
+mkdir result || exit 1
+cd case || exit 1
+../worker.sh
+status=$?
+[ -d ../result ] && [ ! -L ../result ] || exit 1
+for artifact in "./$output_file" "./$result_file"; do
+    if [ -e "$artifact" ] || [ -L "$artifact" ]; then
+        [ -f "$artifact" ] && [ ! -L "$artifact" ] &&
+            mv "$artifact" ../result/ || exit 1
+    fi
+done
+for capture in "./$runtime_prefix"??????; do
+    [ -d "$capture" ] && [ ! -L "$capture" ] || continue
+    # The copy client must never follow links out of a worker capture.
+    links=$(find "$capture" -type l -print) || exit 1
+    [ -z "$links" ] && mv "$capture" ../result/ || exit 1
+done
+printf '%s\n' "$status" > ../result/status
+CROSS_WORKER
+CROSS_WORKER_BODY
 
-  #  
-  # Run. We currently ignore the exit status of the test exec, unless
-  # RUN_TESTS_CHECK_EXIT is set. We also ignore the fact that a core
-  # file is generated, unless RUN_TESTS_CHECK_CORE is set. If 
-  # RUN_TESTS_PAD_OUTPUT is set, we include the ugly extra newline
-  # hack for compatibility with TM. 
-  #
-  my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  my $test_exit = envVarIsTrue("RUN_TESTS_CHECK_EXIT");
-  my $echo_exit = envVarIsTrue("RUN_TESTS_ECHO_EXIT");
-  my $check_core = envVarIsTrue("RUN_TESTS_CHECK_CORE");
+  print {$script} <<'CROSS_TRANSFER';
+candidate=$(remote 'umask 077; mktemp -d /tmp/opencti-cross.XXXXXXXX') ||
+    cross_failure 'Cannot allocate a private cross-host worker directory'
+# Cleanup and copy requests operate only on the worker's reserved path.
+case "$candidate" in
+    /tmp/opencti-cross.????????)
+        case "${candidate#/tmp/opencti-cross.}" in
+            *[!A-Za-z0-9]*) cross_failure 'Invalid cross-host worker directory reply' ;;
+        esac ;;
+    *) cross_failure 'Invalid cross-host worker directory reply' ;;
+esac
+workspace=$candidate
+transfer "$staging/case" "$staging/worker.sh" "$staging/collect.sh" "$machine:$workspace/" ||
+    cross_failure 'Cannot transfer cross-host inputs'
+remote "cd '$workspace' && /bin/sh ./collect.sh" ||
+    cross_failure 'Cross-host execution or worker collection was interrupted'
+transfer "$machine:$workspace/result" "$staging/" ||
+    cross_failure 'Cannot collect cross-host results'
 
-  print SCRIPT "OUTFILE=./$runout_file\n";
-  print SCRIPT "OUTFILE1=./$runout_1\n";
-  print SCRIPT "OUTFILE2=./$runout_2\n";
-  if ($check_core) {
-    print SCRIPT "PIDCOREFILES=`${tooldir}/ls | ${tooldir}/egrep '^core.[0-9]+' ` \n";
-    print SCRIPT "${tooldir}/rm -f core ${d}PIDCOREFILES\n";
-  }
+reply="$staging/result"
+if [ ! -f "$reply/status" ] || [ -L "$reply/status" ] || ! IFS= read -r status < "$reply/status"; then
+    cross_failure 'Missing cross-host run status'
+fi
+case "$status" in
+    ''|*[!0-9]*|????*) cross_failure 'Invalid cross-host run status' ;;
+esac
+[ "$status" -le 255 ] || cross_failure 'Invalid cross-host run status'
+if [ "$status" -eq 0 ]; then
+    [ -f "$reply/$output_file" ] || cross_failure 'Missing cross-host output'
+else
+    [ -f "$reply/$result_file" ] || cross_failure 'Missing cross-host verdict'
+fi
 
-  my $stdin_input = getEnvVar("RUN_STDIN_INPUT");
-  my $input_options = "";
-  if ($stdin_input) {
-    -f $stdin_input or error("Input file $stdin_input does not exist");
-    print SCRIPT "INFILE=./$stdin_input\n";
-    $input_options = "< ${d}INFILE";
-  }
-  my $dopad = envVarIsTrue("RUN_TESTS_PAD_OUTPUT");
-  if ($dopad) {
-    print SCRIPT "${tooldir}/echo > ${d}OUTFILE1\n";
-  }
-  print SCRIPT "${cmd} ${run_options} ${input_options} 1>> ${d}OUTFILE1 2> ${d}OUTFILE2 \n";
-  print SCRIPT "RET=${d}\? \n";
-  print SCRIPT "cat ${d}OUTFILE1 ${d}OUTFILE2 > ${d}OUTFILE\n";
-  if ($dopad) {
-    print SCRIPT "${tooldir}/echo >> ${d}OUTFILE\n";
-  }
-  if ($echo_exit) {
-    print SCRIPT "${tooldir}/echo $test exit status: ${d}RET >> ${d}OUTFILE\n";
-  }
-  print SCRIPT "${tooldir}/rm -f ${d}OUTFILE1 ${d}OUTFILE2\n";
-  print SCRIPT "if [ -f Results/${d}OUTFILE ]; then cat Results/${d}OUTFILE >> ${d}OUTFILE; fi\n" 
-           if $runout_file =~ /\.log$/;
-
-  if ($test_exit) {
-    my $expect_failure = envVarIsTrue("RUN_TESTS_NEG");
-    my $statuscmp = $expect_failure ? "=" : "!=";
-    my $failtag = $expect_failure ? "ExecBadPass" : "ExecErr";
-    my $phase_status = $expect_failure ? "1" : "${d}RET";
-    print SCRIPT "if (test ${d}RET $statuscmp 0) then echo $failtag > ${test}.result ; exit $phase_status ; fi\n";
-  }
-  if ($check_core) {
-    print SCRIPT "\# Check for regular core file (no pid suffix)\n";
-    print SCRIPT "if [ -f core ]; then \n";
-    print SCRIPT "  echo ExecErr > ${test}.result\n";
-    print SCRIPT "  ${tooldir}/chmod a+r core\n";
-    print SCRIPT "  ${tooldir}/mv -f core core.${test}\n";
-    print SCRIPT "  exit 9 \n";
-    print SCRIPT "fi\n";
-    print SCRIPT "\# Check for pid-suffixed core file\n";
-    print SCRIPT "PIDCOREFILES=`${tooldir}/ls | ${tooldir}/egrep '^core.[0-9]+' ` \n";
-    print SCRIPT "if [ \"${d}PIDCOREFILES\" != \"\" ]; then \n";
-    print SCRIPT "  echo ExecErr > ${test}.result\n";
-    print SCRIPT "  ${tooldir}/chmod a+r ${d}PIDCOREFILES\n";
-    print SCRIPT "  ${tooldir}/mv -f ${d}PIDCOREFILES core.${test}\n";
-    print SCRIPT "  exit 9 \n";
-    print SCRIPT "fi\n";
-  }
-
-  print SCRIPT "exit 0\n";
-
-  print SCRIPT qq(EOF\n\n);
-  print SCRIPT qq(MACHINE=\$CTI_RUN_HOSTNAME\n);
-  print SCRIPT qq(CURRENT_PATH=\$PWD\n);
-  print SCRIPT qq(ssh -n -o ConnectTimeout=200 -o BatchMode=yes \$MACHINE "mkdir -p \$CURRENT_PATH"\n);
-  print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q $test $test.env $test.remote.sh \$MACHINE:\$CURRENT_PATH\n);
-  print SCRIPT qq(if (test "x\$TEST_AUXFILES" != "x") then\n    scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$TEST_AUXFILES \$MACHINE:\$CURRENT_PATH\nfi\n);
-  print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; chmod a+x ./$test.remote.sh; ./$test.remote.sh"\n);
-  print SCRIPT qq(RET=\$\?\n);
-  print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$MACHINE:\$CURRENT_PATH/$test.out \$MACHINE:\$CURRENT_PATH/$test\*result \$MACHINE:\$CURRENT_PATH/$test.log . > /dev/null 2>\&1\n);
-  print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; rm -rf $test_work_dir"\n);
-  print SCRIPT qq(exit \$RET\n);
-
-  close SCRIPT;
-  return $run_script;
+for artifact in "$reply/$output_file" "$reply/$result_file"; do
+    [ -e "$artifact" ] || [ -L "$artifact" ] || continue
+    [ -f "$artifact" ] && [ ! -L "$artifact" ] ||
+        cross_failure "Invalid cross-host result $artifact"
+    [ ! -d "./${artifact##*/}" ] ||
+        cross_failure "Cross-host result conflicts with local directory ${artifact##*/}"
+done
+for capture in "$reply/$runtime_prefix"??????; do
+    [ -e "$capture" ] || [ -L "$capture" ] || continue
+    [ -d "$capture" ] && [ ! -L "$capture" ] ||
+        cross_failure "Invalid cross-host capture $capture"
+    destination="./${capture##*/}"
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+        cross_failure "Cross-host capture already exists: $destination"
+    fi
+done
+for capture in "$reply/$runtime_prefix"??????; do
+    [ -d "$capture" ] || continue
+    mv "$capture" . || cross_failure "Cannot publish cross-host capture $capture"
+done
+for artifact in "$reply/$output_file" "$reply/$result_file"; do
+    [ -f "$artifact" ] || continue
+    mv -f "$artifact" . || cross_failure "Cannot publish cross-host result $artifact"
+done
+collected=true
+exit "$status"
+CROSS_TRANSFER
+  close($script) or error("can't close $run_script: $!");
 }
 
 #==============
