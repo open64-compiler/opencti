@@ -198,3 +198,22 @@ docker run --rm --pull=never --network none --read-only \
 ```
 
 [ARM64 observations](comparison-scripts-arm64.json)
+
+## Classic triage replay
+
+When Classic is configured with `TRIAGE=true` and a site analyzer in
+`TRIAGE_SCRIPT`, it saves a triage recipe and the compiler's keep directory
+for a failed application or regression. Open a writable copy of the
+saved test directory and run the recipe there, for example
+`./runtime_error.triage.sh`. The recipe uses the saved result to select
+compile-time or runtime triage and writes the analyzer transcript to the
+test's `.triage.out` file. An analyzer stored outside the workspace still
+needs to be available at its configured path.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/triage_scripts.py --classic-home /opt/cti`
+as the final arguments. The fixture exercises Classic scratch copy-back
+through the application and regression drivers, with a stand-in analyzer
+and synthetic compiler build logs. It also checks literal path relocation,
+shared and missing metadata, and a transcript replay in a relocated
+workspace. [ARM64 observations](triage-scripts-arm64.json)

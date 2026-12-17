@@ -29,6 +29,9 @@ use vars qw( @ISA @EXPORT $VERSION );
 @EXPORT = qw(&generateTriageScript &doTriage &getHpBeDebugKeepDir &fixTriageKeepDirectory &cleanTriageKeepDirectory);
 $VERSION = "1.00";
 
+use Cwd qw(abs_path getcwd);
+use File::Basename qw(dirname);
+use File::Temp qw(tempfile);
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
@@ -98,63 +101,72 @@ sub buildResultTypes {
 
 
 #
-# Fix the pathanmes in buildlog.xml. The source files pathnames are off because
-# the workdir will be copied once the test is over. For regressions, the
-# situation is even worse as they are tested in a directory named after their
-# basename, but copied into the unit directory afterward. Same goes for the
-# triage.sh script.
-#
+# Fix metadata before the worker moves the test into the saved workspace.
+# Regression and script cases lose the temporary basename directory.
 sub fixTriageKeepDirectory
 {
   my ($triage_keep_dir, $test_dir, $testbase) = @_;
+  my $worker = getEnvVar("TEST_WORK_DIR");
+  my $saved = getEnvVar("SAVED_TEST_WORK_DIR");
+  return unless length($worker) && length($saved);
 
-  # nothing to fix if DTM_USE_REAL_WORKDIR=true
-  my $real_workdir = $ENV{"SAVED_TEST_WORK_DIR"};
-  return if !$real_workdir;
-  my $tmp_workdir = $ENV{"TEST_WORK_DIR"};
-
-  # remove test directory name from paths if regression tests
   if ($test_dir && $testbase) {
-      $tmp_workdir = "$tmp_workdir/$test_dir/$testbase";
-      $real_workdir = "$real_workdir/$test_dir";
+    $worker = "$worker/$test_dir/$testbase";
+    $saved = "$saved/$test_dir";
   }
-  # check the keep directory actually exists (could have already been cleaned out)
-  my $dir_exists = (-e $triage_keep_dir && -d $triage_keep_dir);
-  return if !$dir_exists;
+  return if $worker eq $saved;
 
-  # fix buildlog.xml
-  my $buildlog = "$triage_keep_dir/buildlog.xml";
-  open(BUILDLOG, "< $buildlog"); 
-  my @lines;
-  foreach my $line (<BUILDLOG>) {  
-      $line =~ s/$tmp_workdir/$real_workdir/g;
-      push(@lines, $line);
+  my $cwd = getcwd();
+  my $keep = abs_path($triage_keep_dir);
+  if (defined($keep) && -d $keep && ($keep eq $cwd || index($keep, "$cwd/") == 0)) {
+    relocate_file("$keep/buildlog.xml", [$worker, xml_path($worker)], xml_path($saved));
   }
-  close(BUILDLOG);
-  open(BUILDLOG, "> $buildlog"); print BUILDLOG foreach (@lines); close BUILDLOG;
 
-  # fix triage.sh after finding its name
-  my $triage_script = "";
-  if ($testbase) {
-      $triage_script = "$testbase.triage.sh";
-  } else {
-      opendir(DIR, ".") or die("cannot open directory ./");
-      while (my $filename = readdir(DIR)) {
-          if ($filename =~ m/.*\.triage\.sh$/) {
-              $triage_script = $filename;
-              last;
-          }
-      }
-      closedir(DIR);
+  opendir(my $directory, ".") or return cti_error::warning("Cannot list triage recipes: $!");
+  my $case = defined($testbase) ? qr/\Q$testbase\E/ : qr/.+/;
+  my $old_shell_path = substr(shell_literal($worker), 1, -1);
+  my $new_shell_path = substr(shell_literal($saved), 1, -1);
+  for my $name (readdir($directory)) {
+    next unless $name =~ /^$case(?:\.iter_[0-9]+)?\.triage\.sh\z/;
+    relocate_file($name, [$old_shell_path], $new_shell_path);
   }
-  open(TRIAGESCRIPT, "< $triage_script"); 
-  @lines = ();
-  foreach my $line (<TRIAGESCRIPT>) {  
-      $line =~ s/$tmp_workdir/$real_workdir/g;
-      push(@lines, $line);
+  closedir($directory);
+}
+
+sub xml_path {
+  my ($path) = @_;
+  $path =~ s/&/&amp;/g;
+  $path =~ s/</&lt;/g;
+  $path =~ s/>/&gt;/g;
+  $path =~ s/"/&quot;/g;
+  $path =~ s/'/&apos;/g;
+  return $path;
+}
+
+sub relocate_file {
+  my ($file, $sources, $replacement) = @_;
+  return if -l $file || !-f $file;
+
+  open(my $input, "<", $file) or return cti_error::warning("Cannot read triage file $file: $!");
+  my $mode = (stat($input))[2];
+  my $contents = do { local $/; <$input> };
+  close($input) or return cti_error::warning("Cannot close triage file $file: $!");
+  return unless defined($contents);
+  return cti_error::warning("Cannot read mode for triage file $file") unless defined($mode);
+
+  my $prefix = join "|", map { quotemeta $_ } @$sources;
+  return unless $contents =~ s{(?<![^\s"'=<>])(?:$prefix)(?=[/\s"'<>]|\z)}{$replacement}g;
+
+  # Replace the file rather than truncating a potentially shared inode.
+  my ($output, $temporary) = eval { tempfile(".cti-relocate-XXXXXX", DIR => dirname($file)) };
+  return cti_error::warning("Cannot stage relocated triage file $file: $@") unless $output;
+  my $written = print {$output} $contents;
+  my $closed = close($output);
+  unless ($written && $closed && chmod($mode & 0777, $temporary) && rename($temporary, $file)) {
+    my $error = $!;
+    unlink($temporary);
+    cti_error::warning("Cannot publish relocated triage file $file: $error");
   }
-  close(TRIAGESCRIPT);
-  open(TRIAGESCRIPT, "> $triage_script"); print TRIAGESCRIPT foreach (@lines); close TRIAGESCRIPT;
 }
 
 
@@ -211,66 +223,69 @@ sub generateTriageScript
   push(@rt_scripts, $run_script)   if (-e $run_script);
   push(@rt_scripts, $rdiff_script) if (-e $rdiff_script);
 
-  # build the triage script options
-  my $triage_opts = "--keep-directory $keep_dir";
-  $triage_opts .= " --test-directory .";
-  my $ct_scripts_len = @ct_scripts;
-  if ($ct_scripts_len > 0) {  
-      $triage_opts .= " --ct-scripts ";
-      for (my $i = 0; $i < $ct_scripts_len; $i++) {
-          $triage_opts .= "," if ($i != 0);
-          $triage_opts .= "$ct_scripts[$i]";
-      }
-  }
-  my $rt_scripts_len = @rt_scripts;
-  if ($rt_scripts_len > 0) {  
-      $triage_opts .= " --rt-scripts ";
-      for (my $i = 0; $i < $rt_scripts_len; $i++) {
-          $triage_opts .= "," if ($i != 0);
-          $triage_opts .= "$rt_scripts[$i]";
-      }
-  }
-  
-  # open the script file and write the preamble
-  local *SCRIPT;
-  open (SCRIPT, "> $triage_script") or error("can't open $triage_script (out of disk space?)");
-  emitScriptPreamble(\*SCRIPT, $test, "triage", "generateTriageScript", $esave_file);
-  
-  # unset HP_BE_DEBUG while triaging
-  print SCRIPT "unset HP_BE_DEBUG\n";
-  print SCRIPT "\n";
+  # Recipes already execute from the test directory. Keep local dependencies
+  # relative so a restored workspace can be opened from a different path.
+  my @args = ("--keep-directory", workspace_path($keep_dir), "--test-directory", ".");
+  push(@args, "--ct-scripts", join(",", @ct_scripts)) if @ct_scripts;
+  push(@args, "--rt-scripts", join(",", @rt_scripts)) if @rt_scripts;
+  my $analyzer = workspace_path(getRequiredEnvVar("TRIAGE_SCRIPT"));
 
-  # set the master triage script
-  my $ts = getRequiredEnvVar("TRIAGE_SCRIPT");
-  my $ts_interp = "/usr/bin/perl -w"; # perl version is too old: getScriptInterp($ts);
-  print SCRIPT "TRIAGESCRIPT=$ts\n";
-  print SCRIPT "\n";
+  open(my $script, ">", $triage_script) or error("can't open $triage_script: $!");
+  emitScriptPreamble($script, $test, "triage", "generateTriageScript", $esave_file);
+  print {$script} "unset HP_BE_DEBUG\n";
+  print {$script} "RESULT_FILE=", shell_literal("$test.result"), "\n";
+  print {$script} "TRIAGE_LOG=", shell_literal($new_file), "\n";
+  print {$script} <<'TRIAGE_SETUP';
+if [ -L "$TRIAGE_LOG" ] || { [ -e "$TRIAGE_LOG" ] && [ ! -f "$TRIAGE_LOG" ]; }; then
+    printf 'Cannot write triage transcript %s\n' "$TRIAGE_LOG" >&2
+    exit 1
+fi
+transcript_dir=$(mktemp -d ./.cti-triage-log.XXXXXX) || exit 1
+run_triage() {
+    if [ ! -f "$RESULT_FILE" ] || ! result=$(cat "$RESULT_FILE"); then
+        printf 'Cannot read saved triage result %s\n' "$RESULT_FILE"
+        return 1
+    fi
+    case "$result" in
+TRIAGE_SETUP
 
-  # determine the error type
   my $types = buildResultTypes();
-  my $first_test = 1;
-  print SCRIPT "\# identify error type\n";
-  print SCRIPT "RESULT=`cat ${test}.result`\n";
-  foreach my $result (sort(keys(%{$types}))) {
-      print SCRIPT "if " if ($first_test);
-      print SCRIPT "elif " if (!$first_test);
-      print SCRIPT "(test \$RESULT = \"$result\") then ERROR_TYPE=\"$types->{$result}\";\n";
-      $first_test = 0;
+  for my $result (sort keys %$types) {
+    print {$script} "        ", shell_literal($result), ") error_type=", shell_literal($types->{$result}), " ;;\n";
   }
-  print SCRIPT "else echo \"Cannot triage this type of error: \$RESULT\" > ${new_file}; exit 1; fi;\n";
-  print SCRIPT "\n";
-
-  # perform the triage
-  print SCRIPT "\# perform triage \n";
-  print SCRIPT "$ts_interp \$TRIAGESCRIPT $triage_opts --error-type \$ERROR_TYPE > ${new_file} 2>&1\n";
-  print SCRIPT "exit \$?\n";
-
-  # close the script file
-  close SCRIPT;
-
-  # set permissions for the script
-  chmod 0777 => "ct", "$triage_script";
+  print {$script} <<'TRIAGE_RESULT';
+        *) printf 'Cannot triage this type of error: %s\n' "$result"; return 1 ;;
+    esac
+TRIAGE_RESULT
+  print {$script} "    /usr/bin/perl -w ", join(" ", map { shell_literal($_) } ($analyzer, @args)),
+                  " --error-type \"\$error_type\"\n";
+  print {$script} <<'TRIAGE_RUN';
 }
+status=0
+run_triage > "$transcript_dir/output" 2>&1 || status=$?
+if ! mv -f "$transcript_dir/output" "$TRIAGE_LOG"; then
+    printf 'Cannot publish triage transcript %s. Output saved in %s\n' "$TRIAGE_LOG" "$transcript_dir" >&2
+    exit 1
+fi
+rmdir "$transcript_dir"
+exit "$status"
+TRIAGE_RUN
+  close($script) or error("can't close $triage_script: $!");
+  chmod(0777, $triage_script) or error("can't make $triage_script executable: $!");
+
+}
+
+sub workspace_path {
+  my ($path) = @_;
+  my $cwd = getcwd();
+  return "." if $path eq $cwd;
+  if (index($path, "$cwd/") == 0) {
+    my $local = substr($path, length($cwd) + 1);
+    return "./$local" unless $local =~ m{(?:^|/)\.\.(?:/|$)};
+  }
+  return $path;
+}
+
 
 1;
 
