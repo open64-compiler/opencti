@@ -527,3 +527,16 @@ verdicts survive a copy with only the saved messages or an older final report.
 Extra message files cannot contribute results, and missing enumeration or
 invalid TMUnits entries leave the existing summary intact.
 [ARM64 observations](result-reporting-arm64.json)
+
+## Classic configuration and test discovery
+
+Use the [Classic result reporting container setup](#classic-result-reporting)
+with `-B /src/validation/classic-shell-audit/option_layers.py --classic-home /opt/cti`
+as the final arguments. The fixture runs the existing `/opt/cti/bin/filepp`.
+The eight cases cover literal preprocessor arguments, failed preprocessing,
+assignment parsing, per-test pattern selection, explicit multi-source cases,
+scoped environment names, normalized-key collisions, and per-iteration options.
+The GCC collision fixture checks full and filtered runs and a literal override
+for the dashed case. The multi-source fixture rebuilds a saved compile recipe
+from a copy.
+[ARM64 observations](option-layers-arm64.json)

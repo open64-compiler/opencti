@@ -1,0 +1,11 @@
+{
+  "colliding_scoped_names": "kept independent GCC flags for dashed and underscored cases in full, filtered, and literal-override runs",
+  "conditional_options": "preprocessed application options through literal installation and suite paths with the original include lookup",
+  "failed_preprocessing": "all three configuration consumers discarded records from a preprocessor that exited nonzero",
+  "iteration_options": "carried scoped iteration overrides and pre/post additions to the leaf, with empty overrides and resolved qualifiers",
+  "literal_assignments": "read indented comments and empty lines and expanded only complete supported variable names",
+  "multi_source_enumeration": "enumerated both explicit GCC cases with shared support, applied each case's options, and rebuilt a saved recipe in a copy",
+  "pattern_options": "matched indented wildcard and literal bracket selectors, kept exact-test precedence and reported malformed selectors",
+  "platform": "Linux/aarch64",
+  "scoped_names": "applied normalized bracket and dotted-test overrides, respected historical exact keys and kept neighbors separate"
+}

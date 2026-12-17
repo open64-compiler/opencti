@@ -166,6 +166,7 @@ INVOKER_BODY
 sub processTest {
   my $test = shift;
   my $unit_work_dir = shift;
+  my $shared = shift;
   my $testbase = chopSrcExtension($test);
 
   #
@@ -188,7 +189,7 @@ sub processTest {
   #  
   # Customize options for the test
   #
-  customizeOptions($this_unit, $test, 0);
+  customizeOptions($this_unit, $test, 0, $shared);
 
   #
   # Set up TESTNAME variable.  This needs to be done prior to
@@ -418,10 +419,11 @@ sub scriptDriver {
     #
     my $test;
     my %save_env = %ENV;
+    my $shared = sharedTestOptionComponents($raw_test_list);
     for $test (@test_list) {
       saveTestName($test);
       verbose("processing test $test");
-      processTest($test, $unit_work_dir);
+      processTest($test, $unit_work_dir, $shared);
       unCustomizeOptions(\%save_env);
     }
     saveTestName("");

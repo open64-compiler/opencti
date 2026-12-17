@@ -43,7 +43,8 @@ use openFile;
 # 
 # Subroutine: collectTests
 #
-# Usage: my %testhash = collectTests($unit, $srcdir);
+# Usage: my %testhash = collectTests($unit, $srcdir, \@discovered);
+# The optional third argument receives the test names before filtering.
 #
 # This function collects all of the individual tests in a specified
 # unit source directory. It uses a combination of the LANG_TYPE
@@ -55,6 +56,7 @@ use openFile;
 sub collectTests {
   my $unit = shift;
   my $dir = shift;
+  my $discovered = shift;
   
   if (!defined($dir) || $dir eq "") { 
     error("collectTests: bad directory parameter");
@@ -65,7 +67,8 @@ sub collectTests {
   #
   my @extlist = srcfileExtensionsForLangType();
 
-  my %testhash;;
+  my %testhash;
+  my %declared;
   if (!  opendir(DIR,$dir)) {
     error("collectTests: can't open directory $dir");
   }
@@ -82,6 +85,7 @@ sub collectTests {
       my $lf = "$dir/$file";
       my @sources = readListFile($lf);
       $testhash{$file} = [@sources];
+      $declared{$file} = 1;
     }
     else {
       my $ext;
@@ -110,27 +114,23 @@ sub collectTests {
       if ($line =~ /^\s*$/) {
 	next;
       }
-      my $test;
-      my $s;
-      ($test, $s) = split /\s*:\s*/, $line, 2;
+      my ($test, $sources) = split /\s*:\s*/, $line, 2;
       $test =~ s/^\s+//;
-      if (! $test) {
-        error("readTmConfigFile: can't parse tmconfig list file $tm_list line $ln: $line");
+      if (!length($test) || !defined($sources) || $sources !~ /\S/) {
+        error("collectTests: expected test: sources in $tm_list line $ln: $line");
       }
-      if (! $s) {
-        error("readTmConfigFile: can't parse tmconfig list file $tm_list line $ln: $line");
-      }
-      my @sources = split /\s+/, $s;
-      $testhash{$test} = [@sources];
+      my @sources = split ' ', $sources;
+      $testhash{$test} = \@sources;
+      $declared{$test} = 1;
     }
-    close $LISTF;
+    close($LISTF) or error("collectTests: couldn't finish reading $tm_list (input or preprocessor failed)");
   }
 
-  # Delete any test named $sfile if $sfile is a source file
-  # in a multi-file test.
+  # Suppress automatically discovered support sources. Explicit cases can
+  # share sources or use one of their sources as the case name.
 
   for my $test (keys %testhash) {
-    if (exists $testhash{$test}) {
+    if ($declared{$test}) {
       my @sources = @{$testhash{$test}};
       my $nsources = scalar @sources;
       if ($nsources < 1) {
@@ -138,13 +138,14 @@ sub collectTests {
       }
       if (($nsources > 1) || ($test ne $sources[0])) {
         for my $sfile (@sources) {
-          delete $testhash{$sfile} if exists $testhash{$sfile};
+          delete $testhash{$sfile} unless $declared{$sfile};
         }
       }
     }
   }
 
   close DIR;
+  @$discovered = keys %testhash if defined $discovered;
 
   # If TESTS is set, delete anything in the hashtable that is *not* in TESTS.
 
