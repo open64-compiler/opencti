@@ -89,14 +89,35 @@ sub singleLine
 #     Count the total number of tests under the work dir's msg dir
 #
 ##############################################################################
+sub countEnumerationRecords
+{
+   my ($workdir) = @_;
+   my $messages = "$workdir/TMmsgs";
+   opendir(my $directory, $messages) or return 0;
+   my @files = grep { /\Aenumfile\./ } readdir($directory);
+   closedir($directory);
+
+   my $count = 0;
+   for my $name (@files) {
+      my $path = "$messages/$name";
+      return 0 unless -f $path;
+      open(my $file, "<:raw", $path) or return 0;
+      while (1) {
+         my $bytes = read($file, my $block, 65536);
+         return 0 unless defined $bytes;
+         last unless $bytes;
+         $count += $block =~ tr/\n/\n/;
+      }
+      close($file) or return 0;
+   }
+   return $count;
+}
+
 sub countTotalTests
 {
    my $workdir = shift;
    my $testCount = readPythonUtility("count-tests", $workdir);
-   if (!defined($testCount)) {
-      my $cmd = qq(cd $workdir/TMmsgs;wc -l enumfile.* |  tail -1 | awk '{print \$1}');
-      chomp($testCount = qx($cmd));
-   }
+   $testCount = countEnumerationRecords($workdir) unless defined $testCount;
    return $testCount if ($testCount);
    print "No test found in the selections, Please double check" .
          " your settings to SELECTIONS\n";

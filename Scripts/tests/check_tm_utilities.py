@@ -53,8 +53,7 @@ class TestUtilities(TestCase):
 
     def parity(self, operation, value, expected, *, needs_fallback=False):
         fallback = self.run_perl(operation, value, str(self.legacy_path))
-        # For successful reads, exclude wc, tail and awk on the Python lane.
-        # This makes an accidental fallback visible for enumeration.
+        # Compare a run with Python available to a Perl-only installation.
         path = str(self.python_path)
         if needs_fallback:
             path += os.pathsep + str(self.legacy_path)
@@ -86,6 +85,14 @@ class TestUtilities(TestCase):
     def test_zero_matches_preserves_stock_exit_and_diagnostic(self):
         self.write("TMmsgs/enumfile.1", b"")
         self.parity("count-tests", self.root, (1, EMPTY))
+
+    def test_enumeration_work_root_is_literal(self):
+        path = self.root / "saved [1]"
+        self.write("saved [1]/TMmsgs/enumfile.1", b"")
+        self.write("saved 1/TMmsgs/enumfile.1", b"neighbor\n")
+        self.parity("count-tests", path, (1, EMPTY))
+        self.write("saved [1]/TMmsgs/enumfile.1", b"first\nsecond\n")
+        self.parity("count-tests", path, (0, b"2"))
 
     def test_missing_enumeration_uses_stock_diagnostic(self):
         (self.root / "TMmsgs").mkdir()
