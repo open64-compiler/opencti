@@ -1,0 +1,21 @@
+{
+  "platform": "Linux/aarch64",
+  "verdicts": {
+    "passing": "SuccessExec",
+    "compile_failure": "CompileErr",
+    "compile_negative": "SuccessExec",
+    "compile_bad_pass": "CompileBadPass",
+    "link_failure": "LinkErr",
+    "link_negative": "SuccessExec",
+    "link_bad_pass": "LinkBadPass",
+    "unchecked_compile": "SuccessExec",
+    "accumulate": "SuccessExec",
+    "reset": "SuccessExec",
+    "pair": "SuccessExec"
+  },
+  "multiple_sources": "preserved diagnostic order from both translation units through link",
+  "iterations": "verified default diagnostic reset and explicit accumulation",
+  "replay": "preserved linked evidence and recorded stdout before stderr",
+  "blocked_log": "recorded DriverInternalError before invoking the compiler in a negative case",
+  "blocked_publication": "retained linker streams and recorded DriverInternalError for a blocked negative link log"
+}

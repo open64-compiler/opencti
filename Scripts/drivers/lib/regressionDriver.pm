@@ -286,6 +286,66 @@ sub includePathString
   return $include;
 }
   
+# Emit the shared diagnostic capture used by the compiler and linker recipes.
+sub emitBuildDiagnostics {
+  my ($script, $test, $errfile, $mode) = @_;
+  print {$script} "ERRFILE=", shell_literal("./$errfile"), "\n";
+  print {$script} "RESULTFILE=", shell_literal("./$test.result"), "\n";
+  print {$script} <<'BUILD_DIAGNOSTICS';
+diagnostic_dir=$(mktemp -d ./.cti-build-log.XXXXXX) || exit 1
+diagnostic_log="$diagnostic_dir/${ERRFILE#./}"
+ERRFILE1="$diagnostic_dir/stdout"
+ERRFILE2="$diagnostic_dir/stderr"
+
+write_build_result() {
+    result="$diagnostic_dir/${RESULTFILE#./}"
+    printf '%s\n' "$1" > "$result" && mv -f "$result" .
+}
+
+diagnostic_failure() {
+    printf '%s\n' "$1" >&2
+    printf 'Build diagnostic capture retained in %s\n' "$diagnostic_dir" >&2
+    write_build_result DriverInternalError
+    exit 1
+}
+
+prepare_diagnostic_log() {
+    if [ -e "$ERRFILE" ] && [ ! -f "$ERRFILE" ]; then
+        diagnostic_failure "Cannot prepare diagnostic log $ERRFILE"
+    fi
+    if [ "$1" = append ] && [ -f "$ERRFILE" ]; then
+        cat "$ERRFILE" > "$diagnostic_log" ||
+            diagnostic_failure "Cannot copy diagnostic log $ERRFILE"
+    else
+        : > "$diagnostic_log" ||
+            diagnostic_failure "Cannot create diagnostic log $diagnostic_log"
+    fi
+}
+
+append_build_output() {
+    cat "$ERRFILE1" "$ERRFILE2" >> "$diagnostic_log" ||
+        diagnostic_failure "Cannot capture output for $ERRFILE"
+}
+
+finish_build() {
+    # Specify the directory so a directory at the destination is never
+    # treated as a place in which to put the log.
+    mv -f "$diagnostic_log" . ||
+        diagnostic_failure "Cannot publish diagnostic log $ERRFILE"
+    status=0
+    if [ "$#" -gt 0 ]; then
+        write_build_result "$1" ||
+            diagnostic_failure "Cannot publish build verdict $RESULTFILE"
+        status=1
+    fi
+    rm -f "$ERRFILE1" "$ERRFILE2"
+    rmdir "$diagnostic_dir"
+    exit "$status"
+}
+BUILD_DIAGNOSTICS
+  print {$script} "prepare_diagnostic_log $mode\n";
+}
+
 #==============
 #
 # Generate compile script
@@ -323,25 +383,14 @@ sub generateCompileScript
   # 
   # Other misc setup
   #
-  my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
   my $d = "\$";
   print SCRIPT "INCLUDE=\"$include_path\"\n";
   print SCRIPT "EXTRA_ARGS=\"\$\*\"\n";
-  print SCRIPT "ERRFILE=./$comperr_file\n";
-  print SCRIPT "ERRFILE1=./${comperr_file}.1\n";
-  print SCRIPT "ERRFILE2=./${comperr_file}.2\n";
 
-  # do we overwrite the *.err file, or do we accumulate?
-  my $removeErr = 1;
-  if (envVarIsTrue("MULTIPLE_ITERATIONS_ERR_ACCUM") &&
-      getEnvVar("MULTIPLE_ITERATIONS") ne "" &&
-      getEnvVar("ITERATION") > 1) {
-      $removeErr = 0;
-  }
-  if ($removeErr) {
-     print SCRIPT "${tooldir}/rm -f ${d}ERRFILE\n";
-     print SCRIPT "${tooldir}/cp /dev/null ${d}ERRFILE\n";
-  }
+  my $accumulate = envVarIsTrue("MULTIPLE_ITERATIONS_ERR_ACCUM") &&
+                   getEnvVar("MULTIPLE_ITERATIONS") ne "" &&
+                   getEnvVar("ITERATION") > 1;
+  emitBuildDiagnostics(\*SCRIPT, $test, $comperr_file, $accumulate ? "append" : "reset");
 
   # look for pre-compile hook
   my $precomphooks = getEnvVar("PRE_COMPILE_HOOKS");
@@ -388,12 +437,11 @@ sub generateCompileScript
     my $statuscmp = (envVarIsTrue("CT_NEG") ? "=" : "!=");
     my $failtag = (envVarIsTrue("CT_NEG") ? "CompileBadPass" : "CompileErr");
 
-    # now actual compile 
-    print SCRIPT "${d}${driver} ${d}${driver}_OPTIONS ${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL -c \$INCLUDE $srcfile \$EXTRA_ARGS 1> ${d}ERRFILE1 2> ${d}ERRFILE2 \n";
-
-    print SCRIPT "RET=${d}\?\n";
-    print SCRIPT "cat ${d}ERRFILE1 ${d}ERRFILE2 >> ${d}ERRFILE\n";
-    print SCRIPT "${tooldir}/rm -f ${d}ERRFILE1 ${d}ERRFILE2\n";
+    print SCRIPT "{\n";
+    print SCRIPT "  ${d}${driver} ${d}${driver}_OPTIONS ${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL -c \$INCLUDE $srcfile \$EXTRA_ARGS\n";
+    print SCRIPT "  RET=${d}\?\n";
+    print SCRIPT "} > \"${d}ERRFILE1\" 2> \"${d}ERRFILE2\" || diagnostic_failure 'Cannot open compiler output files'\n";
+    print SCRIPT "append_build_output\n";
     my $ctck = envVarIsTrue("CT_CHECK_EXIT");
     my $src_test = "$unit_src_dir/$srcfile";
     my $day_val= 32;
@@ -404,7 +452,7 @@ sub generateCompileScript
     } 
 
     if ($ctck) {
-        print SCRIPT "if (test ${d}RET $statuscmp 0) then echo $failtag > ${test}.result ; exit 1; fi\n";
+      print SCRIPT "if [ \"${d}RET\" $statuscmp 0 ]; then finish_build $failtag; fi\n";
     }
   }
 
@@ -422,7 +470,7 @@ sub generateCompileScript
      print SCRIPT "\# " . readTmConfigFile::sourceItOut($exp_cmd) . "\n";
   }
   print SCRIPT "\#\n";
-  print SCRIPT "exit 0\n";
+  print SCRIPT "finish_build\n";
   close SCRIPT;
 }
 
@@ -450,12 +498,7 @@ sub generateLinkScript
   # Other misc setup
   #
   my $d = "\$"; 
-  my $comperr_1 = "${comperr_file}.1";
-  my $comperr_2 = "${comperr_file}.2";
-  print SCRIPT "\# reuse existing error output file\n";
-  print SCRIPT "ERRFILE=./$comperr_file\n";
-  print SCRIPT "ERRFILE1=./$comperr_1\n";
-  print SCRIPT "ERRFILE2=./$comperr_2\n";
+  emitBuildDiagnostics(\*SCRIPT, $test, $comperr_file, "append");
   my $srcfile;
   my $objlist = "";
   my $driver = "";
@@ -532,14 +575,14 @@ sub generateLinkScript
   #
   # Link, with status check.
   #
-  my $tooldir = getRequiredEnvVar('CTI_TOOLDIR');
   my $dataMode = ${driver} =~ /ld$/? '': "${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL"; 
-  print SCRIPT "${driver} $extra $dataMode $target $objlist ${lsearch_path} ${d}LIBS 1> ${d}ERRFILE1 2> ${d}ERRFILE2\n";
-  print SCRIPT "RET=${d}\?\n";
-  print SCRIPT "cat ${d}ERRFILE1 ${d}ERRFILE2 >> ${d}ERRFILE\n";
-  print SCRIPT "${tooldir}/rm -f ${d}ERRFILE1 ${d}ERRFILE2\n";
+  print SCRIPT "{\n";
+  print SCRIPT "  ${driver} $extra $dataMode $target $objlist ${lsearch_path} ${d}LIBS\n";
+  print SCRIPT "  RET=${d}\?\n";
+  print SCRIPT "} > \"${d}ERRFILE1\" 2> \"${d}ERRFILE2\" || diagnostic_failure 'Cannot open linker output files'\n";
+  print SCRIPT "append_build_output\n";
   if (envVarIsTrue('CT_CHECK_EXIT')) {
-    print SCRIPT "if (test ${d}RET $statuscmp 0) then echo $failtag > ${test}.result ; exit 1; fi\n";
+    print SCRIPT "if [ \"${d}RET\" $statuscmp 0 ]; then finish_build $failtag; fi\n";
   }
 
   # 
@@ -552,7 +595,7 @@ sub generateLinkScript
   print SCRIPT "\# " . readTmConfigFile::sourceItOut($exp_cmd) . "\n";
   print SCRIPT "\#\n";
 
-  print SCRIPT "exit 0\n";
+  print SCRIPT "finish_build\n";
   
   close SCRIPT;
 }
