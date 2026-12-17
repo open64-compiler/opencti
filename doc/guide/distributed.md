@@ -84,6 +84,8 @@ The load check succeeds when CPU idle is above 2%, disk use is below 95%, and sw
 
 For a Classic host list, use `bin/ping_machines.sh worker1 worker2`. The historical entry point checks TCP `loadd` on port 5010. It prefers an available worker, accepts a valid busy worker as a fallback, and prints `ALLDOWN!` when no worker supplies usable measurements. For a single-host probe, status 0 means available, 1 means busy, and 255 means a connection or measurement failure. H20 readiness uses the scheduler allocation and worker preflight. [Classic shell audit](../audits/classic-shell-audit.md)
 
+The Classic host sweeper at `bin/CTItmpclean.sh` requires Bash. It skips `dTM` directories and their contents, including a cleanup root that resolves under `dTM`. Use `-cleandir=DIR` to select one explicit scratch directory. The Classic worker's scratch cleaner handles dTM's own directory policy.
+
 During scheduler handover, `getlock` retries a failed connection for Classic batch jobs up to five times at three-minute intervals. Once the connection opens, it sends the lock request once.
 
 Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.

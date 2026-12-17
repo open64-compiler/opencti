@@ -1,4 +1,4 @@
-"""Characterize Classic cleanup and launch risks using only disposable local paths."""
+"""Verify Classic cleanup and characterize launchers using disposable paths."""
 
 import json
 import os
@@ -25,36 +25,111 @@ def age(path):
 
 
 def host_cleanup(root):
-    scratch = root / "fake-host-tmp"
+    scratch = root / "fake host tmp"
     scratch.mkdir()
     dtm = scratch / "dTM"
-    dtm.mkdir()
-    evidence = dtm / "captured-test.log"
-    evidence.write_text("synthetic evidence")
-    loose = scratch / "stale-file"
-    loose.touch()
+    nested = scratch / "archive" / "dTM"
     outside = root / "outside"
-    outside.write_text("outside the cleanup root")
+    outside.mkdir()
+    paths = [dtm / "retained case", nested, outside]
+    for directory in paths:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "captured-test.log").write_text("synthetic evidence")
+        (directory / "expired-empty").mkdir()
+        for item in directory.iterdir():
+            age(item)
+        age(directory)
+    age(dtm)
+    empty_dtm = scratch / "idle archive" / "dTM"
+    empty_dtm.mkdir(parents=True)
+    age(empty_dtm)
+    protected_link = scratch / "linked" / "dTM"
+    protected_link.parent.mkdir()
+    protected_link.symlink_to(outside)
+    age(protected_link)
+    alias = scratch / "dtm-alias"
+    alias.symlink_to(dtm)
+
+    expired = scratch / "stale queue" / "child\nbatch"
+    expired.mkdir(parents=True)
+    (expired / "stale-file").touch()
+    for item in (expired / "stale-file", expired, expired.parent):
+        age(item)
+    loose = scratch / "loose"
+    loose.touch()
+    fresh = scratch / "fresh"
+    fresh.touch()
     link = scratch / "stale-link"
     link.symlink_to(outside)
+    marker = scratch / ".ctitmpcleanmarker"
+    marker.symlink_to(paths[0] / "captured-test.log")
     live = scratch / "listen"
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(str(live))
-        for item in (evidence, loose, link, live):
+        for item in (loose, link, live):
             age(item)
-        # Force Bash so the Classic options are understood. Never invoke with a host default.
-        result = run(["/bin/bash", ROOT / "bin/CTItmpclean.sh", "-cutoff=1", "-cleandir=" + str(scratch)])
+        sweeper = ROOT / "bin/CTItmpclean.sh"
+        # Use an explicit scratch root for every invocation.
+        dry = run([sweeper, "-dryrun", "-cutoff=1", "-cleandir=" + str(scratch)])
+        assert dry.returncode == 0 and loose.is_file() and expired.is_dir(), (dry.stdout, dry.stderr)
+        assert "./loose" in dry.stdout and "./dTM/" not in dry.stdout, dry.stdout
+        for directory in (dtm, alias / "retained case"):
+            result = run([sweeper, "-cutoff=1", "-cleandir=" + str(directory)])
+            assert result.returncode == 0, result.stderr
+        assert (paths[0] / "captured-test.log").is_file()
+        assert not (paths[0] / ".ctitmpcleanmarker").exists()
+
+        result = run([sweeper, "-cutoff=1", "-cleandir=" + str(scratch)])
         assert result.returncode == 0, result.stderr
         observed = {
-            "classic_dtm_directory_remains": dtm.is_dir(),
-            "old_file_inside_dtm_deleted": not evidence.exists(),
+            "top_level_and_nested_dtm_evidence_preserved": all(
+                (directory / "captured-test.log").read_text() == "synthetic evidence"
+                and (directory / "expired-empty").is_dir() for directory in paths
+            ),
+            "empty_dtm_directory_preserved": empty_dtm.is_dir(),
+            "named_dtm_link_preserved": protected_link.is_symlink(),
+            "outside_marker_link_does_not_overwrite_evidence": not marker.is_symlink() and marker.is_file(),
+            "explicit_dtm_roots_skipped": True,
+            "dry_run_shows_only_unprotected_removals": True,
             "old_regular_file_deleted": not loose.exists(),
             "old_link_deleted": not link.is_symlink(),
-            "link_target_preserved": outside.read_text() == "outside the cleanup root",
+            "fresh_file_preserved": fresh.is_file(),
+            "old_directories_with_spaces_and_newlines_removed": not expired.parent.exists(),
             "socket_preserved": stat.S_ISSOCK(live.lstat().st_mode),
         }
         assert all(observed.values()), observed
         return observed
+
+
+def legacy_unit_launch(root):
+    launcher = ROOT / "Scripts/drivers/legacyTmUnitDriver.sh"
+    unintended = root / "unintended"
+    unintended.mkdir()
+    launch_dir = unintended / "runner"
+    launch_dir.mkdir()
+    wrong = unintended / "UTM"
+    wrong.write_text("#!/bin/sh\nprintf 'unintended fixture driver\\n'\n")
+    wrong.chmod(0o755)
+
+    blocked = root / "blocked"
+    blocked.mkdir(mode=0o600)
+    try:
+        assert blocked.is_dir() and not os.access(blocked, os.X_OK)
+        rejected = run([launcher, "Fixture/unit", blocked], cwd=launch_dir)
+        assert rejected.returncode == 2 and rejected.stdout == "", (rejected.stdout, rejected.stderr)
+    finally:
+        blocked.chmod(0o700)
+
+    workspace = root / "intended tree"
+    sources = workspace / "source directory"
+    sources.mkdir(parents=True)
+    intended = workspace / "UTM"
+    intended.write_text("#!/bin/sh\nprintf 'intended driver: %s\\n' \"$1\"\nexit 7\n")
+    intended.chmod(0o755)
+    result = run([launcher, "Fixture/unit", sources], cwd=launch_dir)
+    assert (result.returncode, result.stdout) == (7, "intended driver: run\n"), (result.stdout, result.stderr)
+    return {"failed_cd_returns_error_without_running_driver": True, "source_path_with_spaces_runs_intended_driver": True,
+            "driver_exit_status_preserved": True}
 
 
 def worker_launch(root):
@@ -75,21 +150,10 @@ def worker_launch(root):
     no_args = run([dispatcher])
     assert (no_args.returncode, no_args.stdout) == (0, "<>\n"), (no_args.stdout, no_args.stderr)
 
-    unintended = root / "unintended"
-    unintended.mkdir()
-    launch_dir = unintended / "runner"
-    launch_dir.mkdir()
-    (unintended / "UTM").write_text("#!/bin/sh\nprintf 'unintended fixture driver\\n'\n")
-    (unintended / "UTM").chmod(0o755)
-    sources = root / "source tree"
-    sources.mkdir()
-    result = run(["/bin/sh", ROOT / "Scripts/drivers/legacyTmUnitDriver.sh", "Fixture/unit", sources], cwd=launch_dir)
-    assert "unintended fixture driver" in result.stdout, (result.stdout, result.stderr)
     observed = {
         "clearcase_same_view_splits_one_argument": True,
         "architecture_wrapper_preserves_explicit_argument": True,
         "architecture_wrapper_supplies_empty_argument_on_no_arguments": True,
-        "legacy_unit_driver_runs_wrong_fixture_after_failed_cd": True,
         "tracked_load_monitor_for_this_platform": (ROOT / "dtm/bin" / f"loadd.{platform.sysname}.{platform.machine}").is_file(),
     }
     return observed
@@ -100,4 +164,5 @@ if __name__ == "__main__":
         folder = Path(work).resolve()
         print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
                           "host_cleanup": host_cleanup(folder),
+                          "legacy_unit_launch": legacy_unit_launch(folder),
                           "worker_launch": worker_launch(folder)}, indent=2))
