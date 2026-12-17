@@ -45,6 +45,8 @@ The Classic scheduler already invokes [scoped scratch cleanup](../../dtm/bin/cle
 
 | The Classic [script driver](../../Scripts/drivers/lib/scriptDriver.pm) runs the collector selected by `SCRIPT_TEST_COLLECTION_HOOK` and generates the command selected by `SCRIPT_TEST_INVOKER` | A collector's output is accepted only after the process exits successfully. A failed worker-side collection retains the saved enumeration and records a driver error. The saved invoker passes literal arguments, publishes stdout followed by stderr, and protects earlier linked output. A missing invoker reports `ScriptInternalError` even when the suite allows nonzero program exits. [Isolated ARM64 evidence](../../validation/classic-shell-audit/script-invocation-arm64.json) |
 
+| The Classic [meta-driver](../../Scripts/drivers/lib/metaDriver.pm) invokes the [auxiliary builder](../../Scripts/utils/buildAuxiliaryModules.pl) when a campaign sets `TEST_AUXMODDIR` | The hook builds sources in the declared order, or alphabetically by default, using the configured compiler options. A preparation failure records `PreRunHookError` before the test phases start. The [regression driver](../../Scripts/drivers/lib/regressionDriver.pm) carries relative support links into the saved unit so compile, link, run, and comparison recipes can replay after scratch removal. [Isolated ARM64 evidence](../../validation/classic-shell-audit/auxiliary-build-arm64.json) |
+
 Comments that mention another script provide leads for site inventory. The external Modena and Plum Hall harnesses and the EDG negative-test scripts still need caller and fixture confirmation. [Isolated campaign checks](../../validation/classic-shell-audit/README.md#classic-campaign-callers)
 
 ## Triage the remaining inventory

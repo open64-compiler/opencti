@@ -1,0 +1,18 @@
+{
+  "platform": "Linux/aarch64",
+  "ordered_files": [
+    "omega.c",
+    "alpha.c"
+  ],
+  "automatic_order": [
+    "alpha.c",
+    "omega.c",
+    "quoted file's.c"
+  ],
+  "saved_replay": "compile, link, run and compare succeeded after scratch removal and workspace relocation",
+  "preparation_failure": {
+    "missing": "PreRunHookError with no test phases started",
+    "broken": "PreRunHookError with no test phases started"
+  },
+  "linked_destination": "refused to build through a linked workspace directory and preserved its target"
+}
