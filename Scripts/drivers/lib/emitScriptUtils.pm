@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag);
+@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag &shell_literal);
 $VERSION = "1.00";
 
 use Cwd;
@@ -38,6 +38,13 @@ use chopSrcExtension;
 use readTestLevelCustomizableOptions;
 use savedOptions;
 use cti_error;
+
+# Quote a literal that the generated script must read without expanding.
+sub shell_literal {
+  my ($value) = @_;
+  $value =~ s/'/'"'"'/g;
+  return "'$value'";
+}
 
 # Subroutine: getDataModeFlag
 #
