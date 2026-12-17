@@ -43,13 +43,10 @@ sub readChildren {
   my $config = (length($dir) ? $dir : ".") . "/tmconfig";
   my %settings = -f $config ? readTmConfigFile($config) : ();
 
-  my $legacy = $dir;
-  $legacy =~ s{/}{_}g;
-  my $scope = $legacy;
-  $scope =~ s/[^A-Za-z0-9_]/_/g;
+  my $scope = $dir;
+  $scope =~ s{/}{_}g;
   my $key = length($scope) ? $scope . "_CHILDREN" : "CHILDREN";
-  my $legacy_key = length($legacy) ? $legacy . "_CHILDREN" : "CHILDREN";
-  return split ' ', ($ENV{$key} // $ENV{$legacy_key} // $settings{"CHILDREN"} // "");
+  return split ' ', ($ENV{$key} // $settings{"CHILDREN"} // "");
 }
 
 sub skippedSelection {

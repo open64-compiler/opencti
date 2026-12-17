@@ -1,7 +1,7 @@
 {
   "bounded_hierarchy": "stopped a symlink loop and invalid relative selections and retained the reason for a campaign with no units",
   "case_filters": "kept regression and script enumeration in sync with exact TESTS and canonical qualified skips, including the Perl fallback",
-  "child_overrides": "preferred the normalized group option while keeping literal legacy keys and explicit empty overrides",
+  "child_overrides": "used whitespace-delimited literal group overrides, kept neighboring scopes separate, and honored an empty override",
   "compiler_map": "used a tab-delimited C/C++ mapping for real GCC discovery and compilation and rejected partial mapping tokens",
   "master_paths": "kept ordered master search literal, skipped empty fields, and replayed comparison in a copy with the original master intact",
   "platform": "Linux/aarch64",

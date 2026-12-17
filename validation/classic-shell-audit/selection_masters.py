@@ -75,12 +75,16 @@ def child_overrides(root, home):
     for child in ("Default", "Legacy", "Selected"):
         make_unit(root, f"{folder}/{child}")
     write(root / f"groups/{folder}/tmconfig", "CHILDREN=Default\n")
-    legacy = {"Outer_Group[1]_CHILDREN": "Legacy"}
-    modern = {"Outer_Group_1__CHILDREN": "Selected"}
-    assert values(selected_units(home, root, folder, **legacy)) == [f"{folder}/Legacy"]
-    assert values(selected_units(home, root, folder, **legacy, **modern)) == [f"{folder}/Selected"]
-    assert values(selected_units(home, root, folder, **{"Outer_Group_1__CHILDREN": ""})) == []
-    return "preferred the normalized group option while keeping literal legacy keys and explicit empty overrides"
+    neighbor = "Outer/Group_1_"
+    make_unit(root, f"{neighbor}/Nearby")
+    exact = {"Outer_Group[1]_CHILDREN": " Legacy\t Selected  "}
+    other = {"Outer_Group_1__CHILDREN": "Nearby"}
+    assert values(selected_units(home, root, folder, **exact, **other)) == [
+        f"{folder}/Legacy", f"{folder}/Selected",
+    ]
+    assert values(selected_units(home, root, neighbor, **exact, **other)) == [f"{neighbor}/Nearby"]
+    assert values(selected_units(home, root, folder, **{"Outer_Group[1]_CHILDREN": ""})) == []
+    return "used whitespace-delimited literal group overrides, kept neighboring scopes separate, and honored an empty override"
 
 
 def bounded_hierarchy(root, home):
