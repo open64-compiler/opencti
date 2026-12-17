@@ -1,0 +1,25 @@
+name: Compiler testing documentation
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    name: Verify compiler-testing PDF and skill ZIP
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install the documentation dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compiler-testing-docs"
+          "$RUNNER_TEMP/compiler-testing-docs/bin/python" -m pip install             -r doc/tools/compiler-testing-requirements.txt
+      - name: Check generated downloads
+        run: |
+          "$RUNNER_TEMP/compiler-testing-docs/bin/python" -B             doc/tools/build_compiler_testing_standard.py --check

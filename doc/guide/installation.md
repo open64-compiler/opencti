@@ -39,7 +39,7 @@ The demo simulates results using Python on your laptop. Sample submissions and s
 
 ## Submit live tests from the dashboard
 
-Install OpenCTI, register your compiler and one test for each target, and submit both from **Submit tests**. [Your first live CPU and H20 tests](web-dashboard-quickstart.md)
+Register your compiler and submit one test on a qualified worker. The hosted [Test your own compiler walkthrough](https://github.com/open64-compiler/opencti/blob/master/doc/guide/web-dashboard-quickstart.md#test-your-own-compiler) covers Local Docker, Java dTM, compile-only, and H20 paths. Use the hosted guide to download and install the optional [compiler-testing skill ZIP](https://github.com/open64-compiler/opencti/blob/master/doc/guide/compiler-testing-standard.md#portable-package-and-configuration).
 
 ## Review and prune saved results
 

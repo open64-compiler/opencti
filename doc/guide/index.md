@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Compiler-testing standard](compiler-testing-standard.md) ([PDF](../../output/pdf/compiler-testing-standard.pdf), [skill ZIP](../../output/skills/opencti-compiler-testing.zip)): compiler onboarding, third-party adapters, per-test results and immutable baseline comparisons.
+
 - [Configure OpenCTI resource limits](resource-policy.md) for Local Docker and Open64 DSL.
 
 - [Schedule ARM64 regressions through Java dTM in Submit tests](dtm-native-provider.md).

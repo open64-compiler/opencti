@@ -10,7 +10,7 @@ Use [Java dTM in Submit tests](doc/guide/dtm-native-provider.md) to schedule qua
 
 For retained Open64 RISC-V GCC results and SSH-only verification, use the [RISC-V dashboard guide](doc/guide/riscv-regression.md). Tests remain visible in Submit tests even when the worker is unavailable.
 
-Already have a compiler and test suite? Follow the [CPU and GPU starter guide](doc/guide/web-dashboard-quickstart.md) to register one test per target, submit both from the browser, and find their results in the Run matrix.
+Already have a compiler and test suite? [Test your own compiler](doc/guide/web-dashboard-quickstart.md#test-your-own-compiler) with one case on a qualified worker. Check its verdict in the Run matrix before enrolling the rest of the suite.
 
 | Demo | Script | What it does |
 | --- | --- | --- |
@@ -33,6 +33,10 @@ Run the Add_test demo in another terminal from the checkout.
 ```
 
 [Full Add_test walkthrough](doc/guide/adding-tests.md#try-the-add-test-demo-on-your-laptop)
+
+## Compiler-testing skill for AI coding tools
+
+Use the [compiler-testing standard](doc/guide/compiler-testing-standard.md) to onboard a compiler and acquired suites, preserve per-test results and compare compatible baselines. The [portable skill](skills/opencti-compiler-testing/SKILL.md) includes focused workflow references. Download the [PDF](output/pdf/compiler-testing-standard.pdf) or [skill ZIP](output/skills/opencti-compiler-testing.zip). These are instructional contracts; live adapters and workers require deployment-specific qualification.
 
 ## Add_test skill for AI coding tools
 
@@ -59,6 +63,14 @@ Rebuild the documentation with Python 3 (standard library only):
 
     python3 doc/tools/build_docs.py
     python3 doc/tools/build_docs.py --check
+
+The compiler-testing PDF and skill ZIP have a separate builder. Install its build dependency in your documentation Python environment and run the builder.
+
+```sh
+python3 -m pip install -r doc/tools/compiler-testing-requirements.txt
+python3 doc/tools/build_compiler_testing_standard.py
+python3 doc/tools/build_compiler_testing_standard.py --check
+```
 
 The build refreshes the reference catalog from conf/*.conf and renders the
 Markdown guides as static HTML. No CTI server or web server is needed to

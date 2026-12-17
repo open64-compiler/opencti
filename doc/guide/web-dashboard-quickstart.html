@@ -23,16 +23,27 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </style></head><body><main>
 <nav><a href="index.html">CTI documentation</a></nav>
 <h1 id="test-your-compiler-from-the-opencti-web-dashboard">Test your compiler from the OpenCTI web dashboard</h1>
-<p>Bring one known-passing CPU test and one known-passing GPU test. For each, have the compiler build or executable path, test inputs, command and flags, and the expected output or numerical check. Run those two cases before registering the rest of your list.</p>
+<h2 id="test-your-own-compiler">Test your own compiler</h2>
+<p>Start with one known-passing test. Have a compiler build, the test source and dependencies, the command and flags, and the expected output or diagnostic. Install OpenCTI or use your existing dashboard and results store.</p>
+<ol>
+<li>**Choose a worker and register the test.** For the standard Linux x86-64 example, <a href="#2-register-one-cpu-test-with-your-compiler">pin your image and resolve a native plan</a>. On Apple silicon, use a checkout or package with the Java dTM provider to <a href="dtm-native-provider.html#start-the-scheduler">start the scheduler and register a qualified ARM64 plan</a>. For a cross compiler with no target runtime available, <a href="riscv-regression.html#compile-a-retained-case-locally">register a qualified compile-only plan</a>. <a href="#3-register-one-gpu-test-on-h20">H20 setup</a> is available when you need GPU execution.</li>
+<li>**Submit one case.** Open **Submit tests**, select the worker, compiler, and preset, and run **Check worker prerequisites** where available. Select the case and submit. If it stays disabled, read the reason shown beside it. A compile-only run verifies the configured compile checks. Target execution needs its own qualified worker.</li>
+<li>**Verify the result.** Open **View run in Run matrix**, then **Run progress** or **Results**. Confirm the case has a final verdict and the intended compiler and phase were exercised. For a replayable failure, choose **Open debugging session**.</li>
+</ol>
+<h3 id="bring-in-a-suite">Bring in a suite</h3>
+<ol>
+<li>Prepare a copy in the <a href="adding-tests.html#layout-and-enrollment">OpenCTI unit layout</a>, keeping the upstream revision and test expectations. If the suite uses its own harness, qualify an adapter for case selection and verdicts.</li>
+<li>Use <a href="adding-tests.html#review-git-enrollment-in-the-dashboard">Add tests</a> to review and stage the Git draft for each unit. Resolve a plan from the staged generation and verify one case before expanding coverage.</li>
+</ol>
+<p>The <a href="compiler-testing-standard.html">compiler-testing standard</a> covers adapter qualification and baseline comparisons.</p>
 <h2 id="1-install-opencti">1. Install OpenCTI</h2>
 <p>On the machine that will host your dashboard, open a terminal with Git, <code>curl</code>, and Python 3.9 or later. Run this once to download the framework and create a private results store.</p>
 <pre><code>opencti=&quot;$HOME/opencti-live&quot;
 (opencti_setup=$(mktemp) &amp;&amp; trap &#x27;rm -f &quot;$opencti_setup&quot;&#x27; EXIT &amp;&amp;
   curl -fsSL https://raw.githubusercontent.com/open64-compiler/opencti/master/tools/setup-opencti -o &quot;$opencti_setup&quot; &amp;&amp;
   python3 &quot;$opencti_setup&quot; --install-dir &quot;$opencti&quot;)
-cd &quot;$opencti/checkout&quot;
 state=&quot;$opencti/state&quot;</code></pre>
-<p>Keep the compiler and test suite in your own repositories. OpenCTI will use the same results store, <code>$state</code>, for both targets. To practice the browser controls with simulated tests first, use the <a href="installation.html#one-command-laptop-setup">laptop demo</a>.</p>
+<p>Change to the **Checkout** directory printed by setup. If you already have a dashboard, use its installed package or checkout and set <code>state</code> to its results directory. Keep the compiler and tests in your own repositories. To practice the browser controls with simulated tests first, use the <a href="installation.html#one-command-laptop-setup">laptop demo</a>.</p>
 <h2 id="2-register-one-cpu-test-with-your-compiler">2. Register one CPU test with your compiler</h2>
 <p>The Local Linux worker requires a native <code>linux/amd64</code> Docker engine on the dashboard host. Use a locally available <code>linux/amd64</code> image containing your compiler, its runtime libraries, and the OpenCTI worker tools. The current C/C++ regression worker also checks for Open64 during preflight. For another compiler, start from a compatible worker image with your executable added and verify one test before enrolling the rest. <a href="../../validation/phase3/README.md#native-execution-and-replay">CPU worker requirements</a></p>
 <p>Check the Docker engine with <code>docker version --format &#x27;{{.Server.Os}}/{{.Server.Arch}}&#x27;</code>. If it reports a different architecture, use a Linux x86-64 dashboard host for these CPU tests.</p>
@@ -73,18 +84,14 @@ python3 -B -m cti.native_catalog --state-dir &quot;$state&quot; resolve \
 }</code></pre>
 <p>Make <code>run.sh</code> executable and list all files it needs under <code>inputs</code>. The script runs on the GPU worker and creates an empty <code>compare.results</code> after successful validation. Run <code>chmod 600 &quot;$opencti/h20.json&quot;</code> after saving the configuration.</p>
 <p>The H20 Compiler version menu selects the worker&#x27;s CUDA toolkit. If your own compiler generates CUDA, stage that generated file for the test, or have the registered script invoke your compiler where it is installed. Include the compiler build and emitted CUDA in the test evidence so you can verify which build was exercised. <a href="h20-gemm-quickstart.html">Open64-to-CUDA example</a></p>
-<h2 id="4-start-the-dashboard-and-run-both-tests">4. Start the dashboard and run both tests</h2>
-<p>Run this in the same terminal from the OpenCTI checkout. Replace the displayed build label with yours. For CPU-only setup, omit the final H20 option and its preceding backslash.</p>
+<h2 id="4-start-the-dashboard-and-submit-a-test">4. Start the dashboard and submit a test</h2>
+<p>Run the command from the OpenCTI checkout or installed package. If you registered a local image, add <code>--compiler-label &quot;$image=My compiler build 123&quot;</code> for a readable build name. For H20, add <code>--h20-launch-config &quot;$opencti/h20.json&quot;</code>. For Java dTM, pass the <a href="dtm-native-provider.html#register-plans-and-enable-submit-tests">scheduler spool option</a>.</p>
 <pre><code>python3 -B -m cti.serve --state-dir &quot;$state&quot; --port 8765 \
-  --enable-launcher --enable-replay \
-  --compiler-label &quot;$image=My compiler build 123&quot; \
-  --h20-launch-config &quot;$opencti/h20.json&quot;</code></pre>
+  --enable-launcher --enable-replay</code></pre>
 <ol>
 <li>Keep the terminal open. Open <code>http://127.0.0.1:8765/launch</code> in a browser on the dashboard host. For a dashboard running on a remote host, run <code>ssh -N -L 8765:127.0.0.1:8765 dashboard-host</code> on your laptop with the real SSH host name, then open the same URL on your laptop.</li>
-<li>Select Local Linux worker, choose the registered compiler build, check your CPU test, and click Submit run. Start with the default options. If the test is missing, check that its plan was saved in the same store named by <code>--state-dir</code>.</li>
-<li>Click **View run in Run matrix**, then **Run progress** on the submission row. **Results** opens the campaign view with the tests and their logs.</li>
-<li>Return to Submit tests. Select the H20 machine and CUDA toolkit, check your registered GPU test, and click Submit run. Open View run in Run matrix to follow its Slurm status and result.</li>
-<li>Register the remaining cases once both smoke tests pass. Use Save as group to reuse a selection. Submit one target at a time. In the Run matrix, choose By run time to compare results, newest first. Click a purple pass count to see which tests regressed.</li>
+<li>Select the worker and build you registered, then follow <a href="#test-your-own-compiler">the walkthrough</a> to submit and check the case. If the test is missing, check that its plan was saved in the store named by <code>--state-dir</code>. For an H20 job, select your configured machine and CUDA toolkit.</li>
+<li>Once the smoke test passes, register the rest of the intended cases. Use **Save as group** to reuse the selection and **By run time** in the Run matrix to compare results.</li>
 </ol>
 <p>Press Ctrl-C in the server terminal to stop the web service. Start it later with the same state directory to reopen the results.</p>
 <h2 id="watch-a-local-run-and-reopen-a-failure">Watch a local run and reopen a failure</h2>

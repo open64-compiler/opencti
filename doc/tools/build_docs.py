@@ -4,6 +4,7 @@ import argparse
 import html
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 import sys
 from urllib.parse import unquote, urlsplit
@@ -109,7 +110,9 @@ def inline(text):
         else:
             url = match.group(3)
             path, marker, fragment = url.partition('#')
-            if path.endswith('.md') and Path(path).name in {p.name for p in GUIDE.glob('*.md')}:
+            parsed = urlsplit(path)
+            if (not parsed.scheme and not parsed.netloc and path.endswith('.md')
+                    and Path(path).name in {p.name for p in GUIDE.glob('*.md')}):
                 path = path[:-3] + '.html'
             out.append(f'<a href="{html.escape(path + marker + fragment, quote=True)}">{html.escape(match.group(2))}</a>')
         start = match.end()

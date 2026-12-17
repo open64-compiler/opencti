@@ -1,0 +1,2 @@
+# Optional dependency for generating the compiler-testing PDF.
+reportlab==4.4.10
