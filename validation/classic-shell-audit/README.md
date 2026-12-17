@@ -221,3 +221,23 @@ location during copy-back. Classic updates its regular build log to point at
 the saved workspace using an atomic replacement that preserves any other
 hardlinks. Symlinked keep directories and build logs keep their links and
 target contents. [ARM64 observations](triage-scripts-arm64.json)
+
+## Classic external-script collection and invocation
+
+Classic accepts a script suite's collected case list after the collector
+exits successfully. A collection failure during enumeration stops that
+campaign. A collection failure during execution records `DriverInternalError`
+for the unit and leaves its saved enumeration available for the summary.
+
+Run the saved `<case>.invoker.sh` from a writable copy of the test directory
+to invoke the configured glue. The recipe saves stdout followed by stderr in
+the case's output file. When `RUN_TESTS_CHECK_EXIT=true`, a nonzero glue exit
+status is passed through and records `ScriptTestFailure`. A missing glue
+executable or a capture failure reports `ScriptInternalError` regardless
+of that setting.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/script_invocation.py --classic-home /opt/cti`
+as the final arguments. The fixture checks a failed collector in enumeration
+and worker scratch, then replays a saved invoker without running the
+collector again. [ARM64 observations](script-invocation-arm64.json)

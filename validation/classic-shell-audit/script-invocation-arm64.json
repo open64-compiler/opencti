@@ -1,0 +1,16 @@
+{
+  "platform": "Linux/aarch64",
+  "collector_failures": {
+    "enumeration": "exit 7 discarded partial output and recorded the driver error",
+    "execution": "signal 15 stopped invocation and retained the saved enumeration"
+  },
+  "collector_argument": "collector received the source path as one argument",
+  "saved_invokers": {
+    "checked": "ScriptTestFailure",
+    "unchecked": "SuccessExec",
+    "literal_paths": "collector and invoker paths retained spaces and apostrophes",
+    "captured_output": "stdout followed by stderr, with older hardlinked and symlinked evidence preserved",
+    "missing_invoker": "ScriptInternalError even when program exit checking is disabled",
+    "replay": "did not collect cases again"
+  }
+}
