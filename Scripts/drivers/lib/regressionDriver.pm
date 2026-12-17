@@ -771,6 +771,7 @@ sub processTest {
   #
   my @metascript_list = ();
   my %phase_logs;
+  my @auxiliary_links;
   my $rt_hooks = getEnvVar("RUN_TESTS_HOOKS");
   if ($rt_hooks ne "") {
     emitRunTestsHooks(\@metascript_list, "RUN_TESTS_HOOKS", $rt_hooks, 
@@ -889,21 +890,17 @@ sub processTest {
       # compiling the file in TEST_AUXMODDIR
       #
       my $test_auxmoddir = getEnvVar("TEST_AUXMODDIR");
-      my @am_list = ();
       if ($test_auxmoddir ne "") {
-        opendir AUXDIR, "$test_work_dir/$this_unit/$test_auxmoddir";
-	@am_list = grep !/^\./, readdir AUXDIR;
-	closedir AUXDIR;
-      }
-      for $f (@am_list) {
-	my $tf = "$test_work_dir/$this_unit/$test_auxmoddir/$f";
-	my $b = basename($f);
-	unlink $b;
-	if (-e $tf) {
-	  if (! symlink($tf, "$f")) {
-	    error("can't create symlink for $f (out of disk space?)");
-	  }
-	}
+        my $auxdir = "../$test_auxmoddir";
+        opendir(my $aux, $auxdir) or error("can't open auxiliary build directory $auxdir: $!");
+        for my $name (grep !/^\./, readdir($aux)) {
+          my $target = "$auxdir/$name";
+          next unless -e $target;
+          unlink($name);
+          symlink($target, $name) or error("can't create auxiliary symlink for $name: $!");
+          push(@auxiliary_links, [$name, "$test_auxmoddir/$name"]);
+        }
+        closedir($aux);
       }
     }
 
@@ -1067,6 +1064,15 @@ sub processTest {
   #
   my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
   if (! envVarIsTrue("CLEAN") || ! $successful_test) {
+    # These links move from the case subdirectory to the unit directory.
+    # Keep them relative to the copied support objects, not worker scratch.
+    for my $link (@auxiliary_links) {
+      my ($name, $target) = @$link;
+      my $path = "./$testbase/$name";
+      my $existing = readlink($path);
+      next unless defined($existing) && $existing eq "../$target";
+      unlink($path) && symlink($target, $path) or error("can't relocate auxiliary symlink for $name: $!");
+    }
     #
     # Relocate everything in test dir to the parent.  Lots 
     # of non-portable stuff here (e.g. not portable to VMS).

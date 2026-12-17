@@ -241,3 +241,26 @@ with `-B /src/validation/classic-shell-audit/script_invocation.py --classic-home
 as the final arguments. The fixture checks a failed collector in enumeration
 and worker scratch, then replays a saved invoker without running the
 collector again. [ARM64 observations](script-invocation-arm64.json)
+
+## Classic auxiliary builds and replay
+
+Classic uses `TEST_AUXMODDIR` to build support sources once per unit before
+starting its tests. Set it to a directory under the unit's `Src` directory.
+List source filenames in `TEST_AUXMODFILES` to control their order. With
+no list, the hook processes the directory's nonhidden regular files in
+alphabetical order. The generated objects and compiler diagnostics stay
+in the corresponding directory under the unit workspace.
+
+The saved regression case links to those support artifacts by relative
+path. To replay a case elsewhere, copy the saved unit with its auxiliary
+directory and retain the original source and master dependencies. Failed
+auxiliary preparation records `PreRunHookError` before the case starts.
+Compiler failures leave their diagnostic files in the unit's auxiliary
+build directory.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/auxiliary_build.py --classic-home /opt/cti`
+as the final arguments. The fixture builds C support once for two cases,
+replays the saved phases after worker scratch removal and relocation, and
+checks failures for a missing directory, a compiler diagnostic, and a
+linked build destination. [ARM64 observations](auxiliary-build-arm64.json)

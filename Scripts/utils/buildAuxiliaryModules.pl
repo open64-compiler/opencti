@@ -61,98 +61,85 @@
 #
 use strict;
 use FindBin;
-use File::Path;
+use File::Spec;
 use lib "$FindBin::Bin/../drivers/lib";
 use chopSrcExtension;
-use Cwd;
-use driverEnv;
 use extToCompiler;
 use getEnvVar;
 use cti_error;
-use lib "$FindBin::Bin/../../lib";
-use CTI_lib;
 
 
 #
 # Command line arguments
-#
-$#ARGV eq 2 or error("bad command line options: missing options");
-my $me=$0;
-saveScriptName($me);
-my $unit=$ARGV[0];
+@ARGV == 3 or error("bad command line options: missing options");
+my ($unit, $workdir, $outfile) = @ARGV;
+saveScriptName($0);
 saveUnitName($unit);
-my $workdir=$ARGV[1];
-my $outfile=$ARGV[2];
 
-# Environment variables
-my $show_script_trace = getEnvVar("SHOW_SCRIPT_TRACE");
-my $test_work_dir     = getEnvVar("TEST_WORK_DIR");
-my $test_auxmoddir    = getEnvVar("TEST_AUXMODDIR");
-my $test_auxmodfiles  = getEnvVar("TEST_AUXMODFILES");
-my $data_mode_flag    = getEnvVar("DATA_MODE_FLAG");
-my $cti_opt_sign      = getEnvVar("CTI_OPT_SIGN");
-my $opt_level         = getEnvVar("OPT_LEVEL");
-my $cti_groups        = getEnvVar("CTI_GROUPS");
+my $auxdir = getEnvVar("TEST_AUXMODDIR");
+exit 0 if $auxdir eq "";
+error("TEST_AUXMODDIR must name a directory under Src: '$auxdir'")
+  if File::Spec->file_name_is_absolute($auxdir);
 
-# List files in the TEST_AUXMODDIR
-my @auxmodules_list = ();
-if ($test_auxmoddir ne "") {
-  if ($test_auxmodfiles ne "") {
-    push @auxmodules_list, split / /, $test_auxmodfiles;
-  } else {
-    opendir AUXDIR, "$cti_groups/$unit/Src/$test_auxmoddir";
-    @auxmodules_list = grep !/^\./, readdir AUXDIR;
-    closedir AUXDIR;
-  }
+my @components = File::Spec->splitdir(File::Spec->canonpath($auxdir));
+error("TEST_AUXMODDIR must name a directory under Src: '$auxdir'")
+  if grep { $_ eq ".." || $_ eq "." || $_ eq "" } @components;
+
+my $srcdir = File::Spec->rel2abs(File::Spec->catdir(getEnvVar("CTI_GROUPS"), $unit, "Src", @components));
+opendir(my $source, $srcdir) or error("Cannot read auxiliary source directory '$srcdir': $!");
+my @modules = split " ", getEnvVar("TEST_AUXMODFILES");
+if (!@modules) {
+  @modules = sort grep { !/^\./ && -f File::Spec->catfile($srcdir, $_) } readdir($source);
+}
+closedir($source);
+
+my $builddir = File::Spec->rel2abs(File::Spec->canonpath($workdir));
+error("Cannot access auxiliary unit workspace '$builddir'") unless -d $builddir && !-l $builddir;
+for my $component (@components) {
+  $builddir = File::Spec->catdir($builddir, $component);
+  error("Cannot build through linked auxiliary workspace directory '$builddir'") if -l $builddir;
+  mkdir($builddir) or error("Cannot create auxiliary workspace directory '$builddir': $!")
+    unless -d $builddir;
 }
 
-# Select output file
-local *OUT;
-if( $outfile eq "" ) {
-  select STDOUT;
-} else {
-  open(OUT,">>$outfile");
-  select OUT;
+if (length($outfile)) {
+  open(my $out, ">>", $outfile) or error("Cannot open auxiliary hook log '$outfile': $!");
+  close($out) or error("Cannot close auxiliary hook log '$outfile': $!");
 }
 
-# Checks
--d "$workdir"             or error("can't access unit working directory '$workdir'");
--d "$test_work_dir/$unit" or error("can't cd to test working directory '$test_work_dir/$unit'");
+chdir($builddir) or error("Cannot enter auxiliary workspace directory '$builddir': $!");
 
+my $mode = getEnvVar("DATA_MODE_FLAG");
+my $optimization = getEnvVar("CTI_OPT_SIGN") . "O" . getEnvVar("OPT_LEVEL");
+for my $module (@modules) {
+  error("Expected an auxiliary source filename in '$srcdir', got '$module'")
+    if $module =~ m{/} || $module eq "." || $module eq "..";
+  my $input = File::Spec->catfile($srcdir, $module);
+  error("Missing auxiliary source '$input'") unless -f $input;
 
-#
-# Build harness using current compiler settings. 
-#
-chdir "$test_work_dir/$unit";
-mkdir "$test_auxmoddir";
-chdir "$test_auxmoddir";
-for my $auxmodule (@auxmodules_list) {
-  # link auxiliary module
-  my $rc = 0xffff & system("ln -s $cti_groups/$unit/Src/$test_auxmoddir/$auxmodule .");
-  $rc == 0 or error("can't create symlink for '$auxmodule'");
-
-  # build compile command
-  my $driver = extToCompiler($auxmodule);
-  $driver ne "" or error("no extension -> FE mapping for auxiliary file $auxmodule");
-  my $compiler = getEnvVar("\$$driver");
-  my $compiler_options = getEnvVar("\$${driver}_OPTIONS");
-  my $auxmodulebase = chopSrcExtension($auxmodule);
-  my $cmd = "$compiler \$$driver \$${driver}_OPTIONS $data_mode_flag ${cti_opt_sign}O${opt_level} $auxmodule -c 1> $auxmodulebase.err 2>&1";
-
-  # compile the auxiliary module
-  $rc = 0xffff & system($cmd);
-  if ($rc != 0) {
-    warning("error: build failed (exit status $rc)");
-    warning("build cmd: $cmd");
-    my $pwd = cwd();
-    error("build output is in file $pwd/$auxmodulebase.err");
+  my $driver = extToCompiler($module);
+  error("no extension -> FE mapping for auxiliary file $module") if $driver eq "";
+  my $compiler = getEnvVar($driver);
+  error("Missing compiler setting '$driver' for '$module'") unless length($compiler);
+  my $options = getEnvVar($driver . "_OPTIONS");
+  my $stem = chopSrcExtension($module);
+  my $object = "$stem.o";
+  my $diagnostics = "$stem.err";
+  error("Auxiliary source name conflicts with a build artifact: '$module'")
+    if $module eq $object || $module eq $diagnostics;
+  for my $output ($module, $object, $diagnostics) {
+    error("Auxiliary workspace entry already exists: '$builddir/$output'") if -e $output || -l $output;
   }
-  if (! -f "$auxmodulebase.o") {
-    error("harness build failed (no object file)");
-  }
+
+  symlink($input, $module) or error("Cannot link auxiliary source '$input': $!");
+  # Compiler settings retain Classic's whitespace-separated command and flags.
+  # The source and log operands are single arguments.
+  my $command = 'set -C; exec $1 $2 $3 $4 "$5" -c > "$6" 2>&1';
+  my $status = system("/bin/sh", "-c", $command, "buildAuxiliaryModules",
+                      $compiler, $options, $mode, $optimization, "./$module", "./$diagnostics");
+  error("Auxiliary build for '$module' failed (wait status $status). See '$builddir/$diagnostics'")
+    if $status != 0;
+  error("Auxiliary build did not produce '$builddir/$object'") unless -f $object;
 }
-chdir "..";
 
 exit 0;
-
-
