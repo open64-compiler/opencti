@@ -59,26 +59,10 @@ sub installVarSetting {
   $ENV{$var} = $val;
 }
 
-# Private subroutine: getCustomizedEnvVar
-# 
-# Arguments: $1 -- variable to check
-#            $2 -- tmconfig settings hash reference
-#            $2 -- environment settings hash reference
-#
+# Get the resolved value at this level, falling back to the environment.
 sub getCustomizedEnvVar {
-  my $var = shift;
-  my $tmconfig_hashref = shift;
-  my $env_hashref = shift;
-
-  # Check env hash first
-  if (defined ($$env_hashref{$var})) {
-    return "$$env_hashref{$var}";
-  }
-  # Check tmconfig hash next first
-  if (defined ($$tmconfig_hashref{$var})) {
-    return "$$tmconfig_hashref{$var}";
-  }
-  return getEnvVar($var);
+  my ($var, $settings) = @_;
+  return $settings->{$var} // getEnvVar($var);
 }
 
 # Private subroutine: validateTLCO
@@ -103,36 +87,17 @@ sub validateTLCO {
   }
 }
 
-# Private subroutine: addQualifiers
-# 
-# Arguments: $1 -- ref of qualifiers hash to process
-#            $2 -- ref of tco hash
-#            $3 -- final variable setting hashref
-#            $4 -- whether to use "." when appending qualifier values
-#            $5 -- tmconfig path
-#
+# Qualifier values come from the same resolved leaf settings for every
+# target, before qualifiers are appended to any of those source values.
 sub addQualifiers {
-  my $qual_vhashref = shift;
-  my $tco_hashref = shift;
-  my $vhashref = shift;
-  my $usedot = shift;
-  my $tmconfig_path = shift;
-  my $v;
-  my $d = (($usedot == 0) ? "" : ".");
-
-  for $v (keys %$qual_vhashref) {
-    validateTLCO($v, $v, $tmconfig_path, $tco_hashref);
-    my $qualsetting = $$qual_vhashref{$v};
-    my @qual_list = split / /, $qualsetting;
-    my $qualvar;
-    my $tco_val = getCustomizedEnvVar("$v", $vhashref);
-    for $qualvar (@qual_list) {
-      my $val = getCustomizedEnvVar("$qualvar");
-      if ($val ne "") {
-	$tco_val = "${tco_val}${d}$val";
-      }
+  my ($qualifiers, $resolved, $settings, $separator) = @_;
+  for my $option (keys %$qualifiers) {
+    my $value = getCustomizedEnvVar($option, $settings);
+    for my $name (split ' ', $qualifiers->{$option}) {
+      my $suffix = getCustomizedEnvVar($name, $resolved);
+      $value .= "$separator$suffix" if $suffix ne "";
     }
-    $$vhashref{$v} = $tco_val;
+    $settings->{$option} = $value;
   }
 }
 
@@ -164,11 +129,10 @@ sub append_or_prepend {
 # Private subroutine: apply_prepost
 # 
 # Arguments: $1 -- "pre" or "post" tag
-#            $2 -- test-level customizable option we're working on
-#            $3 -- EXTRA option we're looking at (may include iter)
-#            $4 -- leaf flag
-#            $5 -- hash of variables from the tmconfig (also final hash)
-#            $6 -- hash of var settings from level-specific environment
+#            $2 -- EXTRA option we're looking at (may include iter)
+#            $3 -- leaf flag
+#            $4 -- hash of variables from the tmconfig (also final hash)
+#            $5 -- hash of var settings from level-specific environment
 #
 # This helper routine handles applying of EXTRA_PRE_* and EXTRA_POST_*
 # options. Unlike most other cases in options customizatio, the EXTRA
@@ -184,7 +148,6 @@ sub append_or_prepend {
 #
 sub apply_prepost {
   my $tag = shift;
-  my $tco = shift;
   my $prepostvar = shift;
   my $leaf = shift;
   my $vhashref = shift;
@@ -220,80 +183,19 @@ sub apply_prepost {
 # as a hash.
 #
 sub collectEnvSettingsAtLevel {
-  my $epath = shift;
-  my $hashref = shift;
-  my $maxiterref = shift;
-  my %tco_hash = %$hashref;
-
-  my %rhash;
-
-  #
-  # The order in which we check for options in this loop is 
-  # important-- check for the more specific matches first 
-  # 
-  my $ev;
-  for $ev (sort keys %ENV) {
-    if ($ev =~ /ITERATION_(\d+)$/) {
-      my $it = $1;
-      if ($$maxiterref < $it) {
-	$$maxiterref = $it;
-      }
+  my ($path, $customizable) = @_;
+  my %settings;
+  for my $name (keys %ENV) {
+    next unless $name =~ /^\Q$path\E_(.+)\z/;
+    my $key = $1;
+    my $option = $key;
+    if (!exists($customizable->{$option})) {
+      $option =~ s/^EXTRA_(?:PRE|POST)_//;
+      $option =~ s/_(?:ITERATION_\d+|X?QUALIFIERS)\z//;
     }
-    my $ev_val = $ENV{$ev};
-    if ($ev =~ /^${epath}_EXTRA_PRE_(.+)_ITERATION_(\d+)$/) {
-      my $tco = $1;
-      my $iter = $2;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "EXTRA_PRE_${tco}_ITERATION_${iter}" } = $ev_val;
-      }
-      next;
-    }
-    if ($ev =~ /^${epath}_EXTRA_POST_(.+)_ITERATION_(\d+)$/) {
-      my $tco = $1;
-      my $iter = $2;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "EXTRA_POST_${tco}_ITERATION_${iter}" } = $ev_val;
-      }
-    }
-    if ($ev =~ /^${epath}_EXTRA_PRE_(.+)$/) {
-      my $tco = $1;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "EXTRA_PRE_${tco}" } = $ev_val;
-      }
-      next;
-    }
-    if ($ev =~ /^${epath}_EXTRA_POST_(.+)$/) {
-      my $tco = $1;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "EXTRA_POST_${tco}" } = $ev_val;
-      }
-      next;
-    }
-    if ($ev =~ /^${epath}_(.+)_ITERATION_(\d+)$/) {
-      my $tco = $1;
-      my $iter = $2;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "${tco}_ITERATION_${iter}" } = $ev_val;
-      }
-      next;
-    }
-    if ($ev =~ /^${epath}_(.+)_QUALIFIERS$/) {
-      my $tco = $1;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ "${tco}_QUALIFIERS" } = $ev_val;
-      }
-      next;
-    }
-    if ($ev =~ /^${epath}_(.+)$/) {
-      my $tco = $1;
-      if (defined $tco_hash{ $tco }) {
-        $rhash{ $tco } = $ev_val;
-      }
-      next;
-    }
+    $settings{$key} = $ENV{$name} if exists $customizable->{$option};
   }
-
-  return %rhash;
+  return %settings;
 }
 
 # Private subroutine: customizeForLevel
@@ -305,6 +207,7 @@ sub collectEnvSettingsAtLevel {
 #            $4 -- ref of hash containing test level customizable options 
 #            $5 -- leaf boolean: if true, we are customizing for a
 #                  leaf node in the groups hierarchy
+#            $6 -- historical literal test prefix, if different
 #
 # This helper routine customizes options for a particular group, unit,
 # or test. 
@@ -319,6 +222,7 @@ sub customizeForLevel {
   my $epath = shift;
   my $hashref = shift;
   my $leaf = shift;
+  my $legacy_path = shift;
   my %tco_hash = %$hashref;
   my $iter = getEnvVar("ITERATION");
 
@@ -402,27 +306,34 @@ sub customizeForLevel {
   # Collect the set of environment variables that are targets
   # for this specific level.
   #
-  my $maxiter = 0;
-  my %lhash = collectEnvSettingsAtLevel($epath, \%tco_hash, \$maxiter);
+  my %lhash;
+  %lhash = collectEnvSettingsAtLevel($legacy_path, \%tco_hash) if defined $legacy_path;
+  %lhash = (%lhash, collectEnvSettingsAtLevel($epath, \%tco_hash));
 
-  #
-  # In order to have multi-iteration testing work properly, we 
-  # need some additional hacks. First of all, we want postpone
-  # leaf customization until we are actually doing iteration-level
-  # processing (if multiple iterations is in effect). We check 
-  # here for MULTIPLE_ITERATIONS in both the environment and the
-  # tmconfig. If it is present, then we reset the leaf flag.
-  #
-  if ((defined($vhash{ "MULTIPLE_ITERATIONS" }) ||
-       defined($lhash{ "MULTIPLE_ITERATIONS" })) && $iter eq "") {
-    $leaf = 0;
+  # A campaign with iterations applies leaf transformations only once the
+  # driver has selected an iteration.
+  my $iterations = $lhash{'MULTIPLE_ITERATIONS'} // $vhash{'MULTIPLE_ITERATIONS'};
+  $leaf = 0 if defined($iterations) && $iter eq "";
+
+  for my $key (keys %lhash) {
+    if ($key =~ /_X?QUALIFIERS\z/ ||
+        (!$leaf && $key =~ /_ITERATION_\d+\z/ && $key !~ /^EXTRA_(?:PRE|POST)_/)) {
+      $vhash{$key} = $lhash{$key};
+    }
+  }
+  if (!$leaf) {
+    my %at_level = (%vhash, %lhash);
+    for my $key (keys %at_level) {
+      if ($key =~ /^EXTRA_(PRE|POST)_.+_ITERATION_\d+\z/) {
+        apply_prepost(lc($1), $key, $leaf, \%vhash, \%lhash);
+      }
+    }
   }
 
   #
   # Walk through each TCO and apply the appropriate settings.
   #  
   my $tco;
-  my $val;
   for $tco (sort keys %tco_hash) {
 
     # First vanilla customizations. Environment takes precedence
@@ -432,25 +343,10 @@ sub customizeForLevel {
       $vhash{ $tco } = $lhash { $tco };
     }
 
-    # If we're doing multi-iteration testing, then examine ITERATION
-    # settings at this point. If we are at a leaf, apply the setting.
-    # If this is not a leaf, then make sure that we copy any
-    # level-specific env var overrides for *_ITERATION_? into the
-    # final vhash.
-    #
-    if ($iter ne "") {
-      if ($leaf) {
-	$val = getCustomizedEnvVar("${tco}_ITERATION_${iter}",
-				   \%vhash, \%lhash);
-	if ($val ne "") {
-	  $vhash{$tco} = "$val";
-	}
-      } else {
-	$val = $lhash{"${tco}_ITERATION_${iter}"};
-	if (defined $val) {
-	  $vhash{ "${tco}_ITERATION_${iter}" } = $val;
-	}
-      }
+    if ($iter ne "" && $leaf) {
+      my $key = "${tco}_ITERATION_${iter}";
+      my $value = $lhash{$key} // $vhash{$key} // $ENV{$key};
+      $vhash{$tco} = $value if defined $value;
     }
 
     # Now handle vanilla EXTRA_PRE/EXTRA_POST. These are rather tricky.  In
@@ -460,21 +356,21 @@ sub customizeForLevel {
     # as well.
     #
     my $epretco = "EXTRA_PRE_${tco}";
-    my $pre = apply_prepost("pre", $tco, $epretco, $leaf, \%vhash, \%lhash);
+    my $pre = apply_prepost("pre", $epretco, $leaf, \%vhash, \%lhash);
     my $eposttco = "EXTRA_POST_${tco}";
-    my $post = apply_prepost("post", $tco, $eposttco, $leaf, \%vhash, \%lhash);
+    my $post = apply_prepost("post", $eposttco, $leaf, \%vhash, \%lhash);
     my $ipre = "";
     my $ipost = "";
-    if ($iter ne "") {
+    if ($iter ne "" && $leaf) {
       my $epretcoi = "${epretco}_ITERATION_${iter}";
-      $ipre = apply_prepost("pre", $tco, $epretcoi, $leaf,
+      $ipre = apply_prepost("pre", $epretcoi, $leaf,
 			    \%vhash, \%lhash);
       my $eposttcoi = "${eposttco}_ITERATION_${iter}";
-      $ipost = apply_prepost("post", $tco, $eposttcoi, $leaf,
+      $ipost = apply_prepost("post", $eposttcoi, $leaf,
 			     \%vhash, \%lhash);
     }
     if ($ipre ne "" || $pre ne "" || $post ne "" || $ipost ne "") {
-      my $rawval = getCustomizedEnvVar($tco, \%vhash, \%lhash);
+      my $rawval = getCustomizedEnvVar($tco, \%vhash);
       my $final = "";
       $final = append_or_prepend($pre, "pre", $rawval);
       $final = append_or_prepend($ipre, "pre", $final);
@@ -496,7 +392,6 @@ sub customizeForLevel {
     my %qualifiers_vhash;
     my %xqualifiers_vhash;
     for $tco (sort keys %tco_hash) {
-      my $tco_val = getCustomizedEnvVar("$tco", \%vhash);
       my $qualsetting = getCustomizedEnvVar("${tco}_QUALIFIERS", \%vhash);
       if ($qualsetting ne "") {
 	$qualifiers_vhash{ $tco } = $qualsetting;
@@ -506,10 +401,9 @@ sub customizeForLevel {
 	$xqualifiers_vhash{ $tco } = $xqualsetting;
       }
     }
-    addQualifiers(\%qualifiers_vhash, \%tco_hash,
-		  \%vhash, 1, $tmconfig_path);
-    addQualifiers(\%xqualifiers_vhash, \%tco_hash,
-		  \%vhash, 0, $tmconfig_path);
+    my %resolved = %vhash;
+    addQualifiers(\%qualifiers_vhash, \%resolved, \%vhash, ".");
+    addQualifiers(\%xqualifiers_vhash, \%resolved, \%vhash, "");
   }
   
   # 
@@ -562,7 +456,7 @@ sub customizeOptions
       my $ecomp = $comp;
  
       # Replace all but the alphanumerics with "_" char #
-      $ecomp =~ s/[^aA-zZ0-9_]/_/g;
+      $ecomp =~ s/[^A-Za-z0-9_]/_/g;
       $epath = (($epath eq "") ? $ecomp : "${epath}_$ecomp");
       my $leaf = 0;
       if (! $nonleaf && ($path eq $groupandunit)) {
@@ -586,14 +480,13 @@ sub customizeOptions
       $path = (($path eq "") ? $comp : "${path}/$comp");
       my $ecomp = $comp;
       # Replace all but the alphanumerics with "_" char #
-      $ecomp =~ s/[^aA-zZ0-9_]/_/g;
+      $ecomp =~ s/[^A-Za-z0-9_]/_/g;
       $epath = (($epath eq "") ? $ecomp : "${epath}_$ecomp");
     }
-    customizeForLevel("${path}",
-		      "${testname}",
-		      "${epath}_${testname}",
-		      \%tco_hash, 
-		      1);
+    my $test_component = $testname;
+    $test_component =~ s/[^A-Za-z0-9_]/_/g;
+    my $legacy_path = $test_component ne $testname ? "${epath}_${testname}" : undef;
+    customizeForLevel($path, $testname, "${epath}_${test_component}", \%tco_hash, 1, $legacy_path);
   }
  
   # We're done

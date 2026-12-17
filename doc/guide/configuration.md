@@ -32,14 +32,14 @@ An unqualified `-x OPT_LEVEL=2` wins at the run level, but a unit's `tmconfig` c
 
 The root `.all.` selection reads root `CHILDREN`, which is absent from this distribution. Use explicit groups. `SKIP_SELECTIONS` can exclude fully qualified groups, units, or regression tests. `TESTS` narrows regression tests by exact unqualified name.
 
-[collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) discovers sources using `LANG_TYPE` and `EXT_TO_FE`, plus explicit `.list` and `tmconfig.list` definitions. Sources belonging to multi-file tests are removed from the standalone test set. List-defined tests can be included regardless of the normal language filter.
+[collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) discovers sources using `LANG_TYPE` and `EXT_TO_FE`, plus explicit `.list` and `tmconfig.list` definitions. List-defined tests can be included regardless of the normal language filter. Explicit cases keep their declared source order. Multiple cases can share a support file, and a case can use one of its own source filenames as its name. Only automatically discovered standalone entries for those support files are removed.
 
 ## Hierarchical customization
 
 [customizeOptions.pm](../../Scripts/drivers/lib/customizeOptions.pm) walks the selected group/unit path from its outer group to its leaf. More specific levels can replace values from earlier levels. Regression tests then apply test-specific settings.
 
 - Group/unit files use `NAME=value` or `NAME="value"`, without `export`. Keep comments on their own lines.
-- Unit `tmconfig.env` contains `test-pattern: NAME=value` records matched against a test base name.
+- Unit `tmconfig.env` contains `test-pattern: NAME=value` records matched against a test base name. Leading whitespace is accepted. Use an asterisk for a wildcard. Other punctuation, including brackets, matches literally. A malformed selector reports its file and line.
 - Test files are `Src/<test-base>.tmconfig`, with the source extension stripped. Their settings take precedence over matching `tmconfig.env` entries.
 - Only names listed in `conf/TestLevelCustomizableOptions.conf`, and the recognized customization variants, are accepted in these files.
 
@@ -51,9 +51,11 @@ Level-specific environment names join path components with underscores. For exam
 export Regression_apo_OPT_LEVEL=2
 ```
 
-At the same level, this environment value takes precedence over the `tmconfig` assignment. `EXTRA_PRE_NAME` and `EXTRA_POST_NAME` add text before/after an option rather than simply replacing it. Multi-iteration tests can use `NAME_ITERATION_N` and corresponding pre/post variants. Consult the implementation for the distinction between non-leaf accumulation and leaf expansion before creating complex combinations.
+Use underscores for punctuation in group, unit, and test names. A normalized test override takes precedence when a historical literal test override is also present. At the same level, scoped environment values take precedence over the corresponding file assignments.
 
-`tmconfig` values expand `CTI_HOME` and `CTI_GROUPS`; do not assume general shell variable expansion or shell evaluation. [openFile.pm](../../Scripts/drivers/lib/openFile.pm) handles supported preprocessing. For examples of actual customizations, inspect the selected unit's files rather than copying obsolete target-specific flags.
+`EXTRA_PRE_NAME` and `EXTRA_POST_NAME` add text before and after an option. For multi-iteration tests, `NAME_ITERATION_N` and the corresponding pre/post additions carry through the group and unit levels. An explicit empty iteration setting clears the base value before additions. `NAME_QUALIFIERS` and `NAME_XQUALIFIERS` append the final values of the named options, with a dot for the first form and directly for the second.
+
+The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, using either bare or braced variable syntax. Conditional `tmconfig`, `tmconfig.env`, and `tmconfig.list` files use `filepp`. Quoted include names resolve relative to the caller as in Classic. A failed invocation rejects its partial output.
 
 ## Compiler and execution controls
 

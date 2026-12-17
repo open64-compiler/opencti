@@ -49,12 +49,12 @@ sub readTmConfigLine
   my $ln = shift;
 
   # ignore comments
-  if ($line =~ /^\#/) {
+  if ($line =~ /^\s*\#/) {
     return();
   }
 
   # ignore lines composed only of whitespace
-  if ($line =~ /^\s+$/) {
+  if ($line =~ /^\s*$/) {
     return();
   }
 
@@ -121,7 +121,7 @@ sub readTmConfigFile
       $values{$var} = "$val";
     }
   }
-  close TMCONFIG;
+  close($TMCONFIG) or error("readTmConfigFile: couldn't finish reading $path (input or preprocessor failed)");
 
   # Return the hash
   return %values;
@@ -161,10 +161,13 @@ sub readTmConfigEnvFile
       next;
     }
     # ignore lines composed only of whitespace
-    if ($line =~ /^\s+$/) {
+    if ($line =~ /^\s*$/) {
       next;
     }
     ($testre, $eline) = split /\s*:\s*/, $line, 2;
+    $testre =~ s/^\s+//;
+    error("readTmConfigEnvFile: expected test-pattern: NAME=value in $path line $ln")
+       unless length($testre) && defined($eline) && $eline =~ /\S/;
     if (matchGlob($testname, $testre)) {
       ($var, $val) = readTmConfigLine($eline, $path, $ln);
       if ($var) {
@@ -172,7 +175,7 @@ sub readTmConfigEnvFile
       }
     }
   }
-  close TMCONFIG;
+  close($TMCONFIG) or error("readTmConfigFile: couldn't finish reading $path (input or preprocessor failed)");
 
   # Return the hash
   return %values;
@@ -186,24 +189,12 @@ sub readTmConfigEnvFile
 # 
 sub sourceItOut {
     my ($val, @env_vars) = @_;
-    
-    if (@env_vars) { # expand only the list of passed env vars
-	for my $var (@env_vars) {
-            $val =~ s|\$$var|\${$var}|g;       # normalize the env var e.g. $var -> ${var}
-	    $val =~ s|\$\{$var\}|$ENV{$var}|g; # expands the env vars
-	}
-    }
-    else {           # expand all env vars
-        $val =~ s|\$(\w+)|\${$1}|g;      # normalize the env var e.g. $FOO -> ${FOO}
-        $val =~ s|\${(\w+)}|\$ENV{$1}|g; # e.g. ${FOO} -> $ENV{FOO}
-        $val =~ s|(\$\w+\{\w+\})|$1|eeg; # expands the env vars
-    }
-
-    return $val;	
+    my %allowed = map { $_ => 1 } @env_vars;
+    $val =~ s{\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))}{
+        my $name = $1 // $2;
+        !@env_vars || $allowed{$name} ? ($ENV{$name} // '') : $&
+    }ge;
+    return $val;
 }
 
-
-
-
 1;
-

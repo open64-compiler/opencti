@@ -31,60 +31,40 @@ $VERSION = "1.00";
 
 use FindBin;
 use lib "$FindBin::Bin/lib";
-use matchGlob;
 use cti_error;
 use getEnvVar;
 
-# Subroutine: openFile
-#
-# Usage: %file = openFile($path)
-#
-# Opens the specified file, checks to see if it needs preprocessing
-# and runs filepp if it does.  Returns a file handle that is either
-# the result of opening the file directly (if no preprocessing is needed)
-# or is the output of filepp if preprocessing is needed.
-#
-
-sub openFile 
+# Return a readable handle for either the original records or filepp output.
+# Callers must check close so a failed preprocessor cannot leave usable records.
+sub openFile
 {
-  my $path = shift;
-  my $line;
-  
-  # Open file and see if it needs preproccessing.
+  my ($path) = @_;
+  open(my $input, "<", $path) or error("openFile: can't open $path: $!");
 
-  my $preprocessor_needed = 0;
-  local *XFILE;
-  if (! open (XFILE, "<$path")) {
-     error("openFile: open failed on $path");
-  }
-  while ($line = <XFILE>) {
-    if ($line =~ /^\s*\%\s*if/) {
-      $preprocessor_needed = 1;
+  my $preprocess = 0;
+  while (<$input>) {
+    if (/^\s*%\s*if/) {
+      $preprocess = 1;
       last;
     }
   }
-  close XFILE;
+  seek($input, 0, 0) or error("openFile: can't rewind $path: $!");
+  return $input unless $preprocess;
 
-  if ($preprocessor_needed == 1) {
-    my $preprocessor =  getEnvVar("CTI_HOME") . "/bin/filepp";
-    my $preprocessor_options = "-kc % -c -b";
-    $preprocessor_options .= " -DCTI_TARGET_COMPILER=$ENV{'CTI_TARGET_COMPILER'}" if defined $ENV{'CTI_TARGET_COMPILER'};
-    $preprocessor_options .= " -DCTI_TARGET_OS=$ENV{'CTI_TARGET_OS'}" if defined $ENV{'CTI_TARGET_OS'};
-    $preprocessor_options .= " -DCTI_TARGET_OS_RELEASE=$ENV{'CTI_TARGET_OS_RELEASE'}" if defined $ENV{'CTI_TARGET_OS_RELEASE'};
-    $preprocessor_options .= " -DCTI_TARGET_ARCH=$ENV{'CTI_TARGET_ARCH'}" if defined $ENV{'CTI_TARGET_ARCH'};
-    $preprocessor_options .= " -DCTI_COMPILE_HOST_OS=$ENV{'CTI_COMPILE_HOST_OS'}" if defined $ENV{'CTI_COMPILE_HOST_OS'};
-    $preprocessor_options .= " -DCTI_RUN_HOST_OS=$ENV{'CTI_RUN_HOST_OS'}" if defined $ENV{'CTI_RUN_HOST_OS'};
-    if (! open (XFILE, "$preprocessor $preprocessor_options < $path |")) {
-      error("openFile: open failed on $path");
-    }
+  my $program = getEnvVar("CTI_HOME") . "/bin/filepp";
+  my @options = ("-kc", "%", "-c", "-b");
+  for my $name (qw(CTI_TARGET_COMPILER CTI_TARGET_OS CTI_TARGET_OS_RELEASE
+                   CTI_TARGET_ARCH CTI_COMPILE_HOST_OS CTI_RUN_HOST_OS)) {
+    push @options, "-D$name=$ENV{$name}" if defined $ENV{$name};
   }
-  else {
-    if (! open (XFILE, "<$path")) {
-       error("openFile: open failed on $path");
-    }
+  my $pid = open(my $output, "-|");
+  defined($pid) or error("openFile: can't start filepp for $path: $!");
+  if (!$pid) {
+    # Keep stdin-based includes relative to the caller, as in Classic.
+    open(STDIN, "<&", $input) or die "filepp: can't read $path: $!";
+    exec { $program } $program, @options or die "filepp: can't execute $program: $!";
   }
-  return *XFILE;
+  return $output;
 }
 
 1;
-
