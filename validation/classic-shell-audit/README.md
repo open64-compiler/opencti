@@ -347,15 +347,21 @@ Pre-compile hooks receive the source basename before each compiler call.
 Replay the saved top-level recipe from a copy of the work directory,
 including its generated `.cti-hook-*.sh` files. The Classic limiter
 launches those wrappers, and each wrapper passes the hook's arguments
-as saved. Ordinary nonzero hook exits record `ScriptInternalError` and
-stop the remaining phases. A failed pre-compile hook also leaves an
-exit-status diagnostic in the compiler log. The stock limiter keeps
-the `LongHook` and `LongIterationHook` timeout verdicts. Pre-compile
-hooks run within the compile phase's time budget.
+as saved. Hook exits, including `142` and `143`, record
+`ScriptInternalError` and stop the remaining phases. A failed pre-compile
+hook also leaves an exit-status diagnostic in the compiler log.
+A genuine timeout keeps the phase-specific verdict, and a limiter setup
+error still records `LimitInternalError`. Pre-compile hooks run within the
+compile phase's time budget.
+
+The React failure-details capture retains the generated hook recipes
+referenced by the selected case's saved driver. Open them under
+**Working files** to inspect or download the hook command and its saved
+arguments.
 
 Use the [Classic comparison replay container command](#classic-comparison-replay)
 with `-B /src/validation/classic-shell-audit/generated_hooks.py --classic-home /opt/cti`
 as the final arguments. The fixture runs all three confirmed Classic
 driver callers. It tests quoted names, hook order, failure propagation,
-and actual timeouts while replaying saved recipes from private copies.
+real limiter timeouts and setup errors, and case-specific React archive capture.
 [ARM64 observations](generated-hooks-arm64.json)

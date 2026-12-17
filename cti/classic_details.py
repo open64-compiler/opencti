@@ -30,6 +30,11 @@ PREVIEW_LINES = 1000
 MANIFEST_LIMIT = 512 * 1024
 EXTENSIONS = ("list", "z", "cm", "cpp", "gr", "r0", "gm", "gc", "rd")
 SPECIAL_FILES = {"real_hardware.out", "time.out", "compare.results"}
+HOOK_COMMAND = re.compile(
+    rb'^(?:CTI_HOOK_STATUS_FILE="\$hook_status_file" )?(?:\$CTI_TIME_COMMAND )?'
+    rb'(?:\$LIMIT [^\r\n]*? )?\./(\.cti-hook-[A-Za-z0-9_]{8}\.sh)(?: > "\$COLLECT_TMP" 2>&1)?\r?$',
+    re.MULTILINE,
+)
 STATUSES = {"saved", "missing", "outside_roots", "unreadable", "too_large"}
 COMPARISON_FAILURES = {
     "OUTPUT DIFFERENCE FAILURES": ("DiffPgmOut", "out"),
@@ -202,11 +207,21 @@ def capture_case(pack, schedule, path, digest, raw, case, work_roots, source_roo
     directory = work
     host, cores, core_limit, notice = "", [], False, ""
     working, sources = [], []
+    artifact_reads = {}
     try:
         if work.is_absolute() and within(work.resolve(), work_roots):
             directory, stem, extensions = case_layout(work, test, work_roots)
             if directory.is_dir():
                 working, sources = inventory(directory, stem, extensions, all_roots)
+                recipe = directory / (stem + ".sh")
+                if recipe in working:
+                    # Use the same bytes to discover hook references and save the recipe.
+                    artifact_reads[recipe] = read_rooted(recipe, all_roots)
+                    _, script = artifact_reads[recipe]
+                    if script is not None:
+                        index = working.index(recipe) + 1
+                        hooks = (directory / name.decode("ascii") for name in sorted(set(HOOK_COMMAND.findall(script))))
+                        working[index:index] = [hook for hook in hooks if not hook.is_symlink()]
                 cores, core_limit = core_files(directory, stem)
             else:
                 notice = "The original test directory is unavailable."
@@ -218,7 +233,8 @@ def capture_case(pack, schedule, path, digest, raw, case, work_roots, source_roo
         notice = "Only the first 512 matching artifacts were retained."
     for role, files in (("working", working[:512]), ("source", sources[:max(0, 512 - len(working))])):
         for artifact in files:
-            status, data = read_rooted(artifact, all_roots)
+            saved_read = artifact_reads.get(artifact)
+            status, data = saved_read if saved_read is not None else read_rooted(artifact, all_roots)
             artifacts.append(content(pack, artifact, role, status, data))
             if status == "saved" and artifact.name in {stem + ".compile.sh", stem + ".iter_1.compile.sh"}:
                 match = re.search(rb"# hostinfo: (\S+)", data)

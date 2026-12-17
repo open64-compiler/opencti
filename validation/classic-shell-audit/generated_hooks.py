@@ -1,21 +1,26 @@
 """Verify generated Classic hook arguments, verdicts and saved replay."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
-from collection_scripts import FIXTURES, log_for, run_driver, verdict
+from collection_scripts import FIXTURES, ROOT, log_for, run_driver, verdict
 from script_invocation import UNIT as SCRIPT_UNIT, prepare as prepare_script
 
 
 REGRESSION = "Regression/GeneratedHooks"
 APPLICATION = "Applications/GeneratedHooks"
 PHASES = {"run": 23, "pre": 31, "compile": 29, "post": 37}
+TIMEOUTS = {"run": "LongHook", "pre": "LongIterationHook",
+            "compile": "LongCompilation", "post": "LongIterationHook"}
 HOOK_SCRIPT = r'''
 base=${TESTBASE:-hook}
 if [ -f "$base.mode" ]; then read BREAK_AT BREAK_STATUS < "$base.mode"; fi
@@ -62,7 +67,7 @@ def option(var, *paths):
 
 
 
-def regression_setup(root):
+def regression_setup(root, cases):
     unit = root / "groups" / REGRESSION
     source = unit / "Src"
     source.mkdir(parents=True)
@@ -73,7 +78,7 @@ def regression_setup(root):
     (unit.parent / "tmconfig").write_text(settings.replace(
         "FT01 FT02 FT03 FT03NoMaster", "GeneratedHooks",
     ))
-    for name in ("passing", "bad_run", "bad_pre", "bad_compile", "bad_post"):
+    for name in cases:
         (source / f"{name}.c").write_text(
             '#include <stdio.h>\nint main(void) { puts("ran test"); return 0; }\n'
         )
@@ -96,15 +101,18 @@ def case_entries(case, iterations=2):
     return result
 
 
-def replay(work, case, stage, status, *, phase=None, wait=False):
-    destination = work.parent.parent / (f"replay-{stage}-timeout" if wait else f"replay-{stage}")
+def replay(work, case, stage, status, *, phase=None, wait=False, hook_status=None, limiter_error=False):
+    outcome = "timeout" if wait else "limiter-error" if limiter_error else f"exit-{status}"
+    destination = work.parent.parent / f"replay-{stage}-{outcome}"
     shutil.copytree(work, destination, symlinks=True)
     (destination / f"{case}.trace").unlink()
     copied_env = (destination / f"{case}.env").resolve()
     assert copied_env.is_relative_to(destination)
     with copied_env.open("a") as env_file:
         env_file.write(f"\nexport CTI_COLLECT_DATA_LOGDIR={shlex.quote(str(destination / 'collection'))}\n")
-    env = {**os.environ, "BREAK_AT": "" if wait else stage, "BREAK_STATUS": str(PHASES[stage]),
+        if limiter_error:
+            env_file.write('export LIMIT="$LIMIT -invalid-test-fixture-option"\n')
+    env = {**os.environ, "BREAK_AT": "" if wait else stage, "BREAK_STATUS": str(hook_status or PHASES[stage]),
            "WAIT_AT": stage if wait else ""}
     suffix = f".iter_1.{phase}" if phase else ""
     result = subprocess.run([destination / f"{case}{suffix}.sh"], cwd=destination, env=env,
@@ -112,15 +120,21 @@ def replay(work, case, stage, status, *, phase=None, wait=False):
     assert result.returncode == status, result
     expected = "ScriptInternalError"
     if wait:
-        expected = "LongHook" if stage == "run" else "LongIterationHook"
+        expected = TIMEOUTS[stage]
+    if limiter_error:
+        expected = "LimitInternalError"
+        assert not (destination / f"{case}.trace").exists()
     assert (destination / f"{case}.result").read_text().strip() == expected, result
-    if stage == "compile":
-        assert "exited with status 29" in (destination / f"{case}.err").read_text()
-    return fixture_trace(destination, case)
+    if stage == "compile" and not wait:
+        assert f"exited with status {hook_status or PHASES[stage]}" in (destination / f"{case}.err").read_text()
+    assert not list(destination.glob(".cti-hook-status.*"))
+    return [] if limiter_error else fixture_trace(destination, case)
 
 
 def regression(root, home, hooks):
-    unit = regression_setup(root)
+    failures = {f"bad_{stage}": (stage, status) for stage, status in PHASES.items()}
+    failures.update({f"{stage}_{status}": (stage, status) for stage in PHASES for status in (142, 143)})
+    unit = regression_setup(root, ("passing", *failures))
     setting = (
         option("RUN_TESTS_HOOKS", hooks["run"], hooks["second"])
         + option("PRE_ITERATION_HOOKS", hooks["pre"])
@@ -131,8 +145,7 @@ def regression(root, home, hooks):
     (unit / "tmconfig").write_text(setting)
     # Each testcase uses its own Classic work directory. Hooks derive failure mode
     # from the per-case file or the supplied replay environment.
-    for stage, status in PHASES.items():
-        name = f"bad_{stage}"
+    for name, (stage, status) in failures.items():
         case_config = unit / "Src" / f"{name}.tmconfig"
         case_config.write_text(f"TEST_AUXFILES={name}.mode\n")
         (unit / "Src" / f"{name}.mode").write_text(f"{stage} {status}\n")
@@ -143,8 +156,9 @@ def regression(root, home, hooks):
     work = saved / REGRESSION
     assert verdict(saved, REGRESSION, "passing") == "SuccessExec", log
     report = collection / "saved.opt.collect"
-    for (stage, status), completed in zip(PHASES.items(), [1, 3, 4, 5]):
-        case = f"bad_{stage}"
+    steps_before_failure = {"run": 1, "pre": 3, "compile": 4, "post": 5}
+    for case, (stage, status) in failures.items():
+        completed = steps_before_failure[stage]
         assert verdict(saved, REGRESSION, case) == "ScriptInternalError", log
         log_text = log_for(report, case)
         assert f"{stage} hook says it failed" in log_text, log_text
@@ -157,10 +171,57 @@ def regression(root, home, hooks):
     assert replay(work, "passing", "pre", 31) == case_entries("passing")[:3]
     assert replay(work, "passing", "compile", 29, phase="compile") == ["stage:compile|<passing>"]
     assert replay(work, "passing", "post", 37) == case_entries("passing")[:5]
+    for stage, steps in steps_before_failure.items():
+        for status in (142, 143):
+            phase = "compile" if stage == "compile" else None
+            trace = replay(work, "passing", stage, status, phase=phase, hook_status=status)
+            assert trace == (["stage:compile|<passing>"] if phase else case_entries("passing")[:steps])
     assert replay(work, "passing", "run", 1, wait=True) == case_entries("passing")[:1]
     assert replay(work, "passing", "post", 1, wait=True) == case_entries("passing")[:5]
+    assert replay(work, "passing", "compile", 1, wait=True) == case_entries("passing")[:4]
+    assert replay(work, "passing", "run", 1, limiter_error=True) == []
     assert verdict(saved, REGRESSION, "passing") == "SuccessExec"
     assert fixture_trace(work, "passing") == case_entries("passing")
+    verify_hook_archive(root, saved)
+
+
+def verify_hook_archive(root, saved):
+    sys.path.insert(0, str(ROOT))
+    from cti.classic_details import capture_case
+
+    copied = root / "archived work"
+    shutil.copytree(saved, copied, symlinks=True)
+    unit = copied / REGRESSION
+    recipe = unit / "bad_run.sh"
+    original_recipe = recipe.read_bytes()
+    names = {match.decode("ascii") for match in re.findall(rb"\./(\.cti-hook-[A-Za-z0-9_]{8}\.sh)", original_recipe)}
+    assert names
+    extra = {path.name for path in unit.glob(".cti-hook-*.sh")} - names
+    assert extra
+    commented = min(extra)
+    linked_name = ".cti-hook-link0001.sh"
+    (unit / linked_name).symlink_to(commented)
+    recipe.write_bytes(original_recipe + f"\n# ./{commented}\n./{linked_name}\n".encode())
+    expected = {name: (unit / name).read_bytes() for name in names}
+    pack = root / "react capture"
+    (pack / "objects").mkdir(parents=True)
+    log = root / "archived-summary.log"
+    raw = (root / "saved.tm.log").read_bytes().replace(os.fsencode(saved), os.fsencode(copied))
+    log.write_bytes(raw)
+    failure = {"test": f"{REGRESSION}/bad_run.c", "type": "MISC SCRIPT ERRORS", "message": "fixture hook failure"}
+    for archived_recipe in (recipe.read_bytes(), recipe.read_bytes().replace(
+        b'CTI_HOOK_STATUS_FILE="$hook_status_file" ', b""
+    )):
+        # Accept both the current form and captures made before the limiter fix.
+        recipe.write_bytes(archived_recipe)
+        capture = capture_case(pack, {"schedule": "generated-hook-fixture"}, str(log), sha256(raw).hexdigest(),
+                               raw, failure, (copied,), ())
+        hooks = {entry["name"]: entry for entry in capture["artifacts"] if entry["name"].startswith(".cti-hook-")}
+        assert hooks.keys() == expected.keys(), hooks
+        for name, entry in hooks.items():
+            assert entry["status"] == "saved" and entry["role"] == "working"
+            assert (pack / "objects" / entry["object"]).read_bytes() == expected[name]
+    assert (saved / REGRESSION / "bad_run.sh").read_bytes() == original_recipe
 
 
 def application_and_script(root, home, hooks):
@@ -235,7 +296,9 @@ def main():
         "arguments": "quoted shell and Perl hook paths through the Classic limiter",
         "callers": ["regression", "application", "script"],
         "failed_hooks": {stage: "ScriptInternalError" for stage in PHASES},
-        "replay": "exact hook exits, retained diagnostics, and distinct LongHook and LongIterationHook timeouts",
+        "replay": "exact hook exits, retained diagnostics, and genuine limiter timeout and setup-error verdicts",
+        "reserved_exits": "142 and 143 kept ScriptInternalError in all four hook stages",
+        "archive": "React captured the selected case's generated hook files for both saved recipe formats",
     }, indent=2))
 
 

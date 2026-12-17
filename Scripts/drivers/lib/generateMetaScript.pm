@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks &hookInvocations);
+@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks &hookInvocations &emitHookExitRecord);
 $VERSION = "1.00";
 
 use File::Temp qw(tempfile);
@@ -60,7 +60,8 @@ use cti_error;
 # 
 #    <script,tag,longerrtag>
 #
-# "script" is a saved recipe filename or an array of hook arguments.
+# "script" is a saved recipe filename, an array of hook arguments, or
+# a recipe record for a compile phase containing hooks.
 # "tag" describes the phase, and "longerrtag" is the verdict on timeout.
 #
 # The convention for each of the component scripts is that they
@@ -164,7 +165,13 @@ COLLECT_HEADER
     my $tag = shift;
     my $longErrTag = shift;
     my $is_hook = ref($scr) eq "ARRAY";
-    $scr = generateHookScript($scr) if $is_hook;
+    my $compile_with_hooks = ref($scr) eq "HASH";
+    if ($is_hook) {
+      $scr = generateHookScript($scr);
+    }
+    elsif ($compile_with_hooks) {
+      $scr = $scr->{recipe};
+    }
 
     my $fc = substr $scr, 0, 1;
     my $cmd = "$scr";
@@ -225,6 +232,15 @@ COLLECT_HEADER
       $count ++;
     }
 
+    my $record_hook_status = $do_limit && ($is_hook || $compile_with_hooks);
+    my $hook_env = "";
+    if ($record_hook_status) {
+      print SCRIPT 'if ! hook_status_file=$(mktemp ./.cti-hook-status.XXXXXX); then', "\n";
+      print SCRIPT "  printf '%s\\n' LimitInternalError > ", shell_literal("./$test.result"), "\n";
+      print SCRIPT "  exit 1\nfi\n";
+      $hook_env = 'CTI_HOOK_STATUS_FILE="$hook_status_file" ';
+    }
+
     if ($is_collect) {
       my $label = ucfirst $tag;
       if ($is_hook) {
@@ -240,13 +256,17 @@ COLLECT_HEADER
       }
       print SCRIPT "printf '\\n%s\\n' ", shell_literal("#---   $label started"), ' >> "$COLLECT_FILE"', "\n";
       print SCRIPT 'COLLECT_TMP=$(mktemp "$COLLECT_FILE.XXXXXX") || exit 1', "\n";
-      print SCRIPT "\$CTI_TIME_COMMAND $cmd > \"\$COLLECT_TMP\" 2>&1\n";
+      print SCRIPT "$hook_env\$CTI_TIME_COMMAND $cmd > \"\$COLLECT_TMP\" 2>&1\n";
     }
     else {
-      print SCRIPT "$cmd\n";
+      print SCRIPT "$hook_env$cmd\n";
     }
 
     print SCRIPT "RET=\$\?\n";
+    if ($record_hook_status) {
+      print SCRIPT 'hook_status=$(cat "$hook_status_file")', "\n";
+      print SCRIPT 'rm -f "$hook_status_file"', "\n";
+    }
 
     if ($is_collect) {
       if (exists $phase_logs->{$scr}) {
@@ -263,8 +283,10 @@ COLLECT_HEADER
       # Limit.pl has special returns codes:
       # 142: limit exceeded
       # 143: fatal error of some sort
+      print SCRIPT 'if [ "$hook_status" != "$RET" ]; then', "\n" if $record_hook_status;
       print SCRIPT "if (test \$RET -eq 142) then echo $longErrTag > ${test}.result ; exit 1 ; fi\n";
       print SCRIPT "if (test \$RET -eq 143) then echo LimitInternalError > ${test}.result ; exit 1 ; fi\n";
+      print SCRIPT "fi\n" if $record_hook_status;
     }
     if ($is_hook) {
       print SCRIPT 'if [ "$RET" -ne 0 ]; then', "\n";
@@ -310,10 +332,28 @@ sub hookInvocations {
 sub generateHookScript {
   my ($arguments) = @_;
   my ($script, $name) = tempfile(".cti-hook-XXXXXXXX", SUFFIX => ".sh");
-  print {$script} "#!/bin/sh\nexec ", join(" ", map { shell_literal($_) } @$arguments), "\n";
+  print {$script} "#!/bin/sh\nHOOK_STATUS=0\n";
+  print {$script} join(" ", map { shell_literal($_) } @$arguments), ' || HOOK_STATUS=$?', "\n";
+  emitHookExitRecord($script);
+  print {$script} 'exit "$HOOK_STATUS"', "\n";
   close($script) or error("can't close hook recipe $name: $!");
   chmod(0755, $name) or error("can't make hook recipe $name executable: $!");
   return $name;
+}
+
+# Explicit hook exits can use the limiter's reserved codes. Record the
+# child status before exiting, independently of any verdict file.
+sub emitHookExitRecord {
+  my ($script) = @_;
+  print {$script} <<'HOOK_EXIT_RECORD';
+case "$HOOK_STATUS" in
+    142|143)
+        if [ -n "${CTI_HOOK_STATUS_FILE:-}" ]; then
+            printf '%s\n' "$HOOK_STATUS" > "$CTI_HOOK_STATUS_FILE" || exit 1
+        fi
+        ;;
+esac
+HOOK_EXIT_RECORD
 }
 
 sub emitIterationHooks {

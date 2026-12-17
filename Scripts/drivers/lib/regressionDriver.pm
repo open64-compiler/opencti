@@ -396,11 +396,10 @@ sub generateCompileScript
     for my $hook (@hooks) {
       my $source_base = chopSrcExtension($srcfile);
       my $command = join(" ", map { shell_literal($_) } (@$hook, $source_base));
-      print SCRIPT "$command\n";
-      print SCRIPT <<'PRE_COMPILE_STATUS';
-HOOK_STATUS=$?
-if [ "$HOOK_STATUS" -ne 0 ]; then
-PRE_COMPILE_STATUS
+      print SCRIPT "HOOK_STATUS=0\n";
+      print SCRIPT "$command || HOOK_STATUS=\$?\n";
+      emitHookExitRecord(\*SCRIPT);
+      print SCRIPT 'if [ "$HOOK_STATUS" -ne 0 ]; then', "\n";
       my $label = shell_literal("PRE_COMPILE_HOOKS for $source_base");
       print SCRIPT "  printf '%s exited with status %s\\n' $label \"\$HOOK_STATUS\" >&2\n";
       print SCRIPT "  printf '%s exited with status %s\\n' $label \"\$HOOK_STATUS\" >> \"\$diagnostic_log\" || ",
@@ -458,6 +457,7 @@ PRE_COMPILE_STATUS
   print SCRIPT "\#\n";
   print SCRIPT "finish_build\n";
   close SCRIPT;
+  return scalar @hooks;
 }
 
 #==============
@@ -1080,10 +1080,11 @@ sub processTest {
     # Generate the compile script
     #
     my $comp_script = "${testbase}${itertag}.compile.sh";
-    generateCompileScript($comp_script, $testbase, \@test_list,
-			  $comperr_file, $unit_src_dir, $esave_file);
+    my $has_hooks = generateCompileScript($comp_script, $testbase, \@test_list,
+                                          $comperr_file, $unit_src_dir, $esave_file);
     $phase_logs{$comp_script} = $comperr_file;
-    push @metascript_list, ($comp_script, "compile${iterdesc}",
+    my $compile_phase = $has_hooks ? {recipe => $comp_script} : $comp_script;
+    push @metascript_list, ($compile_phase, "compile${iterdesc}",
 			    "LongCompilation");
 
     # 
