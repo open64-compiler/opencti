@@ -135,13 +135,31 @@ def inventory(directory, stem, extensions, roots):
 
 
 def core_files(directory, stem):
+    archive_name = re.compile(r"\..+\.run\.[A-Za-z0-9]{6}")
+    case_archive = re.compile(rf"\.{re.escape(stem)}\.run\.[A-Za-z0-9]{{6}}")
+    legacy_names = {"core", stem + ".core", "core." + stem}
     hits, visited = [], 0
     for parent, directories, files in os.walk(directory, followlinks=False):
+        relative = Path(parent).relative_to(directory)
+        parts = relative.parts
+        if not parts:
+            # Only enter this case's runtime archives.
+            directories[:] = [
+                name for name in directories if not archive_name.fullmatch(name) or case_archive.fullmatch(name)
+            ]
         directories.sort()
-        for filename in sorted(files):
-            if filename in {"core", stem + ".core", "core." + stem}:
-                hits.append((Path(parent) / filename).relative_to(directory).as_posix())
         visited += 1 + len(directories) + len(files)
+        if parts and case_archive.fullmatch(parts[0]):
+            if len(parts) == 1:
+                directories[:] = [name for name in directories if name == "cores"]
+            else:
+                directories.clear()
+                for filename in sorted(files):
+                    path = Path(parent) / filename
+                    if re.fullmatch(r"core(?:\.[0-9]+)?", filename) and not path.is_symlink() and path.is_file():
+                        hits.append((relative / filename).as_posix())
+        else:
+            hits.extend((relative / name).as_posix() for name in sorted(files) if name in legacy_names)
         if visited > 10000:
             return hits, True
     return hits, False

@@ -29,6 +29,7 @@ use CGI::Pretty qw/:standard/;
 use CGI::Carp qw(fatalsToBrowser set_message);
 use File::Basename;
 use File::Find;
+use File::Spec;
 use Data::Dumper;
 use Text::Wrap;
 use strict;
@@ -105,8 +106,7 @@ sub display_page
 
   my $host = get_host("$work_dir/${bname}.compile.sh");
   $host = get_host("$work_dir/${bname}.iter_1.compile.sh") unless $host;
-  # my @cores = qx(/bin/ls -l ${bname}.core core.${bname} core */core run/00000001/core 2>/dev/null);
-  my @cores = my_find($work_dir, "core\$", "${bname}\\\.core\$", "core\\\.${bname}\$");
+  my @cores = find_core_files($work_dir, $bname);
   $Text::Wrap::columns   = 500;
   $Text::Wrap::separator = "<br />";
   $Text::Wrap::break     = qr/<\/a>/;
@@ -135,7 +135,7 @@ sub display_page
 
   # my %env = CTI_lib::get_test_env($bname, $work_dir); print Dumper (\%env);
 
-  if (@cores) { print qq(Core files: ) . "@cores"; }
+  if (@cores) { print qq(Core files: ) . CGI::escapeHTML(join(" ", @cores)); }
   else        { print qq(No core dumped.\n); }
   print qq(\n);
 
@@ -171,16 +171,31 @@ sub get_host  # find out which machine the test was running on
   return $host;
 }
 #------------------------------------------------------------------
-sub my_find
-{ my ($dir, @patterns) = @_;
-  my @files = ();
-  if (-d $dir) {
-      my $pattern = join('|', @patterns);
-      find sub { (my $path = $File::Find::name) =~ s|$dir/||;
-                  push @files, $path if (/^$pattern$/);
-               }, $dir;
-   }
-  return @files;
+sub find_core_files
+{ my ($dir, $stem) = @_;
+  return unless -d $dir;
+  my %legacy = map { $_ => 1 } ("core", "$stem.core", "core.$stem");
+  my @cores;
+  find({ no_chdir => 1, wanted => sub {
+      my $path = $File::Find::name;
+      my $relative = File::Spec->abs2rel($path, $dir);
+      my @parts = split m{/}, $relative;
+      return unless @parts;
+      if ($parts[0] =~ /\A\..+\.run\.[A-Za-z0-9]{6}\z/) {
+          # Ignore other cases' archives, preexisting cores and non-core artifacts.
+          if ($parts[0] !~ /\A\.\Q$stem\E\.run\.[A-Za-z0-9]{6}\z/ ||
+              (@parts > 1 && $parts[1] ne "cores") || @parts > 3) {
+              $File::Find::prune = 1 if -d $path;
+              return;
+          }
+          if (@parts == 3 && $parts[2] =~ /\Acore(?:\.[0-9]+)?\z/ && !-l $path && -f $path) {
+              push @cores, $relative;
+          }
+      } elsif ($legacy{$parts[-1]}) {
+          push @cores, $relative;
+      }
+  } }, $dir);
+  return sort @cores;
 }
 #------------------------------------------------------------------
 sub do_post

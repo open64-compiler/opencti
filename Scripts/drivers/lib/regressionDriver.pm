@@ -602,9 +602,163 @@ sub generateLinkScript
 
 #==============
 #
-# Generate run script
+# Generate the local run recipe saved with the regression case.
 #
-sub generateRunScript
+sub generateRunScript {
+  return generateCrossRunScript(@_) if $Cross_Windows_Linux || $Cross_HPUX_Linux;
+
+  my ($run_script, $test, $runout_file, $esave_file, $run_options) = @_;
+  open(my $script, ">", $run_script) or error("can't open $run_script: $!");
+  emitScriptPreamble($script, $test, "run", $me_fullpath, $esave_file);
+
+  my $exec_ext = getEnvVar("RUN_TESTS_EXEC_EXTENSION");
+  my $executable = $exec_ext eq "" ? $test : "$test.$exec_ext";
+  my $command = '$SIMULATOR ' . shell_literal("./$executable");
+  my $stdin_input = getEnvVar("RUN_STDIN_INPUT");
+  my $input_options = "";
+  if ($stdin_input ne "") {
+    -f $stdin_input or error("Input file $stdin_input does not exist");
+    print {$script} "INFILE=", shell_literal("./$stdin_input"), "\n";
+    $input_options = '< "$INFILE"';
+  }
+
+  print {$script} "OUTFILE=", shell_literal("./$runout_file"), "\n";
+  print {$script} "RESULTFILE=", shell_literal("./$test.result"), "\n";
+  if (envVarIsTrue("RUN_TESTS_ECHO_EXIT")) {
+    print {$script} "case_name=", shell_literal($test), "\n";
+  }
+  print {$script} "run_dir=\$(mktemp -d ", shell_literal("./.$test.run.XXXXXX"), ") || exit 1\n";
+  print {$script} <<'RUN_CAPTURE';
+run_output="$run_dir/${OUTFILE#./}"
+
+write_run_result() {
+    result="$run_dir/${RESULTFILE#./}"
+    printf '%s\n' "$1" > "$result" && mv -f "$result" .
+}
+
+run_capture_error() {
+    printf '%s\n' "$1" >&2
+    printf 'Runtime capture retained in %s\n' "$run_dir" >&2
+    write_run_result DriverInternalError
+    exit 1
+}
+
+finish_run() {
+    if [ -n "$1" ]; then
+        write_run_result "$1" || run_capture_error "Cannot publish runtime verdict $RESULTFILE"
+    fi
+    if [ -d "$run_dir/cores" ] || [ -d "$run_dir/previous-cores" ]; then
+        printf 'Runtime evidence retained in %s\n' "$run_dir" >&2
+    else
+        rm -f "$run_dir/stdout" "$run_dir/stderr"
+        rmdir "$run_dir"
+    fi
+    exit "$2"
+}
+
+if [ -e "$OUTFILE" ] && [ ! -f "$OUTFILE" ]; then
+    run_capture_error "Cannot prepare runtime output $OUTFILE"
+fi
+RUN_CAPTURE
+
+  my $check_core = envVarIsTrue("RUN_TESTS_CHECK_CORE");
+  if ($check_core) {
+    print {$script} <<'CORE_CAPTURE';
+share_core() {
+    archived_core="$core_dir/${1#./}"
+    single_link=$(find "$archived_core" -type f -links 1 -print) ||
+        run_capture_error "Cannot inspect $archived_core"
+    if [ -z "$single_link" ]; then
+        # Give the archive its own inode before changing permissions.
+        core_copy=$(mktemp -d "$run_dir/core-copy.XXXXXX") ||
+            run_capture_error "Cannot stage a private copy of $archived_core"
+        cp -p "$archived_core" "$core_copy/" &&
+            mv -f "$core_copy/${1#./}" "$core_dir/" ||
+            run_capture_error "Cannot copy $archived_core privately"
+        rmdir "$core_copy"
+    fi
+    chmod g+r "$archived_core" || run_capture_error "Cannot share $archived_core with the debugger group"
+}
+
+archive_cores() {
+    core_count=0
+    core_dir="$run_dir/$1"
+    for core_file in ./core ./core.[0-9]*; do
+        case "$core_file" in
+            ./core) ;;
+            *) case "${core_file#./core.}" in ''|*[!0-9]*) continue;; esac ;;
+        esac
+        if [ -L "$core_file" ]; then
+            # Remove old links from the launch path without following them.
+            [ "$1" = previous-cores ] || continue
+        elif [ ! -f "$core_file" ]; then
+            continue
+        fi
+        if [ "$core_count" -eq 0 ]; then
+            mkdir "$core_dir" || run_capture_error "Cannot stage cores in $core_dir"
+        fi
+        mv "$core_file" "$core_dir/" ||
+            run_capture_error "Cannot retain $core_file in $core_dir"
+        if [ "$1" = cores ]; then
+            share_core "$core_file"
+        fi
+        core_count=$((core_count + 1))
+    done
+    if [ "$1" = cores ] && [ "$core_count" -gt 0 ]; then
+        chmod g+rx "$run_dir" "$core_dir" ||
+            run_capture_error "Cannot share $core_dir with the debugger group"
+    fi
+}
+
+archive_cores previous-cores
+CORE_CAPTURE
+  }
+
+  print {$script} "{\n  $command $run_options\n  RET=\$?\n";
+  print {$script} "} $input_options > \"\$run_dir/stdout\" 2> \"\$run_dir/stderr\" || ",
+                   "run_capture_error 'Cannot open runtime input or output files'\n";
+  print {$script} "archive_cores cores\n" if $check_core;
+
+  my $pad = envVarIsTrue("RUN_TESTS_PAD_OUTPUT");
+  print {$script} "printf '\\n' > \"\$run_output\" || run_capture_error 'Cannot pad runtime output'\n" if $pad;
+  print {$script} 'cat "$run_dir/stdout" "$run_dir/stderr" >> "$run_output" || ',
+                   "run_capture_error 'Cannot combine runtime output'\n";
+  print {$script} "printf '\\n' >> \"\$run_output\" || run_capture_error 'Cannot pad runtime output'\n" if $pad;
+  if (envVarIsTrue("RUN_TESTS_ECHO_EXIT")) {
+    print {$script} 'printf ', shell_literal('%s exit status: %s\n'), ' "$case_name" "$RET" >> "$run_output" || ',
+                     "run_capture_error 'Cannot record runtime exit status'\n";
+  }
+  if ($runout_file =~ /\.log$/) {
+    print {$script} <<'APPEND_RESULTS';
+if [ -f "Results/$OUTFILE" ]; then
+    cat "Results/$OUTFILE" >> "$run_output" || run_capture_error 'Cannot append runtime results'
+fi
+APPEND_RESULTS
+  }
+  # Passing "." as the destination replaces the output entry, leaving its
+  # former link target alone. An existing directory causes mv to fail.
+  print {$script} 'mv -f "$run_output" . || run_capture_error "Cannot publish runtime output $OUTFILE"', "\n";
+
+  if (envVarIsTrue("RUN_TESTS_CHECK_EXIT")) {
+    my $expect_failure = envVarIsTrue("RUN_TESTS_NEG");
+    my $comparison = $expect_failure ? "=" : "!=";
+    my $verdict = $expect_failure ? "ExecBadPass" : "ExecErr";
+    my $status = $expect_failure ? "1" : '"$RET"';
+    print {$script} "if [ \"\$RET\" $comparison 0 ]; then finish_run $verdict $status; fi\n";
+  }
+  print {$script} 'if [ "$core_count" -ne 0 ]; then finish_run ExecErr 9; fi', "\n" if $check_core;
+
+  print {$script} "#\n# variable-expanded run cmd:\n";
+  print {$script} "# ", readTmConfigFile::sourceItOut("$command $run_options $input_options"), "\n#\n";
+  print {$script} "finish_run '' 0\n";
+  close($script) or error("can't close $run_script: $!");
+}
+
+#==============
+#
+# Generate the historical cross-host run and transfer script
+#
+sub generateCrossRunScript
 {
   my $run_script = shift;   # script name
   my $test = shift;         # test name
@@ -618,18 +772,9 @@ sub generateRunScript
       error("can't open $run_script (out of disk space?)");
   emitScriptPreamble(\*SCRIPT, $test, "run", $me_fullpath, $esave_file);
 
-  my $d; 
-  # 
-  if ($Cross_Windows_Linux || $Cross_HPUX_Linux) {
-   #	go thru a different path  
-   $d = '\$'; 
-   print SCRIPT qq(cat > $test.remote.sh <<EOF\n);
-   emitScriptPreamble(\*SCRIPT, $test, "run", $me_fullpath, $esave_file);
-  }
-  else {
-	  # go thru the regular path
-   $d = '$'; 
-  }
+  my $d = '\$';
+  print SCRIPT qq(cat > $test.remote.sh <<EOF\n);
+  emitScriptPreamble(\*SCRIPT, $test, "run", $me_fullpath, $esave_file);
 
   my $exec_ext = getEnvVar("RUN_TESTS_EXEC_EXTENSION");
   my $cmd = "\$SIMULATOR ";
@@ -715,31 +860,19 @@ sub generateRunScript
     print SCRIPT "fi\n";
   }
 
-  unless ($Cross_Windows_Linux || $Cross_HPUX_Linux) {
-     # 
-     # Emit comments indicating what the run will be
-     #
-     print SCRIPT "\#\n\# variable-expanded run cmd:\n";
-     my $exp_cmd = qq(${cmd} ${run_options} ${input_options});
-     print SCRIPT "\# " . readTmConfigFile::sourceItOut($exp_cmd) . "\n";
-     print SCRIPT "\#\n";
-  }
-
   print SCRIPT "exit 0\n";
 
-  if ($Cross_Windows_Linux || $Cross_HPUX_Linux) {
-   print SCRIPT qq(EOF\n\n);
-   print SCRIPT qq(MACHINE=\$CTI_RUN_HOSTNAME\n);
-   print SCRIPT qq(CURRENT_PATH=\$PWD\n);
-   print SCRIPT qq(ssh -n -o ConnectTimeout=200 -o BatchMode=yes \$MACHINE "mkdir -p \$CURRENT_PATH"\n);
-   print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q $test $test.env $test.remote.sh \$MACHINE:\$CURRENT_PATH\n);
-   print SCRIPT qq(if (test "x\$TEST_AUXFILES" != "x") then\n    scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$TEST_AUXFILES \$MACHINE:\$CURRENT_PATH\nfi\n);
-   print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; chmod a+x ./$test.remote.sh; ./$test.remote.sh"\n);
-   print SCRIPT qq(RET=\$\?\n);
-   print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$MACHINE:\$CURRENT_PATH/$test.out \$MACHINE:\$CURRENT_PATH/$test\*result \$MACHINE:\$CURRENT_PATH/$test.log . > /dev/null 2>\&1\n);
-   print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; rm -rf $test_work_dir"\n);
-   print SCRIPT qq(exit \$RET\n);
-  } 
+  print SCRIPT qq(EOF\n\n);
+  print SCRIPT qq(MACHINE=\$CTI_RUN_HOSTNAME\n);
+  print SCRIPT qq(CURRENT_PATH=\$PWD\n);
+  print SCRIPT qq(ssh -n -o ConnectTimeout=200 -o BatchMode=yes \$MACHINE "mkdir -p \$CURRENT_PATH"\n);
+  print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q $test $test.env $test.remote.sh \$MACHINE:\$CURRENT_PATH\n);
+  print SCRIPT qq(if (test "x\$TEST_AUXFILES" != "x") then\n    scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$TEST_AUXFILES \$MACHINE:\$CURRENT_PATH\nfi\n);
+  print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; chmod a+x ./$test.remote.sh; ./$test.remote.sh"\n);
+  print SCRIPT qq(RET=\$\?\n);
+  print SCRIPT qq(scp -o ConnectTimeout=$connect_timeout -o BatchMode=yes -q \$MACHINE:\$CURRENT_PATH/$test.out \$MACHINE:\$CURRENT_PATH/$test\*result \$MACHINE:\$CURRENT_PATH/$test.log . > /dev/null 2>\&1\n);
+  print SCRIPT qq(ssh -n -o ConnectTimeout=$connect_timeout -o BatchMode=yes \$MACHINE "cd \$CURRENT_PATH; rm -rf $test_work_dir"\n);
+  print SCRIPT qq(exit \$RET\n);
 
   close SCRIPT;
   return $run_script;
