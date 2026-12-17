@@ -65,7 +65,7 @@ For Classic campaigns with a ClearCase view, the [view launcher](../../bin/invie
 
 ## Run a Classic performance campaign
 
-If the Classic scheduler's `rsh` setting points to [`dtm/bin/rsh.sh`](../../dtm/bin/rsh.sh), pass the destination, executable, and each argument separately. The launcher preserves spaces and empty arguments and returns the SSH client's status. Set `CTI_SSH` to a client executable on the scheduler host when the site needs a different client. The default is `ssh` on `PATH`. A caller that intentionally needs shell syntax can pass a shell explicitly, such as `sh -c` followed by one script argument.
+For sites using the Classic SSH adapter, the `<rsh>` setting can point to the executable [Python adapter](../../dtm/bin/rsh.py). The historical [shell entry point](../../dtm/bin/rsh.sh) forwards to the same code. Put Python 3 on the scheduler account's PATH and pass the destination, executable, and each argument separately. The launcher preserves spaces and empty arguments and returns the SSH client's status. Set `CTI_SSH` to a client executable on the scheduler host when the site needs a different client. The default is `ssh` on `PATH`. A caller that intentionally needs shell syntax can pass a shell explicitly, such as `sh -c` followed by one script argument.
 
 The [real-hardware application hook](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh) is selected with `APPLICATION_RUN_HOOK`. Set `REAL_HARDWARE_MACHINE` to the Classic dTM host list or host-list file and `REAL_HARDWARE_LOCK_MACHINE` to the worker's timing reference host. When the site has exclusive access and sets `REAL_HARDWARE_DISABLE_LOCKING=TRUE`, give `REAL_HARDWARE_MACHINE` a single hostname. The saved recipe uses `ssh` and `scp` with a Linux target or `remsh` and `rcp` with an HP-UX target. Set `REAL_HARDWARE_REMOTE_SHELL` and `REAL_HARDWARE_COPY` at generation time to select alternate client executables on the compile host. The worker still needs its target's timing command, Perl for the Classic limiter, and the configured connectivity to the timing reference host when locking is enabled.
 
@@ -97,7 +97,13 @@ The load check succeeds when CPU idle is above 2%, disk use is below 95%, and sw
 
 For a Classic host list, use `--select-workers`. Replace calls to the historical `bin/ping_machines.sh` with the host-list command above. It checks TCP `loadd` on port 5010. It prefers an available worker and accepts a valid busy worker as a fallback. If no worker supplies usable measurements, the command prints `ALLDOWN!` and exits with status 1. For a single-host probe, status 0 means available, 1 means busy, and 255 means a connection or measurement failure. H20 readiness uses the scheduler allocation and worker preflight. [Classic shell audit](../audits/classic-shell-audit.md)
 
-The Classic host sweeper at `bin/CTItmpclean.sh` requires Bash. It skips `dTM` directories and their contents, including a cleanup root that resolves under `dTM`. Use `-cleandir=DIR` to select one explicit scratch directory. The Classic worker's scratch cleaner handles dTM's own directory policy.
+The [Classic Python host sweeper](../../bin/CTItmpclean.py) protects directories named `dTM` and their contents at any depth, including explicitly selected roots inside them. The existing `bin/CTItmpclean.sh` entry point forwards to Python. Use `-cleandir=DIR` to sweep one scratch directory. The default roots are `/tmp` and `/var/tmp`. A symlink supplied as the cleanup root is skipped.
+
+```sh
+python3 "$CTI_HOME/bin/CTItmpclean.py" -dryrun -cutoff=7 "-cleandir=/srv/host scratch"
+```
+
+The cutoff compares completed 24-hour periods. With `-cutoff=7`, entries must be at least eight days old. Preview mode lists actions without changing scratch entries or reports. A cleanup writes `.ctitmpcleanerr` and updates `.ctitmpcleanmarker` after successful completion. Use `-xmode` to trace actions. Invalid options or an empty directory value fail before cleanup. The Classic worker cleaner applies its own policy to dedicated dTM work directories.
 
 During scheduler handover, `getlock` retries a failed connection for Classic batch jobs up to five times at three-minute intervals. Once the connection opens, it sends the lock request once.
 

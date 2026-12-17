@@ -26,9 +26,9 @@ def age(path):
     os.utime(path, (moment, moment), follow_symlinks=False)
 
 
-def host_cleanup(root):
+def host_cleanup(root, sweeper):
     scratch = root / "fake host tmp"
-    scratch.mkdir()
+    scratch.mkdir(parents=True)
     dtm = scratch / "dTM"
     nested = scratch / "archive" / "dTM"
     outside = root / "outside"
@@ -61,25 +61,56 @@ def host_cleanup(root):
     loose.touch()
     fresh = scratch / "fresh"
     fresh.touch()
+    under_cutoff = scratch / "younger than two full days"
+    under_cutoff.touch()
+    instant = time.time() - 47 * 3600
+    os.utime(under_cutoff, (instant, instant))
+    over_cutoff = scratch / "older than two full days"
+    over_cutoff.touch()
+    instant = time.time() - 49 * 3600
+    os.utime(over_cutoff, (instant, instant))
     link = scratch / "stale-link"
     link.symlink_to(outside)
     marker = scratch / ".ctitmpcleanmarker"
     marker.symlink_to(paths[0] / "captured-test.log")
+    error_log = scratch / ".ctitmpcleanerr"
+    error_log.symlink_to(paths[0] / "captured-test.log")
+    preview_report = scratch / ".ctitmpcleanmarker.dryrun"
+    preview_report.write_text("previous preview evidence")
     live = scratch / "listen"
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(str(live))
         for item in (loose, link, live):
             age(item)
-        sweeper = ROOT / "bin/CTItmpclean.sh"
         # Use an explicit scratch root for every invocation.
         dry = run([sweeper, "-dryrun", "-cutoff=1", "-cleandir=" + str(scratch)])
         assert dry.returncode == 0 and loose.is_file() and expired.is_dir(), (dry.stdout, dry.stderr)
         assert "./loose" in dry.stdout and "./dTM/" not in dry.stdout, dry.stdout
-        for directory in (dtm, alias / "retained case"):
+        assert marker.is_symlink() and error_log.is_symlink()
+        assert preview_report.read_text() == "previous preview evidence"
+        protected_roots = [dtm, alias / "retained case", protected_link / "expired-empty"]
+        alternate_case = scratch / "dtm" / "retained case"
+        if alternate_case.is_dir():
+            protected_roots.append(alternate_case)
+        for directory in protected_roots:
             result = run([sweeper, "-cutoff=1", "-cleandir=" + str(directory)])
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 0 and not (directory / ".ctitmpcleanmarker").exists(), result
         assert (paths[0] / "captured-test.log").is_file()
         assert not (paths[0] / ".ctitmpcleanmarker").exists()
+        assert not (outside / "expired-empty/.ctitmpcleanmarker").exists()
+
+        invalid = run([sweeper, "-cutoff=bad", "-cleandir=" + str(scratch)])
+        empty = run([sweeper, "-cleandir=", "-cutoff=1"], cwd=scratch)
+        assert invalid.returncode == empty.returncode == 2 and loose.is_file()
+
+        blocked = root / "blocked report"
+        blocked.mkdir()
+        (blocked / ".ctitmpcleanerr").mkdir()
+        sentinel = blocked / "old file"
+        sentinel.write_text("retain until a report can be recorded")
+        age(sentinel)
+        failed = run([sweeper, "-cutoff=1", "-cleandir=" + str(blocked)])
+        assert failed.returncode == 1 and sentinel.is_file()
 
         result = run([sweeper, "-cutoff=1", "-cleandir=" + str(scratch)])
         assert result.returncode == 0, result.stderr
@@ -91,6 +122,10 @@ def host_cleanup(root):
             "empty_dtm_directory_preserved": empty_dtm.is_dir(),
             "named_dtm_link_preserved": protected_link.is_symlink(),
             "outside_marker_link_does_not_overwrite_evidence": not marker.is_symlink() and marker.is_file(),
+            "outside_error_log_link_does_not_overwrite_evidence": not error_log.is_symlink() and error_log.is_file(),
+            "dry_run_preserves_existing_reports": preview_report.read_text() == "previous preview evidence",
+            "whole_day_age_boundary_preserved": under_cutoff.is_file() and not over_cutoff.exists(),
+            "invalid_options_and_blocked_reports_preserve_scratch": True,
             "explicit_dtm_roots_skipped": True,
             "dry_run_shows_only_unprotected_removals": True,
             "old_regular_file_deleted": not loose.exists(),
@@ -219,7 +254,13 @@ esac
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="opencti-shell-audit-", dir="/tmp") as work:
         folder = Path(work).resolve()
+        cleanup = host_cleanup(folder / "python", ROOT / "bin/CTItmpclean.py")
+        assert cleanup == host_cleanup(folder / "shell", ROOT / "bin/CTItmpclean.sh")
+        alias = folder / "site cleanup"
+        alias.symlink_to(ROOT / "bin/CTItmpclean.sh")
+        assert cleanup == host_cleanup(folder / "alias", alias)
+        cleanup["python_and_historical_entry_points_match"] = True
         print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
-                          "host_cleanup": host_cleanup(folder),
+                          "host_cleanup": cleanup,
                           "clearcase_launch": clearcase_launch(folder),
                           "load_daemon_launch": load_daemon_launch(folder)}, indent=2))

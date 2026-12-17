@@ -1,6 +1,7 @@
 {
   "platform": "Linux/aarch64",
   "ssh_argument_round_trip": true,
+  "python_and_historical_entry_points_match": true,
   "scenarios": [
     "success",
     "mismatch",
