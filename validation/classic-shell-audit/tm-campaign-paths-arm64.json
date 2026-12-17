@@ -1,0 +1,8 @@
+{
+  "completion": "prepared and removed only the selected messages and honored their retention setting",
+  "disk_space": "probed the literal work root and stopped before enumeration when df failed with numeric output",
+  "dispatch": "passed the exact bracketed unit to the meta-driver after enumeration",
+  "platform": "Linux/aarch64",
+  "post_process": "ran quoted literal hook paths in order and reported exit 7 while keeping the test verdict",
+  "rerun": "replaced only the selected run and refused to rotate it when the log destination was a directory"
+}
