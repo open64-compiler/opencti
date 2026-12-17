@@ -46,3 +46,8 @@ if ($@)             # catch any unexpected eval errors
 	kill -15, $$;  # terminate entire group
     }
 }
+
+# The calling recipe needs the benchmark's status as well as the timing log.
+exit 127 if $rc == -1;
+exit 128 + ($rc & 127) if $rc & 127;
+exit $rc >> 8;

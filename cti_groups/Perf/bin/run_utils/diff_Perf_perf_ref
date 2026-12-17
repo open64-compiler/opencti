@@ -1,40 +1,31 @@
 #!/bin/sh
 
-#set -v
-#set -x
-
 app=$1
 from_dir=$2
 result_dir=$3
 compare_results=$4
-home_dir=$PWD
 
-if [ `uname` = HP-UX ]
-then
-  RCP=/usr/bin/rcp
+if [ -n "${5:-}" ]; then
+    copy=$5
+elif [ "$(uname -s)" = HP-UX ]; then
+    copy=rcp
 else
-  RCP=/usr/bin/scp
+    copy=scp
 fi
 
-PERLWRAP=""
-if [ "$CTI_PERL" != "" ] ; then PERLWRAP=$CTI_PERL ; fi
-
-mkdir -p $result_dir
-cd $result_dir
-
-case $app in
+case "$app" in
     ex*)
-        $RCP $from_dir/${app}.out . 
-        $RCP $from_dir/${app}.err .
-        if ! diff ${app}.out ../data/ref/output/${app}.out 
-        then
-            echo 'diff failed -----------' >> $compare_results
-            diff ${app}.out ../data/test/output/${app}.out>>$compare_results
-            echo 'end of failing diff----' >> $compare_results
-        fi
+        mkdir -p "$result_dir" || exit 1
+        "$copy" "$from_dir/$app.out" "$from_dir/$app.err" "$result_dir/" || exit 1
+        difference=$(diff "$result_dir/$app.out" "data/ref/output/$app.out")
+        case "$?" in
+            0) ;;
+            1) printf 'diff failed -----------\n%s\nend of failing diff----\n' \
+                   "$difference" >> "$compare_results" ;;
+            *) exit 1 ;;
+        esac
         ;;
     *)
         echo "App $app, unknown, cannot diff it."
         ;;
-
 esac

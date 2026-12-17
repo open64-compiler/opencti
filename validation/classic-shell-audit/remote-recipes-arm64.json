@@ -1,0 +1,21 @@
+{
+  "platform": "Linux/aarch64",
+  "ssh_argument_round_trip": true,
+  "scenarios": [
+    "success",
+    "mismatch",
+    "unlocked",
+    "hpux",
+    "keep",
+    "denied",
+    "collision",
+    "stage-failure",
+    "interrupted",
+    "runtime-failure",
+    "core",
+    "collect-failure",
+    "output-failure",
+    "cleanup-failure",
+    "release-failure"
+  ]
+}

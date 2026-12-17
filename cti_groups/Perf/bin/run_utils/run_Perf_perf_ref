@@ -4,7 +4,7 @@ app=$1
 wrapper=$2
 binary_location=.
 workdir=$3
-if [[ $wrapper = "none" ]]
+if [ "$wrapper" = "none" ]
 then
     wrapper=""
 fi
@@ -14,8 +14,8 @@ fi
 #
   case $app in
     ex*)
-      cd $workdir
-      $wrapper $binary_location/${app} < ${app}.in  > ${app}.out 2> ${app}.err
+      cd "$workdir" || exit 1
+      $wrapper "$binary_location/${app}" < "${app}.in" > "${app}.out" 2> "${app}.err"
       ;;
     *)
       echo Unknown benchmark name, skipping
