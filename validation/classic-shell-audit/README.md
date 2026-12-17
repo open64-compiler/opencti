@@ -125,7 +125,9 @@ The Classic options file can set `CTI_COLLECT_DATA=true` and
 `<options-filename>.collect` there for the case logs. If the root is omitted,
 the directory goes beside the TM summary log. Generated campaign recipes
 report an unavailable collection directory before they start the test.
-A replay writes its own log while preserving the earlier log.
+A replay writes its own log while preserving earlier logs. If workers reuse
+the same process ID on the same day, Classic adds a numeric suffix before
+the `.log` extension.
 
 Run the fixture with the configured Classic launcher in an offline ARM64
 container. It uses temporary copies of the phase 0 regression cases,
@@ -146,5 +148,6 @@ docker run --rm --pull=never --network none --read-only \
 ```
 
 The fixture compares verdicts with and without collection, checks the
-saved recipes and diagnostics, and replays a comparison failure without
-changing the collected logs from the first attempt. [ARM64 observations](collection-scripts-arm64.json)
+saved recipes and diagnostics, and replays a comparison failure twice under
+the same process ID. Both replays preserve their individual logs and the
+original attempt's logs. [ARM64 observations](collection-scripts-arm64.json)

@@ -104,11 +104,26 @@ case "$COLLECT_DIR" in
     /*) ;;
     *) COLLECT_DIR=./$COLLECT_DIR ;;
 esac
-COLLECT_FILE="$COLLECT_DIR/$COLLECT_TEST.$(date +%Y_%m_%d).$$.log"
-if ! mkdir -p "$COLLECT_DIR" || ! (umask 077; set -C; : > "$COLLECT_FILE"); then
+COLLECT_STEM="$COLLECT_DIR/$COLLECT_TEST.$(date +%Y_%m_%d).$$"
+COLLECT_FILE="$COLLECT_STEM.log"
+
+collection_error() {
     printf 'Cannot create Classic collection log %s\n' "$COLLECT_FILE" >&2
     exit 1
-fi
+}
+
+mkdir -p "$COLLECT_DIR" || collection_error
+COLLECT_SEQUENCE=0
+# Workers can reuse PIDs on the same day. Reserve each candidate exclusively
+# so a concurrent worker cannot claim the same log.
+while [ -e "$COLLECT_FILE" ] || [ -L "$COLLECT_FILE" ] ||
+      ! (umask 077; set -C; : > "$COLLECT_FILE") 2>/dev/null; do
+    if [ ! -e "$COLLECT_FILE" ] && [ ! -L "$COLLECT_FILE" ]; then
+        collection_error
+    fi
+    COLLECT_SEQUENCE=$((COLLECT_SEQUENCE + 1))
+    COLLECT_FILE="$COLLECT_STEM.$COLLECT_SEQUENCE.log"
+done
 
 collect_recipe() {
     # Log the saved command as text. Never interpret the recipe to report it.

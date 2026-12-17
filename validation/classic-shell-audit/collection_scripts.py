@@ -132,9 +132,33 @@ def check(home, root):
 
     original_logs = {path: path.read_bytes() for path in report_dir.iterdir()}
     unit = observed / "Regression/FT03"
-    replay = subprocess.run(["./output_mismatch.sh"], cwd=unit, capture_output=True, text=True, timeout=30)
-    assert replay.returncode == 1 and verdict(observed, "Regression/FT03", "output_mismatch") == "DiffPgmOut", replay
-    assert len(list(report_dir.glob("output_mismatch.*.log"))) == 2
+    # Both subshells expand $$ to the parent shell's PID. Each sources the
+    # saved recipe and exits independently with its original verdict.
+    replay_twice = """
+snapshot=$2
+prefix="$1/output_mismatch.$(date +%Y_%m_%d).$$"
+replay() {
+    status=0
+    (. ./output_mismatch.sh) || status=$?
+    test "$status" -eq 1
+    test "$(cat output_mismatch.result)" = DiffPgmOut
+}
+replay
+first_log="$prefix.log"
+cp "$first_log" "$snapshot"
+replay
+cmp "$first_log" "$snapshot"
+printf '%s\\n' "$prefix"
+"""
+    replay = subprocess.run(
+        ["/bin/sh", "-ec", replay_twice, "replay", report_dir, root / "first-replay.log"],
+        cwd=unit, capture_output=True, text=True, timeout=30,
+    )
+    assert replay.returncode == 0, replay
+    prefix = Path(replay.stdout.splitlines()[-1]).name
+    replay_logs = [report_dir / f"{prefix}{suffix}.log" for suffix in ("", ".1")]
+    assert len(list(report_dir.glob("output_mismatch.*.log"))) == 3
+    assert all("Execution output compare finished: 1" in path.read_text() for path in replay_logs)
     assert all(path.read_bytes() == data for path, data in original_logs.items())
 
     unusable = root / "regular file"
@@ -151,7 +175,7 @@ def check(home, root):
         "platform": f"{os.uname().sysname}/{os.uname().machine}",
         "verdicts_with_and_without_collection": {case: pair[1] for case, pair in cases.items()},
         "logs": "literal directory with spaces and brackets, commands and stage statuses retained",
-        "replay": "published a new log and preserved all original logs",
+        "replay": "two replays using the same PID retained separate logs and preserved prior logs",
         "blocked_log_directory": "setup reported failure before executing the compiler",
     }
 

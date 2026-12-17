@@ -8,6 +8,6 @@
     "case": "ScriptTestFailure"
   },
   "logs": "literal directory with spaces and brackets, commands and stage statuses retained",
-  "replay": "published a new log and preserved all original logs",
+  "replay": "two replays using the same PID retained separate logs and preserved prior logs",
   "blocked_log_directory": "setup reported failure before executing the compiler"
 }
