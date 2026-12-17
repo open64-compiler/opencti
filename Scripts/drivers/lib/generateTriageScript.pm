@@ -29,8 +29,9 @@ use vars qw( @ISA @EXPORT $VERSION );
 @EXPORT = qw(&generateTriageScript &doTriage &getHpBeDebugKeepDir &fixTriageKeepDirectory &cleanTriageKeepDirectory);
 $VERSION = "1.00";
 
-use Cwd qw(getcwd);
-use File::Basename qw(dirname);
+use Cwd qw(abs_path getcwd);
+use File::Basename qw(basename dirname);
+use File::Find;
 use File::Spec;
 use File::Temp qw(tempfile);
 use FindBin;
@@ -60,18 +61,12 @@ sub doTriage {
 #
 # Returns true if HP_BE_DEBUG is set and KEEP is set
 #
-sub getHpBeDebugKeepDir 
-{
-    my $hp_be_debug = getEnvVar("HP_BE_DEBUG");
-    return if (!$hp_be_debug);
-    foreach my $option (split(/:/, $hp_be_debug)) { 
-        next if !($option =~ /^KEEP/);
-        return "keep" if $option eq "KEEP";
-        $option =~ /^KEEP=(.*)$/;
-        my $keep_dir = `echo $1`; # for shell variable expansion
-        chomp($keep_dir);
-        return $keep_dir
-    }
+sub getHpBeDebugKeepDir {
+  for my $option (split /:/, getEnvVar("HP_BE_DEBUG")) {
+    return "keep" if $option eq "KEEP";
+    return formatHpBeDebug($1, 0) if $option =~ /\AKEEP=(.+)\z/s;
+  }
+  return undef;
 }
 
 
@@ -103,10 +98,10 @@ sub buildResultTypes {
 
 #
 # Fix metadata before the worker moves the test into the saved workspace.
-# Regression and script cases lose the temporary basename directory.
+# Flat cases lose their temporary directory. Directory tests keep the saved case name.
 sub fixTriageKeepDirectory
 {
-  my ($triage_keep_dir, $test_dir, $testbase) = @_;
+  my ($triage_keep_dir, $test_dir, $testbase, $saved_case) = @_;
   my $worker = getEnvVar("TEST_WORK_DIR");
   my $saved = getEnvVar("SAVED_TEST_WORK_DIR");
   return unless length($worker) && length($saved);
@@ -114,6 +109,7 @@ sub fixTriageKeepDirectory
   if ($test_dir && $testbase) {
     $worker = "$worker/$test_dir/$testbase";
     $saved = "$saved/$test_dir";
+    $saved .= "/$saved_case" if defined $saved_case;
   }
   return if $worker eq $saved;
 
@@ -176,29 +172,50 @@ sub relocate_file {
 # clean up the triage keep directory from all the files that are not required
 # for triaging or that can be regenerated later. Used to save space.
 #
-sub cleanTriageKeepDirectory
-{
+sub cleanTriageKeepDirectory {
   my ($triage_keep_dir, $result) = @_;
+  return unless defined($triage_keep_dir) && length($triage_keep_dir);
 
-  # check the keep directory actually exists
-  my $dir_exists = (-e $triage_keep_dir && -d $triage_keep_dir);
-  if (!$dir_exists) {
-      cti_error::warning("Triage keep directory does not exist: $triage_keep_dir");
-      return;
+  my $keep = File::Spec->canonpath($triage_keep_dir);
+  my $root = !-l $keep && -d $keep ? abs_path($keep) : undef;
+  my $workspace = getcwd();
+  unless (defined($root) && index($root, "$workspace/") == 0) {
+    cti_error::warning("Cannot clean triage KEEP outside the case or through a link: $keep");
+    return;
   }
 
-  # if the test passed under TRIAGE, nuke the KEEP directory to save space
-  if ($result eq "SuccessExec" && doTriage()) {
-      system("rm -rf $triage_keep_dir");
-      return;
+  # Only the driver-created KEEP directory reaches this routine.
+  if ($result eq "SuccessExec") {
+    system("rm", "-rf", $root) == 0 or cti_error::warning("Cannot remove triage KEEP $root");
+    return;
   }
 
-  # delete files that can be regenerated from the KEEP directory to save space
-  my $selection = "! -name buildlog.xml";
-  $selection .= " -a ! -name \"_ipa*\"";
-  $selection .= " -a ! -name buildme";
-  $selection .= " -a ! -name Makefile";
-  system("cd $triage_keep_dir && find ./* $selection -exec rm -f \{\} \\;");
+  my (@generated, %linked);
+  find({no_chdir => 1, wanted => sub {
+    my $path = $File::Find::name;
+    return if $path eq $root;
+    # The historical cleanup's ./* excluded top-level hidden entries.
+    if (substr($path, length($root) + 1, 1) eq ".") {
+      $File::Find::prune = 1;
+      return;
+    }
+    if (-l $path) {
+      my $target = abs_path($path);
+      $linked{$target} = 1 if defined($target) && index($target, "$root/") == 0;
+      return;
+    }
+    return unless -f $path;
+    return if basename($path) =~ /\A(?:buildlog\.xml\z|_ipa|buildme\z|Makefile\z)/;
+    push @generated, $path;
+  }}, $root);
+
+  # Preserve a linked file or directory inside KEEP with the link itself.
+  for my $file (@generated) {
+    my $ancestor = $file;
+    $ancestor = dirname($ancestor) until $ancestor eq $root || $linked{$ancestor};
+    next unless $ancestor eq $root;
+    unlink($file) or cti_error::warning("Cannot remove generated KEEP file $file: $!");
+  }
 }
 
 

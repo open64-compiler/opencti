@@ -102,6 +102,13 @@ sub applicationDriver {
   }
   CTI::treelink($Apps_dir, $Unit_work_dir);
 
+  # Customize options for the unit. Note that the non-leaf flag for this
+  # call is not set, since this is the final options customization for
+  # this unit.
+  #
+  my %save_env = %ENV;
+  customizeOptions($Unit, "", 0);
+
   #
   # Set up HP_BE_DEBUG if triage is enabled. This needs to be done prior to the
   # creation of the env save, since we want it to be captured. $PWD will be
@@ -111,14 +118,6 @@ sub applicationDriver {
   #
   my $do_triage = doTriage();
   $ENV{"HP_BE_DEBUG"} = "KEEP=\$\{PWD\}/${Apps_name}.keep:NOCOPY" if $do_triage;
-
-  #  
-  # Customize options for the unit. Note that the non-leaf flag for this 
-  # call is not set, since this is the final options customization for
-  # this unit.
-  #
-  my %save_env = %ENV;
-  customizeOptions($Unit, "", 0);
 
 
  #

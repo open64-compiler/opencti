@@ -118,6 +118,12 @@ The unit's parent directory contains the launcher and a private `<unit>.env` fil
 
 When a run uses worker scratch, Classic copies unit messages and artifacts to the saved work root independently. A copy failure records `CopyFailNoDisk` when disk space is exhausted, or `CopyFailUnknown` when the probe fails or the cause is unknown. The other copy still runs. Classic keeps the worker scratch and any files already published, and reports the scratch path in the campaign log.
 
+### Classic KEEP directories
+
+Set `TRIAGE=true` for an application unit or an individual regression case to capture an automatic KEEP directory and a saved triage recipe. Explicit `HP_BE_DEBUG` settings and multiple iterations take precedence over automatic triage. KEEP paths accept named directory references such as `$KEEP_ROOT` and `${PWD}`. Saved phase scripts capture configured directory values and use the current phase directory for `PWD`.
+
+After a pass, Classic removes the automatic KEEP directory inside the case. After a failure, the driver keeps the build log, build inputs, and linked evidence while pruning regenerable files. Explicitly configured KEEP directories stay under the operator's control. Scratch collection updates the build log to the saved location, which includes the retained case name for a directory-based script.
+
 ## Classic workspace cleanup and compression
 
 Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.

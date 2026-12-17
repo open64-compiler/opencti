@@ -977,20 +977,13 @@ sub processTest {
   $ENV{"TESTBASE"} = $testbase;
   
   #
-  # Set up HP_BE_DEBUG if triage is enabled. This needs to be done prior to the
-  # creation of the env save, since we want it to be captured. Use local
-  # pathname for the keep directory so that there is no need to manage the
-  # testbase directory.
-  #
-  my $do_triage = doTriage();
-  $ENV{"HP_BE_DEBUG"} = "KEEP=${testbase}.keep:NOCOPY" if $do_triage;
-  my $keep_dir = getHpBeDebugKeepDir();
-
-  #  
-  # Customize options for the test
+  # Customize options for the test before deriving its KEEP settings.
   #
   my %save_env = %ENV;
   customizeOptions($this_unit, $test, 0);
+
+  my $do_triage = doTriage();
+  $ENV{"HP_BE_DEBUG"} = "KEEP=$testbase.keep:NOCOPY" if $do_triage;
 
   trace("starting test $this_unit/$test");
 
@@ -1015,6 +1008,7 @@ sub processTest {
   #
   # Handle RUN_TESTS_HOOK, if present
   #
+  my $keep_dir = getHpBeDebugKeepDir();
   my @metascript_list = ();
   my %phase_logs;
   my $rt_hooks = getEnvVar("RUN_TESTS_HOOKS");

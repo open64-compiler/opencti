@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag &shell_literal);
+@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag &shell_literal &formatHpBeDebug);
 $VERSION = "1.00";
 
 use Cwd;
@@ -44,6 +44,29 @@ sub shell_literal {
   my ($value) = @_;
   $value =~ s/'/'"'"'/g;
   return "'$value'";
+}
+
+# HP_BE_DEBUG can use directory variables, including the phase's PWD.
+# Expand only named references and preserve the surrounding path bytes.
+sub formatHpBeDebug {
+  my ($value, $for_shell) = @_;
+  my $name = qr/[A-Za-z_][A-Za-z_0-9]*/;
+  return join "", map {
+    my $part = $_;
+    if ($part =~ /\A\$\{?($name)\}?\z/) {
+      my $variable = $1;
+      # Application recipes need their replay directory. Other references
+      # use their configured values so an independent shell gets the same KEEP.
+      if ($variable eq "PWD") {
+        $for_shell ? '"${PWD}"' : getcwd();
+      } else {
+        my $configured = getEnvVar($variable);
+        $for_shell ? shell_literal($configured) : $configured;
+      }
+    } else {
+      $for_shell ? shell_literal($part) : $part;
+    }
+  } split /(\$(?:\{$name\}|$name))/, $value, -1;
 }
 
 # Subroutine: getDataModeFlag
@@ -286,7 +309,11 @@ sub saveEnvironment {
         $val =~  s/$1/{CTI_GROUPS}/g;
     }
 
-    print $fh "export ${var}=\"$val\"\n" if (defined($ENV{$var}) || $var eq 'OPT_LEVEL');
+    if ($var eq 'HP_BE_DEBUG' && defined($ENV{$var})) {
+      print $fh "export HP_BE_DEBUG=", formatHpBeDebug($val, 1), "\n";
+    } elsif (defined($ENV{$var}) || $var eq 'OPT_LEVEL') {
+      print $fh "export ${var}=\"$val\"\n";
+    }
 
     if ($var eq 'DATA_MODE') {
       my $dm_flag = getDataModeFlag();
