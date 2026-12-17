@@ -120,9 +120,9 @@ When a run uses worker scratch, Classic copies unit messages and artifacts to th
 
 ### Classic KEEP directories
 
-Set `TRIAGE=true` for an application unit or an individual regression case to capture an automatic KEEP directory and a saved triage recipe. Explicit `HP_BE_DEBUG` settings and multiple iterations take precedence over automatic triage. KEEP paths accept named directory references such as `$KEEP_ROOT` and `${PWD}`. Saved phase scripts capture configured directory values and use the current phase directory for `PWD`.
+Set `TRIAGE=true` for an application unit or an individual regression case to capture an automatic KEEP directory and a saved triage recipe. Explicit `HP_BE_DEBUG` settings and multiple iterations take precedence over automatic triage. KEEP paths accept named directory references such as `$KEEP_ROOT` and `${PWD}`. Saved phase scripts capture configured directory values and use the current phase directory for `PWD`. Within the option value, escape a dollar as `\$` to keep it literal.
 
-After a pass, Classic removes the automatic KEEP directory inside the case. After a failure, the driver keeps the build log, build inputs, and linked evidence while pruning regenerable files. Explicitly configured KEEP directories stay under the operator's control. Scratch collection updates the build log to the saved location, which includes the retained case name for a directory-based script.
+After a pass, Classic removes the automatic KEEP directory inside the case. After a failure, the driver keeps the build log, build inputs, and symlink payloads while pruning regenerable files. This includes targets referenced by symlinks inside hidden directories. Explicitly configured KEEP directories stay under the operator's control. Scratch collection updates the build log to the saved location, which includes the retained case name for a directory-based script.
 
 ## Classic workspace cleanup and compression
 

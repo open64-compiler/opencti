@@ -100,12 +100,14 @@ def regression_options(root, home):
 
 def explicit_keep(root, home):
     application_setup(root)
-    name = '''external  [CPU] "compiler's output"'''
+    name = """external  [CPU] "compiler's output" $KEEP_LITERAL ${BRACED_LITERAL}"""
     keep = root / name
+    escaped = name.replace("$", "\\$")
     saved, log = run_driver(
         root, home, APP, "saved",
-        overrides={**SCRATCH, "TRIAGE_SCRIPT": str(analyzer(root)),
-                   "KEEP_ROOT": str(root), "HP_BE_DEBUG": f"KEEP=$KEEP_ROOT/{name}:NOCOPY"},
+        overrides={**SCRATCH, "TRIAGE_SCRIPT": str(analyzer(root)), "KEEP_ROOT": str(root),
+                   "KEEP_LITERAL": "should not expand", "BRACED_LITERAL": "should not expand",
+                   "HP_BE_DEBUG": f"KEEP=$KEEP_ROOT/{escaped}:NOCOPY"},
     )
     workspace = saved / APP
     assert verdict(saved, APP, "KeepApp") == "DiffPgmOut", log
@@ -117,7 +119,7 @@ def explicit_keep(root, home):
     assert saved_value == f"KEEP={keep}:NOCOPY\n".encode()
     assert ElementTree.parse(keep / "buildlog.xml").findtext("file") == str(workspace / "input.txt")
     reopen(workspace, root / "explicit keep replay", "KeepApp", workspace / "input.txt")
-    return "preserved exact quoted and spaced KEEP paths while resolving the named directory variable"
+    return "preserved quotes, spaces, and escaped dollars while resolving the unescaped directory variable"
 
 
 def passing_cleanup(root, home):
@@ -153,6 +155,11 @@ printf 'hidden\\n' > "$keep/.private"
 [ -L "$keep/shared" ] || ln -s {shlex.quote(str(existing))} "$keep/shared"
 printf 'linked payload\\n' > "$keep/linked-payload.o"
 [ -L "$keep/internal" ] || ln -s linked-payload.o "$keep/internal"
+printf 'hidden link payload\\n' > "$keep/hidden-payload.o"
+[ -L "$keep/.retained" ] || ln -s hidden-payload.o "$keep/.retained"
+mkdir -p "$keep/.private-dir"
+printf 'nested hidden link payload\\n' > "$keep/nested-hidden-payload.o"
+[ -L "$keep/.private-dir/retained" ] || ln -s ../nested-hidden-payload.o "$keep/.private-dir/retained"
 exec /usr/bin/gcc "$@"
 ''')
     saved, log = run_driver(
@@ -168,7 +175,16 @@ exec /usr/bin/gcc "$@"
     assert (keep / "internal").is_symlink()
     assert (keep / "internal").read_text() == "linked payload\n"
     assert sentinel.read_text() == "shared evidence\n"
-    return "pruned regenerable files while preserving the build inputs and linked evidence"
+    copy = root / "copied keep failure"
+    shutil.copytree(keep, copy, symlinks=True)
+    for tree in (keep, copy):
+        for path, expected in {
+            ".retained": "hidden link payload\n",
+            ".private-dir/retained": "nested hidden link payload\n",
+        }.items():
+            link = tree / path
+            assert link.is_symlink() and link.read_text() == expected, link
+    return "pruned regenerable files while preserving build inputs and visible and hidden symlink payloads"
 
 
 def directory_script(root, home):

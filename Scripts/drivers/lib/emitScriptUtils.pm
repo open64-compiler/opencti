@@ -51,22 +51,24 @@ sub shell_literal {
 sub formatHpBeDebug {
   my ($value, $for_shell) = @_;
   my $name = qr/[A-Za-z_][A-Za-z_0-9]*/;
-  return join "", map {
-    my $part = $_;
-    if ($part =~ /\A\$\{?($name)\}?\z/) {
+  my $token = qr/\\[\\\$]|\$(?:\{$name\}|$name)/;
+  my $formatted = "";
+  for my $part (split /($token)/, $value, -1) {
+    if ($part =~ /\A\\([\\\$])\z/) {
+      $part = $1;
+    } elsif ($part =~ /\A\$\{?($name)\}?\z/) {
       my $variable = $1;
-      # Application recipes need their replay directory. Other references
-      # use their configured values so an independent shell gets the same KEEP.
-      if ($variable eq "PWD") {
-        $for_shell ? '"${PWD}"' : getcwd();
-      } else {
-        my $configured = getEnvVar($variable);
-        $for_shell ? shell_literal($configured) : $configured;
+      # Application recipes need their replay directory. Capture all
+      # other configured values so an independent shell gets the same KEEP.
+      if ($for_shell && $variable eq "PWD") {
+        $formatted .= '"${PWD}"';
+        next;
       }
-    } else {
-      $for_shell ? shell_literal($part) : $part;
+      $part = $variable eq "PWD" ? getcwd() : getEnvVar($variable);
     }
-  } split /(\$(?:\{$name\}|$name))/, $value, -1;
+    $formatted .= $for_shell ? shell_literal($part) : $part;
+  }
+  return $formatted;
 }
 
 # Subroutine: getDataModeFlag

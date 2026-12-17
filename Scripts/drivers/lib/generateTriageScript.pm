@@ -194,16 +194,13 @@ sub cleanTriageKeepDirectory {
   find({no_chdir => 1, wanted => sub {
     my $path = $File::Find::name;
     return if $path eq $root;
-    # The historical cleanup's ./* excluded top-level hidden entries.
-    if (substr($path, length($root) + 1, 1) eq ".") {
-      $File::Find::prune = 1;
-      return;
-    }
     if (-l $path) {
       my $target = abs_path($path);
       $linked{$target} = 1 if defined($target) && index($target, "$root/") == 0;
       return;
     }
+    # Inspect links inside hidden trees while leaving those trees intact.
+    return if substr($path, length($root) + 1, 1) eq ".";
     return unless -f $path;
     return if basename($path) =~ /\A(?:buildlog\.xml\z|_ipa|buildme\z|Makefile\z)/;
     push @generated, $path;

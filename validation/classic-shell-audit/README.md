@@ -507,8 +507,8 @@ as the final arguments.
 
 The fixture qualifies unit-local application triage, case-local regression
 triage, and an explicit external KEEP path with spaces, brackets, quotes,
-and a named directory reference. It checks that passing cleanup preserves
-a neighboring KEEP directory, failing cleanup keeps linked payloads, and
+escaped dollar signs, and an unescaped directory reference. It checks that passing cleanup preserves
+a neighboring KEEP directory, failing cleanup keeps visible and hidden symlink payloads, and
 a directory-script build log follows the case into its saved directory.
 The application, regression, and directory-script scenarios replay from
 isolated copies. [ARM64 observations](triage-keep-paths-arm64.json)
