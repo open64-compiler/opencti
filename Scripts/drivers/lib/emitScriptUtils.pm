@@ -26,12 +26,14 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag &shell_literal &formatHpBeDebug);
+@EXPORT = qw(&emitScriptPreamble &emitEnvSaveFile &getDataModeFlag &emitSavedEnvironmentImport &parsePathWords &shell_literal &formatHpBeDebug);
 $VERSION = "1.00";
 
 use Cwd;
 use FindBin;
 use File::Basename;
+use File::Temp ();
+use Text::ParseWords qw(parse_line);
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use chopSrcExtension;
@@ -44,6 +46,29 @@ sub shell_literal {
   my ($value) = @_;
   $value =~ s/'/'"'"'/g;
   return "'$value'";
+}
+
+# Keep existing whitespace-delimited names literal. Quoted words are
+# parsed separately so a legacy apostrophe in one name cannot absorb another.
+sub parsePathWords {
+  my ($setting, $variable, $literal_exists) = @_;
+  my @paths;
+  while ($setting =~ /\S/) {
+    $setting =~ s/\A\s+//;
+    my ($literal) = $setting =~ /\A(\S+)/;
+    if ($literal_exists->($literal)) {
+      push @paths, $literal;
+      substr($setting, 0, length($literal), "");
+      next;
+    }
+
+    my ($word) = $setting =~ /\A((?:[^\s"'\\]++|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)(?=\s|\z)/s;
+    my ($path) = defined($word) ? parse_line('\s+', 0, $word) : ();
+    error("invalid path in $variable: $setting") unless defined($path) && length($path);
+    push @paths, $path;
+    substr($setting, 0, length($word), "");
+  }
+  return @paths;
 }
 
 # HP_BE_DEBUG can use directory variables, including the phase's PWD.
@@ -91,13 +116,16 @@ sub getDataModeFlag {
   if (($dm_check eq "true") && ($dm ne "+DD32") && ($dm ne "+DD64")) {
     error("DATA_MODE must be set to +DD32 or +DD64");
   }
-  foreach my $s (split(/\s+/, $dm_map)) {
-      my $old;
-      my $new;
-      ($old, $new) = split(/\//, $s, 2);
-      $dm =~ s/\Q$old\E/$new/;
+  my @mappings;
+  for my $setting (split ' ', $dm_map) {
+    my ($selector, $flag) = split m{/}, $setting, 2;
+    error("invalid DATA_MODE_MAPPING entry $setting") unless defined($flag) && length($selector);
+    push @mappings, [$selector, $flag];
   }
-  return $dm
+  for my $mapping (@mappings) {
+    return $mapping->[1] if $dm eq $mapping->[0];
+  }
+  return $dm;
 }
 
 # Subroutine: emitEnvSaveFile
@@ -110,12 +138,23 @@ sub getDataModeFlag {
 #
 sub emitEnvSaveFile {
   my $file = shift;
+  my @existing = !-l $file && -f $file ? stat($file) : ();
+  my $mode = @existing ? ($existing[2] & 0777) : (0666 & ~umask());
+  my $snapshot = File::Temp->new(TEMPLATE => ".cti-env.XXXXXX", DIR => dirname($file));
+  saveEnvironment($snapshot, @_);
+  my $temporary = $snapshot->filename;
+  close($snapshot) or error("can't finish writing $file: $!");
+  chmod($mode, $temporary) or error("can't set permissions for $file: $!");
+  rename($temporary, $file) or error("can't publish $file: $!");
+}
 
-  local *SENV;
-  open (SENV, "> ${file}") or
-      error("can't open ${file} for writing");
-  saveEnvironment(\*SENV, @_);
-  close(SENV);
+sub emitSavedEnvironmentImport
+{
+  my ($fh, $file) = @_;
+  my $path = shell_literal($file =~ m{\A[/.]} ? $file : "./$file");
+  my $message = shell_literal("Cannot load saved environment $file");
+  print {$fh} "if [ ! -f $path ] || [ ! -r $path ] || ! . $path; then\n";
+  print {$fh} "    printf '%s\\n' $message >&2\n    exit 1\nfi\n";
 }
 
 # Subroutine: emitScriptPreamble
@@ -160,7 +199,7 @@ sub emitScriptPreamble
   if (defined($esave_file) && $esave_file ne "") {
     print $fh "\#\n";
     print $fh "\# import saved environment\n";
-    print $fh ". $esave_file 2>/dev/null\n";
+    emitSavedEnvironmentImport($fh, $esave_file);
   }
   print $fh "\#\n";
 }
@@ -313,6 +352,10 @@ sub saveEnvironment {
 
     if ($var eq 'HP_BE_DEBUG' && defined($ENV{$var})) {
       print $fh "export HP_BE_DEBUG=", formatHpBeDebug($val, 1), "\n";
+    } elsif (defined($ENV{$var}) &&
+             ($var eq 'INCLUDE_PATH' || $var eq 'LIBS_PATH' ||
+              ($var eq 'ALT_LINK_COMPILER' && -f $val && -x $val))) {
+      print $fh "export $var=", shell_literal($val), "\n";
     } elsif (defined($ENV{$var}) || $var eq 'OPT_LEVEL') {
       print $fh "export ${var}=\"$val\"\n";
     }

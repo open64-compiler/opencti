@@ -1,0 +1,13 @@
+{
+  "alternate_linker": "the link recipe launched a configured absolute executable with spaces, brackets, and both quote characters",
+  "data_mode": "data-mode mapping selected one exact entry, kept intentional empty flags, and diagnosed malformed entries",
+  "environment_loading": "standalone and top-level Bash replay stopped on unavailable or failed environment imports and preserved prior artifacts",
+  "environment_publication": "published a complete saved environment without writing through links or replacing the prior snapshot after a failed generation",
+  "include_paths": "GCC expanded every named variable in relative and rooted include directories, keeping spaces and punctuation in each argument",
+  "library_paths": "GCC expanded every named variable in relative and explicit -L directories and linked both static libraries",
+  "platform": "Linux/aarch64",
+  "replay_arguments": "a saved top-level recipe forwarded each replay argument intact through both GCC build phases in a copy",
+  "replay_time_limit": "both replays used the scaled limiter argument while the saved environment and existing scratch file stayed intact",
+  "scratch_collection_names": "ARM64 worker collection preserved a newline-bearing artifact, its replay symlink, and a previous linked transfer log",
+  "scratch_provisioning": "a worker with a deliberately reused PID/time naming candidate kept earlier scratch and cleaned its own directory"
+}

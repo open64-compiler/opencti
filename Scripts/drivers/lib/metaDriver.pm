@@ -33,7 +33,8 @@ use Getopt::Long;
 use FindBin;
 use File::Path;
 use File::Spec;
-use File::Temp qw(tempfile);
+use File::Temp qw(tempdir tempfile);
+use File::Find qw(finddepth);
 
 use lib "$FindBin::Bin/lib";
 use cti_error;
@@ -235,15 +236,15 @@ sub metaDriver
   #
   if (! $Opt_enum) {
     if (! $useWorkDir) {
-      my $t = time;
-      $testWorkDir = "$dtm_workdir/tm.work.$$.$t";
+      my $scratch = File::Spec->rel2abs($dtm_workdir);
+      mkpath $scratch unless -d $scratch;
+      $testWorkDir = eval { tempdir("tm.work.XXXXXXXX", DIR => $scratch) };
+      error("Unable to create a worker workspace under $scratch: $@") unless defined $testWorkDir;
+      chmod(0777 & ~umask(), $testWorkDir)
+        or error("Unable to set worker workspace permissions for $testWorkDir: $!");
       $saveTestWorkDir = $saveWorkDir;
       $ENV{'TEST_WORK_DIR'} = $testWorkDir;
 
-      # Create the new working dir and its message dir, if any
-      system("rm -rf $testWorkDir");
-      mkpath $testWorkDir;
-      error("Unable to create work dir $testWorkDir") unless -d $testWorkDir;
       $MsgsDir = "$testWorkDir/TMmsgs";
       mkdir($MsgsDir, 0777);
       error("Unable to create TMmsgs dir $MsgsDir") unless -d $MsgsDir;
@@ -448,11 +449,36 @@ sub cpioFiles
    my ($src, $dest, $via, $isMSgs) = @_;  # srcDir, destDir, viaFile, msgsFlag
    my ($list, $manifest) = eval { tempfile(".cti-copy.XXXXXX", DIR => dirname($src)) };
    my $rc = -1;
+   my $copy_log;
    if ($list) {
-     if (close($list)) {
-       $rc = system("/bin/sh", "-c", 'cd "$1" && find . -depth -print > "$3" &&
-         cpio -pmd "$2" < "$3" 2>> "$4" 1>&2', "cti-copy", $src, $dest, $manifest, $via);
-       unlink($via);
+     my $null_separated = $^O eq "linux" || $^O eq "darwin";
+     my $ready = eval {
+       local $SIG{__WARN__} = sub { die @_ };
+       finddepth({ no_chdir => 1, wanted => sub {
+         my $relative = File::Spec->abs2rel($File::Find::name, $src);
+         die "newline in path is unsupported by this cpio: $relative\n"
+           if !$null_separated && $relative =~ /\n/;
+         my $entry = $relative eq "." ? "." : "./$relative";
+         print {$list} $entry, ($null_separated ? "\0" : "\n") or die "can't write $manifest: $!\n";
+       } }, $src);
+       1;
+     };
+     warning("cannot prepare artifact collection from $src: $@") unless $ready;
+     my $closed = close($list);
+     if ($ready && $closed) {
+       my $options = $null_separated ? "-0pmd" : "-pmd";
+       my $log = eval { File::Temp->new(TEMPLATE => basename($via) . ".XXXXXX",
+                                       DIR => dirname($via), UNLINK => 0) };
+       if ($log) {
+         $copy_log = $log->filename;
+         if (close($log)) {
+           $rc = system("/bin/sh", "-c", 'cd "$1" && cpio "$5" "$2" < "$3" > "$4" 2>&1',
+                        "cti-copy", $src, $dest, $manifest, $copy_log, $options);
+         }
+         unlink($copy_log) if $rc == 0;
+       } else {
+         warning("cannot open an artifact transfer log under " . dirname($via) . ": $@");
+       }
      }
      unlink($manifest);
    }
@@ -478,7 +504,7 @@ sub cpioFiles
      # could not copy its message directory.
      restoreMsgs();
      verbose("cpio command returned non-zero status $rc in cpioFiles()");
-     warning("unable to relocate $src to $dest via $via");
+     warning("unable to relocate $src to $dest" . ($copy_log && -f $copy_log ? "; transfer log: $copy_log" : ""));
 
      my $df = $ENV{CTI_DF};
      my $destination = shell_literal($dest);

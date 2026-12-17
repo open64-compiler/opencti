@@ -566,3 +566,17 @@ qualifiers, and ordered master selection. The fixtures use local GCC and
 Classic script campaigns, force the Perl fallback for case and master lookups,
 and replay a comparison in a disposable copy.
 [ARM64 observations](selection-masters-arm64.json)
+
+## Classic build environment and worker scratch
+
+Use the [Classic selection and master lookup container setup](#classic-selection-compiler-maps-and-master-lookup)
+with `-B /src/validation/classic-shell-audit/build_environment.py --classic-home /opt/cti`
+as the final arguments.
+
+The ten checks run actual Classic regression campaigns with GCC, saved recipes,
+and disposable worker scratch. They cover literal search directories, expansion of multiple named variables
+within one include or library argument, alternate
+linker paths, saved arguments, exact data-mode mappings, atomic environment
+publication, environment load errors, repeatable time limits, scratch allocation,
+and collection of a newline-bearing artifact and its symlink. Replays use copies.
+[ARM64 observations](build-environment-arm64.json)

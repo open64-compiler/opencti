@@ -131,6 +131,23 @@ Comments that mention another script provide leads for site inventory. The exter
 [Comparison recipe generator](../../Scripts/drivers/lib/generateCompareScript.pm) ·
 [Twenty-three isolated ARM64 checks](../../validation/classic-shell-audit/comparison-evidence-arm64.json)
 
+## Classic build environment and worker scratch
+
+| Confirmed path | Isolated verification |
+| --- | --- |
+| Regression compiler `INCLUDE_PATH` | GCC expanded named variables throughout suite-relative and variable-rooted directories, including a variable value with spaces and an apostrophe. |
+| Regression linker `LIBS_PATH` | GCC linked two real static libraries using a suite-relative path and an explicit `-L` directory with multiple named variables. |
+| Saved top-level compile and link steps | A copied recipe forwarded two distinct arguments through both phases, including a flag with an embedded space. |
+| Regression linker `ALT_LINK_COMPILER` | The configured executable with punctuation and spaces in its path ran and recorded its invocation. |
+| Pre-run and saved build `DATA_MODE_MAPPING` | The shared selector used the first exact match, accepted an empty mapped flag, and reported a malformed entry. |
+| Per-test environment capture | Atomic publication preserved the earlier link target and prior snapshot after a failed generation. |
+| Top-level and standalone saved environment import | Recipes reported a missing or failed environment before replacing prior build output or a verdict. |
+| Generated phase time limit | Two replays used the same effective multiplier and preserved both the original environment and a pre-existing scratch file. |
+| Meta-driver worker scratch allocation | A simulated reused PID and timestamp left the older scratch tree intact. The new attempt cleaned up its own scratch. |
+| Meta-driver scratch artifact collection | A filename containing a newline and its relative symlink survived collection and reopening from a copy. Transfer diagnostics use attempt-specific files and preserve earlier logs. Linux and macOS use NUL-delimited manifests. Other platforms retain newline-delimited manifests and report unsupported newline-bearing paths. |
+
+[Ten isolated ARM64 checks](../../validation/classic-shell-audit/build-environment-arm64.json)
+
 ## Triage the remaining inventory
 
 | Group | Count | Audit outcome and follow-up |
@@ -143,7 +160,7 @@ Comments that mention another script provide leads for site inventory. The exter
 | Suite-owned files | 6 | The Perf/ex1 local generator and the GSL histogram and bootstrap paths have isolated evidence. The GSL Siman shell driver is listed in `EXTRA_DIST`. The active Siman test target invokes the compiled test. The LNO sample recipe still needs a confirmed caller. |
 | Validation and retained fixtures | 5 | Keep deterministic inputs and recorded scripts with their fixtures. Evaluate changes through the validation or replay that consumes them. |
 
-The inventory contains 76 named campaign `.sh` paths. Four have targeted verification and GSL’s vendored `ltmain.sh` was exercised by the full configured application test. Of the 71 remaining paths, 69 are optional hooks without a confirmed in-tree selection, the GSL Siman shell driver is distributed as a file, and the LNO sample has no confirmed caller. The inventory found zero remaining named campaign scripts with confirmed in-tree callers awaiting behavioral audit. Confirm which optional hooks sites enable before changing them. Review generated recipes separately. The local runtime recipe now has isolated replay evidence for linked output and multiple cores.
+The inventory contains 76 named campaign `.sh` paths. Four have targeted verification and GSL’s vendored `ltmain.sh` was exercised by the full configured application test. Of the 71 remaining paths, 69 are optional hooks without a confirmed in-tree selection, the GSL Siman shell driver is distributed as a file, and the LNO sample has no confirmed caller. The inventory found zero remaining named campaign scripts with confirmed in-tree callers awaiting behavioral audit. Confirm which optional hooks sites enable before changing them. The generated recipe and extensionless paths identified by this audit have caller evidence in the verified batches above. Site-only configuration, external harnesses, and deployed worker behavior still require site qualification.
 
 Three files omit an interpreter declaration. They are [the Classic options comparator](../../Scripts/utils/options_test/mycompare.sh), [the vendored GSL libtool helper](../../cti_groups/Applications/gsl-1.14/Src/ltmain.sh), and [the LNO regression recipe](../../cti_groups/Regression/lno/Src/struct_split_regression.sh). Determine their invocation contract before choosing an interpreter or changing their content.
 

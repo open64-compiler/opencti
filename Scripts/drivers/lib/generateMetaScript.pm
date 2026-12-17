@@ -87,9 +87,17 @@ sub generateMetaScript
   emitScriptPreamble(\*SCRIPT, $test, "Top-level driver", $driver_path);
 
   my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  print SCRIPT "${tooldir}/rm -f ${test}.result\n";
-  print SCRIPT ". ./${test}.env\n";
-  
+  emitSavedEnvironmentImport(\*SCRIPT, "./$test.env");
+  print SCRIPT shell_literal("$tooldir/rm"), " -f ", shell_literal("./$test.result"), " || exit 1\n";
+
+  my $time_limit = getEnvVar("TIME_LIMIT");
+  my $factor = getEnvVar("EXTRA_POST_TIME_LIMIT");
+  my $phase_minutes = '$TIME_LIMIT';
+  if ($time_limit ne "" && $factor ne "") {
+    error("invalid EXTRA_POST_TIME_LIMIT: $factor") unless $factor =~ /\A\*(\d+)\z/;
+    $phase_minutes = $time_limit * $1;
+  }
+
   my $is_collect = $ENV{CTI_COLLECT_DATA} && $ENV{CTI_COLLECT_DATA} =~ /^true$/i;
   if ($is_collect) {
     my ($revision, $vendor) = split /\s+/, getEnvVar("COMPILER_VERSION"), 2;
@@ -185,13 +193,11 @@ COLLECT_HEADER
     # *.compile.sh and *.link.sh. 
     #
     if ($scr =~ /\.compile.sh$/ || $scr =~ /\.link.sh$/) {
-      $cmd = "$cmd \$\*";
+      $cmd .= ' "$@"';
     }
 
     my $limit_script = getEnvVar("LIMIT");
     my $limit_options = getEnvVar("LIMIT_OPTIONS");
-    my $time_limit = getEnvVar("TIME_LIMIT");
-    my $extra_post_time_limit = getEnvVar("EXTRA_POST_TIME_LIMIT");
     my $filesize_limit = getEnvVar("FILESIZE_LIMIT");
     my $do_limit = 0; 
     if ($time_limit ne "" || $filesize_limit ne "") {
@@ -201,7 +207,7 @@ COLLECT_HEADER
       }
       my $tl = "";
       if ($time_limit ne "") {
-	$tl = " -m\$TIME_LIMIT";
+	$tl = " -m$phase_minutes";
       }
       my $fsl = "";
       if ($filesize_limit ne "") {
@@ -212,19 +218,6 @@ COLLECT_HEADER
 	$lo = " $limit_options";
       }
 
-# Calculation done if flexible value passed to EXTRA_POST_TIME_LIMIT
-
-     if ($extra_post_time_limit ne "") {
-     my @val =  split(//, $extra_post_time_limit);
-     if ($val[0] eq "*") {
-     if ($extra_post_time_limit =~ m/(\d+)/) {
-     $time_limit = $time_limit * $1;
-     print SCRIPT "\n# TIME_LIMIT in ${test}.env is updated when flexible value passed to EXTRA_POST_TIME_LIMIT \n";
-     print SCRIPT "\nsed \'s\/export TIME_LIMIT=\"[^]]*\"\/export TIME_LIMIT=\"$time_limit\"\/g\' ${test}.env > tmp && mv tmp ${test}.env\n";
-     print SCRIPT ". ./${test}.env\n";
-      }
-     }
-    }
       $cmd = "\$LIMIT${tl}${fsl}${lo} $cmd";
       print SCRIPT "\#\n";
       print SCRIPT "\# Step $count: $tag\n";

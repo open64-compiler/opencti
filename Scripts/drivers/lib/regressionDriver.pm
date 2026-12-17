@@ -156,35 +156,36 @@ sub regressionDriver {
 
 #==============
 #
-# Build up the library search path for a test, based on LIBS_PATH. 
+# Build shell arguments for the compiler or linker search path.
 #
-sub createLibrarySearchPath {
-  my $unit_src_dir = shift;   # unit source directory
-  my $search_path = "";
+sub searchPathArguments {
+  my ($setting, $option, $unit_src_dir) = @_;
+  my @paths = parsePathWords(getEnvVar($setting), $setting, sub {
+    my ($name) = @_;
+    my $explicit = $setting eq "LIBS_PATH" && $name =~ s/\A-L//;
+    return 0 if $name eq "";
+    return -d ($explicit || $name =~ m{\A/} ? $name : "$unit_src_dir/$name");
+  });
 
-  # 
-  # Do we have a libs path setting?
-  #
-  my $libs_path = getEnvVar("LIBS_PATH");
-  if ($libs_path ne "") {
-    #
-    # Build up search path based on items in LIBS_PATH. 
-    #
-    my @lp_list = split /\s+/, $libs_path;
-    for my $mdir (@lp_list) {
-      # skip empty dir, this is happenning if $libs_path begins with
-      # a space character.
-      next if (! $mdir);
-      # Any non-absolute path is relative to unit src dir, except
-      # the ones starting with -L or $. Assume $var or ${var} is absolute too.
-      my $dir = ( ($mdir =~ /^-L/) ? ${mdir} :
-                  ( (($mdir =~ /^\//) || ($mdir =~ /^\$/)) ? "-L${mdir}" :
-                                       "-L${unit_src_dir}/${mdir}") );
-      $search_path .= " ${dir}";
+  my $name = qr/[A-Za-z_][A-Za-z_0-9]*/;
+  my $reference = qr/\$(?:\{$name\}|$name)/;
+  my @arguments;
+  while (@paths) {
+    my $path = shift @paths;
+    next unless length $path;
+    my $explicit = $setting eq "LIBS_PATH" && $path =~ s/\A-L//;
+    if ($explicit && $path eq "") {
+      $path = shift @paths;
+      error("missing path after -L in LIBS_PATH") unless defined($path) && length($path);
     }
+    my $prefix = $explicit || $path =~ m{\A(?:/|$reference)} ? "" : "$unit_src_dir/";
+    # Adjacent quoted pieces form one argument. Only named variables expand.
+    my $directory = join "", map {
+      /\A$reference\z/ ? qq{"$_"} : shell_literal($_)
+    } split /($reference)/, $path;
+    push @arguments, shell_literal("$option$prefix") . $directory;
   }
-
-  return $search_path;
+  return join " ", @arguments;
 }
 
 #==============
@@ -256,37 +257,6 @@ sub doCtDiff {
   return 0;
 }
 
-#==============
-#
-# Create a string that specifies the include paths needed for the
-# test in question. 
-#
-sub includePathString
-{
-  my $test = shift;             # test name
-  my $unit_src_dir = shift;     # unit source path
-
-  #
-  # Walk through INCLUDE_PATH to generate include string.
-  #
-  my $include = "";
-  my $ip_setting = getEnvVar("INCLUDE_PATH");
-  if ($ip_setting eq "") {
-    return "";
-  }
-  my @ip_list = split / /, $ip_setting;
-  my $dir;
-  for $dir (@ip_list) {
-    # Any non-absolute path is relative to unit src dir
-    # Assume $var or ${var} is absolute too.
-    my $fc = substr $dir, 0, 1;
-    my $dir = (($fc eq "/" || $fc eq '$') ? "${dir}" : "${unit_src_dir}/${dir}");
-    my $path = "-I$dir";
-    $include = "$include $path";
-  }
-  return $include;
-}
-  
 # Emit the shared diagnostic capture used by the compiler and linker recipes.
 sub emitBuildDiagnostics {
   my ($script, $test, $errfile, $mode) = @_;
@@ -371,22 +341,8 @@ sub generateCompileScript
       error("can't open $comp_script (out of disk space?)");
   emitScriptPreamble(\*SCRIPT, $test, "Compile", $me_fullpath, $esave_file);
 
-  # 
-  # Generate string that specifies include paths
-  #
-  my $include_path = includePathString($test, $unit_src_dir);
-
-  #
-  # Extra arguments
-  #
-  my $extra_args = '$*';
-
-  # 
-  # Other misc setup
-  #
+  my $include_path = searchPathArguments("INCLUDE_PATH", "-I", $src_dir);
   my $d = "\$";
-  print SCRIPT "INCLUDE=\"$include_path\"\n";
-  print SCRIPT "EXTRA_ARGS=\"\$\*\"\n";
 
   my $accumulate = envVarIsTrue("MULTIPLE_ITERATIONS_ERR_ACCUM") &&
                    getEnvVar("MULTIPLE_ITERATIONS") ne "" &&
@@ -426,7 +382,8 @@ sub generateCompileScript
     my $failtag = (envVarIsTrue("CT_NEG") ? "CompileBadPass" : "CompileErr");
 
     print SCRIPT "{\n";
-    print SCRIPT "  ${d}${driver} ${d}${driver}_OPTIONS ${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL -c \$INCLUDE $srcfile \$EXTRA_ARGS\n";
+    my $source_arg = shell_literal($srcfile =~ /\A-/ ? "./$srcfile" : $srcfile);
+    print SCRIPT "  ${d}${driver} ${d}${driver}_OPTIONS ${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL -c $include_path $source_arg \"\$@\"\n";
     print SCRIPT "  RET=${d}\?\n";
     print SCRIPT "} > \"${d}ERRFILE1\" 2> \"${d}ERRFILE2\" || diagnostic_failure 'Cannot open compiler output files'\n";
     print SCRIPT "append_build_output\n";
@@ -454,7 +411,7 @@ sub generateCompileScript
      my $exp_cmd = qq(${d}${driver} ${d}${driver}_OPTIONS $dm_flag ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL -c);
      $exp_cmd   .= qq( $include_path);
      $exp_cmd   .= qq( $srcfile);
-     $exp_cmd   .= qq( $extra_args);
+     $exp_cmd   .= ' "$@"';
      print SCRIPT "\# " . readTmConfigFile::sourceItOut($exp_cmd) . "\n";
   }
   print SCRIPT "\#\n";
@@ -503,7 +460,7 @@ sub generateLinkScript
 
   my $alt_comp = getEnvVar('ALT_LINK_COMPILER');
   if ($alt_comp ne "") {
-    $driver = $alt_comp;
+    $driver = -f $alt_comp && -x $alt_comp ? shell_literal($alt_comp) : $alt_comp;
     $extra = getEnvVar('ALT_LINK_COMP_OPTIONS');
   }
   
@@ -553,7 +510,7 @@ sub generateLinkScript
   # 
   # Construct library search path, if there is one
   #
-  my $lsearch_path = createLibrarySearchPath($unit_src_dir);
+  my $lsearch_path = searchPathArguments("LIBS_PATH", "-L", $unit_src_dir);
 
   #
   # Support for LT_NEG (expected fail on link).
@@ -564,9 +521,10 @@ sub generateLinkScript
   #
   # Link, with status check.
   #
-  my $dataMode = ${driver} =~ /ld$/? '': "${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL"; 
+  my $uses_ld = ($alt_comp ne "" ? $alt_comp : $driver) =~ /ld\z/;
+  my $dataMode = $uses_ld ? '': "${d}DATA_MODE_FLAG ${d}\{CTI_OPT_SIGN\}O${d}OPT_LEVEL";
   print SCRIPT "{\n";
-  print SCRIPT "  ${driver} $extra $dataMode $target $objlist ${lsearch_path} ${d}LIBS\n";
+  print SCRIPT "  ${driver} $extra $dataMode $target $objlist ${lsearch_path} ${d}LIBS \"\$@\"\n";
   print SCRIPT "  RET=${d}\?\n";
   print SCRIPT "} > \"${d}ERRFILE1\" 2> \"${d}ERRFILE2\" || diagnostic_failure 'Cannot open linker output files'\n";
   print SCRIPT "append_build_output\n";
