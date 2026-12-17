@@ -155,12 +155,17 @@ def runtime_compares(root, home):
         assert fingerprint(regression, *regression_artifacts) == regression_artifacts
 
         mismatch = run(["./case.compare-out.sh", wrong], scripted)
-        assert mismatch.returncode == 1 and verdict(campaign, "ScriptSuites/Filtered", "case") == "DiffPgmOut", mismatch
+        assert mismatch.returncode == 1, mismatch
+        assert any((trial / "case.result").read_text().strip() == "DiffPgmOut"
+                   for trial in scripted.glob(".cti-compare.*"))
         reports = [(trial / "case.out.diff").read_text() for trial in scripted.glob(".cti-compare.*")]
         assert sum("wrong" in report and "normalized-script-output" in report for report in reports) == 1
 
         missing = run(["./case.compare-out.sh", inputs / "missing.out"], scripted)
-        assert missing.returncode == 1 and verdict(campaign, "ScriptSuites/Filtered", "case") == "CompareInternalError", missing
+        assert missing.returncode == 1, missing
+        assert any((trial / "case.result").read_text().strip() == "CompareInternalError"
+                   for trial in scripted.glob(".cti-compare.*"))
+        assert fingerprint(scripted, *script_artifacts) == script_artifacts
         assert {path: path.read_bytes() for path in inputs.iterdir()} == alternate_inputs
         assert master.read_bytes() == expected
         assert fingerprint(scripted, "case.out", "case.raw.out", "case.out.diff") == {
@@ -171,8 +176,8 @@ def runtime_compares(root, home):
     return {
         "script_default_mismatch": "DiffPgmOut",
         "script_alternate": "matched through both filters in order",
-        "script_alternate_mismatch": "DiffPgmOut with private diff",
-        "missing_alternate": "CompareInternalError",
+        "script_alternate_mismatch": "DiffPgmOut with private result and diff",
+        "missing_alternate": "private CompareInternalError with campaign result preserved",
         "missing_master": "NoMasterOut",
         "unfiltered_regression_alternate": "matched without writing to the supplied input directory",
     }

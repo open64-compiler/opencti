@@ -10,8 +10,8 @@
   "runtime": {
     "script_default_mismatch": "DiffPgmOut",
     "script_alternate": "matched through both filters in order",
-    "script_alternate_mismatch": "DiffPgmOut with private diff",
-    "missing_alternate": "CompareInternalError",
+    "script_alternate_mismatch": "DiffPgmOut with private result and diff",
+    "missing_alternate": "private CompareInternalError with campaign result preserved",
     "missing_master": "NoMasterOut",
     "unfiltered_regression_alternate": "matched without writing to the supplied input directory"
   }

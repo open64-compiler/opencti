@@ -33,7 +33,9 @@
 use strict; 
 use FindBin;
 use lib "$FindBin::Bin/../../lib";
-use CTI_lib;
+use Cwd qw(abs_path);
+use File::Basename qw(dirname);
+use File::Temp ();
 
 #use warnings;
 
@@ -73,13 +75,34 @@ if ($test eq "" || $new_file eq "" || $master_file eq "" || $fail_tag eq "") {
 if (! -f $new_file) {
   error("can't access file $new_file");
 }
-if (! -r $master_file) {
+if (!-r $master_file || (!-f $master_file && (abs_path($master_file) // "") ne "/dev/null")) {
   error("can't access master file $master_file");
 }
-my $rc = system("diff -w $new_file $master_file 1> ${new_file}.diff 2>&1");
-if ($rc ne 0) {
+
+my $destination = "$new_file.diff";
+my @metadata = !-l $destination && -f $destination ? stat($destination) : ();
+my $mode = @metadata ? ($metadata[2] & 0777) : (0666 & ~umask());
+my $report = File::Temp->new(TEMPLATE => ".cti-diff.XXXXXX", DIR => dirname($destination));
+my $staging = $report->filename;
+
+my $pid = fork();
+defined($pid) or error("can't start diff: $!");
+if (!$pid) {
+  open(STDOUT, ">&", $report) or die "can't redirect diff stdout: $!";
+  open(STDERR, ">&", \*STDOUT) or die "can't redirect diff stderr: $!";
+  my @operands = map { /^-/ ? "./$_" : $_ } ($new_file, $master_file);
+  exec { "diff" } "diff", "-w", @operands or die "can't execute diff: $!";
+}
+waitpid($pid, 0) == $pid or error("can't wait for diff: $!");
+my $status = $?;
+close($report) or error("can't close $staging: $!");
+chmod($mode, $staging) or error("can't set permissions on $staging: $!");
+rename($staging, $destination) or error("can't publish $destination: $!");
+
+if ($status == 256) {
   print "$fail_tag\n";
+} elsif ($status != 0) {
+  my $reason = $status & 127 ? "signal " . ($status & 127) : "status " . ($status >> 8);
+  error("diff failed ($reason). See $destination");
 }
 exit 0;
-
-

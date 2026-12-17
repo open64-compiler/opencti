@@ -177,9 +177,9 @@ For example, run `./case.compare-out.sh "/path/to/new output.out"`.
 The wrapper prints the path of a private `.cti-compare.*` directory under
 the workspace. It copies the file there, applies the configured filters in
 order, and uses the captured master for comparison. The intermediate
-outputs and any diff remain in that directory. Classic still writes a
-failure verdict to the session's `<test>.result`. A matching comparison
-returns zero without writing a verdict.
+outputs, any diff, and `<test>.result` remain in that directory. The
+replay records either a match, a difference, or a comparison error.
+The saved campaign verdict remains in its original file.
 
 The isolated fixture uses the checked-in LNO diagnostic filter, an externally
 scripted campaign with two ordered filters, and the unfiltered FT03 regression
@@ -198,6 +198,18 @@ docker run --rm --pull=never --network none --read-only \
 ```
 
 [ARM64 observations](comparison-scripts-arm64.json)
+
+## Classic comparison evidence publication
+
+Use the [Classic comparison replay container setup](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/comparison_evidence.py --classic-home /opt/cti`
+as the final arguments.
+
+The twenty-three checks use live GCC and scripted campaigns and independent saved
+workspace copies. They verify argument boundaries, partial evidence after tool
+failure, alternate verdict isolation, and both stock diff helpers. Review
+regressions cover the cycle-count comparator's sidecar and private dependencies,
+in-place filter failures, and legacy literal names in mixed filter lists. [ARM64 observations](comparison-evidence-arm64.json)
 
 ## Classic triage replay
 

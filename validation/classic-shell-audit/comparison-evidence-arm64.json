@@ -1,0 +1,29 @@
+{
+  "absolute_comparator": "an absolute comparator path received exactly the test, output, and master arguments",
+  "absolute_filter": "a comparison used the explicitly configured file outside Scripts/utils",
+  "alternate_mismatch": "an alternate mismatch kept its own result and diff and left the campaign verdict intact",
+  "alternate_missing": "a missing alternate file produced a private CompareInternalError verdict and preserved the campaign failure",
+  "alternate_pass": "an alternate pass recorded SuccessExec in its own replay while retaining the captured failure",
+  "atomic_diff_report": "both stock comparison paths preserved earlier linked reports and rejected a directory publication target",
+  "blocked_filter_output": "a filter output directory collision retained both the current output and the existing directory",
+  "blocked_verdict": "a verdict directory collision left the earlier evidence untouched and retained the new staged verdict",
+  "comparator_interpreter": "the generated stock comparator kept the Perl path literal and preserved its separate -w option",
+  "comparator_sidecars": "isolated the real cycle-count sidecar and copied custom comparator operands and relative dependencies",
+  "diagnostic_filter_list": "the GCC diagnostic driver passed two quoted filters in order and retained the raw diagnostic",
+  "diff_status": "both stock diff paths kept tool diagnostics and a signaled wrapper reported a comparison error",
+  "failed_comparator": "a nonzero custom comparator kept its partial stdout beside the infrastructure verdict",
+  "filter_failures": {
+    "first": "a failed first filter retained its partial output, the raw capture, and the primary file",
+    "later": "a failed later filter kept completed and partial stages separate in their original order"
+  },
+  "filter_interpreter": "the generated filter invocation kept the configured shell path as one word",
+  "legacy_literal_filter_names": "accepted a legacy literal apostrophe alone and in an ordered list with a quoted path",
+  "linked_filter_output": "publication of an intermediate output replaced the workspace entry and preserved the linked evidence",
+  "linked_verdict": "a comparison published a new verdict without modifying an older linked result or comparator response",
+  "malformed_verdict": "a successful comparator with a multiline response retained diagnostics and reported an invalid verdict",
+  "missing_saved_master": "runtime and diagnostic replays reported the lost master with the correct verdict; the explicit empty master still worked",
+  "mutating_filter_inputs": "kept raw and completed filter stages intact when a failing filter wrote into its input",
+  "perl_fallback_paths": "the Perl fallback took leading dashes, brackets, and spaces literally and matched the Python verdict",
+  "platform": "Linux/aarch64",
+  "script_filter_list": "the script driver's output filter preserved a literal apostrophe and spaces and retained raw stdout/stderr"
+}
