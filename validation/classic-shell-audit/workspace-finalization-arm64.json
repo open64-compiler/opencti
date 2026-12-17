@@ -4,9 +4,10 @@
   },
   "platform": "Linux/aarch64",
   "regression": {
-    "collision": "older files survived and a conflicting new artifact was saved in staging",
+    "collision": "older files survived and conflicting new artifacts were saved in staging",
     "mismatch": "flat layout retained .x, a literal filename, and a relative symlink",
     "pass": "CLEAN=true removed only the passing case",
+    "relative_links": "same-name links resolved to both original payloads after collection and copied replay",
     "replay": "regenerated output in a copy with the original result preserved"
   },
   "script": {

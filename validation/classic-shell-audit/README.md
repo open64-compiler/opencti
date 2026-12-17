@@ -440,8 +440,10 @@ file-based script case. It checks that short dotfiles, literal filenames,
 and symlinks survive scratch collection. A previous workspace, an older
 report, and a conflicting directory survive the regression case's
 relocation. The new conflicting entries stay in staging, and the
-campaign log gives their paths. The fixture replays output from a copied
-failure, checks that `CLEAN=true` removes a passing regression case, and
+campaign log gives their paths. It checks both colliding link pairs,
+including two links with identical relative text that lead to different
+payloads. Published and staged links resolve within the collected workspace
+and within the copied replay. The fixture checks that `CLEAN=true` removes a passing regression case, and
 uses a work root named `saved[1]` to verify that application cleanup
 preserves the matching sibling workspace in `saved1`.
 [ARM64 observations](workspace-finalization-arm64.json)

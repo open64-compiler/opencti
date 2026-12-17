@@ -27,6 +27,12 @@ printf 'older workspace\n' > "$2/.first/old"
 printf 'older evidence\n' > "$2/blocked/old"
 printf 'older report\n' > "$2/repeated.out"
 ln -s ../unavailable "$2/repeated-link"
+printf 'older different target\n' > "$2/old-payload"
+ln -s old-payload "$2/different-target"
+printf 'older same target name\n' > "$2/repeated-payload"
+ln -s repeated-payload "$2/same-target"
+printf 'shared input\n' > "$2/shared-input"
+ln -s shared-input "$2/shared-link"
 """)
     setup = write_hook(root, home, "generate-evidence", """\
 [ "$2" = first.c ] || exit 0
@@ -36,6 +42,15 @@ ln -s 'data [arm 64]' 'data link'
 printf 'new evidence\n' > blocked
 printf 'new report\n' > repeated.out
 ln -s ../unavailable repeated-link
+printf 'new different target\n' > new-payload
+ln -s new-payload different-target
+printf 'new same target name\n' > repeated-payload
+ln -s repeated-payload same-target
+ln -s repeated-payload new-name
+mkdir nested
+ln -s ../repeated-payload nested/inside
+ln -s .. nested/workspace-root
+ln -s ../shared-input shared-link
 """)
     (unit / "tmconfig").write_text(option("PRE_RUN_HOOKS", pre) + option("RUN_TESTS_HOOKS", setup))
     saved, log = run_driver(root, home, REGRESSION, "saved", overrides=CLEAN_SCRATCH)
@@ -51,22 +66,45 @@ ln -s ../unavailable repeated-link
     assert (directory / "repeated.out").read_text() == "older report\n"
     assert (new_evidence.parent / "repeated.out").read_text() == "new report\n"
     assert (directory / "repeated-link").readlink() == Path("../unavailable")
-    assert not (new_evidence.parent / "repeated-link").is_symlink()
+    staged = new_evidence.parent.relative_to(directory)
     assert "cannot relocate blocked" in log and str(new_evidence.relative_to(directory)) in log, log
     link = directory / "data link"
     assert link.readlink() == Path("data [arm 64]") and link.read_text() == "linked data\n"
 
+    def assert_links(workspace):
+        expected_links = {
+            Path("different-target"): "older different target\n",
+            staged / "different-target": "new different target\n",
+            Path("same-target"): "older same target name\n",
+            staged / "same-target": "new same target name\n",
+            Path("new-name"): "new same target name\n",
+            Path("nested/inside"): "new same target name\n",
+            Path("shared-link"): "shared input\n",
+        }
+        for name, contents in expected_links.items():
+            link = workspace / name
+            assert link.is_symlink() and not link.readlink().is_absolute(), name
+            assert link.resolve().is_relative_to(workspace.resolve()), name
+            assert link.read_text() == contents, name
+        assert (workspace / "nested/workspace-root").resolve() == workspace.resolve()
+
+    assert_links(directory)
+    assert (directory / staged / "repeated-link").is_symlink()
+    assert not (directory / staged / "shared-link").is_symlink()
     copied = root / "replay copy"
     shutil.copytree(directory, copied, symlinks=True)
     original_output = (directory / "first.out").read_bytes()
     run = subprocess.run(["./first.run.sh"], cwd=copied, capture_output=True, timeout=15)
     assert run.returncode == 0, run
     assert (copied / "first.out").read_bytes() == original_output == b"ran test\n"
+    assert_links(copied)
+    assert_links(directory)
     assert (directory / "first.out").read_bytes() == original_output
     assert verdict(saved, REGRESSION, "first") == "DiffPgmOut"
     return {
         "mismatch": "flat layout retained .x, a literal filename, and a relative symlink",
-        "collision": "older files survived and a conflicting new artifact was saved in staging",
+        "collision": "older files survived and conflicting new artifacts were saved in staging",
+        "relative_links": "same-name links resolved to both original payloads after collection and copied replay",
         "pass": "CLEAN=true removed only the passing case",
         "replay": "regenerated output in a copy with the original result preserved",
     }

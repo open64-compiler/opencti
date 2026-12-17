@@ -1017,7 +1017,6 @@ sub processTest {
   #
   my @metascript_list = ();
   my %phase_logs;
-  my @auxiliary_links;
   my $rt_hooks = getEnvVar("RUN_TESTS_HOOKS");
   if ($rt_hooks ne "") {
     emitRunTestsHooks(\@metascript_list, "RUN_TESTS_HOOKS", $rt_hooks, 
@@ -1144,7 +1143,6 @@ sub processTest {
           next unless -e $target;
           unlink($name);
           symlink($target, $name) or error("can't create auxiliary symlink for $name: $!");
-          push(@auxiliary_links, [$name, "$test_auxmoddir/$name"]);
         }
         closedir($aux);
       }
@@ -1311,15 +1309,6 @@ sub processTest {
   #
   my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
   if (! envVarIsTrue("CLEAN") || ! $successful_test) {
-    # These links move from the case subdirectory to the unit directory.
-    # Keep them relative to the copied support objects, not worker scratch.
-    for my $link (@auxiliary_links) {
-      my ($name, $target) = @$link;
-      my $path = "./$testbase/$name";
-      my $existing = readlink($path);
-      next unless defined($existing) && $existing eq "../$target";
-      unlink($path) && symlink($target, $path) or error("can't relocate auxiliary symlink for $name: $!");
-    }
     warning($_) for CTI::relocateWorkspace("./$testbase");
   } else {
     my $rm = "$tooldir/rm";

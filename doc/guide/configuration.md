@@ -94,7 +94,7 @@ The campaign log identifies the hook and reports an explicit exit, a terminating
 
 ## Classic driver workspace retention
 
-Classic regression and file-based script drivers move retained case files into the saved unit directory. This includes short dotfiles and symlinks. If a filename is already present, Classic keeps the earlier file in place, retains the new entry under a `.cti-relocate.*` directory, and reports its location in the campaign log. Matching symlinks can share the entry in the unit directory. Directory-based script cases retain their own directories.
+Classic regression and file-based script drivers move retained case files into the saved unit directory. This includes short dotfiles and symlinks. If a filename is already present, Classic keeps the earlier file in place, retains the new entry under a `.cti-relocate.*` directory, and reports its location in the campaign log. Relative links follow their own targets between the unit and staging directories. A symlink can share the earlier entry when both links address the same target outside the case. Keep the full unit directory when copying evidence for replay. Directory-based script cases retain their own directories.
 
 With `CLEAN=true`, passing cases can be removed after their verdicts are recorded. Application cleanup uses the exact application workspace path. Failed cases retain their evidence.
 
