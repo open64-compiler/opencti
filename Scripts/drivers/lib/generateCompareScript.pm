@@ -39,7 +39,6 @@ use invokeScript;
 use extToCompiler;
 use cti_error;
 
-use Text::ParseWords qw(parse_line);
 use Time::Local;
 use POSIX;
 
@@ -47,29 +46,6 @@ use POSIX;
 sub comparisonCommand {
   my ($path) = @_;
   return join " ", map { shell_literal($_) } (getScriptInterpList($path), $path);
-}
-
-# Keep existing whitespace-delimited names literal. Quoted words are
-# parsed separately so a legacy apostrophe in one name cannot absorb another.
-sub comparisonFilters {
-  my ($setting, $variable) = @_;
-  my @filters;
-  while ($setting =~ /\S/) {
-    $setting =~ s/\A\s+//;
-    my ($literal) = $setting =~ /\A(\S+)/;
-    if (locateFilter($literal, 1)) {
-      push @filters, $literal;
-      substr($setting, 0, length($literal), "");
-      next;
-    }
-
-    my ($word) = $setting =~ /\A((?:[^\s"'\\]++|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)(?=\s|\z)/s;
-    my ($filter) = defined($word) ? parse_line('\s+', 0, $word) : ();
-    error("invalid filter path in $variable: $setting") unless defined($filter) && length($filter);
-    push @filters, $filter;
-    substr($setting, 0, length($word), "");
-  }
-  return @filters;
 }
 
 sub emitFilterCode
@@ -236,7 +212,7 @@ COMPARE_SETUP
   print SCRIPT "FILE=", shell_literal($new_file), "\n";
   print SCRIPT "MISSING_MASTER=", shell_literal($nomaster_tag), "\n";
   print SCRIPT "EXPECTED_MASTER=", shell_literal($emaster), "\n";
-  my @filters = comparisonFilters(getEnvVar($filt_var), $filt_var);
+  my @filters = parsePathWords(getEnvVar($filt_var), $filt_var, sub { locateFilter($_[0], 1) });
   my $missing_file = @filters ? "FilterInternalError" : "CompareInternalError";
   print SCRIPT "MISSING_INPUT=$missing_file\n";
   print SCRIPT <<'COMPARE_INPUT';

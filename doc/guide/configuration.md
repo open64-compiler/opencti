@@ -66,7 +66,7 @@ The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, usin
 | `CC`, `CXX`, `FC` | C, C++, Fortran compilers; each defaults to `/bin/false` |
 | `CTI_OPT_SIGN`, `OPT_LEVEL` | Form optimization flags; Linux defaults use `-` and level `2` |
 | `DATA_MODE` | Historical `+DD32` or `+DD64` selector; default `+DD64` |
-| `DATA_MODE_MAPPING` | Map selectors to actual flags, e.g. `+DD32/-m32 +DD64/-m64` |
+| `DATA_MODE_MAPPING` | Map selectors to flags using whitespace-separated `selector/flag` entries. The first exact match wins. For example, `+DD32/-m32 +DD64/` passes no data-mode flag for `+DD64` |
 | `CC_OPTIONS`, `CXX_OPTIONS`, `FC_OPTIONS` | Additional language-specific compiler options |
 | `RUN_TESTS`, `LINK_TESTS` | Compile/run and link controls; both default true |
 | `CT_NEG`, `RUN_TESTS_NEG` | Expect compile or execution failure; both default false |
@@ -78,7 +78,9 @@ The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, usin
 | `UNIT_DRIVER` | Selected by groups/units; global default `/bin/false` |
 | `CTI_REPORT_PASSES` | Include pass details; default false |
 
-The [FT11 capture](phase0-ft11-results.md) exposes a `RUN_TESTS_NEG=true` limitation: an unexpectedly zero-exit program can end as `SuccessExec` because the outer script overwrites `ExecBadPass`. Inspect expected and actual phase outcomes as well as the final tag. TM process exit zero also does not prove that tests passed or finished.
+Use `INCLUDE_PATH` and `LIBS_PATH` to pass ordered directories to the regression compiler and linker. Quote a directory containing spaces as a single word inside the option value. Bare relative directories resolve from the unit's `Src` directory. `LIBS_PATH` also accepts explicit compiler-style `-Lpath` and `-L path` entries. A leading `$NAME` or `${NAME}` can refer to a directory variable from the saved environment. `ALT_LINK_COMPILER` accepts an executable path containing spaces. Supply its options in `ALT_LINK_COMP_OPTIONS`.
+
+The historical [FT11 capture](phase0-ft11-results.md) shows an older negative-runtime verdict issue. New Classic recipes with exit checking enabled record `ExecBadPass` when an expected-failure executable exits zero. Read the recorded verdict and phase outcomes for the individual case when interpreting TM's status.
 
 The [generated catalog](reference.md) contains the complete declared test-level names and result types. Its descriptions are copied from the configuration metadata and can contain historical language. The configuration files remain authoritative for declared keys; driver code determines actual behavior.
 
@@ -87,6 +89,10 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 Whitespace separates baseline qualifier names and master search locations. Repeated delimiters add no search locations. Fortran master names omit the `COMPILER_VERSION` qualifier.
 
 ## Classic comparison and saved replay
+
+For a saved regression build, run `./case.sh` in a writable copy of the test directory. Arguments such as `'-DREPLAY_VALUE=two words'` reach the compiler and linker as single arguments. The top-level and phase recipes report a load error if the saved `.env` is unavailable or returns a shell error. The compiler phase does this before opening its diagnostic outputs. Classic publishes new environment snapshots as complete files.
+
+With an active `TIME_LIMIT`, a configured `EXTRA_POST_TIME_LIMIT='*2'` doubles the minutes supplied to the limiter for the generated steps. Replay passes the effective value directly to the limiter and keeps the saved environment file intact.
 
 `ERROR_FILTERS` and `OUTPUT_FILTERS` list filters in execution order. Quote paths that contain spaces. Existing unquoted literal names, including apostrophes, can be used alongside quoted paths. Relative filter and comparator names resolve under `Scripts/utils`. Absolute paths select the named executable.
 
