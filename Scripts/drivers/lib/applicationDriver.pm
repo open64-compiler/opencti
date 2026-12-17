@@ -162,6 +162,7 @@ sub applicationDriver {
   # Handle RUN_TESTS_HOOK, if present. These are re-run if we re-run the test.
   #
   my @metascript_list = ();
+  my %phase_logs;
   my $rt_hooks = getEnvVar("RUN_TESTS_HOOKS");
   if ($rt_hooks ne "") {
     emitRunTestsHooks(\@metascript_list, "RUN_TESTS_HOOKS", $rt_hooks, 
@@ -251,8 +252,8 @@ sub applicationDriver {
     # Generate compile script
     #
     my $Compile_script = gen_script_name("compile", $itertag);
-    generate_script($Apps_name, "compile",
-		    $Compile_script, "CompileErr", $esave_file);
+    $phase_logs{$Compile_script} = generate_script($Apps_name, "compile",
+                                                    $Compile_script, "CompileErr", $esave_file);
     push @metascript_list, ($Compile_script, "compile${iterdesc}",
 			    "LongCompilation");
 
@@ -294,8 +295,8 @@ sub applicationDriver {
         chmod 0775, $Run_script or 
 	    error("Couldn't change $Run_script permissions, $!");
       }
-      generate_script($Apps_name, 'validate', $Runvanilla_script, 
-                      "ExecErr", $esave_file);
+      $phase_logs{$Run_script} = generate_script($Apps_name, "validate", $Runvanilla_script,
+                                                  "ExecErr", $esave_file);
       push @metascript_list, ($Run_script, "run${iterdesc}", "LongExec");
     }
 
@@ -325,7 +326,7 @@ sub applicationDriver {
   # Now generate meta-script, which will invoke the whole mess.
   #
   my $meta_script = 
-      generateMetaScript($Apps_name, $me_fullpath, @metascript_list);
+      generateMetaScript($Apps_name, $me_fullpath, \%phase_logs, @metascript_list);
 
 
   # Perl for some reason installs a sigfpe handler that is 
@@ -505,6 +506,7 @@ EOF
 
   chmod 0775, $script_name or 
     error("couldn't change $script_name permissions, $!");
+  return "$test.$tag_log";
 }
 
 #---------------------------------------

@@ -768,6 +768,7 @@ sub processTest {
   # Handle RUN_TESTS_HOOK, if present
   #
   my @metascript_list = ();
+  my %phase_logs;
   my $rt_hooks = getEnvVar("RUN_TESTS_HOOKS");
   if ($rt_hooks ne "") {
     emitRunTestsHooks(\@metascript_list, "RUN_TESTS_HOOKS", $rt_hooks, 
@@ -920,6 +921,7 @@ sub processTest {
     my $comp_script = "${testbase}${itertag}.compile.sh";
     generateCompileScript($comp_script, $testbase, \@test_list,
 			  $comperr_file, $unit_src_dir, $esave_file);
+    $phase_logs{$comp_script} = $comperr_file;
     push @metascript_list, ($comp_script, "compile${iterdesc}",
 			    "LongCompilation");
 
@@ -930,6 +932,7 @@ sub processTest {
       my $link_script = "${testbase}${itertag}.link.sh";
       generateLinkScript($link_script, $testbase, \@test_list, $comperr_file,
 			 $unit_src_dir, $esave_file);
+      $phase_logs{$link_script} = $comperr_file;
       push @metascript_list, ($link_script, "link${iterdesc}", "LongLinking");
     }
     
@@ -941,6 +944,7 @@ sub processTest {
       my $run_options = getEnvVar("RUN_OPTIONS");
       generateRunScript($run_script, $testbase, $runout_file, $esave_file,
                         $run_options);
+      $phase_logs{$run_script} = $runout_file;
       push @metascript_list, ($run_script, "run${iterdesc}", "LongExec");
 
       if (envVarIsTrue("OUTPUT_COMPARE") && !envVarIsTrue("RUN_TESTS_NEG")) {
@@ -1002,7 +1006,7 @@ sub processTest {
   # execute the meta-script. 
   #
   my $meta_script = 
-      generateMetaScript($testbase, $me_fullpath, @metascript_list);
+      generateMetaScript($testbase, $me_fullpath, \%phase_logs, @metascript_list);
 
   # Perl for some reason installs a sigfpe handler that is 
   # different from the Unix default. This cause certain tests
