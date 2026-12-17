@@ -168,3 +168,33 @@ permits `SuccessExec` and a nonempty marker records `DiffPgmOut`. A failed hook
 records `ExecErr` with its exit status in the diagnostic. The regression
 fixture verifies that a checked negative test retains `ExecBadPass` when the
 executable returns zero. [ARM64 observations](validation-verdicts-arm64.json)
+
+## Classic comparison replay
+
+From a writable copy of a saved Classic test workspace, pass the new output
+or diagnostic file as the first argument to the saved comparison script.
+For example, run `./case.compare-out.sh "/path/to/new output.out"`.
+The wrapper prints the path of a private `.cti-compare.*` directory under
+the workspace. It copies the file there, applies the configured filters in
+order, and uses the captured master for comparison. The intermediate
+outputs and any diff remain in that directory. Classic still writes a
+failure verdict to the session's `<test>.result`. A matching comparison
+returns zero without writing a verdict.
+
+The isolated fixture uses the checked-in LNO diagnostic filter, an externally
+scripted campaign with two ordered filters, and the unfiltered FT03 regression
+case. It checks paths with spaces, quotes, and a leading dash, failure tags,
+and unchanged input and baseline bytes.
+
+```bash
+root="$(pwd -P)"
+docker run --rm --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,mode=1777 --user nobody \
+  --mount "type=bind,source=$root,target=/src,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib,target=/opt/cti/Scripts/drivers/lib,readonly" \
+  --mount "type=bind,source=$root/Scripts/utils,target=/opt/cti/Scripts/utils,readonly" \
+  --entrypoint /usr/bin/python3 opencti:phase0-legacy-ft01-ft03 \
+  -B /src/validation/classic-shell-audit/comparison_scripts.py --classic-home /opt/cti
+```
+
+[ARM64 observations](comparison-scripts-arm64.json)

@@ -44,51 +44,30 @@ use POSIX;
 
 sub emitFilterCode
 {
-  my $fh = shift;          # first argument is file handle to write to
-  my $test = shift;        # test name
-  my $tag = shift;         # file tag (err or out)
-  my $listref = shift;     # list of filters to run
-  my @filt_list = @$listref;
+  my ($fh, $test, $tag, @filters) = @_;
+  my $move = shell_literal(getRequiredEnvVar("CTI_TOOLDIR") . "/mv");
+  my $raw = shell_literal("$test.raw.$tag");
 
-  my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  
-  # Rename output to raw prior to filtering.
-  print $fh "\# rename raw err/out prior to filtering\n";
-  my $prev = "${test}.raw.${tag}";
-  print $fh "\# rename \*.${tag} file to \*.raw.${tag} prior to filtering\n";
-  print $fh "${tooldir}/mv -f ${test}.${tag} ${prev}\n";
+  print $fh 'filter_input="$compare_prefix"', $raw, "\n";
+  print $fh "if [ ! -f \"\$FILE\" ] || [ -d \"\$filter_input\" ] || ! $move -f \"\$FILE\" \"\$filter_input\"; then\n";
+  print $fh "    compare_failure \"Cannot preserve unfiltered comparison input \$FILE\" FilterInternalError\n";
+  print $fh "fi\n";
 
-  # Emit code to apply each filter
-  my $f;
-  my $count = 1;
-  my $out = "";
-  for $f (@filt_list) {
-    #
-    # Locate filter
-    #
-    my $filt_path = locateFilter($f);
-    if ($filt_path eq "") {
-      error("can't locate filter $f");
-    }
-
-    # Emit code to exec filter
-    $out = "${test}.${tag}.filt.${count}";
-    my $filt_interp = getScriptInterp($f);
-    print $fh "\#\n";
-    print $fh "\# run filter $f\n";
-    print $fh "$filt_interp $filt_path $prev 1> ${out}\n";
-    print $fh "if (test \$\? -ne 0) then echo FilterInternalError > ${test}.result ; exit 1 ; fi\n";
-    $count ++;
-    $prev = $out;
+  my $count = 0;
+  for my $filter (@filters) {
+    my $filter_path = shell_literal(locateFilter($filter));
+    my $interp = getScriptInterp($filter) // "";
+    my $out = shell_literal("$test.$tag.filt." . ++$count);
+    print $fh 'filter_output="$compare_prefix"', $out, "\n";
+    print $fh "if [ -L \"\$filter_output\" ] || ! $interp $filter_path \"\$filter_input\" > \"\$filter_output\"; then\n";
+    print $fh "    compare_failure ", shell_literal("Filter failed: $filter"), " FilterInternalError\n";
+    print $fh "fi\n";
+    print $fh 'filter_input="$filter_output"', "\n";
   }
 
-  # sanity check 
-  if ($out eq "") {
-    error("empty filter list?");
-  }
-  
-  # Move filtered result to final destination
-  print $fh "${tooldir}/mv -f ${out} ${test}.${tag}\n";
+  print $fh "if [ -d \"\$FILE\" ] || ! $move -f \"\$filter_input\" \"\$FILE\"; then\n";
+  print $fh "    compare_failure \"Cannot publish filtered comparison input \$FILE\" FilterInternalError\n";
+  print $fh "fi\n";
 }
 
 # Subroutine: generateCompareScript
@@ -123,12 +102,20 @@ sub generateCompareScript
   my $cscript_var = shift;     # {ERROR,OUTPUT}_COMPARE
   my $esave_file = shift;      # env save file name
   my $ct = "/usr/atria/bin/cleartool";
-  my $tools = getRequiredEnvVar("CTI_TOOLDIR");
   local *SCRIPT;
   open (SCRIPT, "> $compare_script") or 
       error("can't open $compare_script (out of disk space?)");
   emitScriptPreamble(\*SCRIPT, $test, "\*.${tag} comparison", 
                      "generateCompareScript", $esave_file);
+
+  print SCRIPT "RESULT_FILE=", shell_literal("$test.result"), "\n";
+  print SCRIPT <<'COMPARE_SETUP';
+compare_failure() {
+    printf '%s\n' "$1" >&2
+    printf '%s\n' "$2" > "$RESULT_FILE"
+    exit 1
+}
+COMPARE_SETUP
   
   # 
   # Step 1: locate master file. If we can't find the appropriate
@@ -157,9 +144,10 @@ sub generateCompareScript
     if ($master_file eq "") {
       print SCRIPT "\# EXPECTED MASTER LOCATION: $emaster\n";
       print SCRIPT "\# for test $test: $errmsg\n";
-      print SCRIPT "if [ ! -f $emaster ]; then echo $nomaster_tag > ${test}.result ; exit 1 ; fi\n";
-      print SCRIPT "\# MASTER LOCATION: $emaster\n";
-      print SCRIPT "MASTER=$emaster\n";
+      print SCRIPT "if [ ! -f ", shell_literal($emaster), " ]; then\n";
+      print SCRIPT "    compare_failure ", shell_literal("Cannot find comparison master $emaster"), " ",
+                   shell_literal($nomaster_tag), "\n";
+      print SCRIPT "fi\n";
       $master_file = $emaster;
     }
 
@@ -171,7 +159,7 @@ sub generateCompareScript
     #
     unlink($symlname);
     symlink("$master_file", $symlname);
-    print SCRIPT "MASTER=./$symlname\n";
+    print SCRIPT "MASTER=", shell_literal("./$symlname"), "\n";
     if ("$symlname" ne "${test}.${tag}.master") {
       my $auto_remaster_link = "${test}.${tag}.master";
       unlink($auto_remaster_link);
@@ -179,54 +167,56 @@ sub generateCompareScript
     }
   }
 
-  #
-  # Step 1.8: use first argument to script instead of default file to compare to
-  #            master
-  #
-  print SCRIPT "\n\#Compare file passed as parameter to master if specified\n";
-  print SCRIPT "if (test \"\$1\" != \"\") then\n";
-  print SCRIPT "  FILE=\$1\n";
-  print SCRIPT "else\n";
-  print SCRIPT "  FILE=${new_file}\n";
-  print SCRIPT "fi\n";
-  
-  # 
-  # Step 2: apply filtering if applicable.
-  #
-  my $d = "\$"; 
-  my $efsetting = getEnvVar($filt_var);
-  if ($efsetting ne "") {
-    verbose("*.${tag} filters for $test: $efsetting");
+  print SCRIPT "FILE=", shell_literal($new_file), "\n";
+  print SCRIPT <<'COMPARE_INPUT';
+compare_prefix=
+if [ "$#" -gt 0 ] && [ -n "$1" ]; then
+    alternate=$1
+    case "$alternate" in
+        -*) alternate=./$alternate ;;
+    esac
+    if [ ! -f "$alternate" ]; then
+        compare_failure "Cannot read alternate comparison input $alternate" CompareInternalError
+    fi
+    compare_dir=$(mktemp -d ./.cti-compare.XXXXXX) ||
+        compare_failure "Cannot create alternate comparison directory" CompareInternalError
+    compare_prefix="$compare_dir/"
+    FILE="$compare_prefix$FILE"
+    cp "$alternate" "$FILE" ||
+        compare_failure "Cannot copy alternate comparison input $alternate" CompareInternalError
+    printf 'Alternate comparison files saved in %s\n' "$compare_dir" >&2
+fi
+COMPARE_INPUT
 
-    # Rename * to *.raw prior to filtering
-    my @filters = split / /, $efsetting;
-    emitFilterCode(\*SCRIPT, $test, $tag, \@filters);
+  # Use the same ordered filters for the campaign output and a replay input.
+  my @filters = split " ", getEnvVar($filt_var);
+  if (@filters) {
+    verbose("*.$tag filters for $test: @filters");
+    emitFilterCode(\*SCRIPT, $test, $tag, @filters);
   }
 
-  # 
-  # Step 3: run compare. The convention is that if the compare
-  # script exits with a bad status, it indicates an internal error.
-  # If the compare script generates a result file, we report that
-  # result. A passing compare is indicated by no result file.
-  #
+  # A comparator's exit status signals internal errors. Its stdout carries
+  # the Classic result tag when the comparison finds a difference.
   my $csname = getEnvVar($cscript_var);
   if ($csname eq "") {
     error("compare script not specified (no setting for $cscript_var)");
   }
-  my $cs = locateCompareScript($csname);
-  if ($cs eq "") {
-    error("can't locate compare script $csname");
-  }
-  print SCRIPT "COMPARESCRIPT=$cs\n";
-
+  my $cs = shell_literal(locateCompareScript($csname));
+  my $cs_interp = getScriptInterp($csname) // "";
   my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  my $cs_interp = getScriptInterp($cs);
-  print SCRIPT "\#\n";
-  print SCRIPT "\# perform compare \n";
-  print SCRIPT "$cs_interp \$COMPARESCRIPT $testname \$FILE \$MASTER 1> ${test}.${tag}.res\n";
-  print SCRIPT "if (test \$\? -ne 0) then ${tooldir}/rm -f ${test}.${tag}.res ; echo CompareInternalError > ${test}.result ; exit 1 ; fi\n";
-  print SCRIPT "if (test -s ${test}.${tag}.res) then ${tooldir}/mv -f ${test}.${tag}.res ${test}.result ; exit 1 ; fi\n";
-  print SCRIPT "${tooldir}/rm -f ${test}.${tag}.res\n";
+  my $remove = shell_literal("$tooldir/rm");
+  my $move = shell_literal("$tooldir/mv");
+  my $case = shell_literal($testname);
+  print SCRIPT 'compare_report="$compare_prefix"', shell_literal("$test.$tag.res"), "\n";
+  print SCRIPT "if ! $cs_interp $cs $case \"\$FILE\" \"\$MASTER\" > \"\$compare_report\"; then\n";
+  print SCRIPT "    $remove -f \"\$compare_report\"\n";
+  print SCRIPT "    compare_failure 'Comparison script failed' CompareInternalError\n";
+  print SCRIPT "fi\n";
+  print SCRIPT "if [ -s \"\$compare_report\" ]; then\n";
+  print SCRIPT "    $move -f \"\$compare_report\" \"\$RESULT_FILE\"\n";
+  print SCRIPT "    exit 1\n";
+  print SCRIPT "fi\n";
+  print SCRIPT "$remove -f \"\$compare_report\"\n";
   print SCRIPT "exit 0\n";
 
   close SCRIPT;

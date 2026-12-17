@@ -273,13 +273,6 @@ COLLECT_HEADER
   return $meta_script;
 }
 
-# Quote a literal that the generated script must read without expanding.
-sub shell_literal {
-  my ($value) = @_;
-  $value =~ s/'/'"'"'/g;
-  return "'$value'";
-}
-
 # Subroutine: emitIterationHooks
 #
 # Usage: emitIterationHooks(\@metascript_list,

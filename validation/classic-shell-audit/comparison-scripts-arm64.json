@@ -1,0 +1,18 @@
+{
+  "platform": "Linux/aarch64",
+  "diagnostic": {
+    "default_mismatch": "DiffCcLdMsg",
+    "alternate": "matched after filtering",
+    "missing_current": "FilterInternalError",
+    "blocked_raw_destination": "FilterInternalError with current input preserved",
+    "linked_filter_output": "FilterInternalError with link target preserved"
+  },
+  "runtime": {
+    "script_default_mismatch": "DiffPgmOut",
+    "script_alternate": "matched through both filters in order",
+    "script_alternate_mismatch": "DiffPgmOut with private diff",
+    "missing_alternate": "CompareInternalError",
+    "missing_master": "NoMasterOut",
+    "unfiltered_regression_alternate": "matched without writing to the supplied input directory"
+  }
+}
