@@ -4,5 +4,7 @@
   "limiter": "POSIX launch, literal argv and explicit shell, bounded file output, group and tree timeout",
   "cross_host": "both Windows/HP-UX routes staged saved inputs, preserved linked output and two core files",
   "cross_failures": "invalid lease, unavailable worker, transfer, execution and cleanup failures stayed scoped",
-  "cross_campaign": "real Classic regression compared collected output against its master and replayed from a relocated copy"
+  "cross_campaign": "real Classic regression compared collected output against its master and replayed from a relocated copy",
+  "cross_exit_status": "both host routes kept ExecErr for worker exits 142 and 143, and LongExec for a real timeout",
+  "windows_file_limit": "FILESIZE_LIMIT=3 bounded a 64 KiB write to exactly 1536 bytes on the worker"
 }

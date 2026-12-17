@@ -398,7 +398,7 @@ sub generateCompileScript
       my $command = join(" ", map { shell_literal($_) } (@$hook, $source_base));
       print SCRIPT "HOOK_STATUS=0\n";
       print SCRIPT "$command || HOOK_STATUS=\$?\n";
-      emitHookExitRecord(\*SCRIPT);
+      emitExplicitExitRecord(\*SCRIPT, "HOOK_STATUS");
       print SCRIPT 'if [ "$HOOK_STATUS" -ne 0 ]; then', "\n";
       my $label = shell_literal("PRE_COMPILE_HOOKS for $source_base");
       print SCRIPT "  printf '%s exited with status %s\\n' $label \"\$HOOK_STATUS\" >&2\n";
@@ -598,10 +598,11 @@ sub generateRunScript {
   emitScriptPreamble($script, $test, "run", $me_fullpath, $esave_file);
   emitRuntimeBody($script, $test, $runout_file, $run_options);
   close($script) or error("can't close $run_script: $!");
+  return $run_script;
 }
 
 sub emitRuntimeBody {
-  my ($script, $test, $runout_file, $run_options, $setup) = @_;
+  my ($script, $test, $runout_file, $run_options) = @_;
   my $exec_ext = getEnvVar("RUN_TESTS_EXEC_EXTENSION");
   my $executable = $exec_ext eq "" ? $test : "$test.$exec_ext";
   my $command = '$SIMULATOR ' . shell_literal("./$executable");
@@ -706,7 +707,6 @@ CORE_CAPTURE
   }
 
   print {$script} "{\n";
-  print {$script} "  $setup\n" if defined($setup);
   print {$script} "  $command $run_options\n  RET=\$?\n";
   print {$script} "} $input_options > \"\$run_dir/stdout\" 2> \"\$run_dir/stderr\" || ",
                    "run_capture_error 'Cannot open runtime input or output files'\n";
@@ -755,18 +755,10 @@ sub generateCrossRunScript {
   my $worker_script = $run_script;
   $worker_script =~ s/\.run\.sh$/.remote-run.sh/ or error("unexpected cross-host run recipe name $run_script");
 
-  my $setup;
-  if ($Cross_Windows_Linux) {
-    # Keep the historical Windows lane's worker-side resource settings.
-    my $memory = getEnvVar("FILESIZE_LIMIT") || 4096;
-    my $minutes = getEnvVar("TIME_LIMIT") || 10;
-    error("invalid Windows cross-host resource limits") unless $memory =~ /^\d+$/ && $minutes =~ /^\d+$/;
-    $setup = "ulimit -m $memory -t " . ($minutes * 60);
-  }
   open(my $worker, ">", $worker_script) or error("can't open $worker_script: $!");
   emitScriptPreamble($worker, $test, "cross-host worker run", $me_fullpath);
   print {$worker} '. ', shell_literal($esave_file), ' || exit 1', "\n";
-  emitRuntimeBody($worker, $test, $runout_file, $run_options, $setup);
+  emitRuntimeBody($worker, $test, $runout_file, $run_options);
   close($worker) or error("can't close $worker_script: $!");
   chmod(0755, $worker_script) or error("can't make $worker_script executable: $!");
 
@@ -854,10 +846,24 @@ CROSS_SETUP
   print {$script} "output_file=", shell_literal($runout_file), "\n";
   print {$script} "result_file=", shell_literal("$test.result"), "\n";
   print {$script} "runtime_prefix=", shell_literal(".$test.run."), "\n";
+  print {$script} "mkdir result || exit 1\ncd case || exit 1\n";
+  if ($Cross_Windows_Linux) {
+    my $blocks = getEnvVar("FILESIZE_LIMIT");
+    my $minutes = getEnvVar("TIME_LIMIT") || 10;
+    error("invalid Windows cross-host resource limits")
+      unless $blocks =~ /\A[0-9]*\z/ && $minutes =~ /\A[0-9]+\z/;
+
+    # collect.sh runs under the Linux worker's POSIX sh, so -f counts
+    # 512-byte blocks even when the saved worker recipe itself uses Bash.
+    print {$script} "(\n";
+    print {$script} "    ulimit -t ", ($minutes * 60), " || exit 1\n";
+    print {$script} "    ulimit -f $blocks || exit 1\n" if $blocks ne "";
+    print {$script} "    exec ../worker.sh\n)\n";
+  }
+  else {
+    print {$script} "../worker.sh\n";
+  }
   print {$script} <<'CROSS_WORKER_BODY';
-mkdir result || exit 1
-cd case || exit 1
-../worker.sh
 status=$?
 [ -d ../result ] && [ ! -L ../result ] || exit 1
 for artifact in "./$output_file" "./$result_file"; do
@@ -934,9 +940,11 @@ for artifact in "$reply/$output_file" "$reply/$result_file"; do
     mv -f "$artifact" . || cross_failure "Cannot publish cross-host result $artifact"
 done
 collected=true
-exit "$status"
 CROSS_TRANSFER
+  emitExplicitExitRecord($script, "status");
+  print {$script} 'exit "$status"', "\n";
   close($script) or error("can't close $run_script: $!");
+  return {recipe => $run_script};
 }
 
 #==============
@@ -1179,10 +1187,10 @@ sub processTest {
     if (envVarIsTrue("RUN_TESTS") && ! envVarIsTrue("CT_NEG")) {
       my $run_script = "${testbase}${itertag}.run.sh";
       my $run_options = getEnvVar("RUN_OPTIONS");
-      generateRunScript($run_script, $testbase, $runout_file, $esave_file,
-                        $run_options);
+      my $run_phase = generateRunScript($run_script, $testbase, $runout_file, $esave_file,
+                                        $run_options);
       $phase_logs{$run_script} = $runout_file;
-      push @metascript_list, ($run_script, "run${iterdesc}", "LongExec");
+      push @metascript_list, ($run_phase, "run${iterdesc}", "LongExec");
 
       if (envVarIsTrue("OUTPUT_COMPARE") && !envVarIsTrue("RUN_TESTS_NEG")) {
         my $rdiff_script = "${testbase}${itertag}.compare-${outtag}.sh";

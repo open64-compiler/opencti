@@ -391,7 +391,10 @@ A completed collection publishes the run output, verdict, and available
 core captures in the local work directory. A successful run removes only
 its own worker directory. A failed run or transfer prints the worker
 path for inspection. A transfer failure preserves the earlier local
-output and records `DriverInternalError`.
+output and records `DriverInternalError`. Explicit worker exits `142`
+and `143` retain `ExecErr` after collection. A genuine phase timeout
+still records `LongExec`. The Windows-to-Linux worker applies
+`FILESIZE_LIMIT` to each file the test writes, in 512-byte blocks.
 
 Use the [Classic comparison replay container command](#classic-comparison-replay)
 with these four additional read-only mounts before the entry point
@@ -405,6 +408,7 @@ options:
 Pass `-B /src/validation/classic-shell-audit/options_limit_cross_host.py --classic-home /opt/cti`
 as the final arguments. The fixture exercises real TM option loading,
 file limits, both timeout modes, and both cross-host branches using
-local SSH and SCP stand-ins. It includes a real Classic regression that
-compares collected output and reopens the saved recipe from a copied
-workspace. [ARM64 observations](options-limit-cross-host-arm64.json)
+local SSH and SCP stand-ins. Real Classic regression runs compare
+collected output, distinguish explicit worker exits from genuine
+timeouts, and replay from a copied workspace. The Windows worker
+fixture verifies that a three-block limit stops a write at 1536 bytes. [ARM64 observations](options-limit-cross-host-arm64.json)

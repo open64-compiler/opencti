@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks &hookInvocations &emitHookExitRecord);
+@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks &hookInvocations &emitExplicitExitRecord);
 $VERSION = "1.00";
 
 use File::Temp qw(tempfile);
@@ -61,7 +61,7 @@ use cti_error;
 #    <script,tag,longerrtag>
 #
 # "script" is a saved recipe filename, an array of hook arguments, or
-# a recipe record for a compile phase containing hooks.
+# a recipe record for a phase that reports its explicit exit status.
 # "tag" describes the phase, and "longerrtag" is the verdict on timeout.
 #
 # The convention for each of the component scripts is that they
@@ -165,11 +165,11 @@ COLLECT_HEADER
     my $tag = shift;
     my $longErrTag = shift;
     my $is_hook = ref($scr) eq "ARRAY";
-    my $compile_with_hooks = ref($scr) eq "HASH";
+    my $explicit_exit = ref($scr) eq "HASH";
     if ($is_hook) {
       $scr = generateHookScript($scr);
     }
-    elsif ($compile_with_hooks) {
+    elsif ($explicit_exit) {
       $scr = $scr->{recipe};
     }
 
@@ -232,9 +232,9 @@ COLLECT_HEADER
       $count ++;
     }
 
-    my $record_hook_status = $do_limit && ($is_hook || $compile_with_hooks);
+    my $record_phase_status = $do_limit && ($is_hook || $explicit_exit);
     my $hook_env = "";
-    if ($record_hook_status) {
+    if ($record_phase_status) {
       print SCRIPT 'if ! hook_status_file=$(mktemp ./.cti-hook-status.XXXXXX); then', "\n";
       print SCRIPT "  printf '%s\\n' LimitInternalError > ", shell_literal("./$test.result"), "\n";
       print SCRIPT "  exit 1\nfi\n";
@@ -263,7 +263,7 @@ COLLECT_HEADER
     }
 
     print SCRIPT "RET=\$\?\n";
-    if ($record_hook_status) {
+    if ($record_phase_status) {
       print SCRIPT 'hook_status=$(cat "$hook_status_file")', "\n";
       print SCRIPT 'rm -f "$hook_status_file"', "\n";
     }
@@ -283,10 +283,10 @@ COLLECT_HEADER
       # Limit.pl has special returns codes:
       # 142: limit exceeded
       # 143: fatal error of some sort
-      print SCRIPT 'if [ "$hook_status" != "$RET" ]; then', "\n" if $record_hook_status;
+      print SCRIPT 'if [ "$hook_status" != "$RET" ]; then', "\n" if $record_phase_status;
       print SCRIPT "if (test \$RET -eq 142) then echo $longErrTag > ${test}.result ; exit 1 ; fi\n";
       print SCRIPT "if (test \$RET -eq 143) then echo LimitInternalError > ${test}.result ; exit 1 ; fi\n";
-      print SCRIPT "fi\n" if $record_hook_status;
+      print SCRIPT "fi\n" if $record_phase_status;
     }
     if ($is_hook) {
       print SCRIPT 'if [ "$RET" -ne 0 ]; then', "\n";
@@ -334,26 +334,27 @@ sub generateHookScript {
   my ($script, $name) = tempfile(".cti-hook-XXXXXXXX", SUFFIX => ".sh");
   print {$script} "#!/bin/sh\nHOOK_STATUS=0\n";
   print {$script} join(" ", map { shell_literal($_) } @$arguments), ' || HOOK_STATUS=$?', "\n";
-  emitHookExitRecord($script);
+  emitExplicitExitRecord($script, "HOOK_STATUS");
   print {$script} 'exit "$HOOK_STATUS"', "\n";
   close($script) or error("can't close hook recipe $name: $!");
   chmod(0755, $name) or error("can't make hook recipe $name executable: $!");
   return $name;
 }
 
-# Explicit hook exits can use the limiter's reserved codes. Record the
-# child status before exiting, independently of any verdict file.
-sub emitHookExitRecord {
-  my ($script) = @_;
-  print {$script} <<'HOOK_EXIT_RECORD';
-case "$HOOK_STATUS" in
+# Explicit exits can use the limiter's reserved codes. Reuse the private
+# phase status file for both hooks and completed cross-host runs.
+sub emitExplicitExitRecord {
+  my ($script, $status) = @_;
+  print {$script} "explicit_exit=\$$status\n";
+  print {$script} <<'EXIT_RECORD';
+case "$explicit_exit" in
     142|143)
         if [ -n "${CTI_HOOK_STATUS_FILE:-}" ]; then
-            printf '%s\n' "$HOOK_STATUS" > "$CTI_HOOK_STATUS_FILE" || exit 1
+            printf '%s\n' "$explicit_exit" > "$CTI_HOOK_STATUS_FILE" || exit 1
         fi
         ;;
 esac
-HOOK_EXIT_RECORD
+EXIT_RECORD
 }
 
 sub emitIterationHooks {

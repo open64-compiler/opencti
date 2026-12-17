@@ -238,14 +238,28 @@ def cross_replay(root, home, host_os):
     instructions.write_text("normal")
     (local / "sample.iter_2.env").write_text("export CTI_RUN_HOSTNAME=fixture-user@worker\n")
     executable(local / "sample.elf", """#!/usr/bin/python3
+import errno
 from pathlib import Path
+import signal
 import sys
 assert sys.argv[1:] == ["value with spaces", "quote's [literal]"], sys.argv
 assert sys.stdin.read() == "saved stdin\\n"
 assert Path("nested/data").read_text() == "saved auxiliary input\\n"
 print("worker stdout")
 print("worker stderr", file=sys.stderr)
-if Path("instructions").read_text() == "failure":
+scenario = Path("instructions").read_text()
+if scenario == "bounded":
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    try:
+        with Path("bounded.bin").open("wb", buffering=0) as output:
+            output.write(b"x" * 65536)
+            output.write(b"x")
+    except OSError as error:
+        if error.errno == errno.EFBIG:
+            sys.exit(11)
+        raise
+    sys.exit(99)
+if scenario == "failure":
     Path("core").write_bytes(b"first core fixture")
     Path("core.77").write_bytes(b"second core fixture")
     sys.exit(7)
@@ -253,7 +267,7 @@ if Path("instructions").read_text() == "failure":
     settings = {**env, "CTI_HOME": str(home), "CTI_SHELL": "/bin/bash", "CTI_TOOLDIR": "/bin",
                 "NATIVE_TESTING": "false", "CTI_COMPILE_HOST_OS": host_os, "CTI_RUN_HOST_OS": "Linux",
                 "RUN_TESTS_CHECK_EXIT": "true", "RUN_TESTS_CHECK_CORE": "true", "RUN_TESTS_ECHO_EXIT": "true",
-                "RUN_TESTS_EXEC_EXTENSION": "elf", "FILESIZE_LIMIT": "4096", "TIME_LIMIT": "1",
+                "RUN_TESTS_EXEC_EXTENSION": "elf", "FILESIZE_LIMIT": "3", "TIME_LIMIT": "1",
                 "RUN_STDIN_INPUT": stdin, "TEST_AUXFILES": "nested/data instructions"}
     recipe = "sample.iter_2.run.sh"
     generation = run(["/usr/bin/perl", "-I", str(home / "Scripts/drivers/lib"), "-MregressionDriver", "-e",
@@ -286,6 +300,16 @@ if Path("instructions").read_text() == "failure":
     failure_worker, = (root / "worker").glob("opencti-cross.*")
     assert failure_worker.is_dir() and "Worker evidence retained" in result.stderr
 
+    if host_os == "Windows":
+        # Use an odd number of blocks to distinguish 512-byte units from
+        # the 1024-byte units used by Bash outside POSIX mode.
+        instructions.write_text("bounded")
+        result = run(["/bin/bash", local / recipe], local, env)
+        assert result.returncode == 11, result
+        assert (local / "sample.result").read_text() == "ExecErr\n"
+        limited, = (root / "worker").glob("opencti-cross.*/case/bounded.bin")
+        assert limited.stat().st_size == 3 * 512, limited.stat()
+
     before = output.read_bytes()
     for mode in ("invalid-lease", "offline", "upload-error", "execution-loss", "download-error", "cleanup-error"):
         error_env = {**env, "CROSS_MODE": mode}
@@ -301,7 +325,7 @@ if Path("instructions").read_text() == "failure":
     assert old_output.read_text() == "saved original\n"
 
 
-def cross_campaign(root, home):
+def cross_campaign(root, home, host_os):
     root.mkdir()
     env = mock_environment(root)
     unit = "Regression/CrossAudit"
@@ -312,22 +336,34 @@ def cross_campaign(root, home):
     options_text = (FIXTURES / "groups/Regression/tmconfig").read_text()
     (group / "tmconfig").write_text(options_text.replace("FT01 FT02 FT03 FT03NoMaster", "CrossAudit"))
     (source / "hello.c").write_text('#include <stdio.h>\nint main(void) { puts("mock worker ran"); return 0; }\n')
+    for status in (142, 143):
+        (source / f"exit{status}.c").write_text(f"int main(void) {{ return {status}; }}\n")
+    (source / "timeout.c").write_text('#include <unistd.h>\nint main(void) { sleep(20); return 0; }\n')
+    (source.parent / "tmconfig").write_text("LIMIT_OPTIONS=-s3\n")
     masters = source.parent / "Masters"
     masters.mkdir()
     (masters / "hello.out").write_text("mock worker ran\n")
+    (masters / "timeout.out").touch()
     saved, log = run_driver(root, home, unit, "saved", overrides={
         "PATH": env["PATH"], "CROSS_FIXTURE": env["CROSS_FIXTURE"], "CROSS_MODE": "normal",
-        "CTI_RUN_HOSTNAME": "fixture-user@worker", "CTI_COMPILE_HOST_OS": "HP-UX",
-        "CTI_RUN_HOST_OS": "Linux", "NATIVE_TESTING": "false",
+        "CTI_RUN_HOSTNAME": "fixture-user@worker", "CTI_COMPILE_HOST_OS": host_os,
+        "CTI_RUN_HOST_OS": "Linux", "NATIVE_TESTING": "false", "TIME_LIMIT": "1",
     })
     assert verdict(saved, unit, "hello") == "SuccessExec", log
+    for status in (142, 143):
+        assert verdict(saved, unit, f"exit{status}") == "ExecErr", log
+    assert verdict(saved, unit, "timeout") == "LongExec", log
+    worker = root / "worker"
+    statuses = {path.read_text().strip() for path in worker.glob("opencti-cross.*/result/status")}
+    assert statuses == {"142", "143"}, statuses
+    assert not list((saved / unit).glob(".cti-hook-status.*"))
     assert (saved / unit / "hello.out").read_text() == "mock worker ran\n"
     reopened = root / "relocated campaign"
     shutil.copytree(saved / unit, reopened, symlinks=True)
     result = run(["/bin/bash", reopened / "hello.run.sh"], reopened, env)
     assert result.returncode == 0 and (reopened / "hello.out").read_text() == "mock worker ran\n", result
     assert (saved / unit / "hello.out").read_text() == "mock worker ran\n"
-    assert not list((root / "worker").glob("opencti-cross.*"))
+    assert {path.read_text().strip() for path in worker.glob("opencti-cross.*/result/status")} == statuses
 
 
 def main():
@@ -342,7 +378,8 @@ def main():
         limiter(root / "limiter")
         cross_replay(root / "windows", home, "Windows")
         cross_replay(root / "hpux", home, "HP-UX")
-        cross_campaign(root / "campaign", home)
+        for host_os in ("Windows", "HP-UX"):
+            cross_campaign(root / f"campaign-{host_os}", home, host_os)
     print(json.dumps({
         "platform": f"{os.uname().sysname}/{os.uname().machine}",
         "options": "real TM -f and -xf, multiline Korn shell exports, failed source rejected, prior snapshot retained",
@@ -350,6 +387,8 @@ def main():
         "cross_host": "both Windows/HP-UX routes staged saved inputs, preserved linked output and two core files",
         "cross_failures": "invalid lease, unavailable worker, transfer, execution and cleanup failures stayed scoped",
         "cross_campaign": "real Classic regression compared collected output against its master and replayed from a relocated copy",
+        "cross_exit_status": "both host routes kept ExecErr for worker exits 142 and 143, and LongExec for a real timeout",
+        "windows_file_limit": "FILESIZE_LIMIT=3 bounded a 64 KiB write to exactly 1536 bytes on the worker",
     }, indent=2))
 
 
