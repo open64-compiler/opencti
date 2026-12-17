@@ -1,0 +1,22 @@
+{
+  "platform": "Linux/aarch64",
+  "negative_runtime": {
+    "unexpected_pass": "ExecBadPass",
+    "expected_failure": "SuccessExec",
+    "ordinary_nonzero": "ExecErr with phase status 7"
+  },
+  "application_hook": {
+    "pass": "SuccessExec",
+    "mismatch": "DiffPgmOut",
+    "fail": "ExecErr",
+    "fail_with_marker": "ExecErr",
+    "no_marker": "ExecErr",
+    "linked_new_marker": "ExecErr",
+    "linked_old_marker": "ExecErr with external target preserved"
+  },
+  "perf_mock_worker": {
+    "success": "SuccessExec",
+    "mismatch": "DiffPgmOut",
+    "collect-failure": "ExecErr"
+  }
+}

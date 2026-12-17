@@ -647,10 +647,12 @@ sub generateRunScript
   print SCRIPT "if [ -f Results/${d}OUTFILE ]; then cat Results/${d}OUTFILE >> ${d}OUTFILE; fi\n" 
            if $runout_file =~ /\.log$/;
 
-  my $statuscmp = (envVarIsTrue("RUN_TESTS_NEG") ? "=" : "!=");
-  my $failtag = (envVarIsTrue("RUN_TESTS_NEG") ? "ExecBadPass" : "ExecErr");
   if ($test_exit) {
-    print SCRIPT "if (test ${d}RET $statuscmp 0) then echo $failtag > ${test}.result ; exit ${d}RET ; fi\n";
+    my $expect_failure = envVarIsTrue("RUN_TESTS_NEG");
+    my $statuscmp = $expect_failure ? "=" : "!=";
+    my $failtag = $expect_failure ? "ExecBadPass" : "ExecErr";
+    my $phase_status = $expect_failure ? "1" : "${d}RET";
+    print SCRIPT "if (test ${d}RET $statuscmp 0) then echo $failtag > ${test}.result ; exit $phase_status ; fi\n";
   }
   if ($check_core) {
     print SCRIPT "\# Check for regular core file (no pid suffix)\n";
