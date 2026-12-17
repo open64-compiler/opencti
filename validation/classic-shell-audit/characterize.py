@@ -3,12 +3,14 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_ENV = {"PATH": os.defpath, "LC_ALL": "C"}
@@ -132,31 +134,117 @@ def legacy_unit_launch(root):
             "driver_exit_status_preserved": True}
 
 
-def worker_launch(root):
-    program = root / "show-arguments"
-    program.write_text("#!/bin/sh\nfor argument do printf '<%s>\\n' \"$argument\"; done\n")
-    program.chmod(0o755)
-    env = {**FIXTURE_ENV, "CLEARCASE_ROOT": "/virtual/views/fixture"}
-    view = run(["/bin/bash", ROOT / "bin/inview.sh", "fixture", program, "two words"], env=env)
-    assert view.returncode == 0 and view.stdout.splitlines() == ["<two>", "<words>"], (view.stdout, view.stderr)
+def executable(path, body):
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
 
-    dispatcher = root / "fixture-loadd"
-    shutil.copy2(ROOT / "dtm/bin/osarch_exec.sh", dispatcher)
+
+def clearcase_launch(root):
+    program = executable(root / "show arguments", """\
+printf '%s\\000' "${WRKROOT-}" "${CTI_GROUPS-}"
+for argument do printf '%s\\000' "$argument"; done
+exit 7
+""")
+    cleartool = executable(root / "fixture cleartool", """\
+[ "$#" = 4 ] && [ "$1" = setview ] && [ "$2" = -exec ] && [ "$4" = other ] || exit 80
+[ "$SHELL" = /bin/sh ] || exit 81
+exec "$SHELL" -c "$3"
+""")
+    argv = ["two words", "", "two 'single' quotes", '*', '$(printf replaced); | &', "last line\n"]
+    assignments = ["WRKROOT=/fixture work/tree's", "CTI_GROUPS=/fixture groups/*"]
+    expected = "\0".join([*(item.partition("=")[2] for item in assignments), *argv, ""])
+    env = {**FIXTURE_ENV, "CTI_CLEARTOOL": str(cleartool), "SHELL": "/bin/false"}
+    for launcher, view, changes in (
+        (ROOT / "bin/inview.sh", "fixture",
+         {"CLEARCASE_ROOT": "/virtual/with spaces/fixture/", "CTI_CLEARTOOL": str(root / "missing clearcase client")}),
+        (ROOT / "dtm/bin/inview.sh", "other", {}),
+    ):
+        result = run([launcher, view, *assignments, program, *argv], cwd=root, env={**env, **changes})
+        assert (result.returncode, result.stdout, result.stderr) == (7, expected, ""), result
+
+    # Exercise the actual schedule command constructor with a disposable TM driver.
+    home = root / "classic site"
+    (home / "bin").mkdir(parents=True)
+    (home / "bin/inview.sh").symlink_to(ROOT / "bin/inview.sh")
+    shutil.copy2(program, home / "bin/TM.pl")
+    invocation = runpy.run_path(str(ROOT / "bin/tm-schedule.py"))["invocation"]
+    log = str(root / "schedule log")
+    work = str(root / "schedule work")
+    schedule = {"VIEW": "other", "DISTRIBUTED": "1", "ACTIONS": "run 'two words'", "WRKROOT": "site work root",
+                "OPTIONS": "site options", "MACHINE": ""}
+    command = invocation(schedule, {"home": str(home)}, SimpleNamespace(dryrun=False), work, log)
+    result = run(["/bin/sh", "-c", command], cwd=root, env=env)
+    assert result.returncode == 7, result
+    args = Path(log + ".tmout").read_bytes().decode().split("\0")
+    assert args == ["site work root", os.environ.get("CTI_GROUPS", ""), "-d", "-w", work,
+                    "-l", log, "-f", "site options", "run", "two words", "-nomail", ""], args
+
+    no_client = run([ROOT / "bin/inview.sh", "other", program],
+                    env={**env, "CTI_CLEARTOOL": str(root / "missing clearcase client")})
+    assert no_client.returncode == 127 and "cannot find ClearCase client" in no_client.stderr, no_client
+    for invalid in (["other"], ["other", *assignments], ["-exec", program]):
+        result = run([ROOT / "bin/inview.sh", *invalid], env=env)
+        assert result.returncode == 1 and "Usage:" in result.stderr, result
+
+    return {
+        "same_view_preserves_arguments_environment_and_exit_status": True,
+        "mock_setview_preserves_arguments_environment_and_exit_status": True,
+        "classic_schedule_launches_stub_tm_in_requested_view": True,
+        "missing_client_and_invalid_invocations_are_diagnosed": True,
+    }
+
+
+def load_daemon_launch(root):
+    bin_dir = root / "fixture bin"
+    bin_dir.mkdir()
+    shutil.copy2(ROOT / "dtm/bin/osarch_exec.sh", bin_dir)
+    dispatcher = bin_dir / "loadd"
+    dispatcher.symlink_to("osarch_exec.sh")
     platform = os.uname()
-    worker = root / f"{dispatcher.name}.{platform.sysname}.{platform.machine}"
-    shutil.copy2(program, worker)
-    dispatch = run([dispatcher, "two words"])
-    assert (dispatch.returncode, dispatch.stdout) == (0, "<two words>\n"), (dispatch.stdout, dispatch.stderr)
-    no_args = run([dispatcher])
-    assert (no_args.returncode, no_args.stdout) == (0, "<>\n"), (no_args.stdout, no_args.stderr)
+    worker = bin_dir / f"loadd.{platform.sysname}.{platform.machine}"
+    missing = run([dispatcher])
+    assert missing.returncode == 127 and str(worker) in missing.stderr, missing
+    worker.touch()
+    blocked = run([dispatcher])
+    assert blocked.returncode == 126 and str(worker) in blocked.stderr, blocked
+    executable(worker, """\
+printf '%s\\n' "$#"
+for argument do printf '<%s>\\n' "$argument"; done
+exit 9
+""")
+    env = {**FIXTURE_ENV, "PATH": str(bin_dir) + os.pathsep + FIXTURE_ENV["PATH"]}
+    dispatch = run(["loadd", "two words", ""], env=env)
+    assert (dispatch.returncode, dispatch.stdout, dispatch.stderr) == (9, "2\n<two words>\n<>\n", ""), dispatch
+    no_args = run(["loadd"], env=env)
+    assert (no_args.returncode, no_args.stdout, no_args.stderr) == (9, "0\n", ""), no_args
 
-    observed = {
-        "clearcase_same_view_splits_one_argument": True,
-        "architecture_wrapper_preserves_explicit_argument": True,
-        "architecture_wrapper_supplies_empty_argument_on_no_arguments": True,
+    executable(bin_dir / "uname", """\
+case "$1" in
+    -s) printf 'HP-UX\\n' ;;
+    -m) printf '%s\\n' "$FIXTURE_ARCH" ;;
+    *) exit 2 ;;
+esac
+""")
+    for architecture, selected in (("9000/800", "PA_RISC"), ("ia64", "ia64"), ("x86_64", "x86_64")):
+        expected = f"loadd.HP-UX.{selected}"
+        shutil.copy2(worker, bin_dir / expected)
+        result = run(["loadd"], env={**env, "FIXTURE_ARCH": architecture})
+        assert (result.returncode, result.stdout, result.stderr) == (9, "0\n", ""), result
+        (bin_dir / expected).unlink()
+
+    executable(bin_dir / "uname", "exit 2\n")
+    unknown = run(["loadd"], env=env)
+    assert unknown.returncode == 1 and "Cannot determine" in unknown.stderr, unknown
+
+    return {
+        "missing_and_non_executable_variants_are_diagnosed": True,
+        "loadd_alias_preserves_arguments_and_exit_status": True,
+        "loadd_alias_passes_zero_arguments_when_none_are_supplied": True,
+        "mock_hpux_dispatch_preserves_legacy_variant_mapping": True,
+        "platform_detection_failure_is_diagnosed": True,
         "tracked_load_monitor_for_this_platform": (ROOT / "dtm/bin" / f"loadd.{platform.sysname}.{platform.machine}").is_file(),
     }
-    return observed
 
 
 if __name__ == "__main__":
@@ -165,4 +253,5 @@ if __name__ == "__main__":
         print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
                           "host_cleanup": host_cleanup(folder),
                           "legacy_unit_launch": legacy_unit_launch(folder),
-                          "worker_launch": worker_launch(folder)}, indent=2))
+                          "clearcase_launch": clearcase_launch(folder),
+                          "load_daemon_launch": load_daemon_launch(folder)}, indent=2))
