@@ -59,6 +59,8 @@ Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guid
 
 The classic OpenCTI setup includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `python3 configure.py` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
 
+The [Classic shell audit closeout](doc/audits/classic-shell-audit.md#closeout-after-pr-97) lists retirement candidates and the hooks and launchers to verify in each deployment.
+
 Rebuild the documentation with Python 3 (standard library only):
 
     python3 doc/tools/build_docs.py

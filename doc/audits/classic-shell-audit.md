@@ -148,20 +148,53 @@ Comments that mention another script provide leads for site inventory. The exter
 
 [Ten isolated ARM64 checks](../../validation/classic-shell-audit/build-environment-arm64.json)
 
-## Triage the remaining inventory
+## Closeout after PR #97
 
-| Group | Count | Audit outcome and follow-up |
+The repository-backed audit is complete through merged revision `00b2dca3a6119b207290b2d42b929198bc1564ba`. It covers the 97 tracked `.sh` paths in the shell inventory and the extensionless or generated launch, build, comparison, collection, and replay recipes identified in the audit. The path list accounts for what ships in this checkout. A deployed Classic configuration can select additional entry points by name at runtime. B02 live verification belongs to the verification computer.
+
+The [path-by-path disposition](classic-shell-disposition.tsv) covers the exact tracked `.sh` set. The [original inventory](classic-shell-inventory.tsv) records interpreter declarations, syntax results, and static reference leads. The macOS and isolated Linux ARM64 rechecks each found 93 successful declared-shell syntax checks, three files without a shebang, and one Python entry point. Runtime evidence comes from the campaign and replay checks above.
+
+| Disposition | Paths | Meaning |
 | --- | ---: | --- |
-| Host and workspace cleanup, worker launch | 11 | The dTM deletion, legacy unit-launch, ClearCase argument, load-dispatch, Classic SSH wrapper, real-hardware recipe, and workspace hook fixes have isolated evidence. Site-specific campaign qualification remains open. |
-| Classic machine selection | 1 | Fixed and checked against the Perl status contract and isolated TCP replies. |
-| Classic web helpers | 3 | [Bucketize CGI](../../www/cgi-bin/bucketize.cgi) calls both failure filters, with [isolated native parity](../../validation/classic-native-actions/check.py). The [Classic add-test flow](../../bin/www/addtest.pl) assigns the old shell helper path but uses `CTI_lib::svn_checkin_files` for its check-ins. |
-| Released Python launcher | 1 | [H20 runner](../../validation/h20-pilot/run-cti-test.sh) uses Python. Retain its historical name while the H20 harness still requests that filename. |
-| Other Classic campaign hooks | 70 | The configured LNO diagnostic filter has isolated evidence. The inventory records leads for the remaining hooks. Confirm the options that select them before qualifying their dependencies and outputs. |
-| Suite-owned files | 6 | The Perf/ex1 local generator and the GSL histogram and bootstrap paths have isolated evidence. The GSL Siman shell driver is listed in `EXTRA_DIST`. The active Siman test target invokes the compiled test. The LNO sample recipe still needs a confirmed caller. |
-| Validation and retained fixtures | 5 | Keep deterministic inputs and recorded scripts with their fixtures. Evaluate changes through the validation or replay that consumes them. |
+| Site confirmation | 77 | The checkout supplies configurable entry points. Establish whether a deployed site selects each path before deciding its future. |
+| Retirement candidate | 2 | Repository review found no active runtime caller. The retirement notes below identify the final source and site checks. |
+| Retain for an in-tree caller | 11 | Keep the path with its Classic or bundled suite caller until that consumer switches. |
+| Retain for vendor distribution | 1 | Keep the shipped vendor file while the vendor source manifest includes it. |
+| Retain released entry point | 1 | Keep the Python runner's historical filename while the packaged runner contract uses it. |
+| Retain validation and replay fixtures | 5 | Keep inputs and captured recipes with their tests and historical evidence. |
 
-The inventory contains 76 named campaign `.sh` paths. Four have targeted verification and GSL’s vendored `ltmain.sh` was exercised by the full configured application test. Of the 71 remaining paths, 69 are optional hooks without a confirmed in-tree selection, the GSL Siman shell driver is distributed as a file, and the LNO sample has no confirmed caller. The inventory found zero remaining named campaign scripts with confirmed in-tree callers awaiting behavioral audit. Confirm which optional hooks sites enable before changing them. The generated recipe and extensionless paths identified by this audit have caller evidence in the verified batches above. Site-only configuration, external harnesses, and deployed worker behavior still require site qualification.
+### Retirement candidates
 
-Three files omit an interpreter declaration. They are [the Classic options comparator](../../Scripts/utils/options_test/mycompare.sh), [the vendored GSL libtool helper](../../cti_groups/Applications/gsl-1.14/Src/ltmain.sh), and [the LNO regression recipe](../../cti_groups/Regression/lno/Src/struct_split_regression.sh). Determine their invocation contract before choosing an interpreter or changing their content.
+| Path | Evidence and next removal step |
+| --- | --- |
+| [LNO `struct_split_regression.sh`](../../cti_groups/Regression/lno/Src/struct_split_regression.sh) | This non-executable sample contains only `echo hello`. The shipped regression source map selects compiler sources such as `.c`. The test's [options file](../../cti_groups/Regression/lno/Src/struct_split_regression.tmconfig) selects C compiler settings. In an isolated ARM64 copy, Classic discovered the same six case identities and source lists before and after omitting the sample, including `struct_split_regression.c`. Check site scripts for direct use of the sample before removing it from the source tree as a standalone change. |
+| [Classic `bin/www/checkin_files.sh`](../../bin/www/checkin_files.sh) | The only production source reference is an unused pathname in [`addtest.pl`](../../bin/www/addtest.pl). Source and master check-ins call `CTI_lib::svn_checkin_files`. The old wrapper implements ClearCase commands, so check ClearCase operator runbooks, timers, and direct calls before removal. When those consumers clear it, remove the stale assignment and update the [B13 presence assertion](../../validation/cutover-b11-b13/check.py). Preserve the supported SVN path and the separate Git enrollment workflow. |
 
-For each campaign cutover, record the caller, target OS and interpreter, dependencies, equivalent replacement, and rollback owner. Include extensionless launchers, sourced shell files, and generated recipes in that pass. The current inventory establishes syntax and reference evidence across all tracked `.sh` paths, with behavioral evidence for the selected high-priority fixtures. [Repeatable checks](../../validation/classic-shell-audit/README.md)
+The qualified native routes already retire the Classic launch and dashboard dependencies for their 87 local GCC cases. Use that qualification for those routes. The Classic LNO diagnostic filter still has a checked-in caller for `bug15158`, and the bundled application and performance scripts have their own caller contracts. [Local cutover evidence](../../validation/classic-cutover-closeout/README.md) · [LNO diagnostic settings](../../cti_groups/Regression/lno/Src/bug15158.tmconfig)
+
+### Scripts that need site confirmation
+
+| Consumer group | Paths | Where to check |
+| --- | ---: | --- |
+| External language harnesses | 27 | Check site-owned ABI, EDG, Modena, Perennial, Plum Hall, and RogueWave options and their external suites, build helpers, and library links. |
+| Unicomp | 13 | Check `SCRIPT_TEST_COLLECTION_HOOK`, `SCRIPT_TEST_INVOKER`, and comparison settings in deployed Unicomp units. Identical comparator bodies can still have different configured names. |
+| Profiling and application | 8 | Check CodeAdvisor, profile and cycle collection, and SPEC2004 application setup configurations. Verify tool paths and site baselines when an owner confirms use. |
+| Other filters and harnesses | 18 | Check generated code and Fortran harness hooks, simulator wrappers, diagnostic and output filters, and support utilities selected by site options. |
+| Options test examples | 3 | Check local scripted-test and comparator fixtures for the three `Scripts/utils/options_test` files together. `mycompare.sh` needs the calling interpreter documented if a site uses it. |
+| Workspace hooks | 4 | Inspect `POST_RUN_HOOKS` for cleanup, object removal, gzip, and the historical gzip alias. The audit verified their isolated behavior. |
+| Host and worker operators | 4 | Inspect host maintenance timers for `bin/CTItmpclean.sh`, site driver declarations for `legacyTmUnitDriver.sh`, SSH wrapper overrides for `dtm/bin/rsh.sh`, and pool tooling for `bin/ping_machines.sh`. |
+
+There are two straightforward compatibility-name migrations after sites identify the consumers. Point a confirmed gzip alias user at `gzipSomeFiles.sh`. Point a confirmed `ping_machines.sh` user at `python3 bin/get_load_info.py --select-workers -- HOST...` with the same host list and test the status handling. The inventory also found three byte-identical groups among the RogueWave link helpers and the Unicomp comparators. Treat shared implementation as an option and preserve configured names until the owning sites migrate them. [Alias and selector checks](../../validation/classic-shell-audit/README.md)
+
+### Paths to retain with their consumers
+
+- Classic dTM and scheduling still use the ClearCase launcher names and the `loadd` alias that reaches `osarch_exec.sh`. The checked-in performance options still select the real-hardware recipe. Confirm actual worker tools and transport before switching those site deployments. The isolated SSH, lock, and transfer results cover a mock worker. [dTM guide](../guide/distributed.md) · [Performance options](../../cti_perf/README.md)
+- Classic `bucketize.cgi` still invokes both AWK helpers. The native failure view has isolated parity for this workflow. Retire the helper paths with the Classic route only after the site validates its actual filters, grouped results, saved links, and rollback. [Classic caller](../../www/cgi-bin/bucketize.cgi) · [Native parity](../../validation/classic-native-actions/check.py)
+- Keep the five verified LNO, Perf/ex1, and GSL paths with those campaigns. HMMER's extensionless configure and test recipes belong with its bundled application workflow. The GSL Siman shell driver remains in `EXTRA_DIST` in both Automake files. Its normal test target runs the compiled `test`. Revisit the distributed driver with the vendor package or an explicit tarball compatibility decision. [GSL campaign checks](../../validation/classic-shell-audit/README.md#classic-gsl-campaign) · [Siman manifest](../../cti_groups/Applications/gsl-1.14/Src/siman/Makefile.am)
+- Keep the Python `run-cti-test.sh` name while the packaged runner and registry contract request it. Keep the recorded shell recipes and validation inputs with their evidence, including references to old paths in earlier captures. [Packaged entry wiring](../../cti/post_build.py) · [Runner contract](../../validation/h20-pilot/run-gemm.py)
+
+### Site handoff and rollback
+
+1. Start with the [disposition TSV](classic-shell-disposition.tsv). Check the deployed `.opt`, `tmconfig*`, schedule definitions, service and cron commands, symlink aliases, and external harness trees for each relevant basename and relative path. Inspect resolved hook settings as well as literal matches. For a prior failure, check whether the generated recipe needs the original path or a captured dependency.
+2. Record the site and campaign, exact caller, deployment and OS, interpreter, dependencies, owner, and decision. A confirmed caller can retain the script, delegate it to a site-owned harness, or move to a verified replacement. An unreachable site remains pending.
+3. Before retiring a used path, replay a representative failure and compare selected cases, commands, verdicts, baseline digests, and debugger access on isolated copies. Keep the previous deployment and its configuration so the owner can restore the original route and reopen existing evidence. For the two retirement candidates, preserve the last compatible revision and record the search for direct site consumers in the removal PR. [Campaign retirement ledger](../guide/legacy-migration-priorities.md#b13-campaign-retirement-ledger) · [Rollback rehearsal](../../validation/classic-cutover-closeout/README.md#cut-over-and-restore-one-campaign)

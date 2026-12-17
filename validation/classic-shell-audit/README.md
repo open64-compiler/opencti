@@ -580,3 +580,24 @@ linker paths, saved arguments, exact data-mode mappings, atomic environment
 publication, environment load errors, repeatable time limits, scratch allocation,
 and collection of a newline-bearing artifact and its symlink. Replays use copies.
 [ARM64 observations](build-environment-arm64.json)
+
+## Closeout inventory
+
+Run the syntax inventory commands [above](#classic-shell-audit-verification)
+from the reviewed checkout. Compare the tracked paths with the
+[path-by-path disposition](../../doc/audits/classic-shell-disposition.tsv).
+
+```sh
+lab=$(mktemp -d)
+git ls-files -- '*.sh' | LC_ALL=C sort > "$lab/tracked"
+tail -n +2 doc/audits/classic-shell-disposition.tsv | cut -f1 | LC_ALL=C sort > "$lab/disposition"
+diff -u "$lab/tracked" "$lab/disposition"
+```
+
+The retirement candidate check copied the shipped `Regression/lno` unit to a
+disposable ARM64 workspace and ran the Classic `collectTests` reader twice with
+the stock compiler extension map and all languages. Omitting
+`Src/struct_split_regression.sh` produced identical case-to-source mappings for
+all six cases. The old web check-in wrapper was evaluated by tracing the
+shipped Add tests code and the B13 fixture. Deployment checks use the
+[closeout handoff](../../doc/audits/classic-shell-audit.md#site-handoff-and-rollback).
