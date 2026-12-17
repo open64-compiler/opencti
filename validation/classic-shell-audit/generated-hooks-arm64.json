@@ -1,0 +1,16 @@
+{
+  "platform": "Linux/aarch64",
+  "arguments": "quoted shell and Perl hook paths through the Classic limiter",
+  "callers": [
+    "regression",
+    "application",
+    "script"
+  ],
+  "failed_hooks": {
+    "run": "ScriptInternalError",
+    "pre": "ScriptInternalError",
+    "compile": "ScriptInternalError",
+    "post": "ScriptInternalError"
+  },
+  "replay": "exact hook exits, retained diagnostics, and distinct LongHook and LongIterationHook timeouts"
+}
