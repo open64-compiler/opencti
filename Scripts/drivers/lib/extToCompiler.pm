@@ -35,72 +35,30 @@ use getEnvVar;
 use chopSrcExtension;
 use cti_error;
 
-# Subroutine: validSrcFileExtensions
-#
-# Usage: @ext_list = validSrcFileExtensions();
-#
-# Returns a list of recognized source file extensions for the
-# unit currently being processed. Example: ("c", "cc", "C", "f90").
-# 
-sub validSrcFileExtensions
-{
-  my $ext_setting = getRequiredEnvVar("EXT_TO_FE");
-  my @extlist = split / /, $ext_setting;
-  my @retlist = ();
-  my $entry;
-  for $entry (@extlist) {
-    if ($entry =~ /(\w+)\:(\w+)/) {
-      push @retlist, $1;
-    } {
-      error("bad entry $entry in EXT_TO_FE list");
-    }
+# Use the same validated map for discovery, compilation, and comparison.
+sub readMappings {
+  my @mappings;
+  for my $entry (split ' ', getRequiredEnvVar("EXT_TO_FE")) {
+    error("can't parse entry $entry in EXT_TO_FE list") unless $entry =~ /\A(\w+):(\w+)\z/;
+    push @mappings, [$1, $2];
   }
-  return @retlist;
+  return @mappings;
 }
 
-# Subroutine: extToCompiler
-#
-# Usage: $cc = extToCompiler($test_src_file);
-#
-# Determines which language front end to use for the specified
-# source file. For example, if called on "test.f90", we
-# would typically get a return of "F90". Note that this is
-# determined by the setting of the EXT_TO_FE control variable,
-# which is a test-level customizable option.
-#
-# Note that if the TEST_LANG env. variable is set we use this
-# instead of the suffix of the source file to determine what
-# to return.  Ony if TEST_LANG is unset or is the empty string
-# do we check the suffix of the file.  If TEST_LANG is not set
-# and we have not have a suffix or the suffix is set to something
-# not listed in EXT_TO_FE we return "".
-#
-sub extToCompiler
-{
-  my $srcfile = shift;
+sub validSrcFileExtensions {
+  return map { $_->[0] } readMappings();
+}
 
-  my $test_lang = getEnvVar("TEST_LANG");
-
-  my ($base, $ext) = splitSrcByExtension($srcfile);
-  if ($base eq "" || $ext eq "") {
-    return $test_lang;
-  }
-
-  my $ext_setting = getRequiredEnvVar("EXT_TO_FE");
-  my @extlist = split / /, $ext_setting;
-  my $entry;
-  for $entry (@extlist) {
-    if ($entry =~ /(\w+)\:(\w+)/) {
-      my $entry_ext = $1;
-      my $entry_comp = $2;
-      if ($ext eq $entry_ext) {
-	return $entry_comp;
-      }
-    } else {
-      error("bad entry $entry in EXT_TO_FE list");
+# Prefer a mapped source extension and use TEST_LANG for unmapped sources.
+sub extToCompiler {
+  my ($source) = @_;
+  my ($base, $extension) = splitSrcByExtension($source);
+  if (defined($extension) && length($base)) {
+    for my $mapping (readMappings()) {
+      return $mapping->[1] if $extension eq $mapping->[0];
     }
   }
-  return $test_lang;
+  return getEnvVar("TEST_LANG");
 }
 
 # Subroutine: srcfileExtensionsForLangType
@@ -121,12 +79,11 @@ sub extToCompiler
 # 
 sub srcfileExtensionsForLangType
 {
-  my $ext_setting = getRequiredEnvVar("EXT_TO_FE");
-  my @extlist = split / /, $ext_setting;
+  my @mappings = readMappings();
   my $langtype_setting = getRequiredEnvVar("LANG_TYPE");
-  my @ltlist = split / +/, $langtype_setting;
+  my @ltlist = split ' ', $langtype_setting;
 
-  verbose("srcfileExtensionsForLangType: EXT_TO_FE is $ext_setting, LANG_TYPE is $langtype_setting");
+  verbose("srcfileExtensionsForLangType: LANG_TYPE is $langtype_setting");
 
   my @felist = ();
   my $lt_elem;
@@ -150,27 +107,12 @@ sub srcfileExtensionsForLangType
     }
   }
 
-  my @retlist = ();
-  my $fe_elem;
-  for $fe_elem (@felist) {
-    my $ext_elem;
-    for $ext_elem (@extlist) {
-      if ($ext_elem =~ /(\w+)\:(\w+)/) {
-	my $e = $1;
-	my $fe = $2;
-	if ($fe eq $fe_elem) {
-	  push @retlist, $e;
-	}
-      } else {
-	error("can't parse entry $ext_elem in EXT_TO_FE list");
-      }
-    }
+  my @extensions;
+  for my $frontend (@felist) {
+    push @extensions, map { $_->[0] } grep { $_->[1] eq $frontend } @mappings;
   }
-
-  my $r = join @retlist, " ";
-  verbose("srcfileExtensionsForLangType: final return is $r");
-
-  return @retlist;
+  verbose("srcfileExtensionsForLangType: final return is " . join(" ", @extensions));
+  return @extensions;
 }
 
 1;

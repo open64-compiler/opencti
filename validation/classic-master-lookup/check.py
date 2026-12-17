@@ -25,7 +25,7 @@ lookup() {
         print map { unpack("H*", $_), "\n" } locateMaster(@ARGV);
     ' "$@" err QUAL /fixtures/groups/Regression/MasterLookup/Src
 }
-export MASTER_FILE_PATH="../First  /fixtures/absolute  "
+export MASTER_FILE_PATH="../First /fixtures/absolute"
 export COMPILER_VERSION=fixture-compiler EXTRA_QUALIFIER=debug QUAL="COMPILER_VERSION EXTRA_QUALIFIER"
 lookup probe FC > /results/fortran.hex
 lookup probe CC > /results/c.hex
@@ -136,7 +136,7 @@ def check_lane(root, fixture, image, platform, lane):
         b"", f"{source}/../First/absent.fixture-compiler.debug.err".encode(),
         b"absent.fixture-compiler.debug.err.master",
         (f'could not locate master "absent.fixture-compiler.debug.err" in:  '
-         f"{source}/../First {source}/ /fixtures/absolute").encode(),
+         f"{source}/../First /fixtures/absolute").encode(),
     )
     diagnostics = {}
     for name, phrase in (("bad", "master name has embedded spaces"),

@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&refineTestList);
+@EXPORT = qw(&refineTestList &filterTestList &canonicalSelectionPath);
 $VERSION = "1.00";
 
 use FindBin;
@@ -38,6 +38,15 @@ use cti_error;
 use invokeScript qw(readPythonOutput);
 
 my $PYTHON_REFINER = File::Spec->rel2abs(File::Spec->catfile(dirname(__FILE__), "refine_test_list.py"));
+
+# Unit, group, and qualified skip names are relative to CTI_GROUPS.
+sub canonicalSelectionPath {
+  my ($name) = @_;
+  return undef if $name =~ m{\A/};
+  my @parts = grep { length($_) && $_ ne "." } split m{/+}, $name;
+  return undef if !@parts || grep { $_ eq ".." } @parts;
+  return join "/", @parts;
+}
 
 # Private subroutine: apply_evar
 #
@@ -71,26 +80,17 @@ sub apply_evar {
     }
 
     # Older deployments and failed helpers retain the Classic selection.
-    my %h;
-    my @vlist = split /\s+/, $var_contents;
-    my $s;
-    for $s (@vlist) {
-      next if (! $s =~ /\S+/);
-      $h{$s} = 1;
-    }
-    my @pruned = ();
-    for $s (@test_list) {
-      # elements in skip list are assumed to be fully qualified
-      if ($mode eq "skip") {
-	if (! defined $h{"$unit/$s"}) {
-	  push @pruned, $s;
-	}
-      # elelements in test list are not fully qualified
-      } elsif ($mode eq "include") {
-	if (defined $h{"$s"}) {
-	  push @pruned, $s;
-	}
-      }
+    my @vlist = split ' ', $var_contents;
+    my @pruned;
+    if ($mode eq "skip") {
+      my %skip = map { $_ => 1 } grep { defined } map { canonicalSelectionPath($_) } @vlist;
+      @pruned = grep {
+        my $path = canonicalSelectionPath("$unit/$_");
+        !defined($path) || !$skip{$path}
+      } @test_list;
+    } else {
+      my %include = map { $_ => 1 } @vlist;
+      @pruned = grep { $include{$_} } @test_list;
     }
     my $tl = join " ", @pruned;
     verbose("after incorporating $var, test list is $tl");
@@ -99,30 +99,17 @@ sub apply_evar {
   return @test_list;
 }
 
-# Subroutine: refineTestList
-#
-# Usage: @new_test_list = refineTestList($unit, \@test_list);
-#
-# This helper routine refines the basic test list for a regression
-# or script unit via the TESTS and/or SKIP_SELECTIONS control variables.
-#
+# Both drivers use exact TESTS names and apply qualified skips last.
+sub filterTestList {
+  my ($unit, $tests) = @_;
+  my @included = apply_evar("TESTS", "include", $unit, $tests);
+  return apply_evar("SKIP_SELECTIONS", "skip", $unit, \@included);
+}
+
+# Script callers also want a warning when an unfiltered unit is empty.
 sub refineTestList {
-  my $this_unit = shift;
-  my $listref = shift;
-  my @test_list = @$listref;
-
-
-  #
-  # Apply first the TESTS environment variable override, then
-  # the SKIP_SELECTIONS override. SKIP_SELECTIONS takes precedence
-  # over TESTS.
-  #
-  my @test_list_1 = apply_evar("TESTS", "include", 
-			       $this_unit, \@test_list);
-
-  my @test_list_2 = apply_evar("SKIP_SELECTIONS", "skip", 
-				 $this_unit, \@test_list_1);
-  @test_list = @test_list_2;
+  my ($unit, $tests) = @_;
+  my @test_list = filterTestList($unit, $tests);
 
   # 
   # If test list is empty, something is probably wrong-- issue a

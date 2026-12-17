@@ -1,0 +1,13 @@
+{
+  "bounded_hierarchy": "stopped a symlink loop and invalid relative selections and retained the reason for a campaign with no units",
+  "case_filters": "kept regression and script enumeration in sync with exact TESTS and canonical qualified skips, including the Perl fallback",
+  "child_overrides": "used whitespace-delimited literal group overrides, kept neighboring scopes separate, and honored an empty override",
+  "compiler_map": "used a tab-delimited C/C++ mapping for real GCC discovery and compilation and rejected partial mapping tokens",
+  "master_paths": "kept ordered master search literal, skipped empty fields, and replayed comparison in a copy with the original master intact",
+  "platform": "Linux/aarch64",
+  "qualifier_fields": "resolved tab-separated diagnostic qualifiers and kept the Fortran compiler-version exception in both lookup paths",
+  "repeated_units": "allocated one ID and ran each case once when group and explicit unit selections overlapped",
+  "root_selection": "expanded a padded .all. selection and tab-delimited nested CHILDREN in Classic order",
+  "skipped_groups": "pruned the selected subgroup and its explicitly named descendant without skipping a neighboring group",
+  "source_kind": "ignored directories with source and list suffixes while compiling a valid symlinked source"
+}

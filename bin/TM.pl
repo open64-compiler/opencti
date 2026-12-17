@@ -418,6 +418,9 @@ sub runTM
    if ($unitCount == 0) {
       print "No unit selected. Please check setting to SELECTIONS\n";
       writeErrLog("No unit selected. Please check setting to SELECTIONS\n");
+      $ENV{'CTI_TOTAL_TESTS'} = 0;
+      setUnitList([]);
+      generateLog(0);
       return;
    }
    setUnitList(\@unitList);

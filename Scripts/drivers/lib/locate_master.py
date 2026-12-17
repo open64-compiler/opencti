@@ -4,24 +4,18 @@ import os
 import sys
 
 
-def fields(value):
-    # Perl's split / / keeps leading and internal empty fields.
-    value = value.rstrip(b" ")
-    return value.split(b" ") if value else ()
-
-
 def locate(test, driver, tag, qualifier, source_dir, environment):
     setting = environment.get(qualifier, b"")
     values = (
         environment.get(key, b"")
-        for key in fields(setting)
+        for key in setting.split()
         if key != b"COMPILER_VERSION" or driver != b"FC"
     )
     name = b".".join([test, *(value for value in values if value), tag])
     if any(byte in b" \t\n\r\v\f" for byte in name):
         raise ValueError("master name contains whitespace")
 
-    directories = fields(environment.get(b"MASTER_FILE_PATH", b""))
+    directories = environment.get(b"MASTER_FILE_PATH", b"").split()
     if not directories:
         raise ValueError("no master search path")
     search = [part if part.startswith(b"/") else source_dir + b"/" + part for part in directories]

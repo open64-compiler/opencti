@@ -30,9 +30,11 @@ An unqualified `-x OPT_LEVEL=2` wins at the run level, but a unit's `tmconfig` c
 
 `CTI_GROUPS` is the root containing `Regression`, `Applications`, and `Perf`. `SELECTIONS` contains whitespace-separated relative group/unit paths. A directory with `Src/` is a unit. Other directories expand only through their `CHILDREN` configuration; simply creating a subdirectory does not enroll it in a group run.
 
-The root `.all.` selection reads root `CHILDREN`, which is absent from this distribution. Use explicit groups. `SKIP_SELECTIONS` can exclude fully qualified groups, units, or regression tests. `TESTS` narrows regression tests by exact unqualified name.
+The root `.all.` selection reads root `CHILDREN`, which is absent from this distribution. Use explicit groups. Classic accepts whitespace between selections and children. Overlapping groups and units schedule each unit once. Relative selections accept `./` and repeated or trailing slashes. The summary records an invalid selection, group cycle, or empty campaign.
 
-[collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) discovers sources using `LANG_TYPE` and `EXT_TO_FE`, plus explicit `.list` and `tmconfig.list` definitions. List-defined tests can be included regardless of the normal language filter. Explicit cases keep their declared source order. Multiple cases can share a support file, and a case can use one of its own source filenames as its name. Only automatically discovered standalone entries for those support files are removed.
+`SKIP_SELECTIONS` excludes fully qualified groups, units, or cases. Excluding a group also excludes a descendant selected separately. `TESTS` narrows regression and script cases by exact unqualified name. The qualified skip takes precedence. For a scoped `CHILDREN` override, replace the path separators with underscores and keep the group name's punctuation.
+
+[collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) discovers regular sources and lists, including symlinks to files. `LANG_TYPE` and `EXT_TO_FE` accept whitespace-separated entries. The `EXT_TO_FE` mapping uses complete `extension:frontend` entries for both discovery and compile dispatch. Explicit `.list` and `tmconfig.list` definitions can select cases independently of the language filter. Explicit cases keep their declared source order. Multiple cases can share a support file, and a case can use one of its own source filenames as its name. Only automatically discovered standalone entries for those support files are removed.
 
 ## Hierarchical customization
 
@@ -70,7 +72,7 @@ The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, usin
 | `CT_NEG`, `RUN_TESTS_NEG` | Expect compile or execution failure; both default false |
 | `CT_DIFF_TESTING`, `CT_DIFF` | Global compiler-output comparison gate and per-test request; true and false respectively |
 | `OUTPUT_COMPARE` | Compare runtime output; default true |
-| `MASTER_FILE_PATH` | Search locations for masters, relative to the unit source directory unless absolute |
+| `MASTER_FILE_PATH` | Ordered, whitespace-separated search locations for masters. Relative locations resolve from the unit source directory |
 | `TIME_LIMIT` | Per-process phase limit in minutes; defaults to 40, with group overrides |
 | `CLEAN` | Driver cleanup control; default true; top-level `run` still replaces the work tree |
 | `UNIT_DRIVER` | Selected by groups/units; global default `/bin/false` |
@@ -81,6 +83,8 @@ The [FT11 capture](phase0-ft11-results.md) exposes a `RUN_TESTS_NEG=true` limita
 The [generated catalog](reference.md) contains the complete declared test-level names and result types. Its descriptions are copied from the configuration metadata and can contain historical language. The configuration files remain authoritative for declared keys; driver code determines actual behavior.
 
 `conf/SavedOptions.conf` adds environment names captured for reproduction. Test-level customizable options are also saved, except entries explicitly excluded by `conf/UnsavedOptions.conf`.
+
+Whitespace separates baseline qualifier names and master search locations. Repeated delimiters add no search locations. Fortran master names omit the `COMPILER_VERSION` qualifier.
 
 ## Classic campaign paths and post-processing
 
