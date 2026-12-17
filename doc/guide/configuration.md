@@ -92,6 +92,12 @@ Set `PRE_RUN_HOOKS`, `POST_RUN_HOOKS`, or `APPLICATION_SETUP_HOOKS` to an ordere
 
 The campaign log identifies the hook and reports an explicit exit, a terminating signal, or an unavailable executable. On scratch workers, Classic returns the hook reports and warning messages to the saved campaign directory.
 
+## Classic driver workspace retention
+
+Classic regression and file-based script drivers move retained case files into the saved unit directory. This includes short dotfiles and symlinks. If a filename is already present, Classic keeps the earlier file in place, retains the new entry under a `.cti-relocate.*` directory, and reports its location in the campaign log. Matching symlinks can share the entry in the unit directory. Directory-based script cases retain their own directories.
+
+With `CLEAN=true`, passing cases can be removed after their verdicts are recorded. Application cleanup uses the exact application workspace path. Failed cases retain their evidence.
+
 ## Classic workspace cleanup and compression
 
 Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.

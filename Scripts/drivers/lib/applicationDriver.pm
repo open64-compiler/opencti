@@ -413,8 +413,8 @@ APPLICATION_RUN_HOOK
   #
   if (envVarIsTrue("CLEAN") && $successful_test) { # clean up
       chdir "/tmp" or error("can't change dir to /tmp during clean step");
-      ! system("/bin/rm -rf $Unit_work_dir") or
-        warning("could not remove $Unit_work_dir during clean step, $!");
+      system { "/bin/rm" } "/bin/rm", "-rf", $Unit_work_dir;
+      warning("could not remove $Unit_work_dir during clean step (status $?)") if $?;
   }
 
   unCustomizeOptions(\%save_env);

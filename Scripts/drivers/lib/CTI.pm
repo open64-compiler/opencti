@@ -23,6 +23,7 @@ package CTI;
 
 use File::Find;
 use File::Path;
+use File::Temp qw(tempdir);
 
 #-----------------------------------------------------------------------
 sub treelink # recursive symbolic link for all files in s_dir to t_dir
@@ -43,9 +44,45 @@ sub treelink # recursive symbolic link for all files in s_dir to t_dir
 }
 #-----------------------------------------------------------------------
 
+# Make the working name available for an artifact with that same name.
+# Move entries by name, keeping any that could not be published in staging.
+sub relocateWorkspace {
+  my ($workspace) = @_;
+  return "cannot relocate $workspace: expected a working directory"
+    unless -d $workspace && ! -l $workspace;
+  opendir(my $entries, $workspace) or return "cannot read $workspace: $!";
+  my @names = sort grep { $_ ne "." && $_ ne ".." } readdir($entries);
+  closedir($entries);
 
+  my $staging = eval { tempdir(".cti-relocate.XXXXXX", DIR => ".") };
+  return "cannot stage $workspace: $@" unless defined $staging;
 
+  my $from = "$staging/workspace";
+  if (! rename($workspace, $from)) {
+    my $message = "cannot stage $workspace: $!";
+    rmdir($staging);
+    return $message;
+  }
 
+  my @warnings;
+  for my $name (@names) {
+    my $source = "$from/$name";
+    my $destination = "./$name";
+    if (-l $source && -l $destination && readlink($source) eq readlink($destination)) {
+      unlink($source) or push @warnings, "cannot remove duplicate link $source: $!";
+    } elsif (-e $destination || -l $destination) {
+      push @warnings, "cannot relocate $name from $workspace: destination exists; retained at $source";
+    } elsif (! rename($source, $destination)) {
+      push @warnings, "cannot relocate $name from $workspace: $!; retained at $source";
+    }
+  }
+  if (! @warnings) {
+    if (! rmdir($from) || ! rmdir($staging)) {
+      push @warnings, "cannot remove relocation staging directory $staging: $!";
+    }
+  }
+  return @warnings;
+}
 
 1;
 

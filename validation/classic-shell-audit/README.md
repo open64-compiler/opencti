@@ -428,3 +428,20 @@ and a real child signal in the same unit. A later analysis hook still
 runs. One pass and one output mismatch remain visible in the Classic
 log, and a copied workspace replays the failed case's runtime output.
 [ARM64 observations](immediate-hooks-arm64.json)
+
+## Classic driver workspace finalization
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+with `-B /src/validation/classic-shell-audit/workspace_finalization.py --classic-home /opt/cti`
+as the final arguments.
+
+The fixture runs Classic TM with a failing regression case and a
+file-based script case. It checks that short dotfiles, literal filenames,
+and symlinks survive scratch collection. A previous workspace, an older
+report, and a conflicting directory survive the regression case's
+relocation. The new conflicting entries stay in staging, and the
+campaign log gives their paths. The fixture replays output from a copied
+failure, checks that `CLEAN=true` removes a passing regression case, and
+uses a work root named `saved[1]` to verify that application cleanup
+preserves the matching sibling workspace in `saved1`.
+[ARM64 observations](workspace-finalization-arm64.json)

@@ -35,6 +35,7 @@ use FindBin;
 use File::Path;
 
 use lib "$FindBin::Bin/lib";
+use CTI;
 use chopSrcExtension;
 use collectTests;
 use cti_error;
@@ -1319,23 +1320,11 @@ sub processTest {
       next unless defined($existing) && $existing eq "../$target";
       unlink($path) && symlink($target, $path) or error("can't relocate auxiliary symlink for $name: $!");
     }
-    #
-    # Relocate everything in test dir to the parent.  Lots 
-    # of non-portable stuff here (e.g. not portable to VMS).
-    #
-    rename "./$testbase", "./.$testbase" ||
-	error("rename ./$testbase ./.$testbase failed");
-    # system("${tooldir}/mv -f ./.$testbase/* ./.$testbase/.??* . 2> /dev/null");
-    my $out = qx(${tooldir}/mv -f ./.$testbase/* ./.$testbase/.??* . 2>&1);
-    verbose("regressionDriver.pm: ${tooldir}/mv -f ./.$testbase/* ./.$testbase/.??* . 2> /dev/null, out=$out, $!");
-    rmdir "./.$testbase" || verbose("regressionDriver.pm: rmdir ./.$testbase , $!");
+    warning($_) for CTI::relocateWorkspace("./$testbase");
   } else {
-    # 
-    # Delete the entire subdir.
-    #
-    #system("${tooldir}/rm -rf ./$testbase");
-    my $out = qx(${tooldir}/rm -rf ./$testbase 2>&1);
-    verbose("regressionDriver.pm: ${tooldir}/rm -rf ./$testbase;\n result=$out");
+    my $rm = "$tooldir/rm";
+    system { $rm } $rm, "-rf", "./$testbase";
+    warning("could not remove test workspace ./$testbase (status $?)") if $?;
   }
 
   trace("completed test $this_unit/$test; result=$res");
