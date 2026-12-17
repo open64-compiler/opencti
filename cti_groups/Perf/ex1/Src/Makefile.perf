@@ -3,9 +3,13 @@
 # for PCX-U Ultra-lite suite
 #
 MACHID = hp
+SPECIN ?= ref
+SPECOUT ?= $(SPECIN)
+export SPECIN SPECOUT SIMULATOR
+.PHONY: validate all compile run check-run-workspace clean clobber
 
-validate all: run 
-	/bin/true
+validate all: run
+	@:
 
 compile:
 	$(MAKE) "MACHID=${MACHID}" \
@@ -28,9 +32,35 @@ compile:
 # for variables relating to running (ex: USE_SIMULATORS). This target will
 # perform both run and compare.
 #
-run: compile
-	if (test ! -f ./run.${SPECIN}.sh) then ./bin/run_utils/gen_spec_run_script.sh > run.${SPECIN}.sh ; /bin/chmod 0777 run.${SPECIN}.sh ; fi
-	./run.${SPECIN}.sh
+check-run-workspace:
+	@set -e; \
+	for dataset in "$$SPECIN" "$$SPECOUT"; do \
+	  case "$$dataset" in test|train|ref) ;; \
+	    *) printf 'Invalid input or output dataset: %s\n' "$$dataset" >&2; exit 1 ;; \
+	  esac; \
+	done; \
+	if [ -e ./run ] || [ -L ./run ]; then \
+	  printf 'Use a fresh workspace to keep the existing run directory\n' >&2; exit 1; \
+	fi; \
+	if [ -L ./compare.results ] || { [ -e ./compare.results ] && { [ ! -f ./compare.results ] || [ -s ./compare.results ]; }; }; then \
+	  printf 'Use a fresh workspace to keep the existing comparison evidence\n' >&2; exit 1; \
+	fi
+
+run: check-run-workspace
+	$(MAKE) -f Makefile.perf compile
+	@set -e; \
+	recipe=./run.$$SPECIN; \
+	if [ "$$SPECIN" != "$$SPECOUT" ]; then recipe="$$recipe.$$SPECOUT"; fi; \
+	recipe="$$recipe.sh"; \
+	if [ -L "$$recipe" ]; then printf 'Linked run recipe: %s\n' "$$recipe" >&2; exit 1; fi; \
+	if [ ! -f "$$recipe" ]; then \
+	  temporary=$$(mktemp ./.run-recipe.XXXXXX); \
+	  trap 'rm -f "$$temporary"' 0; \
+	  ./bin/run_utils/gen_spec_run_script.sh > "$$temporary"; \
+	  chmod +rx "$$temporary"; \
+	  ln "$$temporary" "$$recipe"; \
+	fi; \
+	"$$recipe"
 clean:
 	$(MAKE) clean
 

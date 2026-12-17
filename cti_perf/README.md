@@ -18,12 +18,24 @@ the performance site.
 
 ## Local correctness control
 
-I built the checked-in **ex1.cc** with Apple Clang through **c++ -O2** in
-a temporary directory and ran it once against each of the checked-in
-**test**, **train**, and **ref** inputs. Each output matched its master
-byte-for-byte. This checks the sample computation and output oracle.
-Performance parity requires the configured worker, compiler, scheduler,
-and measurement policy.
+The shipped `Perf/ex1` unit selects `Makefile.perf`. Its local `validate`
+target builds `ex1.cc` and saves a replayable shell recipe for the
+selected input and output datasets. Set `UNITSRCPATH` to the absolute
+path of the unit's `Src` directory. `SPECIN` defaults to `ref`, and
+`SPECOUT` defaults to the input selection. A separate output selection
+uses its own master and its own saved recipe.
+
+Run validation in a fresh work directory. A pass creates an empty
+`compare.results` file. An output difference produces a nonempty
+marker. An execution or infrastructure error returns a nonzero status
+and preserves the output already written to `run/`. A saved recipe
+can be executed in a fresh setup with the compiled benchmark, inputs,
+and comparison helpers available.
+
+The isolated check builds the sample and compares the checked-in
+**test**, **train**, and **ref** outputs byte for byte on macOS and
+Linux ARM64. Performance qualification requires the configured worker,
+compiler, scheduler, and measurement policy. [Repeatable local check](../validation/classic-shell-audit/README.md#classic-campaign-callers)
 
 ## Evidence needed for a native performance route
 

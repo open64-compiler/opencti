@@ -1,0 +1,19 @@
+{
+  "platform": "Linux/aarch64",
+  "lno_filter": {
+    "matching_notice": "pass",
+    "missing_notice": "DiffCcLdMsg",
+    "missing_raw_diagnostic": "FilterInternalError"
+  },
+  "perf_ex1": {
+    "test": "matches tracked output",
+    "train": "matches tracked output",
+    "ref": "matches tracked output",
+    "different_output_dataset": "mismatch marker",
+    "benchmark_failure": "failed and kept run evidence across attempted reuse",
+    "linked_workspace": "failed and kept the existing link and evidence",
+    "missing_master": "failed and kept output",
+    "generation_failure": "failed without publishing a partial recipe"
+  },
+  "perf_ex1_classic_driver": "SuccessExec"
+}

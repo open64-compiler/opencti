@@ -27,6 +27,15 @@ The [runtime characterization](../../validation/classic-shell-audit/arm64-result
 
 The Classic scheduler already invokes [scoped scratch cleanup](../../dtm/bin/cleanup_workdirs.py), and its unit launcher calls the [Python dTM task wrapper](../../dtm/bin/dtm_runUTM.py). Native database retention and the compiler baseline protection contract belong to the results store. Saved debugging sessions intentionally use [an interactive Bash recipe](../../tools/cti_session/interactive.bash).
 
+## Campaign scripts with confirmed callers
+
+| Caller | Verified contract |
+| --- | --- |
+| [LNO bug15158 options](../../cti_groups/Regression/lno/Src/bug15158.tmconfig) select the [vectorization filter](../../Scripts/utils/zinRegression15158.sh) through `ERROR_FILTERS` | The generated Classic comparison retains the raw compiler diagnostic. A matching vectorization notice passes against the checked-in master. An empty filtered stream reaches comparison and records `DiffCcLdMsg`. A missing input still records `FilterInternalError`. The fixture supplies diagnostic text to the real comparator. |
+| [Perf/ex1 Makefile](../../cti_groups/Perf/ex1/Src/Makefile.perf) calls the [local recipe generator](../../cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh) | The local caller builds the checked-in sample and runs `test`, `train`, and `ref` against their tracked masters. It publishes complete recipes and preserves output after execution or comparison errors. The generator quotes source paths, honors the independent `SPECOUT` selection, and refuses an existing run directory. [Local correctness check](../../cti_perf/README.md#local-correctness-control) |
+
+Comments that mention another script provide leads for site inventory. The external Modena and Plum Hall harnesses and the EDG negative-test scripts still need caller and fixture confirmation. [Isolated campaign checks](../../validation/classic-shell-audit/README.md#classic-campaign-callers)
+
 ## Triage the remaining inventory
 
 | Group | Count | Audit outcome and follow-up |
@@ -35,8 +44,8 @@ The Classic scheduler already invokes [scoped scratch cleanup](../../dtm/bin/cle
 | Classic machine selection | 1 | Fixed and checked against the Perl status contract and isolated TCP replies. |
 | Classic web helpers | 3 | [Classic add-test flow](../../bin/www/addtest.pl) calls the check-in helper, and [bucketize CGI](../../www/cgi-bin/bucketize.cgi) calls both failure filters. Keep deployment behavior until each owner verifies the React or Python replacement, especially the repository writes in the check-in helper. |
 | Released Python launcher | 1 | [H20 runner](../../validation/h20-pilot/run-cti-test.sh) uses Python. Retain its historical name while the H20 harness still requests that filename. |
-| Other Classic campaign hooks | 70 | The inventory traces available call sites and highlights hooks with no tracked references. Prioritize hooks selected by shipped options or by live campaigns. Test their dependencies and retained outputs before moving or retiring them. |
-| Suite-owned files | 6 | Includes vendored GSL tooling, a performance helper, and a regression recipe. Keep suite-input contracts with their owning campaign. Qualify changes using the suite and its baseline. |
+| Other Classic campaign hooks | 70 | The configured LNO diagnostic filter has isolated evidence. The inventory records leads for the remaining hooks. Confirm the options that select them before qualifying their dependencies and outputs. |
+| Suite-owned files | 6 | The Perf/ex1 local generator has isolated evidence. The remaining paths include vendored GSL tooling and an LNO sample recipe that still need caller and runtime qualification. |
 | Validation and retained fixtures | 5 | Keep deterministic inputs and recorded scripts with their fixtures. Evaluate changes through the validation or replay that consumes them. |
 
 Three files omit an interpreter declaration. They are [the Classic options comparator](../../Scripts/utils/options_test/mycompare.sh), [the vendored GSL libtool helper](../../cti_groups/Applications/gsl-1.14/Src/ltmain.sh), and [the LNO regression recipe](../../cti_groups/Regression/lno/Src/struct_split_regression.sh). Determine their invocation contract before choosing an interpreter or changing their content.
