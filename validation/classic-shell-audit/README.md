@@ -83,3 +83,20 @@ as the Python entry point arguments to also verify the reference case
 through the configured Classic application driver. The driver checks
 cover input-only overrides for both `test` and `train` and explicit
 overrides that intentionally select the other dataset's master. [ARM64 observations](campaign-scripts-arm64.json) · [macOS observations](campaign-scripts-macos.json)
+
+## Classic GSL campaign
+
+Run `python3 -B validation/classic-shell-audit/gsl_scripts.py` for the
+disposable shell fixtures. They verify the documented bootstrap tool
+order and check that the histogram test retains input, expected output,
+raw stdout, and stderr after a failure. An output match accompanied by
+exit status `7` or `77` is a failed test. The fixtures also check CRLF
+normalization, earlier evidence preservation, and the canonical Linux
+ARM64 and x86-64 build names.
+
+Run the same script with `--campaign` in offline ARM64 Docker to build
+a copied GSL tree through `Makefile.CTI` with shared libraries disabled.
+The check runs the full bundled `make check` suite, verifies the empty
+Classic comparison marker, and then exercises the configured Automake
+histogram target with a program that prints the expected output and
+exits with status `7`. [ARM64 observations](gsl-scripts-arm64.json) · [macOS observations](gsl-scripts-macos.json)
