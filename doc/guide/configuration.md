@@ -88,11 +88,11 @@ Whitespace separates baseline qualifier names and master search locations. Repea
 
 ## Classic comparison and saved replay
 
-`ERROR_FILTERS` and `OUTPUT_FILTERS` list filters in execution order. Quote a path that contains spaces or shell punctuation. Relative filter and comparator names resolve under `Scripts/utils`. Absolute paths select the named executable.
+`ERROR_FILTERS` and `OUTPUT_FILTERS` list filters in execution order. Quote paths that contain spaces. Existing unquoted literal names, including apostrophes, can be used alongside quoted paths. Relative filter and comparator names resolve under `Scripts/utils`. Absolute paths select the named executable.
 
-Run a saved `.compare-err.sh` or `.compare-out.sh` in a writable copy of the test directory. Pass an alternate diagnostic or output file as the first argument, for example `./case.compare-out.sh "/path/to/new output.out"`. The script prints the replay directory. Read its `<test>.result` and comparison artifacts there. The saved campaign result and the supplied input keep their original contents.
+Run a saved `.compare-err.sh` or `.compare-out.sh` in a writable copy of the test directory. Pass an alternate diagnostic or output file as the first argument, for example `./case.compare-out.sh "/path/to/new output.out"`. The script prints the replay directory. Read its `<test>.result` and comparison artifacts there. Stock comparators use the replay's private inputs and master. Site comparators run in the replay's `workspace/` directory, with copies of saved files and in-tree directory dependencies. Their relative reports and edits stay in that workspace.
 
-A failed filter keeps the original output, the raw capture, and the partial filter output. A missing master records `NoMasterErr` or `NoMasterOut`. A comparator can exit successfully with no stdout for a match or with a single Classic verdict tag for a difference. Tool failures and malformed replies retain diagnostics and report `CompareInternalError`. Previously generated recipes retain the behavior of the version that created them.
+Each filter reads a disposable input copy. A failed filter keeps the original output, raw capture, earlier stages, and partial filter output. A missing master records `NoMasterErr` or `NoMasterOut`. A comparator can exit successfully with no stdout for a match or with a single Classic verdict tag for a difference. Tool failures and malformed replies retain diagnostics and report `CompareInternalError`. Previously generated recipes retain the behavior of the version that created them.
 
 ## Classic campaign paths and post-processing
 

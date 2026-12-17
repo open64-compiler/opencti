@@ -84,13 +84,11 @@ sub locateCompareScript {
 # Relative names resolve under Scripts/utils. Absolute paths remain literal.
 #
 sub locateFilter {
-  my $script_name = shift;
-
+  my ($script_name, $probe) = @_;
   my $script_path = File::Spec->file_name_is_absolute($script_name)
                   ? $script_name : "$Utils_Dir/$script_name";
-  if (-f $script_path && -x $script_path) {
-    return $script_path;
-  }
+  return $script_path if -f $script_path && -x $script_path;
+  return undef if $probe;
   error("locateFilter: can't access/execute $script_path");
 }
 

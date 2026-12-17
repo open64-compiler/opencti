@@ -49,6 +49,29 @@ sub comparisonCommand {
   return join " ", map { shell_literal($_) } (getScriptInterpList($path), $path);
 }
 
+# Keep existing whitespace-delimited names literal. Quoted words are
+# parsed separately so a legacy apostrophe in one name cannot absorb another.
+sub comparisonFilters {
+  my ($setting, $variable) = @_;
+  my @filters;
+  while ($setting =~ /\S/) {
+    $setting =~ s/\A\s+//;
+    my ($literal) = $setting =~ /\A(\S+)/;
+    if (locateFilter($literal, 1)) {
+      push @filters, $literal;
+      substr($setting, 0, length($literal), "");
+      next;
+    }
+
+    my ($word) = $setting =~ /\A((?:[^\s"'\\]++|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)(?=\s|\z)/s;
+    my ($filter) = defined($word) ? parse_line('\s+', 0, $word) : ();
+    error("invalid filter path in $variable: $setting") unless defined($filter) && length($filter);
+    push @filters, $filter;
+    substr($setting, 0, length($word), "");
+  }
+  return @filters;
+}
+
 sub emitFilterCode
 {
   my ($fh, $test, $tag, @filters) = @_;
@@ -70,9 +93,18 @@ PRESERVE_RAW
     my $staged = '"$compare_dir/filter.' . $count . '"';
     print $fh 'filter_output="$compare_prefix"', $out, "\n";
     print $fh 'case "$filter_output" in -*) filter_output=./$filter_output ;; esac', "\n";
-    print $fh "if [ -L \"\$filter_output\" ] || [ -d \"\$filter_output\" ] || ! $command \"\$filter_input\" > $staged; then\n";
+    print $fh "filter_dir=\"\$compare_dir/input.$count\"\n";
+    print $fh <<'FILTER_COPY';
+filter_copy="$filter_dir/${filter_input##*/}"
+if [ -L "$filter_output" ] || [ -d "$filter_output" ] ||
+        ! mkdir "$filter_dir" || ! cp "$filter_input" "$filter_copy" || ! chmod u+w "$filter_copy"; then
+    compare_failure "Cannot stage filter input $filter_input" FilterInternalError
+fi
+FILTER_COPY
+    print $fh "if ! $command \"\$filter_copy\" > $staged; then\n";
     print $fh "    compare_failure ", shell_literal("Filter failed: $filter"), " FilterInternalError\n";
     print $fh "fi\n";
+    print $fh 'rm -f "$filter_copy" && rmdir "$filter_dir"', "\n";
     my $destination = $count == @filters ? '"$FILE"' : '"$filter_output"';
     print $fh "if ! publish_compare_file $staged $destination; then\n";
     print $fh "    compare_failure 'Cannot publish filtered comparison output' FilterInternalError\n";
@@ -204,11 +236,7 @@ COMPARE_SETUP
   print SCRIPT "FILE=", shell_literal($new_file), "\n";
   print SCRIPT "MISSING_MASTER=", shell_literal($nomaster_tag), "\n";
   print SCRIPT "EXPECTED_MASTER=", shell_literal($emaster), "\n";
-  my $filter_settings = getEnvVar($filt_var);
-  my @filters = parse_line('\s+', 0, $filter_settings);
-  error("invalid filter paths in $filt_var: $filter_settings")
-    if $filter_settings =~ /\S/ && !grep { defined($_) && length($_) } @filters;
-  @filters = grep { defined($_) && length($_) } @filters;
+  my @filters = comparisonFilters(getEnvVar($filt_var), $filt_var);
   my $missing_file = @filters ? "FilterInternalError" : "CompareInternalError";
   print SCRIPT "MISSING_INPUT=$missing_file\n";
   print SCRIPT <<'COMPARE_INPUT';
@@ -234,9 +262,40 @@ COMPARE_INPUT
   # Exit 0 plus a single verdict tag is the Classic difference convention.
   my $csname = getEnvVar($cscript_var);
   error("compare script not specified (no setting for $cscript_var)") if $csname eq "";
-  my $command = comparisonCommand(locateCompareScript($csname));
+  my $path = locateCompareScript($csname);
+  my $command = comparisonCommand($path);
   my $case = shell_literal($testname);
-  print SCRIPT "if ! $command $case \"\$FILE\" \"\$MASTER\" > \"\$compare_dir/comparator.stdout\"; then\n";
+  my $stock = getRequiredEnvVar("CTI_HOME") . "/Scripts/utils";
+  print SCRIPT <<'COMPARE_REPLAY';
+compare_cwd=.
+compare_file="$FILE"
+compare_master="$MASTER"
+if [ -n "$compare_prefix" ]; then
+    compare_cwd="$compare_dir"
+    compare_file="${FILE#"$compare_prefix"}"
+COMPARE_REPLAY
+
+  # Site comparators can consume other files in their working directory.
+  # The two stock wrappers only read the supplied output and master.
+  if ($path ne "$stock/outDiff.pl" && $path ne "$stock/errDiff.pl") {
+    my $perl = shell_literal(getEnvVar("CTI_PERL") || $^X);
+    my $stager = shell_literal("$stock/stageCompareWorkspace.pl");
+    print SCRIPT "    compare_cwd=\"\$compare_dir/workspace\"\n";
+    print SCRIPT "    if ! $perl $stager . \"\$compare_cwd\" || ! cp \"\$FILE\" \"\$compare_cwd/\$compare_file\"; then\n";
+    print SCRIPT "        compare_failure 'Cannot prepare private comparator workspace' CompareInternalError\n";
+    print SCRIPT "    fi\n";
+  }
+
+  print SCRIPT <<'COMPARE_MASTER';
+    if [ "$MASTER" != /dev/null ]; then
+        compare_master="./${MASTER##*/}"
+        if ! cp "$MASTER" "$compare_cwd/$compare_master"; then
+            compare_failure "Cannot copy comparison master $MASTER" CompareInternalError
+        fi
+    fi
+fi
+COMPARE_MASTER
+  print SCRIPT "if ! (cd \"\$compare_cwd\" && $command $case \"\$compare_file\" \"\$compare_master\") > \"\$compare_dir/comparator.stdout\"; then\n";
   print SCRIPT <<'COMPARE_RESULT';
     compare_failure 'Comparison script failed' CompareInternalError
 fi

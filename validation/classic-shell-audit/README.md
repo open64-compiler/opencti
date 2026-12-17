@@ -205,10 +205,11 @@ Use the [Classic comparison replay container setup](#classic-comparison-replay)
 with `-B /src/validation/classic-shell-audit/comparison_evidence.py --classic-home /opt/cti`
 as the final arguments.
 
-The twenty checks use live GCC and scripted campaigns and independent saved
-workspace copies. They verify the filter and comparator argument boundaries,
-partial evidence after tool failure, alternate verdict isolation, and both
-stock diff helpers. [ARM64 observations](comparison-evidence-arm64.json)
+The twenty-three checks use live GCC and scripted campaigns and independent saved
+workspace copies. They verify argument boundaries, partial evidence after tool
+failure, alternate verdict isolation, and both stock diff helpers. Review
+regressions cover the cycle-count comparator's sidecar and private dependencies,
+in-place filter failures, and legacy literal names in mixed filter lists. [ARM64 observations](comparison-evidence-arm64.json)
 
 ## Classic triage replay
 

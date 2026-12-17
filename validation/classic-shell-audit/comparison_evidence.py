@@ -344,12 +344,110 @@ def atomic_diff_report(root, home):
     return "both stock comparison paths preserved earlier linked reports and rejected a directory publication target"
 
 
+def comparator_sidecars(root, home):
+    def cycles(value):
+        return f"// .... Proc compute : Inst_Cnt = {value} Wt_Cyc_Cnt = {value * 3}\n"
+
+    original, master, env = setup(root / "cycles", home, "err", expected=cycles(50),
+                                  output=cycles(30), COMPARATOR="cycleCompare.pl",
+                                  CYCLE_COUNT_TESTING="true")
+    first = compare(original, env)
+    assert first.returncode == 1 and result(original) == "DiffCycDecMsg", first
+    sidecar = "case.c.cycdiff"
+    earlier_report = (original / sidecar).read_bytes()
+    copy = root / "cycle replay copy"
+    shutil.copytree(original, copy, symlinks=True)
+    alternate = write(root / "alternate.cycles", cycles(90))
+    replay = compare(copy, env, alternate)
+    assert replay.returncode == 1, replay
+    trial, = copy.glob(".cti-compare.*")
+    assert result(trial) == "DiffCycIncMsg", replay
+    assert (trial / "workspace" / sidecar).read_bytes() != earlier_report
+    for workspace in (original, copy):
+        assert (workspace / sidecar).read_bytes() == earlier_report
+        assert result(workspace) == "DiffCycDecMsg"
+    assert master.read_text() == cycles(50) and alternate.read_text() == cycles(90)
+
+    # Site comparators can write to an operand or to a relative dependency.
+    custom = tool(root, "compare dependencies.sh", """#!/bin/sh
+set -eu
+test "$(cat nested/state)" = dependency
+test "$(cat alias/state)" = dependency
+test "$(cat linked-input)" = linked
+test "$(cat "$2")" = alternate
+test "$(cat "$3")" = baseline
+printf 'private report\\n' > details.log
+printf 'changed dependency\\n' > nested/state
+printf 'changed linked input\\n' > linked-input
+printf 'changed master\\n' > "$3"
+printf 'DiffPgmOut\\n'
+""")
+    work, master, env = setup(root / "dependencies", home, expected="baseline\n", COMPARATOR=str(custom))
+    dependency = write(work / "nested/state", "dependency\n")
+    (work / "alias").symlink_to("nested", target_is_directory=True)
+    (work / "nested/loop").symlink_to("..", target_is_directory=True)
+    target = write(root / "linked payload", "linked\n")
+    (work / "linked-input").symlink_to(target)
+    saved_report = write(work / "details.log", "original report\n")
+    alternate = write(root / "alternate.out", "alternate\n")
+    replay = compare(work, env, alternate)
+    private, = work.glob(".cti-compare.*")
+    assert replay.returncode == 1 and result(private) == "DiffPgmOut", replay
+    assert (private / "workspace/details.log").read_text() == "private report\n"
+    assert (private / "workspace/nested/state").read_text() == "changed dependency\n"
+    assert (private / "workspace/case.out.master").read_text() == "changed master\n"
+    assert (private / "workspace/linked-input").read_text() == "changed linked input\n"
+    assert (work / "linked-input").is_symlink()
+    assert dependency.read_text() == "dependency\n" and target.read_text() == "linked\n"
+    assert saved_report.read_text() == "original report\n" and master.read_text() == "baseline\n"
+    return "isolated the real cycle-count sidecar and copied custom comparator operands and relative dependencies"
+
+
+def mutating_filter_inputs(root, home):
+    first = tool(root, "mutating-first.sh",
+                 '#!/bin/sh\nprintf "mutated raw copy\\n" > "$1"\nexit 7\n')
+    work, _, env = setup(root / "first", home, output="raw evidence\n", FILTERS=str(first))
+    failed = compare(work, env)
+    assert failed.returncode == 1 and result(work) == "FilterInternalError", failed
+    assert (work / "case.raw.out").read_text() == (work / "case.out").read_text() == "raw evidence\n"
+    assert (staged_work(work) / "input.1/case.raw.out").read_text() == "mutated raw copy\n"
+
+    success = tool(root, "first-stage.sh", '#!/bin/sh\nprintf "first stage\\n"\n')
+    later = tool(root, "mutating-later.sh",
+                 '#!/bin/sh\nprintf "mutated stage copy\\n" > "$1"\nexit 7\n')
+    work, _, env = setup(root / "later", home, output="raw evidence\n",
+                         FILTERS=shlex.join([str(success), str(later)]))
+    failed = compare(work, env)
+    assert failed.returncode == 1 and result(work) == "FilterInternalError", failed
+    assert (work / "case.raw.out").read_text() == (work / "case.out").read_text() == "raw evidence\n"
+    assert (work / "case.out.filt.1").read_text() == "first stage\n"
+    assert (staged_work(work) / "input.2/case.out.filt.1").read_text() == "mutated stage copy\n"
+    return "kept raw and completed filter stages intact when a failing filter wrote into its input"
+
+
+def legacy_literal_filter_names(root, home):
+    solo = tool(root, "literal's-filter.sh", '#!/bin/sh\nexec sed "s/^raw$/match/" "$1"\n')
+    path = os.path.relpath(solo, home / "Scripts/utils")
+    work, _, env = setup(root / "literal", home, output="raw\n", FILTERS=path)
+    replay = compare(work, env)
+    assert replay.returncode == 0 and (work / "case.out").read_text() == "match\n", replay
+
+    quoted = tool(root, "selected first filter.sh", '#!/bin/sh\nexec sed "s/^start$/raw/" "$1"\n')
+    settings = f"{shlex.quote(str(quoted))} {path}"
+    work, _, env = setup(root / "mixed", home, output="start\n", FILTERS=settings)
+    replay = compare(work, env)
+    assert replay.returncode == 0 and (work / "case.out").read_text() == "match\n", replay
+    assert (work / "case.out.filt.1").read_text() == "raw\n"
+    return "accepted a legacy literal apostrophe alone and in an ordered list with a quoted path"
+
+
 CHECKS = (
     diagnostic_filter_list, script_filter_list, absolute_filter, absolute_comparator,
     filter_interpreter, comparator_interpreter, filter_failures,
     linked_filter_output, blocked_filter_output, missing_saved_master, failed_comparator,
     malformed_verdict, linked_verdict, blocked_verdict, alternate_pass, alternate_mismatch,
     alternate_missing, diff_status, perl_fallback_paths, atomic_diff_report,
+    comparator_sidecars, mutating_filter_inputs, legacy_literal_filter_names,
 )
 
 

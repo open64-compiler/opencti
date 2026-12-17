@@ -107,13 +107,13 @@ Comments that mention another script provide leads for site inventory. The exter
 
 | Confirmed path | Isolated verification |
 | --- | --- |
-| Regression `ERROR_FILTERS` | A negative GCC compile runs two quoted filters in order and retains the raw diagnostic. |
+| Regression `ERROR_FILTERS` | A negative GCC compile runs two quoted filters in order. Legacy literal names are accepted in the same list as quoted paths. |
 | Script `OUTPUT_FILTERS` | The script driver runs a quoted filter path containing spaces and an apostrophe. |
 | Absolute filter resolution | The configured file outside `Scripts/utils` receives the captured input. |
 | Absolute comparator resolution | The configured executable receives the case name, output, and original master as separate arguments. |
 | Filter interpreter invocation | The shell path stays a single argument even when it contains spaces. |
 | Comparator interpreter invocation | The configured Perl path stays literal and the `-w` flag remains separate. |
-| Failed filter pipeline | First-stage and later-stage failures retain raw and current output, completed stages, and partial filter output. |
+| Failed filter pipeline | First and later filters receive disposable inputs. In-place filter failures keep raw and current output, completed stages, and partial filter output. |
 | Linked intermediate filter output | The new intermediate file replaces the workspace entry and preserves the earlier linked evidence. |
 | Blocked filter output destination | A directory at a filter destination retains its contents and the current output survives. |
 | Saved master validation | A missing runtime or diagnostic master reports its matching `NoMaster` verdict. An explicit empty master still works. |
@@ -122,14 +122,14 @@ Comments that mention another script provide leads for site inventory. The exter
 | Linked campaign verdict or comparator output | Publication preserves older linked verdicts and stale comparator output. |
 | Blocked campaign verdict destination | A directory at the verdict path stays intact and the new verdict remains available in staging. |
 | Alternate comparison pass | The replay records `SuccessExec` in its own directory and retains the saved failure. |
-| Alternate comparison mismatch | The replay retains a private verdict and diff and preserves the campaign result. |
+| Alternate comparison mismatch | The replay retains a private verdict and diff. The real cycle-count comparator writes its sidecar in a private workspace, which also supplies copied relative dependencies and a private master. |
 | Missing alternate input | The replay records a private `CompareInternalError` and retains the campaign verdict. |
 | Stock diff failure or signal | The default comparators preserve tool diagnostics and report an infrastructure error. |
 | Perl-only comparison fallback | Leading dashes, brackets, and spaces in input filenames remain literal and the diff verdict matches Python. |
 | Diff report publication | Both stock comparators preserve linked diff reports and reject a directory destination. |
 
 [Comparison recipe generator](../../Scripts/drivers/lib/generateCompareScript.pm) ·
-[Twenty isolated ARM64 checks](../../validation/classic-shell-audit/comparison-evidence-arm64.json)
+[Twenty-three isolated ARM64 checks](../../validation/classic-shell-audit/comparison-evidence-arm64.json)
 
 ## Triage the remaining inventory
 
