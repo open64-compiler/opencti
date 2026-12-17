@@ -30,11 +30,6 @@
 # o Messages are a little different.
 # o Option -t unimplemented (no idea what it is).
 # o Options -P, -z, and -Z added.
-# o limit.9000 recognizes failure of "system" call (as opposed to
-#   failure of invoked command); we cannot make this distinction
-#   until we get beyond perl 5.0.  It looks like our PA boxes are
-#   perl 5.0, but our IA-64 boxes are post perl 5.0, so for now
-#   this feature is not available on PA.
 # o limit.9000 defaults to killing only a single process; this script
 #   now tries to kill all descendents as well, either via process
 #   groups (-p) or calling killtree.pl (-P).
@@ -54,7 +49,6 @@ my $osname = `uname -s`;
 my $osarch = `uname -m`;
 chomp $osname;
 chomp $osarch;
-1 if $ulimit;
 
 sub fatal {
   print STDERR @_;
@@ -105,7 +99,7 @@ sub import_signals {
 sub do_kill_simple {
     my $signal = $_[0];
     if ($kill_descendents eq "tree") {
-        system("$FindBin::Bin/killtree.pl $signal $$");
+        system($^X, "$FindBin::Bin/killtree.pl", $signal, $$);
     }
     elsif ($kill_descendents eq "group") {
         kill -$signal, $$;
@@ -187,9 +181,8 @@ while (($#ARGV >= 0) && ($ARGV[0] =~ /^-/)) {
     elsif ($ARGV[0] =~ /^-s(\d+)$/) {
         $timeout = $1;
     }
-    elsif ($ARGV[0] =~ /^-z(\d+)(,\d+)*$/) {
+    elsif ($ARGV[0] =~ /^-z(\d+(?:,\d+)*)$/) {
         $signal = $1;
-        $signal .= $2 if (defined $2);
     }
     elsif ($ARGV[0] =~ /^-Z(\d+)$/) {
         $suicide = $1;
@@ -203,7 +196,9 @@ while (($#ARGV >= 0) && ($ARGV[0] =~ /^-/)) {
 
 @command = @ARGV;
 usage "No command provided" if ($#command == -1);
-unshift (@command, "ulimit", $ulimit, "&&") if (defined $ulimit && $osname !~ /CYGWIN/);
+if (defined $ulimit && $osname !~ /CYGWIN/) {
+    unshift @command, "/bin/sh", "-c", 'ulimit -f "$1" || exit 143; shift; exec "$@"', "limit", $ulimit;
+}
 
 if ($kill_descendents eq "group") {
     # set process group for timeout termination
@@ -218,7 +213,7 @@ eval {
         do_kill ($suicide, @signals);
     };
     alarm $timeout if (defined $timeout);
-    $sysval = system(join(" ",@command)); $syserrno = $!;
+    $sysval = system {$command[0]} @command; $syserrno = $!;
     alarm 0;
     $retval = $sysval >> 8;
     $signum = $sysval & 127;

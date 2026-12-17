@@ -21,31 +21,62 @@
 #
 # ====================================================================
 
-if [[ $# < 2 ]]; then
-   echo "Usage: saveOpt2Env options_file save_to_file"
-   exit 1
+dump_perl=
+if [ "${1:-}" = --null ] && [ "$#" -eq 4 ]; then
+    dump_perl=$2
+    [ -n "$dump_perl" ] || exit 1
+    shift 2
 fi
-OPTIONS_FILE=$1
-SAVE_FILE=$2
-
-if [[ ! -f $OPTIONS_FILE ]]; then
-   echo "File not found: $OPTIONS_FILE"
-   exit 1
-fi
-
-. $OPTIONS_FILE
-
-# some of the old options file do not "export" TEST_WORK_DIR and LOG,
-# so we do it here
-if [[ -n "$TEST_WORK_DIR" ]]; then
-   export TEST_WORK_DIR
-fi
-if [[ -n "$LOG" ]]; then
-   export LOG
+if [ "$#" -ne 2 ]; then
+    printf '%s\n' 'Usage: saveOpt2Env [--null perl] options_file save_to_file' >&2
+    exit 1
 fi
 
-# save env. vars
-env > $SAVE_FILE
+case "$1" in
+    /*) options_file=$1 ;;
+    *) options_file=./$1 ;;
+esac
+case "$2" in
+    /*) save_file=$2 ;;
+    *) save_file=$PWD/$2 ;;
+esac
 
-exit $?
+if [ ! -f "$options_file" ]; then
+    printf 'File not found: %s\n' "$options_file" >&2
+    exit 1
+fi
+if [ -z "${save_file##*/}" ]; then
+    printf 'Expected an environment filename: %s\n' "$save_file" >&2
+    exit 1
+fi
 
+save_dir=${save_file%/*}/
+staging=$(mktemp -d "$save_dir.cti-options.XXXXXX") || exit 1
+dump="$staging/${save_file##*/}"
+trap 'rm -f "$dump"; rmdir "$staging"' 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+(umask 077; : > "$dump") || exit 1
+(
+    . "$options_file"
+    source_status=$?
+    [ "$source_status" -eq 0 ] || exit "$source_status"
+    # Older options files assign these without exporting them.
+    [ -z "${TEST_WORK_DIR:-}" ] || export TEST_WORK_DIR
+    [ -z "${LOG:-}" ] || export LOG
+    if [ -n "$dump_perl" ]; then
+        "$dump_perl" -e 'binmode STDOUT or die $!; for (keys %ENV) { print "$_=$ENV{$_}", chr(0) } close STDOUT or die $!;' >&9
+    else
+        command env >&9
+    fi
+) 9>"$dump"
+source_status=$?
+[ "$source_status" -eq 0 ] || exit "$source_status"
+
+if [ ! -s "$dump" ]; then
+    printf 'Options produced no environment: %s\n' "$options_file" >&2
+    exit 1
+fi
+mv -f "$dump" "$save_dir"

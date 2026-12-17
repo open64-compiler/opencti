@@ -310,9 +310,10 @@ failure status.
 
 If opening a stream or publishing the combined output fails, the recipe
 reports `DriverInternalError` and prints the path to the available streams.
-These changes cover the local regression recipe, including tests run
-inside Docker. Windows-to-Linux and HP-UX-to-Linux still use the Classic
-cross-host execution and transfer recipe.
+This capture format applies to local regression recipes and to the
+Windows-to-Linux and HP-UX-to-Linux Classic branches. The cross-host
+driver collects the worker's runtime captures before publishing them
+in the saved workspace.
 
 Use the [Classic comparison replay container command](#classic-comparison-replay)
 with `-B /src/validation/classic-shell-audit/runtime_replay.py --classic-home /opt/cti`
@@ -365,3 +366,49 @@ as the final arguments. The fixture runs all three confirmed Classic
 driver callers. It tests quoted names, hook order, failure propagation,
 real limiter timeouts and setup errors, and case-specific React archive capture.
 [ARM64 observations](generated-hooks-arm64.json)
+
+
+## Classic option loading, limiter, and cross-host replay
+
+Classic TM loads its default settings and the `-f` and `-xf` files in
+order. The Korn shell loader sources each file and publishes the
+environment only after it succeeds. TM uses a private NUL-separated
+snapshot to preserve exported values with embedded newlines. The direct
+two-argument `Scripts/saveOpt2Env` command still writes the text snapshot.
+
+Invoke `Scripts/limit` with a command and separate arguments. When the
+command needs shell syntax, use an explicit shell, for example
+`Scripts/limit -s30 /bin/sh -c 'first && second'`. The launcher preserves
+literal arguments under the filesystem size limit and keeps the
+Classic process-group and process-tree timeout modes.
+
+A saved Windows-to-Linux or HP-UX-to-Linux recipe uses
+`CTI_RUN_HOSTNAME` as its SSH destination, typically an alias from
+the site's SSH configuration. Keep the generated `.remote-run.sh`
+alongside the saved `.run.sh`, environment, executable, and input files.
+The recipe sends only the declared files to a private worker directory.
+A completed collection publishes the run output, verdict, and available
+core captures in the local work directory. A successful run removes only
+its own worker directory. A failed run or transfer prints the worker
+path for inspection. A transfer failure preserves the earlier local
+output and records `DriverInternalError`. Explicit worker exits `142`
+and `143` retain `ExecErr` after collection. A genuine phase timeout
+still records `LongExec`. The Windows-to-Linux worker applies
+`FILESIZE_LIMIT` to each file the test writes, in 512-byte blocks.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with these four additional read-only mounts before the entry point
+options:
+
+- `Scripts/saveOpt2Env` at `/opt/cti/Scripts/saveOpt2Env`
+- `Scripts/tmUtilities.pl` at `/opt/cti/Scripts/tmUtilities.pl`
+- `Scripts/limit` at `/opt/cti/Scripts/limit`
+- `Scripts/limit.pl` at `/opt/cti/Scripts/limit.pl`
+
+Pass `-B /src/validation/classic-shell-audit/options_limit_cross_host.py --classic-home /opt/cti`
+as the final arguments. The fixture exercises real TM option loading,
+file limits, both timeout modes, and both cross-host branches using
+local SSH and SCP stand-ins. Real Classic regression runs compare
+collected output, distinguish explicit worker exits from genuine
+timeouts, and replay from a copied workspace. The Windows worker
+fixture verifies that a three-block limit stops a write at 1536 bytes. [ARM64 observations](options-limit-cross-host-arm64.json)
