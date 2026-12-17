@@ -33,6 +33,7 @@ class Route:
     read: Optional[Callable[[], dict]] = None
     write: Optional[Callable[..., dict]] = None
     json_body: bool = False
+    authorize: Optional[Callable[..., None]] = None
 
     @property
     def methods(self):
@@ -188,7 +189,8 @@ class LocalHandler(BaseHTTPRequestHandler):
             if self.command == "POST":
                 if self.server.intent_policy is None:
                     raise APIError(HTTPStatus.FORBIDDEN, "writes_disabled", "Mutation policy is unavailable")
-                self.server.intent_policy.authorize(self.headers)
+                authorize = route.authorize or self.server.intent_policy.authorize
+                authorize(self.headers)
                 data = route.write(self.read_json_object()) if route.json_body else route.write()
             else:
                 data = route.read()

@@ -9,7 +9,7 @@ import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .adoption import load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
@@ -21,6 +21,7 @@ from .classic_files import ClassicFiles
 from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
 from .classic_promotion import ClassicPromotion
 from .classic_schedules import ClassicSchedules
+from .compiler_baselines import CompilerBaselines, Credential, render_report, report, safe_action
 from .config import load_config, valid_port
 from .distribution import NATIVE_RELEASE
 from .dtm_dashboard import DtmDashboard
@@ -156,7 +157,7 @@ def protect_write(route, store):
                            "Restore the unavailable evidence before modifying this results store.") from exc
         return route.write(*args)
 
-    return Route(read=route.read, write=write, json_body=route.json_body)
+    return Route(read=route.read, write=write, json_body=route.json_body, authorize=route.authorize)
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
@@ -166,7 +167,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
                 classic_details=(), classic_artifact_roots=(), classic_launch=(),
                 dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
-                dtm_provider_root=None):
+                dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None):
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -284,6 +285,28 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         sources.append(("Example results", snapshot_loader(demo_root)))
 
     retention = Retention(Store(root))
+    baseline_paths = (baseline_maintainer_credentials, baseline_admin_credentials)
+    if any(baseline_paths) and state_dir is None:
+        raise ValueError("Compiler baseline administration requires an explicit --state-dir.")
+    if any(path is not None and path.resolve().is_relative_to(ROOT) for path in baseline_paths):
+        raise ValueError("Keep compiler baseline credentials outside the OpenCTI checkout.")
+    maintainer, baseline_admin = (Credential(path) if path is not None else None for path in baseline_paths)
+    tokens = [grant.token for grant in (maintainer, baseline_admin) if grant is not None]
+    if client_token is not None:
+        tokens.append(client_token)
+    if len(set(tokens)) != len(tokens):
+        raise ValueError("Baseline administrators, maintainers and ordinary clients need distinct tokens.")
+    baselines = CompilerBaselines(retention.store, maintainer, baseline_admin)
+
+    def baseline_report(query, store, prefix=""):
+        try:
+            run = parse_qs(query, max_num_fields=1).get("run", [""])[0]
+        except ValueError:
+            run = ""
+        if not re.fullmatch(r"[0-9a-f]{64}", run):
+            raise APIError(400, "invalid_run", "Choose a retained run.")
+        return safe_action(lambda: render_report(report(store.records(), run), prefix))
+
     classic_dispatch = ClassicLaunch(classic_launch, schedules.schedules, Store(root))
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
 
@@ -357,6 +380,11 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 return html_page(render_matrix(content, sources, by_time=by_time, submission=submission))
 
             return Route(read=matrix_page)
+        if path == "/baseline-comparison":
+            return Route(read=lambda: baseline_report(query, primary.store))
+        route = baselines.resolve(path, retention)
+        if route is not None:
+            return protect_write(route, primary.store)
         match = re.fullmatch(r"/sources/([1-9][0-9]{0,5})(/.*)", path)
         if match:
             index, subpath = int(match[1]), match[2]
@@ -365,6 +393,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if subpath == "/":
                 return Route(read=lambda: dashboard_page(server.intent_policy if enable_replay else None,
                                                          enable_launcher=launch_enabled))
+            if subpath == "/baseline-comparison":
+                return Route(read=lambda: baseline_report(query, sources[index][1].store, f"/sources/{index}"))
             if subpath == "/run-progress":
                 return Route(read=lambda: browser_page("run-progress.html", server.intent_policy if enable_replay else None))
             replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
@@ -568,6 +598,8 @@ def main():
                         help="add a named options preset using a retained native plan, repeatable")
     parser.add_argument("--riscv-worker-config", type=Path, help="private SSH verification worker configuration")
     parser.add_argument("--h20-launch-config", type=Path, help="private configuration for approved H20 test submissions")
+    parser.add_argument("--baseline-maintainer-credentials", type=Path, help="private grant for compiler baseline approvals")
+    parser.add_argument("--baseline-admin-credentials", type=Path, help="private grant for retiring and pruning compiler baselines")
     args = parser.parse_args()
     try:
         port = load_port(args.config)
@@ -583,7 +615,9 @@ def main():
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
                              dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
                              classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion,
-                             dtm_provider_root=args.dtm_provider_root)
+                             dtm_provider_root=args.dtm_provider_root,
+                             baseline_maintainer_credentials=args.baseline_maintainer_credentials,
+                             baseline_admin_credentials=args.baseline_admin_credentials)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

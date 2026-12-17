@@ -15,6 +15,9 @@ const visibleByDefault = 16;
 const selectionLimit = 40;
 let catalog, offset = 0, busy = false, pending = null;
 let testsById = new Map();
+const baselines = find("compiler-baselines");
+const baselineControls = [...baselines.querySelectorAll("input")];
+let coverageSignature = "";
 let savedGroups = [], groupsReady = false, savingGroup = false, pendingGroup = null;
 
 async function api(path, body) {
@@ -97,6 +100,54 @@ function submitLabel() {
     return currentTarget()?.simulated ? "Submit demo run" : "Submit run";
 }
 
+function launchSelection() {
+    const selection = {machine: machine.value, compiler: compiler.value, preset: preset.value,
+        optimization: optimization.disabled && !busy ? "" : optimization.value,
+        flags: flags.disabled && !busy ? "" : flags.value, tests: [...selected].sort()};
+    const names = baselines.hidden ? [] : baselineControls.filter(item => item.checked).map(item => item.value);
+    if (names.length) selection.comparison_baselines = names;
+    return selection;
+}
+
+function baselineControlsState() {
+    baselines.hidden = !catalog || catalog.catalog_only || catalog.demo || !["local", "java-dtm"].includes(machine.value);
+    for (const item of baselineControls) item.disabled = busy;
+    const selection = launchSelection();
+    find("baseline-coverage").disabled = busy || !selection.tests.length || !selection.compiler
+        || !selection.comparison_baselines?.length;
+    if (coverageSignature !== JSON.stringify(selection)) {
+        coverageSignature = "";
+        find("baseline-status").replaceChildren();
+    }
+}
+
+async function checkBaselines() {
+    const selection = launchSelection();
+    const signature = JSON.stringify(selection);
+    coverageSignature = signature;
+    find("baseline-status").textContent = "Checking baseline coverage…";
+    try {
+        const result = await api("/v1/test-launch/baseline-preview", selection);
+        if (coverageSignature !== signature) return;
+        const notes = [];
+        for (const alias of selection.comparison_baselines) {
+            const references = result.jobs.map(job => job.references[alias]);
+            const versions = [...new Set(references.map(ref => ref.version).filter(Boolean))];
+            const states = references.flatMap(ref => Object.values(ref.cases));
+            const matched = states.filter(status => status === "matched").length;
+            const incompatible = states.filter(status => status === "incompatible").length;
+            const missing = states.filter(status => status === "missing").length;
+            const gaps = (incompatible ? " · " + incompatible + " incompatible" : "")
+                + (missing ? " · " + missing + " without a reference" : "");
+            notes.push(element("p", alias + " · " + (versions.join(", ") || "No matching reference")
+                + " · " + matched + " of " + selection.tests.length + " comparable" + gaps));
+        }
+        find("baseline-status").replaceChildren(...notes);
+    } catch (failure) {
+        if (coverageSignature === signature) find("baseline-status").textContent = failure.message;
+    }
+}
+
 function selectionControls() {
     const groups = new Set([...selected].map(id => testsById.get(id).group));
     const count = selected.size;
@@ -121,6 +172,7 @@ function selectionControls() {
     flags.disabled = busy || !editable;
     find("flags-hint").textContent = !editable ? "This selection takes its flags from its retained recipe."
         : currentTarget()?.flags_hint || "Use flags supported by the selected compiler.";
+    baselineControlsState();
 }
 
 function selectTests(ids, checked) {
@@ -342,9 +394,7 @@ function receipt(id) {
 async function submit(event) {
     event.preventDefault();
     if (busy || savingGroup || !selected.size) return;
-    const request = {machine: machine.value, compiler: compiler.value, preset: preset.value,
-        optimization: optimization.disabled ? "" : optimization.value,
-        flags: flags.disabled ? "" : flags.value, tests: [...selected].sort()};
+    const request = launchSelection();
     const signature = JSON.stringify(request);
     if (!pending || pending.signature !== signature) {
         pending = {signature, id: crypto.randomUUID().replaceAll("-", "")};
@@ -413,6 +463,10 @@ find("cancel-group").addEventListener("click", () => {
 find("previous").addEventListener("click", () => { offset -= groupLimit; render(); });
 find("next").addEventListener("click", () => { offset += groupLimit; render(); });
 find("launch").addEventListener("submit", submit);
+find("baseline-coverage").addEventListener("click", () => void checkBaselines());
+for (const field of [optimization, flags, ...baselineControls]) {
+    field.addEventListener("input", baselineControlsState);
+}
 
 const classicSchedule = new URLSearchParams(location.search).get("classic");
 const classicReview = classicSchedule
