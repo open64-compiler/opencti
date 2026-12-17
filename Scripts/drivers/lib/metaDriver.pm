@@ -96,23 +96,19 @@ sub hook_set_for_unit {
 sub execute_run_hooks {
   my $prepost = shift;
   my $hooks = shift;
-  my $check = shift;
-  my @hook_list = split / /, $hooks;
+  my $option = uc($prepost) . '_RUN_HOOKS';
   my $hookout = "$testWorkDir/TMmsgs/run.$uId.$prepost";
 
-  my $rc = 0;
-  for my $hook (@hook_list) {
-    # locate hook
-    my $hook_path = locatePrePostRunHook($hook);
-
+  my $failed = 0;
+  for my $hook (split ' ', $hooks) {
     verbose("running ${prepost}-run hook $hook for unit $theUnit");
-
-    # execute
-    my $lrc = invokeScript($hook_path, $theUnit, $unitWorkDir, $hookout);
-    recordUnitResult($theUnit, $prepost .'RunHookError') if ($lrc && $check);
-    $rc += $lrc;
+    my $failure = invokeHookScript(runHookPath($hook), $theUnit, $unitWorkDir, $hookout);
+    if (defined $failure) {
+      warning("$option hook $hook: $failure");
+      $failed = 1;
+    }
   }
-  return $rc;
+  return $failed;
 }
 
 #
@@ -336,7 +332,8 @@ sub metaDriver
       $pre_run_hooks = "buildAuxiliaryModules.pl $pre_run_hooks";
     }
 
-    $run_hook_rc = execute_run_hooks('Pre', $pre_run_hooks, 1);
+    $run_hook_rc = execute_run_hooks('Pre', $pre_run_hooks);
+    recordUnitResult($theUnit, "PreRunHookError") if $run_hook_rc;
     unCustomizeOptions(\%save_env);
   }
 
@@ -398,7 +395,8 @@ sub metaDriver
       $ENV{"ITERATION"} = "1"; # hack city
       customizeOptions($theUnit, "", 0);
       delete $ENV{"ITERATION"};
-      execute_run_hooks('Post', getEnvVar('POST_RUN_HOOKS'), 0);
+      # Post-run hooks are advisory. Keep the driver's per-test results.
+      execute_run_hooks('Post', getEnvVar('POST_RUN_HOOKS'));
       unCustomizeOptions(\%save_env);
     }
   }

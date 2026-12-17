@@ -80,6 +80,18 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 
 `conf/SavedOptions.conf` adds environment names captured for reproduction. Test-level customizable options are also saved, except entries explicitly excluded by `conf/UnsavedOptions.conf`.
 
+## Classic unit and application hooks
+
+Set `PRE_RUN_HOOKS`, `POST_RUN_HOOKS`, or `APPLICATION_SETUP_HOOKS` to an ordered, whitespace-separated list of executable hook names under `Scripts/utils`. Classic passes the unit name and the active unit work directory to each hook. Pre-run and post-run hooks also receive a file path under `TMmsgs`. Append report text to that file for inclusion in the campaign log.
+
+| Hook | When it runs | What a failure does |
+| --- | --- | --- |
+| `PRE_RUN_HOOKS` | Before the unit driver starts | Classic finishes the pre-run hook list, then reports `PreRunHookError` for the unit and skips the test phases. |
+| `APPLICATION_SETUP_HOOKS` | In the populated application workspace before recipe generation | Classic stops setup, records `ScriptInternalError` for the application, and keeps the workspace for diagnosis. |
+| `POST_RUN_HOOKS` | After the unit driver records the case results | Classic logs a warning, runs the remaining post-run hooks, and keeps the recorded case verdicts. |
+
+The campaign log identifies the hook and reports an explicit exit, a terminating signal, or an unavailable executable. On scratch workers, Classic returns the hook reports and warning messages to the saved campaign directory.
+
 ## Classic workspace cleanup and compression
 
 Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.

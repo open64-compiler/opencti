@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&locateDriver &locateCompareScript &locateFilter &locateRunHook &locatePrePostRunHook);
+@EXPORT = qw(&locateDriver &locateCompareScript &locateFilter &locateRunHook &locatePrePostRunHook &runHookPath);
 $VERSION = "1.00";
 
 use FindBin;
@@ -93,6 +93,11 @@ sub locateFilter {
   error("locateFilter: can't access/execute $script_path");
 }
 
+sub runHookPath {
+  my ($name) = @_;
+  return "$Utils_Dir/$name";
+}
+
 # Subroutine: locateRunHook
 #
 # Usage: $script_path = locateRunHook($run_hook_name);
@@ -104,7 +109,7 @@ sub locateFilter {
 sub locateRunHook {
   my $script_name = shift;
 
-  my $script_path = "$Utils_Dir/$script_name";
+  my $script_path = runHookPath($script_name);
   if (-x "${script_path}") {
     return $script_path;
   }
@@ -122,7 +127,7 @@ sub locateRunHook {
 sub locatePrePostRunHook {
   my $script_name = shift;
 
-  my $script_path = "$Utils_Dir/$script_name";
+  my $script_path = runHookPath($script_name);
   if (-x "${script_path}") {
     return $script_path;
   }

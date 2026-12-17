@@ -412,3 +412,19 @@ local SSH and SCP stand-ins. Real Classic regression runs compare
 collected output, distinguish explicit worker exits from genuine
 timeouts, and replay from a copied workspace. The Windows worker
 fixture verifies that a three-block limit stops a write at 1536 bytes. [ARM64 observations](options-limit-cross-host-arm64.json)
+
+## Classic immediate hooks
+
+Run the [Classic options, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+with `-B /src/validation/classic-shell-audit/immediate_hooks.py --classic-home /opt/cti`
+as the final arguments. The fixture uses real Classic TM, short C tests,
+and an application Makefile in disposable scratch workspaces.
+
+The pre-run hook tests a real child signal and a successful ordered
+hook list. Application setup tests exit `142`, verifies that build and
+validation stay blocked, and checks that partial setup files survive
+`CLEAN=true`. Post-run analysis tests exit `143`, a missing executable,
+and a real child signal in the same unit. A later analysis hook still
+runs. One pass and one output mismatch remain visible in the Classic
+log, and a copied workspace replays the failed case's runtime output.
+[ARM64 observations](immediate-hooks-arm64.json)

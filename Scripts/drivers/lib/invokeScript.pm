@@ -27,7 +27,7 @@ use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
 @EXPORT = qw(&getScriptInterp &getScriptInterpList &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
-             &invokePythonOrPerl &findPython3 &readPythonOutput);
+             &invokePythonOrPerl &findPython3 &readPythonOutput &invokeHookScript);
 $VERSION = "1.00";
 
 use FindBin;
@@ -106,6 +106,20 @@ sub invokeScript {
   # return system(@cmd);
   system(@cmd);
   return $? >> 8;
+}
+
+# Immediate hooks are launched directly. Report launch and signal failures
+# as well as explicit exits so the caller can apply its own verdict policy.
+sub invokeHookScript {
+  my ($path, @args) = @_;
+  return "cannot access or execute $path" unless -f $path && -x $path;
+
+  my @cmd = (getScriptInterpList($path), $path, @args);
+  my $status = system { $cmd[0] } @cmd;
+  return undef if $status == 0;
+  return "could not start: $!" if $status == -1;
+  return "terminated by signal " . ($status & 127) if $status & 127;
+  return "exited with status " . ($status >> 8);
 }
 
 # Prefer the Python implementation of a migrated utility when both it and

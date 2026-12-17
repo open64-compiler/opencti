@@ -1,0 +1,22 @@
+{
+  "application_setup_hooks": {
+    "exit_142": "ScriptInternalError, stopped remaining setup and test phases",
+    "failure_artifacts": "partial setup kept with CLEAN=true",
+    "success": "ordered setup, build and validation recorded SuccessExec"
+  },
+  "platform": "Linux/aarch64",
+  "post_run_hooks": {
+    "exit_143_missing_hook_and_signal_15": "distinct warnings, later analysis still ran",
+    "replay": "runtime output reproduced in a copy, original output and verdict preserved",
+    "saved_case_verdicts": [
+      "SuccessExec",
+      "DiffPgmOut"
+    ]
+  },
+  "pre_run_hooks": {
+    "ordered_logs": "retained before and after the signalled hook",
+    "signal_15": "PreRunHookError for both enumerated cases before compilation",
+    "success": "both cases report SuccessExec"
+  },
+  "worker": "offline Classic TM with disposable scratch workspaces"
+}
