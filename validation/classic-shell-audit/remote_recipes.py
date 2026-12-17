@@ -19,8 +19,9 @@ GENERATOR = ROOT / "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.
 TOOLS = ROOT / "cti_groups/Perf/bin/run_utils"
 
 
-def run(argv, cwd, env):
-    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+def run(argv, cwd, env, *, start_new_session=False):
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=30,
+                          start_new_session=start_new_session)
 
 
 def executable(path, body):
@@ -48,10 +49,14 @@ def mock(role, argv):
         event("getlock", *argv)
         assert argv[0] == os.environ["REAL_HARDWARE_MACHINE"] and len(argv) == 3, argv
         assert argv[1].startswith("-info=opencti-ex1-") and argv[2] == "-waittime=8", argv
-        if scenario == "denied":
+        if scenario in {"denied", "cancel-denial"}:
+            if scenario == "cancel-denial":
+                cancel_recipe_group()
             return 1
         with lock.open("x") as file:
             file.write("mock-worker")
+        if scenario == "cancel-grant":
+            cancel_recipe_group()
         print("mock-worker")
         return 0
 
@@ -124,6 +129,12 @@ def mock(role, argv):
     return 0
 
 
+def cancel_recipe_group():
+    group = os.getpgrp()
+    assert group != int(os.environ["MOCK_DRIVER_GROUP"]), "The saved recipe must have its own process group"
+    os.killpg(group, signal.SIGTERM)
+
+
 def fixture(root, scenario):
     root.mkdir()
     for folder in ("tools with spaces", "worker", "local results", "dtm site/bin"):
@@ -138,6 +149,7 @@ def fixture(root, scenario):
         "LC_ALL": "C",
         "MOCK_ROOT": str(root),
         "MOCK_SCENARIO": scenario,
+        "MOCK_DRIVER_GROUP": str(os.getpgrp()),
         "CTI_SSH": str(tools / "ssh"),
         "CTI_HOME": str(ROOT),
         "CTI_GROUPS": str(root / "groups with spaces"),
@@ -197,6 +209,13 @@ def verify_recipe(root, scenario, expected_status, expected_workspaces):
 case "$MOCK_SCENARIO:$BOUND" in
     runtime-failure:0) exit 9 ;;
     core:0) printf 'fixture core dumped\\n' >> ../time.out; exit 9 ;;
+    sigabrt:0)
+        printf 'fixture output before abort\\n'
+        printf 'fixture diagnostic before abort\\n' >&2
+        printf 'synthetic crash artifact\\n' > core.fixture
+        ulimit -c 0
+        kill -ABRT "$$"
+        ;;
 esac
 cat
 """)
@@ -220,19 +239,21 @@ cat
     generated = run([GENERATOR, "Perf/ex1", hook], local, env)
     assert generated.returncode == 0 and hook.is_file(), generated
     # Prove the saved hook can execute independently after generation.
-    result = run([hook], local, env)
+    result = run([hook], local, env, start_new_session=True)
     log = (local / "real_hardware.out").read_text()
     compare = (local / "compare.results").read_text()
     assert result.returncode == expected_status, (scenario, result, log, compare)
     events = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
     kinds = [event[0] for event in events]
     assert kinds.count("getlock") == (scenario != "unlocked"), events
-    assert kinds.count("releaselock") == (scenario not in {"unlocked", "denied"}), events
+    assert kinds.count("releaselock") == (scenario not in {"unlocked", "denied", "cancel-denial"}), events
     assert (root / "active-lock").exists() == (scenario == "release-failure")
-    if scenario not in {"unlocked", "denied"}:
+    if scenario not in {"unlocked", "denied", "cancel-denial"}:
         assert kinds[-1] == "releaselock", events
-    if scenario == "denied":
+    if scenario in {"denied", "cancel-denial"}:
         assert kinds == ["getlock"], events
+    if scenario == "cancel-grant":
+        assert kinds == ["getlock", "releaselock"], events
     if scenario in {"collision", "denied"}:
         assert not any(event[0] in {"rcp", "scp"} or "/bin/rm" in event for event in events), events
     remaining = list((root / "worker").iterdir())
@@ -253,6 +274,14 @@ cat
         assert any("ex.out.ref" in element for event in events for element in event), events
     if scenario in {"runtime-failure", "core"}:
         assert "Worker benchmark exited with status 9" in compare and (local / "time.out").is_file(), log
+    if scenario == "sigabrt":
+        assert f"Worker benchmark exited with status {128 + signal.SIGABRT}" in compare, (log, compare)
+        assert (remaining[0] / "run0/core.fixture").read_text() == "synthetic crash artifact\n", log
+        saved = list(local.glob("failure-opencti-*/run0"))
+        assert len(saved) == 1 and (local / "time.out").is_file(), log
+        assert (saved[0] / "ex1.out").read_text() == "fixture output before abort\n", log
+        assert (saved[0] / "ex1.err").read_text() == "fixture diagnostic before abort\n", log
+        assert (saved[0].parent / "run1/ex1.out").read_text() == "fixture benchmark\n", log
     if scenario == "mismatch":
         assert "different baseline" in compare and "fixture benchmark" in compare, compare
     elif expected_status == 0:
@@ -269,11 +298,14 @@ def main():
         "hpux": (0, 0),
         "keep": (0, 1),
         "denied": (1, 0),
+        "cancel-grant": (143, 0),
+        "cancel-denial": (143, 0),
         "collision": (1, 1),
         "stage-failure": (1, 0),
         "interrupted": (143, 0),
-        "runtime-failure": (1, 0),
+        "runtime-failure": (1, 1),
         "core": (1, 1),
+        "sigabrt": (1, 1),
         "collect-failure": (1, 1),
         "output-failure": (1, 1),
         "cleanup-failure": (1, 1),

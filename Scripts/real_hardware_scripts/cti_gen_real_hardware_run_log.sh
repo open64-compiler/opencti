@@ -174,6 +174,7 @@ compare=$PWD/compare.results
 locked=false
 owned=false
 retain_worker=false
+cancel_status=0
 
 record() {
   printf '%s\n' "$*" >> "$log"
@@ -215,10 +216,21 @@ finish() {
   exit "$status"
 }
 
+defer_cancellation() {
+  trap 'cancel_status=129' HUP
+  trap 'cancel_status=130' INT
+  trap 'cancel_status=143' TERM
+}
+
+honor_cancellation() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  [ "$cancel_status" -eq 0 ] || exit "$cancel_status"
+}
+
 trap finish 0
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+honor_cancellation
 
 copies=${PERF_NUM_COPIES:-1}
 case "$copies" in
@@ -245,10 +257,20 @@ run_id=opencti-$unit-$stamp-$$
 remote_dir=/tmp/$run_id
 if [ "$locking" = true ]; then
   valid_host "$clock_host" || fail "Invalid lock-clock host: $clock_host"
-  machine=$("$dtm_home/bin/getlock" "$lock_key" "-info=$run_id" "-waittime=${TIME_LIMIT:-0}" 2>> "$log") ||
-    fail "Cannot acquire a Classic dTM lock for $lock_key"
-  valid_host "$machine" || fail "Classic dTM returned an invalid worker name"
-  locked=true
+  # Finish receiving an in-flight grant even if the caller signals the whole
+  # process group. Register ownership before acting on a deferred cancellation.
+  defer_cancellation
+  grant_status=0
+  machine=$(
+    trap '' HUP INT TERM
+    exec "$dtm_home/bin/getlock" "$lock_key" "-info=$run_id" "-waittime=${TIME_LIMIT:-0}" 2>> "$log"
+  ) || grant_status=$?
+  if [ "$grant_status" -eq 0 ] && valid_host "$machine"; then
+    locked=true
+  fi
+  honor_cancellation
+  [ "$grant_status" -eq 0 ] || fail "Cannot acquire a Classic dTM lock for $lock_key"
+  [ "$locked" = true ] || fail "Classic dTM returned an invalid worker name"
 else
   machine=$lock_key
   valid_host "$machine" || fail "Lock bypass requires a single worker hostname"
@@ -354,18 +376,47 @@ checked "$copy" ./command.sh ./remote-run.sh "$destination/"
 checked remote /bin/chmod u+x "$remote_dir/$run_tool" "$remote_dir/$executable" \
   "$remote_dir/command.sh" "$remote_dir/remote-run.sh" "$remote_dir/dan_limit.pl"
 
+collect_failure_logs() {
+  diagnostics=./failure-$run_id
+  if ! mkdir -m 700 "$diagnostics" >> "$log" 2>&1; then
+    record "Cannot create local failure log directory: $diagnostics"
+    return
+  fi
+  record "Collecting per-copy failure logs under $diagnostics"
+  i=0
+  while [ "$i" -lt "$copies" ]; do
+    local_run=$diagnostics/run$i
+    if mkdir "$local_run" >> "$log" 2>&1; then
+      for suffix in out err; do
+        source=$destination/run$i/$unit.$suffix
+        "$copy" "$source" "$local_run/" >> "$log" 2>&1 ||
+          record "Could not collect $source"
+      done
+    fi
+    i=$((i + 1))
+  done
+}
+
 case "$run_benchmark" in
   TRUE|true)
     run_status=0
     remote /bin/sh -c 'cd "$1" && exec ./remote-run.sh' sh "$remote_dir" >> "$log" 2>&1 || run_status=$?
+    if [ "$run_status" -ne 0 ]; then
+      retain_worker=true
+    fi
+    timing_collected=true
     if ! "$copy" "$destination/time.out" ./time.out >> "$log" 2>&1; then
+      timing_collected=false
       retain_worker=true
-      fail "Cannot collect time.out from $destination"
-    fi
-    if grep -Eiq 'coredump|core dumped' ./time.out; then
+    elif grep -Eiq 'coredump|core dumped' ./time.out; then
       retain_worker=true
     fi
-    [ "$run_status" -eq 0 ] || fail "Worker benchmark exited with status $run_status"
+    if [ "$run_status" -ne 0 ]; then
+      [ "$timing_collected" = true ] || record "Cannot collect time.out from $destination"
+      collect_failure_logs
+      fail "Worker benchmark exited with status $run_status"
+    fi
+    [ "$timing_collected" = true ] || fail "Cannot collect time.out from $destination"
     ;;
 esac
 
