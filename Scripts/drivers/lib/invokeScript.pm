@@ -103,9 +103,10 @@ sub invokeScript {
   }
   my @interp = getScriptInterpList($script);
   my @cmd = (@interp, @_);
-  # return system(@cmd);
-  system(@cmd);
-  return $? >> 8;
+  my $status = system { $cmd[0] } @cmd;
+  return 127 if $status == -1;
+  my $signal = $status & 127;
+  return $signal ? 128 + $signal : $status >> 8;
 }
 
 # Immediate hooks are launched directly. Report launch and signal failures

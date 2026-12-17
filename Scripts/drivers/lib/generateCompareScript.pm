@@ -39,35 +39,46 @@ use invokeScript;
 use extToCompiler;
 use cti_error;
 
+use Text::ParseWords qw(parse_line);
 use Time::Local;
 use POSIX;
+
+# Use literal interpreter arguments and paths in the saved shell command.
+sub comparisonCommand {
+  my ($path) = @_;
+  return join " ", map { shell_literal($_) } (getScriptInterpList($path), $path);
+}
 
 sub emitFilterCode
 {
   my ($fh, $test, $tag, @filters) = @_;
-  my $move = shell_literal(getRequiredEnvVar("CTI_TOOLDIR") . "/mv");
   my $raw = shell_literal("$test.raw.$tag");
-
   print $fh 'filter_input="$compare_prefix"', $raw, "\n";
-  print $fh "if [ ! -f \"\$FILE\" ] || [ -d \"\$filter_input\" ] || ! $move -f \"\$FILE\" \"\$filter_input\"; then\n";
-  print $fh "    compare_failure \"Cannot preserve unfiltered comparison input \$FILE\" FilterInternalError\n";
-  print $fh "fi\n";
+  print $fh <<'PRESERVE_RAW';
+case "$filter_input" in -*) filter_input=./$filter_input ;; esac
+if [ -d "$filter_input" ] ||
+        ! cp -p "$FILE" "$compare_dir/raw" ||
+        ! publish_compare_file "$compare_dir/raw" "$filter_input"; then
+    compare_failure "Cannot preserve unfiltered comparison input $FILE" FilterInternalError
+fi
+PRESERVE_RAW
 
   my $count = 0;
   for my $filter (@filters) {
-    my $filter_path = shell_literal(locateFilter($filter));
-    my $interp = getScriptInterp($filter) // "";
+    my $command = comparisonCommand(locateFilter($filter));
     my $out = shell_literal("$test.$tag.filt." . ++$count);
+    my $staged = '"$compare_dir/filter.' . $count . '"';
     print $fh 'filter_output="$compare_prefix"', $out, "\n";
-    print $fh "if [ -L \"\$filter_output\" ] || ! $interp $filter_path \"\$filter_input\" > \"\$filter_output\"; then\n";
+    print $fh 'case "$filter_output" in -*) filter_output=./$filter_output ;; esac', "\n";
+    print $fh "if [ -L \"\$filter_output\" ] || [ -d \"\$filter_output\" ] || ! $command \"\$filter_input\" > $staged; then\n";
     print $fh "    compare_failure ", shell_literal("Filter failed: $filter"), " FilterInternalError\n";
+    print $fh "fi\n";
+    my $destination = $count == @filters ? '"$FILE"' : '"$filter_output"';
+    print $fh "if ! publish_compare_file $staged $destination; then\n";
+    print $fh "    compare_failure 'Cannot publish filtered comparison output' FilterInternalError\n";
     print $fh "fi\n";
     print $fh 'filter_input="$filter_output"', "\n";
   }
-
-  print $fh "if [ -d \"\$FILE\" ] || ! $move -f \"\$filter_input\" \"\$FILE\"; then\n";
-  print $fh "    compare_failure \"Cannot publish filtered comparison input \$FILE\" FilterInternalError\n";
-  print $fh "fi\n";
 }
 
 # Subroutine: generateCompareScript
@@ -103,20 +114,47 @@ sub generateCompareScript
   my $esave_file = shift;      # env save file name
   my $ct = "/usr/atria/bin/cleartool";
   local *SCRIPT;
-  open (SCRIPT, "> $compare_script") or 
+  open (SCRIPT, ">", $compare_script) or
       error("can't open $compare_script (out of disk space?)");
   emitScriptPreamble(\*SCRIPT, $test, "\*.${tag} comparison", 
                      "generateCompareScript", $esave_file);
 
+  my $move = shell_literal(getRequiredEnvVar("CTI_TOOLDIR") . "/mv");
   print SCRIPT "RESULT_FILE=", shell_literal("$test.result"), "\n";
+  print SCRIPT "COMPARE_MOVE=$move\n";
   print SCRIPT <<'COMPARE_SETUP';
+compare_prefix=
+if [ "$#" -gt 0 ] && [ -n "$1" ]; then
+    compare_dir=$(mktemp -d ./.cti-compare.XXXXXX) || exit 1
+    compare_prefix="$compare_dir/"
+    RESULT_FILE="$compare_prefix$RESULT_FILE"
+    printf 'Alternate comparison files saved in %s\n' "$compare_dir" >&2
+else
+    compare_dir=$(mktemp -d ./.cti-compare-work.XXXXXX) || exit 1
+fi
+case "$RESULT_FILE" in -*) RESULT_FILE=./$RESULT_FILE ;; esac
+
+publish_compare_file() {
+    [ ! -d "$2" ] && "$COMPARE_MOVE" -f "$1" "$2"
+}
+
 compare_failure() {
     printf '%s\n' "$1" >&2
-    printf '%s\n' "$2" > "$RESULT_FILE"
+    printf '%s\n' "$2" > "$compare_dir/verdict" &&
+        publish_compare_file "$compare_dir/verdict" "$RESULT_FILE" ||
+        printf 'Cannot publish comparison verdict %s\n' "$RESULT_FILE" >&2
+    printf 'Comparison evidence retained in %s\n' "$compare_dir" >&2
     exit 1
 }
+
+finish_compare() {
+    if [ -z "$compare_prefix" ]; then
+        rm -f "$compare_dir/comparator.stdout"
+        rmdir "$compare_dir"
+    fi
+}
 COMPARE_SETUP
-  
+
   # 
   # Step 1: locate master file. If we can't find the appropriate
   # master, we embed an error into the script. If {ERROR,OUTPUT}_EMPTY
@@ -144,10 +182,6 @@ COMPARE_SETUP
     if ($master_file eq "") {
       print SCRIPT "\# EXPECTED MASTER LOCATION: $emaster\n";
       print SCRIPT "\# for test $test: $errmsg\n";
-      print SCRIPT "if [ ! -f ", shell_literal($emaster), " ]; then\n";
-      print SCRIPT "    compare_failure ", shell_literal("Cannot find comparison master $emaster"), " ",
-                   shell_literal($nomaster_tag), "\n";
-      print SCRIPT "fi\n";
       $master_file = $emaster;
     }
 
@@ -168,58 +202,66 @@ COMPARE_SETUP
   }
 
   print SCRIPT "FILE=", shell_literal($new_file), "\n";
+  print SCRIPT "MISSING_MASTER=", shell_literal($nomaster_tag), "\n";
+  print SCRIPT "EXPECTED_MASTER=", shell_literal($emaster), "\n";
+  my $filter_settings = getEnvVar($filt_var);
+  my @filters = parse_line('\s+', 0, $filter_settings);
+  error("invalid filter paths in $filt_var: $filter_settings")
+    if $filter_settings =~ /\S/ && !grep { defined($_) && length($_) } @filters;
+  @filters = grep { defined($_) && length($_) } @filters;
+  my $missing_file = @filters ? "FilterInternalError" : "CompareInternalError";
+  print SCRIPT "MISSING_INPUT=$missing_file\n";
   print SCRIPT <<'COMPARE_INPUT';
-compare_prefix=
-if [ "$#" -gt 0 ] && [ -n "$1" ]; then
+if [ "$MASTER" != /dev/null ] && [ ! -f "$MASTER" ]; then
+    compare_failure "Cannot find comparison master $EXPECTED_MASTER" "$MISSING_MASTER"
+fi
+if [ -n "$compare_prefix" ]; then
     alternate=$1
-    case "$alternate" in
-        -*) alternate=./$alternate ;;
-    esac
-    if [ ! -f "$alternate" ]; then
-        compare_failure "Cannot read alternate comparison input $alternate" CompareInternalError
-    fi
-    compare_dir=$(mktemp -d ./.cti-compare.XXXXXX) ||
-        compare_failure "Cannot create alternate comparison directory" CompareInternalError
-    compare_prefix="$compare_dir/"
+    case "$alternate" in -*) alternate=./$alternate ;; esac
     FILE="$compare_prefix$FILE"
-    cp "$alternate" "$FILE" ||
+    if [ ! -f "$alternate" ] || ! cp "$alternate" "$FILE"; then
         compare_failure "Cannot copy alternate comparison input $alternate" CompareInternalError
-    printf 'Alternate comparison files saved in %s\n' "$compare_dir" >&2
+    fi
+fi
+case "$FILE" in -*) FILE=./$FILE ;; esac
+if [ ! -f "$FILE" ]; then
+    compare_failure "Cannot find comparison input $FILE" "$MISSING_INPUT"
 fi
 COMPARE_INPUT
 
-  # Use the same ordered filters for the campaign output and a replay input.
-  my @filters = split " ", getEnvVar($filt_var);
-  if (@filters) {
-    verbose("*.$tag filters for $test: @filters");
-    emitFilterCode(\*SCRIPT, $test, $tag, @filters);
-  }
+  emitFilterCode(\*SCRIPT, $test, $tag, @filters) if @filters;
 
-  # A comparator's exit status signals internal errors. Its stdout carries
-  # the Classic result tag when the comparison finds a difference.
+  # Exit 0 plus a single verdict tag is the Classic difference convention.
   my $csname = getEnvVar($cscript_var);
-  if ($csname eq "") {
-    error("compare script not specified (no setting for $cscript_var)");
-  }
-  my $cs = shell_literal(locateCompareScript($csname));
-  my $cs_interp = getScriptInterp($csname) // "";
-  my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  my $remove = shell_literal("$tooldir/rm");
-  my $move = shell_literal("$tooldir/mv");
+  error("compare script not specified (no setting for $cscript_var)") if $csname eq "";
+  my $command = comparisonCommand(locateCompareScript($csname));
   my $case = shell_literal($testname);
-  print SCRIPT 'compare_report="$compare_prefix"', shell_literal("$test.$tag.res"), "\n";
-  print SCRIPT "if ! $cs_interp $cs $case \"\$FILE\" \"\$MASTER\" > \"\$compare_report\"; then\n";
-  print SCRIPT "    $remove -f \"\$compare_report\"\n";
-  print SCRIPT "    compare_failure 'Comparison script failed' CompareInternalError\n";
-  print SCRIPT "fi\n";
-  print SCRIPT "if [ -s \"\$compare_report\" ]; then\n";
-  print SCRIPT "    $move -f \"\$compare_report\" \"\$RESULT_FILE\"\n";
-  print SCRIPT "    exit 1\n";
-  print SCRIPT "fi\n";
-  print SCRIPT "$remove -f \"\$compare_report\"\n";
-  print SCRIPT "exit 0\n";
+  print SCRIPT "if ! $command $case \"\$FILE\" \"\$MASTER\" > \"\$compare_dir/comparator.stdout\"; then\n";
+  print SCRIPT <<'COMPARE_RESULT';
+    compare_failure 'Comparison script failed' CompareInternalError
+fi
 
-  close SCRIPT;
+if [ -s "$compare_dir/comparator.stdout" ]; then
+    # Preserve the raw reply for diagnostics when it is not one result tag.
+    if ! LC_ALL=C awk '{ sub(/\r$/, ""); if (NR != 1 || $0 !~ /^[a-zA-Z][a-zA-Z0-9_]*$/) exit 1 }' "$compare_dir/comparator.stdout"; then
+        compare_failure 'Comparison script emitted an invalid verdict' CompareInternalError
+    fi
+    if ! publish_compare_file "$compare_dir/comparator.stdout" "$RESULT_FILE"; then
+        printf 'Cannot publish comparison verdict %s. Evidence retained in %s\n' "$RESULT_FILE" "$compare_dir" >&2
+        exit 1
+    fi
+    finish_compare
+    exit 1
+fi
+
+if [ -n "$compare_prefix" ]; then
+    printf '%s\n' SuccessExec > "$RESULT_FILE" || exit 1
+fi
+finish_compare
+exit 0
+COMPARE_RESULT
+
+  close(SCRIPT) or error("can't close $compare_script: $!");
 }
 
 #------------------------------------------------------------------

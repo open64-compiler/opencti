@@ -29,6 +29,7 @@ use vars qw( @ISA @EXPORT $VERSION );
 @EXPORT = qw(&locateDriver &locateCompareScript &locateFilter &locateRunHook &locatePrePostRunHook &runHookPath);
 $VERSION = "1.00";
 
+use File::Spec;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
@@ -62,14 +63,14 @@ sub locateDriver {
 # Usage: $script_path = locateCompareScript($compare_script_name);
 #
 # Locates a compare script for use by the regression driver. 
-# Currently we look in the .../Scripts/utils directory;
-# at some point we might want to add a search path capability.
+# Relative names resolve under Scripts/utils. Absolute paths remain literal.
 #
 sub locateCompareScript {
   my $script_name = shift;
   
-  my $script_path = "$Utils_Dir/$script_name";
-  if (-x "${script_path}") {
+  my $script_path = File::Spec->file_name_is_absolute($script_name)
+                  ? $script_name : "$Utils_Dir/$script_name";
+  if (-f $script_path && -x $script_path) {
     return $script_path;
   }
   error("locateCompareScript: can't access/execute $script_path");
@@ -80,14 +81,14 @@ sub locateCompareScript {
 # Usage: $script_path = locateFilter($filter_name);
 #
 # Locates a filter script for use by the regression driver. 
-# Currently we look in the .../Scripts/utils directory;
-# at some point we might want to add a search path capability.
+# Relative names resolve under Scripts/utils. Absolute paths remain literal.
 #
 sub locateFilter {
   my $script_name = shift;
 
-  my $script_path = "$Utils_Dir/$script_name";
-  if (-x "${script_path}") {
+  my $script_path = File::Spec->file_name_is_absolute($script_name)
+                  ? $script_name : "$Utils_Dir/$script_name";
+  if (-f $script_path && -x $script_path) {
     return $script_path;
   }
   error("locateFilter: can't access/execute $script_path");
