@@ -46,8 +46,6 @@ use generateCompareScript;
 use generateTriageScript;
 use generateMetaScript;
 use getEnvVar;
-use invokeScript;
-use locateTools;
 use readListFile;
 use recordTestResult;
 use readTmConfigFile;
@@ -336,7 +334,7 @@ finish_build() {
     if [ "$#" -gt 0 ]; then
         write_build_result "$1" ||
             diagnostic_failure "Cannot publish build verdict $RESULTFILE"
-        status=1
+        status=${2:-1}
     fi
     rm -f "$ERRFILE1" "$ERRFILE2"
     rmdir "$diagnostic_dir"
@@ -392,34 +390,21 @@ sub generateCompileScript
                    getEnvVar("ITERATION") > 1;
   emitBuildDiagnostics(\*SCRIPT, $test, $comperr_file, $accumulate ? "append" : "reset");
 
-  # look for pre-compile hook
-  my $precomphooks = getEnvVar("PRE_COMPILE_HOOKS");
+  my @hooks = hookInvocations(getEnvVar("PRE_COMPILE_HOOKS"), "PRE_COMPILE_HOOKS");
   my $srcfile;
   for $srcfile (@test_list) {
-    #
-    # Generate pre-compile hooks
-    #
-    if ($precomphooks ne "") {
-      my @hooklist = split / /, $precomphooks;
-      my $hook;
-      for $hook (@hooklist) {
-	#
-	# Locate hook
-	#
-	my $hook_path = locateRunHook($hook);
-	if ($hook_path eq "") {
-	  &error("can't locate hook $hook (referenced in PRE_COMPILE_HOOKS)");
-	}
-
-	my $interp = getScriptInterp($hook);
-	if ($interp ne "") {
-	  $interp .= " ";
-	}
-
-	my $srcbase = chopSrcExtension($srcfile);
-	print SCRIPT "\# execute pre-compile hook script \n";
-	print SCRIPT "$interp $hook_path $srcbase\n";
-      }
+    for my $hook (@hooks) {
+      my $source_base = chopSrcExtension($srcfile);
+      my $command = join(" ", map { shell_literal($_) } (@$hook, $source_base));
+      print SCRIPT "HOOK_STATUS=0\n";
+      print SCRIPT "$command || HOOK_STATUS=\$?\n";
+      emitHookExitRecord(\*SCRIPT);
+      print SCRIPT 'if [ "$HOOK_STATUS" -ne 0 ]; then', "\n";
+      my $label = shell_literal("PRE_COMPILE_HOOKS for $source_base");
+      print SCRIPT "  printf '%s exited with status %s\\n' $label \"\$HOOK_STATUS\" >&2\n";
+      print SCRIPT "  printf '%s exited with status %s\\n' $label \"\$HOOK_STATUS\" >> \"\$diagnostic_log\" || ",
+                   "diagnostic_failure 'Cannot record pre-compile hook failure'\n";
+      print SCRIPT '  finish_build ScriptInternalError "$HOOK_STATUS"', "\nfi\n";
     }
 
     #
@@ -472,6 +457,7 @@ sub generateCompileScript
   print SCRIPT "\#\n";
   print SCRIPT "finish_build\n";
   close SCRIPT;
+  return scalar @hooks;
 }
 
 #==============
@@ -1094,10 +1080,11 @@ sub processTest {
     # Generate the compile script
     #
     my $comp_script = "${testbase}${itertag}.compile.sh";
-    generateCompileScript($comp_script, $testbase, \@test_list,
-			  $comperr_file, $unit_src_dir, $esave_file);
+    my $has_hooks = generateCompileScript($comp_script, $testbase, \@test_list,
+                                          $comperr_file, $unit_src_dir, $esave_file);
     $phase_logs{$comp_script} = $comperr_file;
-    push @metascript_list, ($comp_script, "compile${iterdesc}",
+    my $compile_phase = $has_hooks ? {recipe => $comp_script} : $comp_script;
+    push @metascript_list, ($compile_phase, "compile${iterdesc}",
 			    "LongCompilation");
 
     # 

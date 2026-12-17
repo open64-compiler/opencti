@@ -1,0 +1,18 @@
+{
+  "platform": "Linux/aarch64",
+  "arguments": "quoted shell and Perl hook paths through the Classic limiter",
+  "callers": [
+    "regression",
+    "application",
+    "script"
+  ],
+  "failed_hooks": {
+    "run": "ScriptInternalError",
+    "pre": "ScriptInternalError",
+    "compile": "ScriptInternalError",
+    "post": "ScriptInternalError"
+  },
+  "replay": "exact hook exits, retained diagnostics, and genuine limiter timeout and setup-error verdicts",
+  "reserved_exits": "142 and 143 kept ScriptInternalError in all four hook stages",
+  "archive": "React captured the selected case's generated hook files for both saved recipe formats"
+}

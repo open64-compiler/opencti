@@ -26,7 +26,7 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&getScriptInterp &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
+@EXPORT = qw(&getScriptInterp &getScriptInterpList &invokeScript &invokeScriptRedirectOut &invokeScriptToPipe
              &invokePythonOrPerl &findPython3 &readPythonOutput);
 $VERSION = "1.00";
 
@@ -36,7 +36,7 @@ use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use cti_error;
 
-# Private subroutine: getScriptInterpList
+# Subroutine: getScriptInterpList
 #
 # Usage: @tool = getScriptInterpList("foo.pl");
 #

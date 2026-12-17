@@ -26,15 +26,18 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks);
+@EXPORT = qw(&generateMetaScript &emitIterationHooks &emitRunTestsHooks &hookInvocations &emitHookExitRecord);
 $VERSION = "1.00";
 
+use File::Temp qw(tempfile);
 use FindBin;
+use Text::ParseWords qw(shellwords);
 use lib "$FindBin::Bin/lib";
 use getEnvVar;
 use invokeScript;
 use emitScriptUtils;
 use locateTools;
+use cti_error;
 
 # Subroutine: generateMetaScript
 #
@@ -57,10 +60,9 @@ use locateTools;
 # 
 #    <script,tag,longerrtag>
 #
-# Where "script" is a particular script to run, "tag" is a descriptive
-# tag for the script (e.g. "link", "compile", etc), and "longerrtag" is the
-# test result to issue if the script takes times out (runs for more
-# than the alloted time limit).
+# "script" is a saved recipe filename, an array of hook arguments, or
+# a recipe record for a compile phase containing hooks.
+# "tag" describes the phase, and "longerrtag" is the verdict on timeout.
 #
 # The convention for each of the component scripts is that they
 # return non-zero exit status if the phase fails, in which case
@@ -162,11 +164,19 @@ COLLECT_HEADER
     my $scr = shift;
     my $tag = shift;
     my $longErrTag = shift;
+    my $is_hook = ref($scr) eq "ARRAY";
+    my $compile_with_hooks = ref($scr) eq "HASH";
+    if ($is_hook) {
+      $scr = generateHookScript($scr);
+    }
+    elsif ($compile_with_hooks) {
+      $scr = $scr->{recipe};
+    }
 
     my $fc = substr $scr, 0, 1;
     my $cmd = "$scr";
     if ($fc ne "/") {
-      chmod 0777, "$scr";
+      chmod 0777, "$scr" unless $is_hook;
       $cmd = "./$scr";
     }
 
@@ -222,9 +232,21 @@ COLLECT_HEADER
       $count ++;
     }
 
+    my $record_hook_status = $do_limit && ($is_hook || $compile_with_hooks);
+    my $hook_env = "";
+    if ($record_hook_status) {
+      print SCRIPT 'if ! hook_status_file=$(mktemp ./.cti-hook-status.XXXXXX); then', "\n";
+      print SCRIPT "  printf '%s\\n' LimitInternalError > ", shell_literal("./$test.result"), "\n";
+      print SCRIPT "  exit 1\nfi\n";
+      $hook_env = 'CTI_HOOK_STATUS_FILE="$hook_status_file" ';
+    }
+
     if ($is_collect) {
       my $label = ucfirst $tag;
-      if (exists $phase_logs->{$scr}) {
+      if ($is_hook) {
+        print SCRIPT "printf '%s\\n' ", shell_literal("Hook recipe: ./$scr"), ' >> "$COLLECT_FILE"', "\n";
+      }
+      elsif (exists $phase_logs->{$scr}) {
         my ($phase) = split / /, $tag;
         my %targets = (compile => "compile", run => "validate");
         print SCRIPT "printf '\\n%s\\n' ", shell_literal("#--- $label CMD"), ' >> "$COLLECT_FILE"', "\n";
@@ -234,13 +256,17 @@ COLLECT_HEADER
       }
       print SCRIPT "printf '\\n%s\\n' ", shell_literal("#---   $label started"), ' >> "$COLLECT_FILE"', "\n";
       print SCRIPT 'COLLECT_TMP=$(mktemp "$COLLECT_FILE.XXXXXX") || exit 1', "\n";
-      print SCRIPT "\$CTI_TIME_COMMAND $cmd > \"\$COLLECT_TMP\" 2>&1\n";
+      print SCRIPT "$hook_env\$CTI_TIME_COMMAND $cmd > \"\$COLLECT_TMP\" 2>&1\n";
     }
     else {
-      print SCRIPT "$cmd\n";
+      print SCRIPT "$hook_env$cmd\n";
     }
 
     print SCRIPT "RET=\$\?\n";
+    if ($record_hook_status) {
+      print SCRIPT 'hook_status=$(cat "$hook_status_file")', "\n";
+      print SCRIPT 'rm -f "$hook_status_file"', "\n";
+    }
 
     if ($is_collect) {
       if (exists $phase_logs->{$scr}) {
@@ -257,10 +283,20 @@ COLLECT_HEADER
       # Limit.pl has special returns codes:
       # 142: limit exceeded
       # 143: fatal error of some sort
+      print SCRIPT 'if [ "$hook_status" != "$RET" ]; then', "\n" if $record_hook_status;
       print SCRIPT "if (test \$RET -eq 142) then echo $longErrTag > ${test}.result ; exit 1 ; fi\n";
       print SCRIPT "if (test \$RET -eq 143) then echo LimitInternalError > ${test}.result ; exit 1 ; fi\n";
+      print SCRIPT "fi\n" if $record_hook_status;
     }
-    print SCRIPT "if (test \$RET -ne 0) then exit 1 ; fi\n";
+    if ($is_hook) {
+      print SCRIPT 'if [ "$RET" -ne 0 ]; then', "\n";
+      print SCRIPT "  printf '%s exited with status %s\\n' ", shell_literal($tag), ' "$RET" >&2', "\n";
+      print SCRIPT "  printf '%s\\n' ScriptInternalError > ", shell_literal("./$test.result"), "\n";
+      print SCRIPT '  exit "$RET"', "\nfi\n";
+    }
+    else {
+      print SCRIPT "if (test \$RET -ne 0) then exit 1 ; fi\n";
+    }
   }
 
   print SCRIPT "\#\n";
@@ -273,105 +309,68 @@ COLLECT_HEADER
   return $meta_script;
 }
 
-# Subroutine: emitIterationHooks
-#
-# Usage: emitIterationHooks(\@metascript_list,
-#                           $iter_hooks_setting,
-#                           $iteration,
-#                           $tag, $var,
-#                           $unit, $test);
-#
-# This routine is used to implement the PRE_ITERATION_HOOKS and 
-# POST_ITERATION_HOOKS control variables. It locates the scripts
-# referred to in these variables, and appends entries for the
-# script invocations to the list passed to 'generateMetaScript'
-# above.
-#
-# First argument is a list that will eventually be passed to 
-# generateMetaScript (see comments for that routine on the format
-# of this list). Second arg is setting of {PRE,POST}_ITERATION_HOOKS
-# var. Third argument is iteration number. Fourth argument is 
-# descriptive tag ("pre" or "post". Fifth argument is name of 
-# hooks var being processed. Final arguments are unit and test.
-#
+# The configured hook list allows quoting for filenames with whitespace.
+# Shellwords parses the list without expansions. Keep the interpreter,
+# its flags, the filename and each driver argument as separate values.
+sub hookInvocations {
+  my ($setting, $option, @args) = @_;
+  return () unless $setting =~ /\S/;
+
+  my @hooks = shellwords($setting);
+  error("Invalid hook list for $option: $setting") unless @hooks;
+  my @commands;
+  for my $hook (@hooks) {
+    error("Empty hook name in $option") if $hook eq "";
+    my $path = locateRunHook($hook);
+    push @commands, [getScriptInterpList($path), $path, @args];
+  }
+  return @commands;
+}
+
+# Classic's limiter joins its arguments into a shell command. Pass it a
+# single, shell-safe filename and keep the hook's literal arguments here.
+sub generateHookScript {
+  my ($arguments) = @_;
+  my ($script, $name) = tempfile(".cti-hook-XXXXXXXX", SUFFIX => ".sh");
+  print {$script} "#!/bin/sh\nHOOK_STATUS=0\n";
+  print {$script} join(" ", map { shell_literal($_) } @$arguments), ' || HOOK_STATUS=$?', "\n";
+  emitHookExitRecord($script);
+  print {$script} 'exit "$HOOK_STATUS"', "\n";
+  close($script) or error("can't close hook recipe $name: $!");
+  chmod(0755, $name) or error("can't make hook recipe $name executable: $!");
+  return $name;
+}
+
+# Explicit hook exits can use the limiter's reserved codes. Record the
+# child status before exiting, independently of any verdict file.
+sub emitHookExitRecord {
+  my ($script) = @_;
+  print {$script} <<'HOOK_EXIT_RECORD';
+case "$HOOK_STATUS" in
+    142|143)
+        if [ -n "${CTI_HOOK_STATUS_FILE:-}" ]; then
+            printf '%s\n' "$HOOK_STATUS" > "$CTI_HOOK_STATUS_FILE" || exit 1
+        fi
+        ;;
+esac
+HOOK_EXIT_RECORD
+}
 
 sub emitIterationHooks {
-  my $listref = shift;             # metascript list ref
-  my $pre_iter_hooks = shift;      # list of hooks to run
-  my $iter = shift;                # iteration
-  my $tag = shift;                 # "pre" or "post"
-  my $var = shift;                 # evar (e.g. PRE_ITERATION_HOOKS)
-  my $unit = shift;                # unit
-  my $testname = shift || "";      # test 
-
-  my @hooklist = split / /, $pre_iter_hooks;
-  my $hook;
-  for $hook (@hooklist) {
-    #
-    # Locate hook
-    #
-    my $hook_path = locateRunHook($hook);
-    if ($hook_path eq "") {
-      &error("can't locate hook $hook (referenced in $var settting)");
-    }
-
-    my $interp = getScriptInterp($hook);
-    if ($interp ne "") {
-      $interp .= " ";
-    }
-
-    # Queue the hook invocation code to invoke hook
-    my $hook_invoke = "$interp $hook_path $iter $unit $testname";
-    push @$listref, ($hook_invoke, "$tag-iter hook (iteration $iter)",
-		     "LongIterationHook");
+  my ($phases, $setting, $iteration, $tag, $option, $unit, $test) = @_;
+  my @args = ($iteration, $unit);
+  push @args, $test if defined($test) && $test ne "";
+  for my $command (hookInvocations($setting, $option, @args)) {
+    push @$phases, ($command, "$tag-iter hook (iteration $iteration)", "LongIterationHook");
   }
 }
 
-# Subroutine: emitRunTestHooks
-#
-# Usage: emitRunTestHooks(\@metascript_list,
-#                         $hooks_var,
-#                         $hooks_setting,
-#                         $unit, $test);
-#
-# This routine is used to implement the RUN_TESTS_HOOKS control
-# variable. It locates the scripts referred to in the hooks
-# setting and appends entries for the script invocations to the list
-# passed to 'generateMetaScript' above.
-#
-# First argument is a list that will eventually be passed to 
-# generateMetaScript (see comments for that routine on the format
-# of this list). Second and third args are RUN_TESTS_HOOKS var name
-# and value. Final arguments are unit and test.
-#
-
 sub emitRunTestsHooks {
-  my $listref = shift;             # metascript list ref
-  my $var = shift;                 # evar (e.g. RUN_TESTS_HOOKS)
-  my $hooks = shift;               # value of evar above
-  my $unit = shift;                # unit
-  my $testname = shift || "";      # test 
-
-  my @hooklist = split / /, $hooks;
-  my $hook;
-  for $hook (@hooklist) {
-    #
-    # Locate hook
-    #
-    my $hook_path = locateRunHook($hook);
-    if ($hook_path eq "") {
-      &error("can't locate hook $hook (referenced in $var settting)");
-    }
-
-    my $interp = getScriptInterp($hook);
-    if ($interp ne "") {
-      $interp .= " ";
-    }
-
-    # Queue the hook invocation code to invoke hook
-    my $hook_invoke = "$interp $hook_path $unit $testname";
-    push @$listref, ($hook_invoke, "$var hook",
-		     "LongHook");
+  my ($phases, $option, $setting, $unit, $test) = @_;
+  my @args = ($unit);
+  push @args, $test if defined($test) && $test ne "";
+  for my $command (hookInvocations($setting, $option, @args)) {
+    push @$phases, ($command, "$option hook", "LongHook");
   }
 }
 
