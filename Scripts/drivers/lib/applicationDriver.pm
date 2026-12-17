@@ -65,7 +65,7 @@ sub signal_handler
 sub applicationDriver {
 
   # trap the external (INT, TERM) and internal (__DIE__)  signals
-  @SIG{'INT', 'TERM', '__DIE__'} =  (\&signal_handler) x 3;
+  local @SIG{'INT', 'TERM', '__DIE__'} = (\&signal_handler) x 3;
 
   my $Unit = shift;
   shift;
@@ -156,7 +156,13 @@ sub applicationDriver {
   # Execute setup hooks. These guys get run once to set up the work
   # dir.
   #
-  execute_setup_hooks($Unit, $Unit_work_dir);
+  if (! execute_setup_hooks($Unit, $Unit_work_dir)) {
+    recordTestResult($Unit, "ScriptInternalError");
+    trace("completed test $Unit; result=ScriptInternalError");
+    unCustomizeOptions(\%save_env);
+    chdir "/tmp" or error("can't change dir to /tmp after failed setup");
+    return 0;
+  }
 
   #
   # Handle RUN_TESTS_HOOK, if present. These are re-run if we re-run the test.
@@ -413,8 +419,6 @@ APPLICATION_RUN_HOOK
 
   unCustomizeOptions(\%save_env);
 
-  @SIG{'INT', 'TERM', '__DIE__'} = ('DEFAULT') x 3;
-
   # Get out of working directory so meta-driver can remove it.
   chdir "/tmp";
   return 0;
@@ -434,18 +438,15 @@ sub execute_setup_hooks
   my $unit = shift;
   my $unit_work_dir = shift;
   my $hooks = getEnvVar("APPLICATION_SETUP_HOOKS");
-  my @hook_list = split / /, $hooks;
-  my $hook;
-  for $hook (@hook_list) {
-
-    # locate hook
-    my $hook_path = locateRunHook($hook);
-
+  for my $hook (split ' ', $hooks) {
     verbose("running setup hook $hook for unit $unit");
-
-    # execute
-    invokeScript($hook_path, $unit, $unit_work_dir);
+    my $failure = invokeHookScript(runHookPath($hook), $unit, $unit_work_dir);
+    if (defined $failure) {
+      warning("APPLICATION_SETUP_HOOKS hook $hook: $failure");
+      return 0;
+    }
   }
+  return 1;
 }
 #---------------------------------------
 sub generate_script
