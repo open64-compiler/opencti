@@ -1,0 +1,18 @@
+{
+  "platform": "Linux/aarch64",
+  "host_cleanup": {
+    "classic_dtm_directory_remains": true,
+    "old_file_inside_dtm_deleted": true,
+    "old_regular_file_deleted": true,
+    "old_link_deleted": true,
+    "link_target_preserved": true,
+    "socket_preserved": true
+  },
+  "worker_launch": {
+    "clearcase_same_view_splits_one_argument": true,
+    "architecture_wrapper_preserves_explicit_argument": true,
+    "architecture_wrapper_supplies_empty_argument_on_no_arguments": true,
+    "legacy_unit_driver_runs_wrong_fixture_after_failed_cd": true,
+    "tracked_load_monitor_for_this_platform": false
+  }
+}
