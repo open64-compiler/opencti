@@ -349,16 +349,12 @@ sub processTest {
 	    error("rename ./$testbase ./$test failed");
       }
     } else {
-      rename "./$testbase", "./.$testbase" ||
-	  error("rename ./$testbase ./.$testbase failed");
-      system("${tooldir}/mv -f ./.$testbase/* ./.$testbase/.??* . 2> /dev/null");
-      rmdir "./.$testbase";
+      warning($_) for CTI::relocateWorkspace("./$testbase");
     }
   } else {
-    # 
-    # Delete the entire subdir.
-    #
-    system("${tooldir}/rm -rf ./$testbase");
+    my $rm = "$tooldir/rm";
+    system { $rm } $rm, "-rf", "./$testbase";
+    warning("could not remove script test workspace ./$testbase (status $?)") if $?;
   }
 }
 
