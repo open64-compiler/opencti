@@ -56,7 +56,7 @@ my $this_unit = "";
 my $me_fullpath = "";
 
 #
-# Helper to locate tests. Returns a list.
+# Return the collected test list and any collection error.
 #
 sub collectScriptTests {
   my $dir = shift;
@@ -69,10 +69,8 @@ sub collectScriptTests {
   my $runhook = getRequiredEnvVar("SCRIPT_TEST_COLLECTION_HOOK");
   my $hookpath = locateRunHook($runhook);
   local (*PIPE);
-  my $rc = invokeScriptToPipe(\*PIPE, $hookpath, $unit_src_dir);
-  if (! $rc) {
-    error("script test collection hook failed (cmd: $hookpath $unit_src_dir)");
-  }
+  invokeScriptToPipe(\*PIPE, $hookpath, $dir) or
+    return (undef, "cannot start script test collection hook $hookpath for $dir: $!");
   my $line;
   my @tlist = ();
   while ($line = <PIPE>) {
@@ -84,76 +82,85 @@ sub collectScriptTests {
       }
     }
   }
-  close PIPE;
+  if (!close(PIPE)) {
+    my $status = $?;
+    my $reason = "cannot close pipe: $!";
+    if ($status > 0) {
+      my $signal = $status & 127;
+      $reason = $signal ? "terminated by signal $signal" : "exited with status " . ($status >> 8);
+    }
+    return (undef, "script test collection hook $hookpath for $dir failed: $reason");
+  }
   my $n = @tlist;
   if ($n == 0) {
     warning("test collection hook $hookpath $unit_src_dir returned no output");
   }
-  return @tlist;
+  return (\@tlist, undef);
 }
 
 sub generateInvokerScript {
-  my $invoker_script = shift;
-  my $testbase = shift;
-  my $test = shift;
-  my $runout_file = shift;
-  my $unit_src_dir = shift;
-  my $esave_file = shift;
-  
-  # 
-  # Open script file and write preamble.
-  #
-  local *SCRIPT;
-  open (SCRIPT, "> $invoker_script") or 
-      error("can't open $invoker_script (out of disk space?)");
-  emitScriptPreamble(\*SCRIPT, $test, "Invoke glue script",
-		     $me_fullpath, $esave_file);
-  
-  #
-  # Locate glue script
-  #
+  my ($invoker_script, $testbase, $test, $runout_file, $esave_file) = @_;
+
   my $invoker = getRequiredEnvVar("SCRIPT_TEST_INVOKER");
-  my $invoker_path;
-  
-  #
-  # If invoker starts with ".", then use copy in local dir
-  #
-  my $fc = substr $invoker, 0, 1;
-  if ($fc eq ".") {
-    $invoker_path = $invoker;
-  } else {
-    $invoker_path = locateRunHook($invoker);
-  }
-  
-  # 
-  # Create invoker cmd
-  #
-  my $invoker_cmd = "$invoker_path $test";
-  
-  #
-  # Generate remainder of script.
-  #
-  my $d = "\$"; 
-  my $tooldir = getRequiredEnvVar("CTI_TOOLDIR");
-  my $test_exit = envVarIsTrue("RUN_TESTS_CHECK_EXIT");
-  my $runout_1 = "${runout_file}.1";
-  my $runout_2 = "${runout_file}.2";
-  print SCRIPT "OUTFILE=./$runout_file\n";
-  print SCRIPT "OUTFILE1=./$runout_1\n";
-  print SCRIPT "OUTFILE2=./$runout_2\n";
-  print SCRIPT "${invoker_cmd} 1> ${d}OUTFILE1 2> ${d}OUTFILE2 \n";
-  if ($test_exit) {
-    print SCRIPT "RET=${d}\? \n";
-  }
-  print SCRIPT "cat ${d}OUTFILE1 ${d}OUTFILE2 > ${d}OUTFILE\n";
-  print SCRIPT "${tooldir}/rm -f ${d}OUTFILE1 ${d}OUTFILE2\n";
-  if ($test_exit) {
-    print SCRIPT "if (test \$RET -ne 0) then echo ScriptTestFailure > ${testbase}.result ; fi\n";
-    print SCRIPT "exit \$RET\n";
-  } else {
-    print SCRIPT "exit 0\n";
-  }
-  close SCRIPT;
+  # A relative glue script is part of the saved test working directory.
+  my $invoker_path = substr($invoker, 0, 1) eq "." ? $invoker : locateRunHook($invoker);
+  my $check_exit = envVarIsTrue("RUN_TESTS_CHECK_EXIT") ? 1 : 0;
+
+  open(my $script, ">", $invoker_script) or error("can't open $invoker_script: $!");
+  emitScriptPreamble($script, $test, "Invoke glue script", $me_fullpath, $esave_file);
+  print {$script} "INVOKER=", shell_literal($invoker_path), "\n";
+  print {$script} "TEST_CASE=", shell_literal($test), "\n";
+  print {$script} "OUTFILE=", shell_literal("./$runout_file"), "\n";
+  print {$script} "RESULTFILE=", shell_literal("./$testbase.result"), "\n";
+  print {$script} "CHECK_EXIT=$check_exit\n";
+  print {$script} <<'INVOKER_BODY';
+capture_dir=$(mktemp -d ./.cti-invoker.XXXXXX) || exit 1
+
+write_result() {
+    if [ -d "$RESULTFILE" ]; then
+        printf 'Cannot write script verdict %s\n' "$RESULTFILE" >&2
+        return 1
+    fi
+    printf '%s\n' "$1" > "$capture_dir/result" &&
+        mv -f "$capture_dir/result" "$RESULTFILE"
+}
+
+invoker_error() {
+    printf '%s\n' "$1" >&2
+    write_result ScriptInternalError
+    if ! rmdir "$capture_dir" 2>/dev/null; then
+        printf 'Script capture retained in %s\n' "$capture_dir" >&2
+    fi
+    exit 1
+}
+
+if [ ! -f "$INVOKER" ] || [ ! -x "$INVOKER" ]; then
+    invoker_error "Cannot execute script invoker $INVOKER"
+fi
+if [ -L "$OUTFILE" ] || { [ -e "$OUTFILE" ] && [ ! -f "$OUTFILE" ]; }; then
+    invoker_error "Cannot publish script output $OUTFILE"
+fi
+
+invoker_status=0
+"$INVOKER" "$TEST_CASE" > "$capture_dir/stdout" 2> "$capture_dir/stderr" || invoker_status=$?
+# Preserve the Classic stream order and replace only the completed output.
+if ! cat "$capture_dir/stdout" "$capture_dir/stderr" > "$capture_dir/output"; then
+    invoker_error "Cannot combine captured script output"
+fi
+if [ -L "$OUTFILE" ] || [ -d "$OUTFILE" ] || ! mv -f "$capture_dir/output" "$OUTFILE"; then
+    invoker_error "Cannot publish script output $OUTFILE"
+fi
+
+status=0
+if [ "$CHECK_EXIT" -eq 1 ] && [ "$invoker_status" -ne 0 ]; then
+    write_result ScriptTestFailure || invoker_error "Cannot publish script failure verdict"
+    status=$invoker_status
+fi
+rm -f "$capture_dir/stdout" "$capture_dir/stderr"
+rmdir "$capture_dir"
+exit "$status"
+INVOKER_BODY
+  close($script) or error("can't close $invoker_script: $!");
 }
 
 sub processTest {
@@ -256,8 +263,7 @@ sub processTest {
   # that the time limit is enforced.
   #
   my $invoker_script = "${testbase}.invoker.sh";
-  generateInvokerScript($invoker_script, $testbase, $test,
-			$runout_file, $unit_src_dir, $esave_file);
+  generateInvokerScript($invoker_script, $testbase, $test, $runout_file, $esave_file);
   push @metascript_list, ($invoker_script, "invoker",
 			  "LongScriptTest");
   
@@ -399,8 +405,16 @@ sub scriptDriver {
   #
   # Collect list of tests to process. 
   #
-  my @raw_test_list = collectScriptTests($unit_src_dir);
-  my @test_list = refineTestList($this_unit, \@raw_test_list);
+  my ($raw_test_list, $collection_error) = collectScriptTests($unit_src_dir);
+  if (defined($collection_error)) {
+    error($collection_error) if $Opt_enum;
+    # Let the meta-driver copy the unit result and diagnostics back from scratch.
+    warning($collection_error);
+    recordUnitResult($this_unit, "DriverInternalError");
+    chdir "/tmp";
+    return 0;
+  }
+  my @test_list = refineTestList($this_unit, $raw_test_list);
   my $ntests = scalar @test_list;
 
   #

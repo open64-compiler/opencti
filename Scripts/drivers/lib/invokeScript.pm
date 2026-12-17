@@ -189,8 +189,8 @@ sub invokeScriptRedirectOut {
 # Return value is the code returned by "open", e.g. nonzero for
 # success, zero for failure.
 #
-# Since we're not invoking fork/exec directly, script arguments
-# may be subject to shell interpretation, as with invokeScriptRedirectOut.
+# Arguments are passed as a list. The caller must close the pipe and check
+# the child status before accepting its output.
 #
 sub invokeScriptToPipe {
   my $fhref = shift;
@@ -207,8 +207,7 @@ sub invokeScriptToPipe {
   }
   my @interp = getScriptInterpList($script);
   my @cmd = (@interp, @_);
-  my $cmdstring = join(" ", @cmd);
-  return open($fhref, "$cmdstring |");
+  return open($fhref, "-|", @cmd);
 }
 
 1;

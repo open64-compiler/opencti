@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "validation/phase0/legacy/fixtures"
 
 
-def run_driver(root, home, selection, name, collection=None, *, overrides=None):
+def run_driver(root, home, selection, name, collection=None, *, overrides=None, expected_status=0):
     options = root / f"{name}.opt"
     lines = [
         (FIXTURES / "phase0.opt").read_text(),
@@ -44,8 +44,9 @@ def run_driver(root, home, selection, name, collection=None, *, overrides=None):
         text=True,
         timeout=90,
     )
-    assert result.returncode == 0, result
-    return work, tm_log.read_text() + result.stdout + result.stderr
+    assert result.returncode == expected_status, result
+    summary = tm_log.read_text() if expected_status == 0 or tm_log.is_file() else ""
+    return work, summary + result.stdout + result.stderr
 
 
 def verdict(work, unit, case):

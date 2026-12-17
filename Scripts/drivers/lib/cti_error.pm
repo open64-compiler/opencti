@@ -33,7 +33,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib";
 use lib "$FindBin::Bin/../drivers/lib";
 use getEnvVar;
-use recordTestResult;
+use recordTestResult ();
 
 #
 # Flag indicating that we are currently processing an error. Used
@@ -104,9 +104,9 @@ sub cti_error {
   #
   if ($unit) {
     if ($test) {
-      recordTestResult("$unit/$test", "DriverInternalError");
+      recordTestResult::recordTestResult("$unit/$test", "DriverInternalError");
     } else {
-      recordUnitResult($unit, "DriverInternalError");
+      recordTestResult::recordUnitResult($unit, "DriverInternalError");
     }
   }
 
