@@ -512,3 +512,18 @@ a neighboring KEEP directory, failing cleanup keeps visible and hidden symlink p
 a directory-script build log follows the case into its saved directory.
 The application, regression, and directory-script scenarios replay from
 isolated copies. [ARM64 observations](triage-keep-paths-arm64.json)
+
+## Classic result reporting
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+and bind-mount `bin/genTestLog` read-only at `/opt/cti/bin/genTestLog`. Pass
+`-B /src/validation/classic-shell-audit/result_reporting.py --classic-home /opt/cti`
+as the final arguments.
+
+The seven isolated fixtures exercise the case verdict reader, completed
+unit reconciliation, file-backed progress, cancellation-only results,
+standalone reporting from a copied campaign, hook report ordering, and
+summary publication. The copies include partial and malformed result
+records, files with neighboring bracketed names, and an existing summary
+whose contents must survive a failed refresh.
+[ARM64 observations](result-reporting-arm64.json)

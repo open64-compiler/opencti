@@ -21,10 +21,10 @@
 #
 # ====================================================================
 
-#use strict;
+use strict;
+use Cwd qw(abs_path);
+use File::Spec;
 use FindBin qw($Bin);
-use FileHandle;
-use File::Path;
 
 sub usage()
 {
@@ -34,7 +34,7 @@ sub usage()
     -h or -help    - display this message.
     -w dir         - the work directory from which we try to produce log file
     -l log         - the result log file. If not specified, use the log file
-                     specified with the TM run.
+                     specified with the TM run. For a copied run use dir/log.
 EOF
   exit 1;
 }
@@ -44,45 +44,38 @@ my ($WorkDir, $Log) = ('', '');
 while (@ARGV) {
    $_ = shift @ARGV;
    if (/^-w$/) {
-      $WorkDir = shift @ARGV;
+      $WorkDir = shift @ARGV or usage();
    } elsif (/^-l$/) {
-      $Log = shift @ARGV;
+      $Log = shift @ARGV or usage();
    } else {
       usage();
    }
 }
 die("Work directory is not specified\n") unless $WorkDir;
 
-use lib "$Bin/../Scripts";
-require 'tmUtilities.pl';
 use lib "$Bin/../Scripts/drivers/lib";
 use recordTestResult;
-use generateUnitList;
 
-$ENV{'SHELL'}='/bin/sh';
-# Restore the TM environment from an env. file
+# Read reporting fields as data. The worker environment is not needed to
+# regenerate a log, and paths in a copy must not point back to the old log.
+$WorkDir = File::Spec->rel2abs($WorkDir);
 my $envFile = "$WorkDir/TMEnv";
-die("Env file not found: $envFile") unless (-f $envFile);
-restoreEnv($envFile);
+open(my $snapshot, "<", $envFile) or die "Can't access env file $envFile: $!\n";
+my %saved;
+while (<$snapshot>) {
+   $saved{$1} = $2 if /\Aexport (LOG|TEST_WORK_DIR|CTI_START_TIME|CTI_REPORT_PASSES)="(.*)"\r?\n?\z/;
+}
+close($snapshot) or die "Can't close env file $envFile: $!\n";
+$ENV{'CTI_HOME'} = abs_path("$Bin/..");
 $ENV{'TEST_WORK_DIR'} = $WorkDir;
-$ENV{'LOG'} = $Log if $Log;
-$ENV{'NO_TM'} = 'true';
+$ENV{'LOG'} = $Log || (($saved{'TEST_WORK_DIR'} // '') eq $WorkDir && $saved{'LOG'}
+                      ? $saved{'LOG'} : "$WorkDir/log");
+$ENV{'CTI_REPORT_PASSES'} = $saved{'CTI_REPORT_PASSES'} // '';
+$ENV{'CTI_START_TIME'} = $saved{'CTI_START_TIME'} // (stat($envFile))[9];
+$ENV{'CTI_USE_RESULT_FILE'} = 'true';
 
-# some other conditions to generate test log
-#my $view = $ENV{'CURRENT_VIEW'} || '';
-#if ($view ne 'tailOpt') {
-#   exit 0;
-#}
-
-if (! -d "$WorkDir/TMmsgs") {
-   print "No MSG dir: $WorkDir/TMmsgs\n";
-   exit 1;
-}
-my @resultfiles = <$WorkDir/TMmsgs/result.*>;
-if (@resultfiles == 0) {
-   print "No result files under $WorkDir/TMmsgs\n";
-   exit 1;
-}
-
-generateLog("UseResultFiles", 0);
-
+my ($units, $tests, $finished, $available) = savedResultProgress($WorkDir);
+die "No unit results under $WorkDir/TMmsgs\n" unless $available;
+$ENV{'CTI_TOTAL_UNITS'} = $units;
+$ENV{'CTI_TOTAL_TESTS'} = $tests;
+generateLog($units - $finished);

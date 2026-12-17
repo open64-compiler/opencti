@@ -26,10 +26,12 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&readTestResultTypes &recordUnitResult &recordTestResult &readAndRecordTestResult &generateLogHeader &processUnitResult &generateLog &writeErrLog &appendErrLogToLog &readResultFilesIntoHash &setUnitList &saveUnitList &restoreUnitList);
+@EXPORT = qw(&readTestResultTypes &recordUnitResult &recordTestResult &readAndRecordTestResult &generateLogHeader &processUnitResult &generateLog &writeErrLog &appendErrLogToLog &readResultFilesIntoHash &savedResultProgress &setUnitList &saveUnitList &restoreUnitList);
 $VERSION = "2.00";
 
 use File::Basename;
+use File::Spec;
+use File::Temp ();
 use Sys::Hostname;
 use FindBin;
 use lib "$FindBin::Bin/lib";
@@ -199,30 +201,29 @@ sub recordTestResult
 ##################################################################################
 sub readAndRecordTestResult
 {
-  my $test = shift;
-  my $testbase = shift;
-   
-  my $result_file = "$testbase.result";
-  my $res = "DriverInternalError";
-  if (-f ${result_file}) {
-    local (*RES);
-    open(RES, "<./$result_file") or cti_error::warning("can't open ./$result_file");
-    $res = <RES>; 
-    if (defined $res) {
-      chomp $res;
-    } else {
-      cti_error::warning("can't read contents of ./$result_file");
-      $res = "DriverInternalError";
+  my ($test, $testbase) = @_;
+  my $path = "./$testbase.result";
+  my $result = "DriverInternalError";
+  readTestResultTypes() unless %resultTypes;
+
+  if (-f $path && open(my $input, "<", $path)) {
+    my $saved = <$input>;
+    close($input);
+    if (defined($saved)) {
+      $saved =~ s/\r?\n\z//;
+      $saved =~ s/\r\z//;
     }
-    close RES;
+    if (defined($saved) && exists($resultTypes{$saved})) {
+      $result = $saved;
+    } else {
+      cti_error::warning("invalid or empty saved result $path for $test");
+    }
   } else {
-    cti_error::warning("can't locate $result_file for test $test");
+    cti_error::warning("can't read saved result $path for $test");
   }
 
-  chop $res if $res =~ /\r$/; # In Windows, we need to remove ctrl-M
-  recordTestResult($test, $res);
-
-  return $res;
+  recordTestResult($test, $result);
+  return $result;
 }
 
 ##################################################################################
@@ -233,6 +234,7 @@ sub readAndRecordTestResult
 my %testResult = ();   # the whole (actually accumulated) test result
 my $testFinished = 0;  # the number of tests in %testResult
 my $testFailed = 0;    # the number of failed tests in %testResult
+my %completedUnits;    # units confirmed finished by processUnitResult
 
 ##################################################################################
 #
@@ -250,7 +252,7 @@ sub appendCanceledUnitToResult
    $testResult{'Cancelled'} = [] unless defined $testResult{'Cancelled'};
    my $canceledGroup = $testResult{'Cancelled'};
    while (<ENUM>) {
-      if (/(\S+)/) {
+      if (/^(\S+)/) {
          ++$testFinished;
          ++$testFailed;
          push @$canceledGroup, $1;
@@ -268,53 +270,47 @@ sub appendCanceledUnitToResult
 # unit result file against unit enumfile to see if there are missing tests.
 #
 ##################################################################################
-sub appendUnitToResult
+sub readUnitResults
 {
-   my $enumfile = shift;
-   my $unitresult = shift;
-   my $reportPass = $ENV{'CTI_REPORT_PASSES'} || '';
-   $reportPass = '' unless ($reportPass eq 'true');
-
-   # put all unit (running) tests in a hash %runtest
+   my ($unitresult) = @_;
    my %runtest;
-   my $runCount = 0;
-   my $unitResult = '';
-   local(*SRC);
-   open(SRC, "<$unitresult") or die("can't open $unitresult");
-   $_ = <SRC>;
-   if (/^UNIT\s+(\S+)\s+(\S+)/) {
+   my $unitResult;
+   open(my $results, "<", $unitresult) or die "can't open $unitresult: $!";
+   my $first = <$results>;
+   if (defined($first) && $first =~ /^UNIT\s+(\S+)\s+(\S+)/) {
       $unitResult = $2;
    } else {
-      $runtest{$1} = $2 if (/^(\S+)\s+(\S+)/);
-      while (<SRC>) { $runtest{$1} = $2 if (/^(\S+)\s+(\S+)/) }
+      my $line = $first;
+      while (defined($line)) {
+         $runtest{$1} = $2 if $line =~ /^(\S+)\s+(\S+)/;
+         $line = <$results>;
+      }
    }
-   close(SRC);
-
-   # check all enumerated tests against the running tests to
-   # detect if it is is a missing test or not. put all tests
-   # in %testResult hash, classified by failure types. 
-   #
-   local(*ENUM);
-   open(ENUM, "<$enumfile") or die("can't open $enumfile");
-   while (<ENUM>) {
-      # to prevent odd syntax error
-      next unless /^(\S+)/;
-      ++$testFinished;
-      my $res = ($unitResult) ? $unitResult :
-                 ((defined $runtest{$1})? $runtest{$1} : 'Missing');
-
-      # do not report passed test if CTI_REPORT_PASSES != true
-      chop $res if $res =~ /\r$/; # In Windows, we need to remove ctrl-M
-      next if ($res eq 'SuccessExec' && ! $reportPass);
-
-      ++$testFailed if ($res ne 'SuccessExec');
-      $testResult{$res} = [] if (! defined $testResult{$res});
-      push @{$testResult{$res}}, $1;
-   }
-   close(ENUM);
+   close($results);
+   return ($unitResult, \%runtest);
 }
 
+sub appendUnitToResult
+{
+   my ($enumfile, $unitresult, $in_progress) = @_;
+   my $reportPass = ($ENV{'CTI_REPORT_PASSES'} || '') eq 'true';
+   readTestResultTypes() unless %resultTypes;
+   my ($unitResult, $runtest) = readUnitResults($unitresult);
 
+   open(my $enumeration, "<", $enumfile) or die "can't open $enumfile: $!";
+   while (<$enumeration>) {
+      next unless /^(\S+)/;
+      my $test = $1;
+      next if $in_progress && !defined($unitResult) && !exists($runtest->{$test});
+      my $result = $unitResult // $runtest->{$test} // "Missing";
+      $result = "DriverInternalError" unless exists $resultTypes{$result};
+      ++$testFinished;
+      next if $result eq "SuccessExec" && ! $reportPass;
+      ++$testFailed if $result ne "SuccessExec";
+      push @{$testResult{$result}}, $test;
+   }
+   close($enumeration);
+}
 
 ##################################################################################
 #
@@ -325,36 +321,55 @@ sub appendUnitToResult
 # when CTI_USE_RESULT_FILE is equal to true.
 #
 ##################################################################################
+sub enumeratedResultIds
+{
+   my ($messages) = @_;
+   opendir(my $directory, $messages) or die "can't open $messages: $!";
+   my @ids;
+   for my $file (readdir($directory)) {
+      push @ids, $1 if $file =~ /\Aenumfile\.([1-9][0-9]*)\z/ && -f "$messages/$file";
+   }
+   closedir($directory);
+   return sort { $a <=> $b } @ids;
+}
+
+sub savedResultProgress
+{
+   my ($workdir) = @_;
+   my $messages = "$workdir/TMmsgs";
+   my @ids = enumeratedResultIds($messages);
+   my ($tests, $finished, $available) = (0, 0, 0);
+   for my $id (@ids) {
+      my $path = "$messages/enumfile.$id";
+      my $result = "$messages/result.$id";
+      my $cancelled = -f "$messages/dtm_cancel.$id";
+      my $has_result = -f $result;
+      my ($unit_result, $case_results) = $has_result && !$cancelled ? readUnitResults($result) : (undef, {});
+      my $pending = 0;
+      open(my $enumeration, "<", $path) or die "can't open $path: $!";
+      while (<$enumeration>) {
+         next unless /^(\S+)/;
+         ++$tests;
+         ++$pending unless exists $case_results->{$1};
+      }
+      close($enumeration);
+      ++$available if $cancelled || $has_result;
+      ++$finished if $cancelled || defined($unit_result) || ($has_result && !$pending);
+   }
+   return (scalar(@ids), $tests, $finished, $available);
+}
+
 sub readResultFilesIntoHash
 {
-   readTestResultTypes() unless %resultTypes;
-
-   my $workdir = $ENV{'TEST_WORK_DIR'};
-   my @resultfiles = <$workdir/TMmsgs/result.*>;
-   my @cancelfiles = <$workdir/TMmsgs/dtm_cancel.*>;
-
-   foreach my $cancelfile (@cancelfiles) {
-      my $enumfile = $cancelfile;
-      $enumfile =~ s%TMmsgs\/dtm_cancel\.%TMmsgs\/enumfile\.%;
-      appendCanceledUnitToResult($enumfile);
-   }
-
-   foreach my $resultfile (@resultfiles) {
-      my $cf = "$resultfile";
-      $cf =~ s%TMmsgs\/result\.%TMmsgs\/dtm_cancel\.%;
-      my $found_dtm_cancel = 0;
-      for (@cancelfiles) {
-         if ($_ eq $cf) {
-            $found_dtm_cancel = 1;
-            last;
-         }
+   my $messages = "$ENV{'TEST_WORK_DIR'}/TMmsgs";
+   for my $id (enumeratedResultIds($messages)) {
+      my $enumeration = "$messages/enumfile.$id";
+      my $result = "$messages/result.$id";
+      if (-f "$messages/dtm_cancel.$id") {
+         appendCanceledUnitToResult($enumeration);
+      } elsif (-f $result) {
+         appendUnitToResult($enumeration, $result, !$completedUnits{$id});
       }
-      # do not add units that were cancelled.
-      next if ($found_dtm_cancel);
-
-      my $enumfile = "$resultfile";
-      $enumfile =~ s%TMmsgs\/result\.%TMmsgs\/enumfile\.%;
-      appendUnitToResult($enumfile, $resultfile);
    }
 }
 
@@ -391,6 +406,7 @@ sub processUnitResult
   my $unit = shift;
   my $tid = shift;
   my $taskCount = shift;
+  $completedUnits{$tid} = 1;
 
   my $TestWorkDir = $ENV{'TEST_WORK_DIR'};
   my $unitresult = "$TestWorkDir/TMmsgs/result.$tid";
@@ -462,6 +478,7 @@ my $unitList = 0;
 sub setUnitList
 {
    $unitList = shift;
+   %completedUnits = ();
 }
 sub saveUnitList
 {
@@ -506,16 +523,13 @@ sub restoreUnitList
 # Note that the partial log and the whole test log share the same function.
 #
 ##################################################################################
-my $nbrOfPrePost = 0;
-my %prepostHash = ();
-
 sub generateLog
 {
    my $remainingUnits = shift;
 
    my $workdir = $ENV{'TEST_WORK_DIR'};
    my $totalUnits = $ENV{'CTI_TOTAL_UNITS'};
-   my $Log = $ENV{'LOG'};
+   my $Log = File::Spec->rel2abs($ENV{'LOG'});
    my $logheader = "$workdir/log.header";
    my $reportPass = $ENV{'CTI_REPORT_PASSES'} || '';
    $reportPass = '' unless ($reportPass eq 'true');
@@ -523,18 +537,17 @@ sub generateLog
    $useresultfile = '' unless ($useresultfile eq 'true');
 
    readTestResultTypes() unless %resultTypes;
-   restoreUnitList() unless $unitList;
+   $unitList || restoreUnitList() or die "cannot restore the campaign unit list\n";
 
    # if CTI_USE_RESULT_FILE==true, load all result files into %testResult
-   readResultFilesIntoHash() if ($useresultfile && $totalUnits != $remainingUnits);
+   readResultFilesIntoHash() if $useresultfile;
 
-   local(*LOG);
-   open(LOG, ">$Log") or die("can't open $Log");
-   #
-   # copy log header to log
-   #
-   open(SRC, "<$logheader") or die("can't open $logheader");
-   while (<SRC>) {  print LOG $_;  }
+   # Publish a complete summary and keep the previous one on any failure.
+   open(SRC, "<", $logheader) or die "can't open $logheader: $!";
+   my @mode = !-l $Log && -f $Log ? stat($Log) : ();
+   my $permissions = @mode ? ($mode[2] & 0777) : (0666 & ~umask());
+   my $summary = File::Temp->new(TEMPLATE => ".cti-summary.XXXXXX", DIR => dirname($Log));
+   while (<SRC>) {  print {$summary} $_;  }
    close(SRC);
 
    #
@@ -544,9 +557,9 @@ sub generateLog
    if (-s $errlog) {
       local(*ERR);
       if (open(ERR, "<$errlog")) {
-	while (<ERR>) {  print LOG $_;  }
+	while (<ERR>) {  print {$summary} $_;  }
 	close(ERR);
-	print LOG "\n";
+	print {$summary} "\n";
       } else {
 	print STDERR "CTI: Can't open file: $errlog";
       }
@@ -554,16 +567,16 @@ sub generateLog
 
    my $testTotal = $ENV{'CTI_TOTAL_TESTS'};
    if (($remainingUnits == 0) && ($testTotal != $testFinished)) {
-     print LOG "# Something is WRONG! Some of the tests did not run.\n";
+     print {$summary} "# Something is WRONG! Some of the tests did not run.\n";
      $testFailed = $testFailed + ($testTotal - $testFinished);
      $testFinished = $testTotal;
    }
    my $running = $testTotal - $testFinished;
    my $succ = $testFinished - $testFailed;
-   print LOG "# TOTAL TESTS=$testTotal,  PASS=$succ,  FAIL=$testFailed,  RUNNING=$running\n";
+   print {$summary} "# TOTAL TESTS=$testTotal,  PASS=$succ,  FAIL=$testFailed,  RUNNING=$running\n";
 
    if ($testFinished == 0 && $totalUnits != $remainingUnits) {
-     print LOG "# Something is WRONG! None of the tests ran.\n";
+     print {$summary} "# Something is WRONG! None of the tests ran.\n";
    } else {
      foreach my $err (@resultTypes) {
        # skip passed if CTI_REPORT_PASSES set to true
@@ -575,34 +588,33 @@ sub generateLog
        my @errlist = sort(@{$testResult{$err}});
        my $msg = $resultTypes{$err}->[0];
        my $nfail = @errlist;
-       print LOG "\n";
-       print LOG "#_________________________________________________________\n";
-       print LOG "#  $msg \n";
-       print LOG "#_________________________________________________________\n";
-       print LOG "# Total Number of $msg = $nfail\n";
-       foreach my $test (@errlist) {  print LOG "$test\n";  }
+       print {$summary} "\n";
+       print {$summary} "#_________________________________________________________\n";
+       print {$summary} "#  $msg \n";
+       print {$summary} "#_________________________________________________________\n";
+       print {$summary} "# Total Number of $msg = $nfail\n";
+       foreach my $test (@errlist) {  print {$summary} "$test\n";  }
      }
    }
 
    #
-   # report pre or post-run results in alphabetical order of unit names.
-   # Eg. the cycle count diff details appended here
-   #
-   chdir "$workdir/TMmsgs" or die "Can't cd to $workdir/TMmsgs\n";
-   my @prepost = <run.*>;
-   if (@prepost > $nbrOfPrePost) {
-      $nbrOfPrePost = @prepost;
-      foreach (@prepost) {
-         # format run.$unitId.$prepost
-         /run\.(\d+)\.[Pp].(\w)/;
-         my $unitn = "$$unitList[$1-1].$2";
-         $prepostHash{$unitn} = $_ unless defined $prepostHash{$unitn};
-      }
+   # Read the current hook reports, ordered by unit and phase.
+   my $messages = "$workdir/TMmsgs";
+   opendir(my $directory, $messages) or die "can't open $messages: $!";
+   my @reports;
+   for my $file (readdir($directory)) {
+      next unless $file =~ /\Arun\.([1-9][0-9]*)\.(Pre|Post)\z/i;
+      my ($id, $phase) = ($1, lc($2));
+      next if $id > @$unitList || !-f "$messages/$file";
+      push @reports, [$unitList->[$id - 1], $phase eq 'pre' ? 0 : 1, $file];
    }
-   foreach my $fid (sort keys %prepostHash) {
-      open(SRC, "< $prepostHash{$fid}") or next;
-      while (<SRC>) { print LOG $_; }
-      close SRC;
+   closedir($directory);
+   for my $report (sort {
+      $a->[0] cmp $b->[0] || $a->[1] <=> $b->[1] || $a->[2] cmp $b->[2]
+   } @reports) {
+      open(SRC, "<", "$messages/$report->[2]") or next;
+      while (<SRC>) { print {$summary} $_; }
+      close(SRC);
    }
 
    # generate the last line of the log file
@@ -611,19 +623,23 @@ sub generateLog
    my $current_time = time();
    my $abs_time_taken = $current_time - $start_time;
    my $time_taken = sprintf "%02d:%02d:%02d", int($abs_time_taken / 3600) , int(($abs_time_taken % 3600 ) / 60 ), $abs_time_taken % 60;
-   print LOG "\n# TIME_TAKEN --> $time_taken [$current_time - $start_time]\n";
+   print {$summary} "\n# TIME_TAKEN --> $time_taken [$current_time - $start_time]\n";
 
    my $time = localtime($current_time);
    if ($remainingUnits) {
       if ($remainingUnits == 1) {
-         print LOG "\n# At $time, there is 1 unit running\n";
+         print {$summary} "\n# At $time, there is 1 unit running\n";
       } else {
-         print LOG "\n# At $time, there are $remainingUnits units running\n";
+         print {$summary} "\n# At $time, there are $remainingUnits units running\n";
       }
    } else {
-      print LOG "\n# End Time was $time\n";
+      print {$summary} "\n# End Time was $time\n";
    }
-   close(LOG);
+   my $path = $summary->filename;
+   die "can't write summary $Log: $!" if $summary->error;
+   close($summary) or die "can't close summary $Log: $!";
+   chmod($permissions, $path) or die "can't set summary permissions for $Log: $!";
+   rename($path, $Log) or die "can't publish summary $Log: $!";
 
    if ($useresultfile) {
       # to save memory, if result file is used, clean up the hash %testResult,

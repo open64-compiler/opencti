@@ -1,0 +1,10 @@
+{
+  "atomic_summary": "kept the old log on failed publication and preserved the target of a linked summary",
+  "cancellation": "regenerated a cancellation-only summary from enumeration while preserving both event files",
+  "case_reader": "kept an invalid verdict local to its case and preserved the raw result file",
+  "file_backed": "read only numeric results for the selected work root and ignored sidecars and unenumerated results",
+  "hook_reports": "refreshed hook names at the same file count and kept exact reports in unit and phase order",
+  "live_reconciliation": "reported a valid pass, a malformed worker verdict, and a missing case separately",
+  "platform": "Linux/aarch64",
+  "standalone": "rebuilt partial progress in a copied campaign without overwriting the original log"
+}
