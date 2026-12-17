@@ -22,13 +22,25 @@
 # ====================================================================
 
 set -u
-OS=`/bin/uname -s`
-ARCH=`/bin/uname -m`
+OS=$(uname -s) && ARCH=$(uname -m) || {
+   printf 'Cannot determine the operating system and architecture for %s\n' "$0" >&2
+   exit 1
+}
 
 if [ "$OS" = "HP-UX" ]; then
-   if [[ "$ARCH" != ia64 && "$ARCH" != x86_64 ]]; then
-      ARCH=PA_RISC
-   fi
+   case "$ARCH" in
+      ia64|x86_64) ;;
+      *) ARCH=PA_RISC ;;
+   esac
 fi
 
-$0.$OS.$ARCH "${@:-}"
+worker=$0.$OS.$ARCH
+if [ ! -f "$worker" ]; then
+   printf 'No executable variant for %s/%s. Expected %s\n' "$OS" "$ARCH" "$worker" >&2
+   exit 127
+fi
+if [ ! -x "$worker" ]; then
+   printf 'Platform variant is not executable: %s\n' "$worker" >&2
+   exit 126
+fi
+exec "$worker" "$@"
