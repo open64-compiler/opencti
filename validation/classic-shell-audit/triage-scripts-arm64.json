@@ -1,0 +1,21 @@
+{
+  "platform": "Linux/aarch64",
+  "campaign": {
+    "scratch_replay": {
+      "TriageApp": "rt",
+      "compile_error": "ct",
+      "runtime_error": "rt"
+    },
+    "relocated_application": "replayed using the copied keep directory after moving the original workspace",
+    "analyzer_exit": "returned 7 and kept the previous hardlinked transcript",
+    "linked_transcript": "refused and preserved the original target",
+    "unsupported_and_missing_verdicts": "reported without invoking the analyzer"
+  },
+  "external_keep": "reopened from the configured external directory after scratch removal and preserved the hardlink target",
+  "relocation": {
+    "matched_path": "relocated literally in XML and both iteration recipes",
+    "unrelated_path_and_recipe": "preserved",
+    "hardlinked_and_symlinked_evidence": "original bytes preserved",
+    "missing_buildlog": "left absent"
+  }
+}

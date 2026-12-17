@@ -398,7 +398,7 @@ APPLICATION_RUN_HOOK
   #
   # Fix pathnames in keep/buildlog.xml for when it is moved to SAVED_TEST_WORK_DIR
   #
-  fixTriageKeepDirectory($keep_dir) if $keep_dir;
+  fixTriageKeepDirectory($keep_dir, undef, $Apps_name) if $keep_dir;
 
   trace("completed test $Unit; result=$res");
 
