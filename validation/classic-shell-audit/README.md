@@ -42,3 +42,24 @@ docker run --rm --pull=never --network none --read-only \
 ~~~
 
 The [ARM64 results](remote-recipes-arm64.json) cover literal arguments, parallel copies and comparison, lock denial and bypass, directory collisions, interrupted staging, nonzero benchmarks, retained worker evidence, and failed cleanup and lock release. The lock-race cases send `SIGTERM` to the isolated recipe process group during a grant and during a denial. They verify one release after a grant and no worker staging in either case. The abort case terminates the benchmark with `SIGABRT` and checks the local stdout, stderr and timing files, the synthetic crash artifact on the worker, and lock release. The HP-UX scenario exercises the alternate command shape with local stubs in Linux. A live Classic host, SSH/SCP authentication, and the real scheduler lock service need separate site checks.
+
+## Classic workspace hooks
+
+Run `python3 -B validation/classic-shell-audit/workspace_hooks.py` on macOS or in the offline Linux ARM64 fixture. The checks invoke each original `.sh` entry point through the Classic shell argument contract. Fixtures check file contents and permissions after failed, canceled, mixed, missing, and partially reported results, and exercise successful profile moves, object cleanup, and lossless gzip output.
+
+Run the nested-mount check in Docker with two disposable host directories. The evidence directory is writable and mounted inside the unit workspace on purpose. Both cleanup hooks must preserve its files and permissions.
+
+~~~sh
+lab=$(mktemp -d /tmp/opencti-workspace-hooks.XXXXXX)
+mkdir -p "$lab/work/campaign work/Perf/case/run/mounted evidence" "$lab/retained"
+docker run --rm --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,mode=1777 --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$(pwd -P),target=/src,readonly" \
+  --mount "type=bind,source=$lab/work,target=/lab" \
+  --mount "type=bind,source=$lab/retained,target=/lab/campaign work/Perf/case/run/mounted evidence" \
+  --entrypoint /usr/bin/python3 opencti:phase0-legacy-ft01-ft03 \
+  -B /src/validation/classic-shell-audit/workspace_hooks.py --mount-case /lab
+rm -rf "$lab"
+~~~
+
+The [ARM64 results](workspace-hooks-arm64.json) cover the nested writable mount. The [macOS results](workspace-hooks-macos.json) cover the local filesystem fixtures.

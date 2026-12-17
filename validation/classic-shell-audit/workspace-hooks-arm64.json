@@ -1,0 +1,12 @@
+{
+  "platform": "Linux/aarch64",
+  "checks": [
+    "failed_or_unknown",
+    "flow",
+    "objects",
+    "compression",
+    "boundary"
+  ],
+  "nested_writable_mount_same_device": true,
+  "nested_writable_mount_preserved": true
+}
