@@ -47,6 +47,7 @@ def main():
             raise ValueError("Lock time must be positive. Wait time and priority must be nonnegative.")
         group = os.environ.get("DTM_GROUP_ID")
         task = os.environ.get("DTM_TASK_ID")
+        local_task = os.environ.get("CTI_TASK_ID")
         info = clean_info(args.info)
         endpoint = config.endpoint()
         if group and task:
@@ -54,10 +55,11 @@ def main():
         else:
             host = socket.gethostname()
             view = os.environ.get("CLEARCASE_ROOT")
-            interactive = args.reserve and not (os.environ.get("CTI_TASK_ID") or os.environ.get("REAL_HARDWARE_MACHINE"))
+            interactive = args.reserve and not (local_task or os.environ.get("REAL_HARDWARE_MACHINE"))
             fields = ("User" if interactive else "Rerun", ",".join(machines), lock, wait, args.priority,
                       host, user(), info, Path(view).name if view else host)
-        reply = exchange(endpoint, "GETLOCK", *fields, timeout=wait * 60 + 30 if wait else None)
+        reply = exchange(endpoint, "GETLOCK", *fields, timeout=wait * 60 + 30 if wait else None,
+                         connect_retries=5 if task or local_task else 0)
         if fields[0] == "User" and reply == "PASS":
             print(f"Your getlock request has been accepted by dTM server on {endpoint[0]}.")
             print("You will receive an email when a performance machine is allocated.")

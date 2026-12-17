@@ -1,10 +1,12 @@
 """Compare Classic operator commands on disposable local fixtures."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import socket
 import subprocess
 import sys
@@ -12,9 +14,11 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 import unittest
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "dtm/lib"))
 
 from cti.dtm_provider import TARGET
 from cti.records import identity
@@ -248,6 +252,64 @@ class DtmClassicTests(unittest.TestCase):
         self.assertEqual(received, ["RELEASELOCK%worker%fixture"])
         self.assertEqual(release, "Machine released: worker\n")
 
+    def invoke_getlock(self, port, environment):
+        conf = self.root / "handover.xml"
+        conf.write_text(f"<dTM><server><host>127.0.0.1</host><port>{port}</port></server></dTM>")
+        script = ROOT / "dtm/bin/getlock.py"
+        argv = [str(script), "--config", str(conf), "-locktime", "3", "-info", "handover", "worker"]
+        main = runpy.run_path(str(script))["main"]
+        with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", argv):
+            main()
+
+    def test_batch_lock_retries_connection_before_sending(self):
+        connected = socket.create_connection
+        jobs = (({"DTM_GROUP_ID": "11", "DTM_TASK_ID": "22"}, "GETLOCK%dTM%worker%3%0%11%22%handover"),
+                ({"CTI_TASK_ID": "22"}, "GETLOCK%Rerun%worker%3%0%"))
+        for environment, expected in jobs:
+            with self.subTest(environment=environment):
+                received = []
+                with reply(b"worker\n", received) as port:
+                    with patch("dtm_classic.socket.create_connection") as connect, \
+                            patch("dtm_classic.time.sleep") as sleep, redirect_stdout(StringIO()) as stdout, \
+                            redirect_stderr(StringIO()) as stderr:
+                        def connect_after_handover(endpoint, *, timeout):
+                            if connect.call_count == 1:
+                                raise ConnectionRefusedError("fixture handover")
+                            return connected(endpoint, timeout=timeout)
+
+                        connect.side_effect = connect_after_handover
+                        self.invoke_getlock(port, environment)
+                    self.assertEqual(connect.call_args_list, [call(("127.0.0.1", int(port)), timeout=10)] * 2)
+                    sleep.assert_called_once_with(180)
+                    self.assertIn("180", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "worker\n")
+                self.assertEqual(len(received), 1)
+                self.assertTrue(received[0].startswith(expected), received)
+
+    def test_batch_lock_does_not_repeat_a_sent_request(self):
+        received = []
+        with reply(b"", received) as port:
+            with patch("dtm_classic.socket.create_connection", wraps=socket.create_connection) as connect, \
+                    patch("dtm_classic.time.sleep") as sleep, redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as failed:
+                    self.invoke_getlock(port, {"DTM_GROUP_ID": "11", "DTM_TASK_ID": "22"})
+                self.assertEqual(failed.exception.code, 1)
+                self.assertIn("no lock", stderr.getvalue())
+                connect.assert_called_once()
+                sleep.assert_not_called()
+        self.assertEqual(received, ["GETLOCK%dTM%worker%3%0%11%22%handover"])
+
+    def test_lock_connection_retries_are_bounded_and_batch_only(self):
+        for environment, attempts in (({"DTM_TASK_ID": "22"}, 6), ({}, 1)):
+            with self.subTest(environment=environment):
+                with patch("dtm_classic.socket.create_connection", side_effect=ConnectionRefusedError) as connect, \
+                        patch("dtm_classic.time.sleep") as sleep, redirect_stderr(StringIO()):
+                    with self.assertRaises(SystemExit) as failed:
+                        self.invoke_getlock(6969, environment)
+                    self.assertEqual(failed.exception.code, 1)
+                    self.assertEqual(connect.call_count, attempts)
+                    self.assertEqual(sleep.call_args_list, [call(180)] * (attempts - 1))
+
     def test_ut_worker_protocol_matches_perl(self):
         driver = self.root / "Scripts/drivers/meta-driver.pl"
         driver.parent.mkdir(parents=True)
@@ -286,6 +348,47 @@ class DtmClassicTests(unittest.TestCase):
         self.invoke("cleanup_workdirs", "-days", "2", "-keep", "keep.txt", "-REMV", scratch)
         self.assertEqual(sorted(path.name for path in scratch.iterdir()), ["hold", "keep.txt"])
         self.assertEqual(other.read_text(), "retain")
+
+    def test_scratch_cleanup_honors_symlinked_keep_file(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        hold = scratch / "hold"
+        hold.mkdir()
+        evidence = hold / "saved.log"
+        evidence.write_text("protected")
+        discard = scratch / "discard"
+        discard.touch()
+        shared = self.root / "shared-keep.txt"
+        shared.write_text("# Worker holds\nhold\n")
+        link = scratch / "keep.txt"
+        link.symlink_to("../shared-keep.txt")
+        aged = time.time() - 5 * 86_400
+        for path in (hold, discard, link):
+            os.utime(path, (aged, aged), follow_symlinks=False)
+
+        self.invoke("cleanup_workdirs", "--days", "2", "--keep", link.name, "--remove", scratch)
+        self.assertEqual(evidence.read_text(), "protected")
+        self.assertFalse(discard.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(shared.read_text(), "# Worker holds\nhold\n")
+
+    def test_scratch_cleanup_stops_when_keep_link_is_broken(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        hold = scratch / "hold"
+        hold.touch()
+        aged = time.time() - 5 * 86_400
+        os.utime(hold, (aged, aged))
+        link = scratch / "keep.txt"
+        link.symlink_to("../missing-keep.txt")
+
+        result = subprocess.run([sys.executable, ROOT / "dtm/bin/cleanup_workdirs.py", "--days", "2",
+                                 "--keep", link.name, "--remove", scratch],
+                                text=True, capture_output=True, timeout=12)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(link), result.stderr)
+        self.assertTrue(hold.is_file())
+        self.assertTrue(link.is_symlink())
 
 
 class DtmDatabaseTests(unittest.TestCase):

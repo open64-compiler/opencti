@@ -9,10 +9,12 @@ import re
 import shlex
 import socket
 import subprocess
+import sys
 import time
 from xml.etree import ElementTree
 
 GLOBAL_FILE = Path(__file__).with_name("DTM_global.env")
+HANDOVER_RETRY_SECONDS = 180
 HOST = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 TASK = re.compile(r"([1-9][0-9]*):([1-9][0-9]*):([^\s%]+)")
 
@@ -91,10 +93,22 @@ class ClassicConfig:
                 "-cp", str(Path(self.setting("dtmhome")) / "lib")]
 
 
-def exchange(endpoint, command, *arguments, timeout=30, first_line=False):
-    """Send one scheduler command. EOF ends the response for this request."""
+def exchange(endpoint, command, *arguments, timeout=30, first_line=False, connect_retries=0):
+    """Send one scheduler command, optionally retrying connection failures during handover."""
     line = "%".join([command, *(field(arg) for arg in arguments)]) + "\n"
-    with socket.create_connection(endpoint, timeout=10) as connection:
+    for remaining in range(connect_retries, -1, -1):
+        try:
+            connection = socket.create_connection(endpoint, timeout=10)
+            break
+        except OSError as error:
+            if remaining == 0:
+                raise
+            print(f"Cannot connect to dTM at {endpoint[0]}:{endpoint[1]} ({error}). "
+                  f"Retrying in {HANDOVER_RETRY_SECONDS} seconds.", file=sys.stderr)
+            time.sleep(HANDOVER_RETRY_SECONDS)
+
+    # After connecting, the scheduler may receive a request even if the response is lost.
+    with connection:
         connection.settimeout(timeout)
         connection.sendall(line.encode("utf-8"))
         connection.shutdown(socket.SHUT_WR)

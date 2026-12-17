@@ -80,7 +80,9 @@ python3 "$CTI_HOME/bin/get_load_info.py" --machine worker1 --port 5010
 python3 "$CTI_HOME/dtm/bin/cleanup_workdirs.py" --days 30 /srv/dtm/scratch
 \`\`\`
 
-The load check succeeds when CPU idle is above 2%, disk use is below 95%, and swap use is below 90%. The scratch command previews aged entries. Add \`--remove\` to remove the listed entries, or use \`--keep keep.txt\` for a local list of protected entry names. The Classic Java scheduler runs scratch maintenance through this Python command. Use a real directory path and the Classic worker account.
+The load check succeeds when CPU idle is above 2%, disk use is below 95%, and swap use is below 90%. The scratch command previews aged entries. Add `--remove` to remove the listed entries, or use `--keep keep.txt` for a list of protected entry names in the scratch directory. A keep list can be a symlink to a regular file. If cleanup cannot read the specified list, it stops before removing entries from that directory. The Classic Java scheduler runs scratch maintenance through this Python command. Use a real directory path and the Classic worker account.
+
+During scheduler handover, `getlock` retries a failed connection for Classic batch jobs up to five times at three-minute intervals. Once the connection opens, it sends the lock request once.
 
 Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.
 

@@ -39,9 +39,10 @@ def main():
             if args.keep:
                 keep_file = directory / args.keep
                 kept.add(args.keep)
-                if keep_file.exists() and not keep_file.is_symlink():
-                    kept.update(word for line in keep_file.read_text().splitlines()
-                                for word in line.partition("#")[0].split())
+                if not keep_file.is_file():
+                    raise ValueError(f"Expected a regular keep file: {keep_file}")
+                kept.update(word for line in keep_file.read_text(encoding="utf-8").splitlines()
+                            for word in line.partition("#")[0].split())
             for child in sorted(directory.iterdir()):
                 info = child.lstat()
                 if child.name in kept or info.st_mtime > cutoff:
