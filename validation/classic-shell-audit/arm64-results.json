@@ -1,0 +1,27 @@
+{
+  "platform": "Linux/aarch64",
+  "host_cleanup": {
+    "top_level_and_nested_dtm_evidence_preserved": true,
+    "empty_dtm_directory_preserved": true,
+    "named_dtm_link_preserved": true,
+    "outside_marker_link_does_not_overwrite_evidence": true,
+    "explicit_dtm_roots_skipped": true,
+    "dry_run_shows_only_unprotected_removals": true,
+    "old_regular_file_deleted": true,
+    "old_link_deleted": true,
+    "fresh_file_preserved": true,
+    "old_directories_with_spaces_and_newlines_removed": true,
+    "socket_preserved": true
+  },
+  "legacy_unit_launch": {
+    "failed_cd_returns_error_without_running_driver": true,
+    "source_path_with_spaces_runs_intended_driver": true,
+    "driver_exit_status_preserved": true
+  },
+  "worker_launch": {
+    "clearcase_same_view_splits_one_argument": true,
+    "architecture_wrapper_preserves_explicit_argument": true,
+    "architecture_wrapper_supplies_empty_argument_on_no_arguments": true,
+    "tracked_load_monitor_for_this_platform": false
+  }
+}

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # ====================================================================
 #
 # Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
@@ -21,114 +21,78 @@
 #
 # ====================================================================
 #
-# CTI script for removing files older than a week in /tmp, /var/tmp.
-#
-# Notes:
-# 
-# 1) the code below is written in such a way as to avoid deleting sockets:
-#   some applications (ex: mysql, ssh) create sockets or named pipes
-#   in /tmp when they start up. To avoid deleting either a socket or the 
-#   directory it is contained in, we first delete files, then we
-#   attempt to delete old directories using "rmdir". If an old
-#   directory contains a socket, the "rmdir" should  fail.
-#
-# 2) this script is intended to be run by "root" from the root crontab
-#
-# 3) care has to be taken to deal with cases where /var/tmp or /tmp
-#    is a symbolic link to some other location.
-#
-CLEANDIRS="/tmp /var/tmp"
+# Sweep aged entries from host scratch while leaving Classic dTM in charge of
+# its own work directories. A directory named dTM is excluded at every depth.
+CLEANDIRS=(/tmp /var/tmp)
 CLEANERR=.ctitmpcleanerr
 CLEANMARKER=.ctitmpcleanmarker
-XMODE=false
 DAYCUTOFF=7
-#
-while [[ $# != 0 ]]; do
-  if [[ "$1" = -dryrun ]]; then
-    DRYRUN="echo"
-    CLEANERR=${CLEANERR}.dryrun
-    CLEANMARKER=${CLEANMARKER}.dryrun
-  elif [[ "$1" = -xmode ]]; then
-    XMODE=true
-    set -x
-  elif [[ "$1" = -cutoff=* ]]; then
-    DAYCUTOFF=${1#-cutoff=}
-  elif [[ "$1" = -cleandir=* ]]; then
-    CLEANDIRS=${1#-cleandir=}
-  fi
-  shift
+remove=()
+
+for option in "$@"; do
+  case "$option" in
+    -dryrun)
+      remove=(echo)
+      CLEANERR=${CLEANERR}.dryrun
+      CLEANMARKER=${CLEANMARKER}.dryrun
+      ;;
+    -xmode) set -x ;;
+    -cutoff=*) DAYCUTOFF=${option#-cutoff=} ;;
+    -cleandir=*) CLEANDIRS=("${option#-cleandir=}") ;;
+  esac
 done
-#
-clean() { 
-  typeset DIR=$1
 
-  if [ "$XMODE" = "true" ]; then
-    set -x
+clean() (
+  local dir=$1 dirlist candidate index
+  local -a olddirs=()
+
+  # A symlink as the cleanup root is outside the scope of the sweep.
+  if [[ -L "$dir" || ! -d "$dir" ]]; then
+    return 0
   fi
-  if [ -h $DIR ]; then
-    # Don't clean /tmp if it points somewhere else
-    echo > /dev/null
-  elif [ -d $DIR ]; then
-    cd $DIR
-    if [ $? = 0 ]; then
-      #echo cleaning $DIR
-      DIRFILE=".ctitmpcleandirs.$$"
-      rm -f $DIRFILE
-      rm -f ${CLEANERR}
-      echo > ${CLEANERR}
+  cd -P -- "$dir" || return 1
+  # Also protect an explicitly selected dTM root or a path under one.
+  case "$PWD/" in
+    */dTM/*) return 0 ;;
+  esac
 
-      #
-      # Step 1: collect the list of directories that are more than
-      # seven days old.  Avoid targeting the dTM dir itself, if it exists.
-      # Note the use of "-depth".
-      #
-      find . -depth -type d -a -mtime +${DAYCUTOFF} -print \
-	  | egrep -v '^./dTM$' \
-          1> $DIRFILE 2>> ${CLEANERR}
+  dirlist=$(mktemp ./.ctitmpcleandirs.XXXXXXXXXX) || return 1
+  trap 'rm -f -- "$dirlist"' EXIT
+  rm -f -- "$CLEANERR" "$CLEANMARKER" || return 1
+  # Create fresh logs without following an existing link.
+  set -o noclobber
+  exec 3> "$CLEANERR" || return 1
 
-      #
-      # Step 2: delete old files and symbolic links. This will
-      # have the side effect of updating the modification time
-      # of the old item's parent directory, which we obviously
-      # don't want, since it will impair our ability to delete old
-      # directories. This is why we captured the list of dirs in
-      # the command above.
-      #
-      find . -type f -a -mtime +${DAYCUTOFF} \
-          -exec $DRYRUN rm -f '{}' \; 2>> ${CLEANERR}
-      find . -type l -a -mtime +${DAYCUTOFF} -a \( \! -name "dTM" \) \
-	  -exec $DRYRUN rm -f '{}' \; 2>> ${CLEANERR}
+  # Collect old directories before deleting files changes their timestamps.
+  # Pre-order traversal allows pruning; reversing the list gives child-first
+  # removal. NUL delimiters preserve whitespace in directory names.
+  find . \( -type d -o -type l \) -name dTM -prune -o \
+    -type d ! -name . -mtime "+$DAYCUTOFF" -print0 >| "$dirlist" 2>&3 || return 1
+  while IFS= read -r -d '' candidate; do
+    olddirs+=("$candidate")
+  done < "$dirlist"
 
-      # 
-      # Now remove the old directories. Since the list was generated
-      # depth-first, we will delete the most deeply nested dirs first,
-      # allowing us to subsequently delete their parents.
-      #
-      OLDDIRS=`cat $DIRFILE`
-      for D in $OLDDIRS
-      do
-        $DRYRUN rmdir $D 2>> ${CLEANERR}
-      done
-      rm -f $DIRFILE
+  # Ordinary files and symlinks are eligible; sockets and dTM trees stay.
+  find . \( -type d -o -type l \) -name dTM -prune -o \
+    \( -type f -o -type l \) -mtime "+$DAYCUTOFF" \
+    -exec "${remove[@]}" rm -f -- '{}' \; 2>&3 || return 1
 
-      # Leave a final marker file
-      echo cleaned at: `date` > ${CLEANMARKER}
+  for ((index = ${#olddirs[@]} - 1; index >= 0; index--)); do
+    "${remove[@]}" rmdir -- "${olddirs[index]}" 2>&3
+  done
 
-      # Dump and then remove error/marker files if we are in dry run mode
-      if [ "x$DRYRUN" != "x" ]; then
-	echo "Contents of $DIR/$CLEANERR:"
-        cat $CLEANERR
-        rm -f $CLEANERR
-	echo "Contents of $DIR/$CLEANMARKER:"
-        cat $CLEANMARKER
-        rm -f $CLEANMARKER
-      fi
-
-    fi
+  printf 'cleaned at: %s\n' "$(date)" > "$CLEANMARKER" || return 1
+  if (( ${#remove[@]} )); then
+    printf 'Contents of %s/%s:\n' "$dir" "$CLEANERR"
+    cat "$CLEANERR"
+    printf 'Contents of %s/%s:\n' "$dir" "$CLEANMARKER"
+    cat "$CLEANMARKER"
+    rm -f -- "$CLEANERR" "$CLEANMARKER"
   fi
-}
-#
-for CD in $CLEANDIRS
-do
-  clean $CD
+)
+
+status=0
+for directory in "${CLEANDIRS[@]}"; do
+  clean "$directory" || status=1
 done
+exit "$status"

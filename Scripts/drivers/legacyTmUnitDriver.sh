@@ -1,4 +1,4 @@
-#!/usr/bin/sh
+#!/bin/sh
 # ====================================================================
 #
 # Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
@@ -31,18 +31,17 @@
 # $1 - unit, e.g. "Regression/eic"
 # $2 - source directory for unit, e.g. $CTI_HOME/Groups/Regression/eic
 #
-unit=$1
-unitsrcdir=$2
-#
-if (test ! -d $unitsrcdir) then
-  echo "$0: Can't locate unit source dir $unitsrcdir"
+unitsrcdir=${2-}
+if [ ! -d "$unitsrcdir" ]; then
+  printf '%s: Cannot locate unit source directory %s\n' "$0" "$unitsrcdir" >&2
   exit 2
 fi
-cd $unitsrcdir
-cd ..
-#
-if (test ! -x ./UTM) then
-  echo "$0: Can't locate ../UTM script in $unitsrcdir"
+if ! CDPATH= cd -- "$unitsrcdir" || ! CDPATH= cd ..; then
+  printf '%s: Cannot reach parent driver directory for %s\n' "$0" "$unitsrcdir" >&2
+  exit 2
+fi
+if [ ! -x ./UTM ]; then
+  printf '%s: Cannot locate executable ../UTM for %s\n' "$0" "$unitsrcdir" >&2
   exit 2
 fi
 exec ./UTM run

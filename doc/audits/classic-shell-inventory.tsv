@@ -1,0 +1,98 @@
+review_group	path	declared_interpreter	macos_syntax	linux_arm64_syntax	basename_matches	example_reference_paths
+1-host-or-workspace-cleanup	Scripts/utils/cleanupFlowCollectHook.sh	/bin/sh	pass	pass	0	-
+1-host-or-workspace-cleanup	Scripts/utils/gzipAllDotSHook.sh	/bin/sh	pass	pass	1	Scripts/utils/gzipSomeFiles.sh
+1-host-or-workspace-cleanup	Scripts/utils/gzipSomeFiles.sh	/bin/sh	pass	pass	0	-
+1-host-or-workspace-cleanup	Scripts/utils/removeDotOsHook.sh	/bin/sh	pass	pass	1	Scripts/utils/cleanupFlowCollectHook.sh
+1-host-or-workspace-cleanup	bin/CTItmpclean.sh	/bin/bash	pass	pass	0	-
+1-worker-launch	Scripts/drivers/legacyTmUnitDriver.sh	/bin/sh	pass	pass	0	-
+1-worker-launch	Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh	/bin/sh	pass	pass	4	conf/default.conf, cti_perf/README.md, cti_perf/perf.rate.opt, cti_perf/perf.speed.opt
+1-worker-launch	bin/inview.sh	/bin/sh	pass	pass	3	bin/tm-schedule.py, dtm/src/UnitTask.java, lib/TestInfo.pm
+1-worker-launch	dtm/bin/inview.sh	/bin/sh	pass	pass	3	bin/tm-schedule.py, dtm/src/UnitTask.java, lib/TestInfo.pm
+1-worker-launch	dtm/bin/osarch_exec.sh	/bin/sh	pass	pass	0	-
+1-worker-launch	dtm/bin/rsh.sh	/bin/sh	pass	pass	0	-
+2-classic-machine-selection	bin/ping_machines.sh	/bin/sh	pass	pass	0	-
+2-classic-web	bin/www/checkin_files.sh	/bin/sh	pass	pass	1	bin/www/addtest.pl
+2-classic-web	www/cgi-bin/awk_show_failures.sh	/usr/bin/ksh	pass	pass	1	www/cgi-bin/bucketize.cgi
+2-classic-web	www/cgi-bin/awk_show_failures_group.sh	/usr/bin/ksh	pass	pass	1	www/cgi-bin/bucketize.cgi
+2-released-python-launcher	validation/h20-pilot/run-cti-test.sh	/usr/bin/env python3	non-shell	non-shell	2	cti/post_build.py, validation/h20-pilot/run-gemm.py
+3-classic-campaign-hook	Scripts/utils/C++peren_invoker.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/CPP_Peren_Invoker.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/HPCodeAdvisorReportHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/HPCodeAdvisorU2COMPHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/RogueWave_Invoker.sh	/bin/ksh -u	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/CONVERT_collection.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/CONVERT_invocation.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/CONVERT_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/DEPREC_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/GUIDE_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/IO_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/KEYWORD_collection.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/KEYWORD_invocation.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/SEMANTICS_POINTERS_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/SEMANTICS_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/SPOT_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/SYNTAX_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/Unicomp/TOP_outputDiff.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/acxx/invokeHpcDotzScript.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/be_copy_data.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildABIHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildCodegenRegrHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildF90Regression.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildModenaHarness.sh	/bin/sh	pass	pass	1	Scripts/utils/buildPlumHallHarness.sh
+3-classic-campaign-hook	Scripts/utils/buildModena_libHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildPeren_CHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildPeren_CPPHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildPlumHallHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildRw_StdlibHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildRw_Stdlib_newHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildRw_tools.h++Harness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/buildRw_tools.h++Harness_new.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/cadviseGenRunLog.sh	/bin/ksh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/check_dotSfile.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/check_dotoutfiles.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/check_negative_tests-edg.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/check_negative_tests.sh	/bin/sh	pass	pass	1	Scripts/utils/check_negative_tests-edg.sh
+3-classic-campaign-hook	Scripts/utils/codegen/codegenDotzRunHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/codegen/invokeCodegenDotzScript.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/collector.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/cycleAnalyzeHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/dprofCopyDataBase.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/findDotcmFiles.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/findDotzFiles.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/findrw_toolsh_new.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/flowLocationHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/ir2c_hook.sh	/bin/bash	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/ldst2ErrFilter.sh	/bin/ksh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToABIHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToCodegenRegrHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToModenaHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToModena_libHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToPeren_CHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToPeren_CPPHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToPlumHallHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToRw_StdlibHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToRw_Stdlib_newHarness.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/linkToRw_tools.h++Harness_new.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/modsched_cryptic_filter.sh	/bin/ksh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/opquErrFilter.sh	/bin/sh -u	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/options_test/collect_hook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/options_test/mycompare.sh	none	no-shebang	no-shebang	0	-
+3-classic-campaign-hook	Scripts/utils/options_test/script_invoker.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/perennialRunHook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/perenresultscheck.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/rts_invoker.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/runGdbSimWrapper.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/spec2004/spec2004_workdir_setup_hook.sh	/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/writeErrFile.sh	/usr/bin/sh	pass	pass	0	-
+3-classic-campaign-hook	Scripts/utils/zinRegression15158.sh	/bin/sh	pass	pass	1	cti_groups/Regression/lno/Src/bug15158.tmconfig
+4-isolated-fixture-or-validation	validation/phase0/adoption-fixtures/script/collect.sh	/bin/sh	pass	pass	0	-
+4-isolated-fixture-or-validation	validation/phase0/adoption-fixtures/script/invoke.sh	/bin/sh	pass	pass	0	-
+4-isolated-fixture-or-validation	validation/phase0/legacy/evidence/ft11-005/fixtures/broken-compare.sh	/bin/bash	pass	pass	0	-
+4-isolated-fixture-or-validation	validation/phase1/check.sh	/bin/sh	pass	pass	1	Scripts/utils/perenresultscheck.sh
+4-isolated-fixture-or-validation	validation/phase5/gemm-check.sh	/usr/bin/env bash	pass	pass	0	-
+4-suite-owned	cti_groups/Applications/gsl-1.14/Src/autogen.sh	/bin/sh	pass	pass	6	cti_groups/Applications/gsl-1.14/Src/BUGS, cti_groups/Applications/gsl-1.14/Src/ChangeLog, cti_groups/Applications/gsl-1.14/Src/INSTALL, cti_groups/Applications/gsl-1.14/Src/Makefile.am
+4-suite-owned	cti_groups/Applications/gsl-1.14/Src/ltmain.sh	none	no-shebang	no-shebang	4	cti_groups/Applications/gsl-1.14/Src/ChangeLog, cti_groups/Applications/gsl-1.14/Src/Makefile.in, cti_groups/Applications/gsl-1.14/Src/aclocal.m4, cti_groups/Applications/gsl-1.14/Src/configure
+4-suite-owned	cti_groups/Applications/gsl-1.14/Src/siman/siman_test_driver.sh	/bin/sh	pass	pass	3	cti_groups/Applications/gsl-1.14/Src/siman/ChangeLog, cti_groups/Applications/gsl-1.14/Src/siman/Makefile.am, cti_groups/Applications/gsl-1.14/Src/siman/Makefile.in
+4-suite-owned	cti_groups/Applications/gsl-1.14/Src/test_gsl_histogram.sh	/bin/sh	pass	pass	4	cti_groups/Applications/gsl-1.14/Src/ChangeLog, cti_groups/Applications/gsl-1.14/Src/Makefile.am, cti_groups/Applications/gsl-1.14/Src/Makefile.in, cti_groups/Applications/gsl-1.14/Src/histogram/ChangeLog
+4-suite-owned	cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh	/bin/sh	pass	pass	1	cti_groups/Perf/ex1/Src/Makefile.perf
+4-suite-owned	cti_groups/Regression/lno/Src/struct_split_regression.sh	none	no-shebang	no-shebang	0	-

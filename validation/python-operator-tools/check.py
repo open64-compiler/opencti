@@ -88,15 +88,81 @@ class ClassicOperatorTests(unittest.TestCase):
 
     def test_load_success_and_threshold_boundaries(self):
         for payload, status in ((b"97:15:3&Sys=Linux", 0), (b"2:95:90&Sys=Linux", 1),
-                                (b"1:96:91", 1), (b"unrecognized", 1), (b"", 1)):
+                                (b"1:96:91", 1), (b"unrecognized", 255), (b"", 255)):
             with self.subTest(payload=payload):
                 results = []
                 for legacy in (True, False):
                     with reply(payload) as port:
                         result = self.invoke("get_load_info", "-m", "127.0.0.1", "-p", port, legacy=legacy)
-                    self.assertEqual(bool(result.returncode), bool(status), result.stderr)
+                    self.assertEqual(result.returncode, status, result.stderr)
                     results.append(result.stdout)
                 self.assertEqual(*results)
+
+    def test_load_selector_validates_real_loopback_replies(self):
+        for payload, status, selected in ((b"97:15:3&Sys=Linux", 0, "127.0.0.1"),
+                                          (b"2:95:90", 0, "127.0.0.1"),
+                                          (b"", 1, "ALLDOWN!"),
+                                          (b"bad:15:3", 1, "ALLDOWN!"),
+                                          (b"97:999:3", 1, "ALLDOWN!"),
+                                          (b"97:15:-1", 1, "ALLDOWN!")):
+            with self.subTest(payload=payload), reply(payload) as port:
+                result = self.invoke("get_load_info", "--select-workers", "--port", port, "127.0.0.1", "")
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout.strip(), selected)
+
+    def test_load_probe_classifies_connection_failure_and_stalled_reply(self):
+        with socket.socket() as unserved:
+            unserved.bind(("127.0.0.1", 0))
+            port = str(unserved.getsockname()[1])
+            refused = self.invoke("get_load_info", "-m", "127.0.0.1", "-p", port)
+            no_worker = self.invoke("get_load_info", "--select-workers", "--port", port, "127.0.0.1")
+        self.assertEqual(refused.returncode, 255, refused.stderr)
+        self.assertEqual((no_worker.returncode, no_worker.stdout.strip()), (1, "ALLDOWN!"))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            port = str(listener.getsockname()[1])
+            process = subprocess.Popen([sys.executable, ROOT / "bin/get_load_info.py", "-m", "127.0.0.1", "-p", port],
+                                       env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            with process, listener.accept()[0] as client:
+                client.sendall(b"80:")
+                _, diagnostic = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 255, diagnostic)
+
+    def test_load_selector_prefers_available_and_probes_each_worker_once(self):
+        load_cli = runpy.run_path(str(ROOT / "bin/get_load_info.py"))
+        choose = load_cli["select_worker"]
+        with patch.dict(choose.__globals__) as code, patch("random.shuffle", side_effect=lambda _: None):
+            attempts = []
+
+            def read(host, port):
+                self.assertEqual(port, 5010)
+                attempts.append(host)
+                if host == "offline":
+                    raise OSError("fixture refused")
+                return (0, 10, 10) if host == "busy" else (90, 10, 10)
+
+            code["read_load"] = read
+            self.assertEqual(choose([" ", "offline", "busy", "offline", "busy", "ready"], 5010), "ready")
+            self.assertEqual(attempts, ["offline", "busy", "ready"])
+            self.assertEqual(choose(["offline", "busy"], 5010), "busy")
+            self.assertIsNone(choose(["offline", " "], 5010))
+
+    def test_shell_selector_works_without_ksh_and_preserves_arguments(self):
+        executable = ROOT / "bin/ping_machines.sh"
+        home = self.root / "configured CTI"
+        probe = home / "bin/get_load_info.py"
+        probe.parent.mkdir(parents=True)
+        probe.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        environment = {**self.env, "CTI_HOME": str(home)}
+        selected = subprocess.run([executable, "", "worker1", "worker2", "worker1"], capture_output=True,
+                                  text=True, env=environment, timeout=5)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(json.loads(selected.stdout), ["--select-workers", "--", "", "worker1", "worker2", "worker1"])
+        environment.pop("CTI_HOME")
+        empty = subprocess.run([executable, "", " "], capture_output=True, text=True, env=environment, timeout=5)
+        self.assertEqual((empty.returncode, empty.stdout.strip()), (1, "ALLDOWN!"), empty.stderr)
 
     def test_spec_options_with_normal_and_profile_passes(self):
         config = self.root / "spec.cfg"

@@ -1,4 +1,4 @@
-#!/usr/bin/ksh
+#!/bin/sh
 # ====================================================================
 #
 # Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
@@ -21,45 +21,10 @@
 #
 # ====================================================================
 
-# randomly selects a machine from the list on the command line.
-# pings that machine and if no response, selects another.
-# If no valid machine, returns "ALLDOWN!"
-
-typeset -i count try index
-
-set -A machines "$@"
-count=${#machines[*]}
-first_chooice=""
-
-# echo "$count machines: ${machines[*]}"
-
-(( try = count ))
-while (( try > 0 )); do
-   # echo "try: $try"
-   while true; do
-      (( index = RANDOM * count / 32768 ))
-      trial=${machines[index]}
-      if [ "$trial" = "" ]; then continue; fi
-      # echo "Selecting ${machines[index]}"
-      #/usr/sbin/ping $trial -n 1 -m 1 > /dev/null 2>&1
-      ${CTI_HOME}/bin/get_load_info.py --machine $trial --port 5010 > /dev/null 2>&1
-      test_exit=$?
-      if [ test_exit -eq 1 ]; then
-         first_chooice="$trial" # machine busy but may get selected anyway
-      elif [ test_exit -eq 0 ]; then
-         echo "$trial"
-         exit
-      fi
-      machines[index]=""
-      (( try -= 1 ))
-      break
-   done
-done
-
-if [ "$first_chooice" = "" ]; then
-    echo "ALLDOWN!"
-    exit 1
+# Compatibility entry point for selecting a Classic worker via its loadd service.
+if [ -n "${CTI_HOME:-}" ]; then
+    probe=$CTI_HOME/bin/get_load_info.py
 else
-    echo "$first_chooice"
+    probe=$(dirname "$0")/get_load_info.py
 fi
-
+exec python3 "$probe" --select-workers -- "$@"
