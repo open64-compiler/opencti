@@ -1,14 +1,18 @@
 """Verify Classic runtime output and core retention through saved regression recipes."""
 
 import argparse
+from hashlib import sha256
+from html import unescape
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
 
-from collection_scripts import FIXTURES, run_driver, verdict
+from collection_scripts import FIXTURES, ROOT, run_driver, verdict
 
 
 UNIT = "Regression/RuntimeReplay"
@@ -226,10 +230,13 @@ def replay_cores(root, saved):
     assert set(archived_cores(attempt, "passing")) == {new, another}
 
 
-def kernel_core_replay(root, saved):
-    """Optional Linux smoke with a bounded core size and the kernel's plain core pattern."""
-    attempt = root / "kernel core replay"
+def kernel_core_replay(root, saved, classic_home, shared_debugger):
+    """Generate Linux cores, then exercise Classic CGI and the React capture."""
+    work = root / "kernel-work"
+    attempt = work / UNIT
+    attempt.parent.mkdir(parents=True)
     shutil.copytree(saved, attempt, symlinks=True)
+    (work / "TMEnv").write_text('export EXT_TO_FE="c:CC"\n')
     executable = attempt / "passing"
     executable.unlink()
     executable.write_text("""#!/usr/bin/python3
@@ -247,27 +254,118 @@ for index in range(2):
         os._exit(99)
     _, status = os.waitpid(child, 0)
     assert os.WIFSIGNALED(status) and os.WCOREDUMP(status), status
-    (location / "core").rename(f"core.{child}")
+    raw_core = location / "core"
+    if index == 0:
+        original = location / "linked-original.elf"
+        raw_core.rename(original)
+        original.chmod(0o600)
+        os.link(original, f"core.{child}")
+    else:
+        raw_core.rename(f"core.{child}")
 """)
     executable.chmod(0o755)
-    result = run_phase(attempt, "passing")
+    options = {}
+    if shared_debugger:
+        root.chmod(0o755)
+        os.chown(attempt, 65534, 65534)
+        options["user"] = 65534
+        options["group"] = 65534
+        options["extra_groups"] = []
+    result = subprocess.run([attempt / "passing.run.sh"], cwd=attempt, capture_output=True,
+                            text=True, timeout=30, **options)
     assert result.returncode == 9, (result, (attempt / "passing.out").read_text())
     archive, = archived_cores(attempt, "passing")
-    cores = list(archive.glob("core.*"))
+    cores = sorted(archive.glob("core.*"))
     assert len(cores) == 2
-    for core in cores:
-        with core.open("rb") as stream:
-            header = stream.read(20)
-        assert header[:4] == b"\x7fELF"
-        byte_order = "little" if header[5] == 1 else "big"
-        assert int.from_bytes(header[16:18], byte_order) == 4  # ELF ET_CORE
+    original = attempt / "child0/linked-original.elf"
+    assert original.stat().st_mode & 0o777 == 0o600
+    assert all(not core.samefile(original) and core.stat().st_mode & 0o040 for core in cores)
+
+    # Prove a second user in the same group can open both actual ELF dumps.
+    if shared_debugger:
+        options["user"] = 65533
+    subprocess.run([
+        sys.executable, "-c",
+        "from pathlib import Path\n"
+        "import sys\n"
+        "for name in sys.argv[1:]:\n"
+        "    with Path(name).open('rb') as core:\n"
+        "        header = core.read(20)\n"
+        "    assert header[:4] == b'\\x7fELF'\n"
+        "    endian = 'little' if header[5] == 1 else 'big'\n"
+        "    assert int.from_bytes(header[16:18], endian) == 4\n",
+        *cores,
+    ], check=True, **options)
+
+    expected = {core.relative_to(attempt).as_posix() for core in cores}
+    decoys = [
+        archive.parent / "previous-cores/core",
+        archive.parent / "previous-cores/core.33003",
+        attempt / ".another.run.A1B2C3/cores/core",
+        attempt / ".another.run.A1B2C3/cores/core.44004",
+        archive / "core.55005.backup",
+    ]
+    for decoy in decoys:
+        decoy.parent.mkdir(parents=True, exist_ok=True)
+        decoy.write_bytes(b"decoy")
+    (archive / "core.66006").symlink_to(cores[0])
+
+    verify_core_views(root, classic_home, work, expected, options)
+
+
+def verify_core_views(root, classic_home, work, expected, debugger_options):
+    sys.path.insert(0, str(ROOT))
+    from cti.classic_details import capture_case
+
+    summary = root / "kernel-summary.log"
+    raw = f"TEST_WORK_DIR --> {work}\nVIEW --> fixture-view\n# END OF HEADER\n".encode()
+    summary.write_bytes(raw)
+    test = UNIT + "/passing.c"
+
+    # Exercise the same capture function that supplies the existing React core list.
+    pack = root / "kernel-pack"
+    (pack / "objects").mkdir(parents=True)
+    capture = capture_case(pack, {"schedule": "runtime-fixture"}, str(summary), sha256(raw).hexdigest(),
+                           raw, {"test": test, "type": "EXECUTION FAILURES", "message": "core fixture"},
+                           (work,), ())
+    assert set(capture["cores"]) == expected, capture["cores"]
+
+    if debugger_options:
+        # The capture's filesystem scan must also work under the shared debugger identity.
+        paths = subprocess.check_output([
+            sys.executable, "-B", "-c",
+            "from pathlib import Path; from cti.classic_details import core_files; import sys; "
+            "print('\\n'.join(core_files(Path(sys.argv[1]), 'passing')[0]))",
+            str(work / UNIT),
+        ], cwd=ROOT, text=True, **debugger_options)
+        assert set(paths.splitlines()) == expected, paths
+
+    # Deploy the checked-in CGI in a disposable web root with the configured Classic library.
+    site = root / "kernel-site"
+    page = site / "www/cgi-bin/chk_test_errors.cgi"
+    page.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "www/cgi-bin" / page.name, page)
+    (site / "lib").symlink_to(classic_home / "lib", target_is_directory=True)
+    env = {**os.environ, "CTI_HOME": str(classic_home), "CT": "/bin/true", "CAT": "/bin/cat",
+           "REQUEST_METHOD": "GET", "SCRIPT_NAME": f"/cgi-bin/{page.name}",
+           "SERVER_NAME": "localhost", "SERVER_PORT": "80", "GATEWAY_INTERFACE": "CGI/1.1",
+           "QUERY_STRING": urlencode({"log": str(summary), "arg": test})}
+    response = subprocess.run(["perl", page], cwd=site, env=env, capture_output=True, text=True,
+                              timeout=20, **debugger_options)
+    assert response.returncode == 0 and "Software error" not in response.stdout, response
+    listing, = [line for line in response.stdout.splitlines() if line.startswith("Core files: ")]
+    assert set(unescape(listing.removeprefix("Core files: ")).split()) == expected, listing
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--classic-home", required=True, type=Path)
     parser.add_argument("--kernel-cores", action="store_true", help="also verify two real Linux ELF cores")
+    parser.add_argument("--shared-debugger", action="store_true",
+                        help="use two same-group users for the real core smoke inside a root-run test container")
     args = parser.parse_args()
+    if args.shared_debugger and (not args.kernel_cores or os.geteuid() != 0):
+        parser.error("--shared-debugger requires --kernel-cores and a root-run test container")
     Path("/tmp/dTM").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="opencti-classic-runtime-", dir="/tmp") as directory:
         root = Path(directory)
@@ -276,7 +374,7 @@ def main():
         replay_cores(root, saved)
         blocked_replay(root, saved)
         if args.kernel_cores:
-            kernel_core_replay(root, saved)
+            kernel_core_replay(root, saved, args.classic_home.resolve(), args.shared_debugger)
     observed_evidence = {
         "platform": f"{os.uname().sysname}/{os.uname().machine}",
         "verdicts": observed,
@@ -287,7 +385,10 @@ def main():
         "capture_errors": "reported missing input and blocked publication as DriverInternalError",
     }
     if args.kernel_cores:
-        observed_evidence["kernel_cores"] = "retained two ELF core dumps produced by children killed by SIGABRT"
+        observed_evidence["kernel_cores"] = "Classic CGI and React capture listed two real ELF cores and ignored unrelated entries"
+        observed_evidence["linked_core"] = "archived a private copy of a real hard-linked ELF core and kept the original mode"
+    if args.shared_debugger:
+        observed_evidence["shared_debugger"] = "a second user in the worker group opened both real ELF cores"
     print(json.dumps(observed_evidence, indent=2))
 
 

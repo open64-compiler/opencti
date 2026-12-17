@@ -414,7 +414,8 @@ sub metaDriver
   #
   if (-d $unitWorkDir) {
     # application driver may remove its work dir if the test passed.
-    system("find $testWorkDir -name core -a -type f -exec chmod a+r '{}' \\; 2>/dev/null");
+    # The local runtime recipe manages access to fresh cores in its own archives.
+    system("find $testWorkDir -type d -name '.*.run.??????' -prune -o -name core -type f -exec chmod a+r '{}' \\; 2>/dev/null");
     system("find $testWorkDir -type d -exec chmod g+rwx '{}' \\; 2>/dev/null");
     
   }

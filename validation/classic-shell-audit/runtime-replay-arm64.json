@@ -11,5 +11,7 @@
   "cores": "preserved three core-shaped files per attempt along with preexisting evidence and lookalike paths",
   "phase_status": "9 for fresh cores after exit 0, 7 for the program failure, 0 for a later core-free replay",
   "capture_errors": "reported missing input and blocked publication as DriverInternalError",
-  "kernel_cores": "retained two ELF core dumps produced by children killed by SIGABRT"
+  "kernel_cores": "Classic CGI and React capture listed two real ELF cores and ignored unrelated entries",
+  "linked_core": "archived a private copy of a real hard-linked ELF core and kept the original mode",
+  "shared_debugger": "a second user in the worker group opened both real ELF cores"
 }

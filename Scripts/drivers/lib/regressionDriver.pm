@@ -664,6 +664,22 @@ RUN_CAPTURE
   my $check_core = envVarIsTrue("RUN_TESTS_CHECK_CORE");
   if ($check_core) {
     print {$script} <<'CORE_CAPTURE';
+share_core() {
+    archived_core="$core_dir/${1#./}"
+    single_link=$(find "$archived_core" -type f -links 1 -print) ||
+        run_capture_error "Cannot inspect $archived_core"
+    if [ -z "$single_link" ]; then
+        # Give the archive its own inode before changing permissions.
+        core_copy=$(mktemp -d "$run_dir/core-copy.XXXXXX") ||
+            run_capture_error "Cannot stage a private copy of $archived_core"
+        cp -p "$archived_core" "$core_copy/" &&
+            mv -f "$core_copy/${1#./}" "$core_dir/" ||
+            run_capture_error "Cannot copy $archived_core privately"
+        rmdir "$core_copy"
+    fi
+    chmod g+r "$archived_core" || run_capture_error "Cannot share $archived_core with the debugger group"
+}
+
 archive_cores() {
     core_count=0
     core_dir="$run_dir/$1"
@@ -683,8 +699,15 @@ archive_cores() {
         fi
         mv "$core_file" "$core_dir/" ||
             run_capture_error "Cannot retain $core_file in $core_dir"
+        if [ "$1" = cores ]; then
+            share_core "$core_file"
+        fi
         core_count=$((core_count + 1))
     done
+    if [ "$1" = cores ] && [ "$core_count" -gt 0 ]; then
+        chmod g+rx "$run_dir" "$core_dir" ||
+            run_capture_error "Cannot share $core_dir with the debugger group"
+    fi
 }
 
 archive_cores previous-cores

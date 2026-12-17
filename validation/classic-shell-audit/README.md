@@ -297,10 +297,13 @@ and appended `Results/` log content still follow the saved options.
 
 With `RUN_TESTS_CHECK_CORE=true`, look for the runtime evidence directory
 printed by the recipe. `.<case>.run.*/cores/` contains all new regular
-`core` and `core.<decimal PID>` files, with their filenames and modes
-preserved. `previous-cores/` holds preexisting entries from the session,
-and the run directory also keeps stdout and stderr. A later replay uses
-a new directory. Core detection records `ExecErr` with exit status 9 if
+`core` and `core.<decimal PID>` files under their original names. The
+Classic CGI and React failure details list fresh cores for the selected
+case. The worker group can read the saved cores. If a fresh core is
+hard-linked, the recipe makes a private copy before changing its mode.
+`previous-cores/` holds preexisting entries from the session, and the run
+directory also keeps stdout and stderr. A later replay uses a new
+directory. Core detection records `ExecErr` with exit status 9 if
 the configured exit check would otherwise pass. If the exit check already
 reports a program failure, the recipe saves the cores and returns that
 failure status.
@@ -318,5 +321,9 @@ core-shaped files to exercise detection and retention. To verify two real
 ELF core dumps in isolated Linux Docker, add
 `--ulimit core=1048576:1048576` to the Docker options and `--kernel-cores` to
 the Python arguments. This mode uses the container kernel's `core` filename
-pattern and caps each dump at 1 MiB.
+pattern, caps each dump at 1 MiB, and checks both failure-details paths.
+For the separate debugger account check, run the same offline disposable
+container with `--user 0` in place of `--user nobody` and add
+`--shared-debugger` to the Python arguments. The fixture runs the replay
+and reads the cores as two different unprivileged users in the same group.
 [ARM64 observations](runtime-replay-arm64.json)
