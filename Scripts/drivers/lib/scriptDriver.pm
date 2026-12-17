@@ -217,16 +217,7 @@ sub processTest {
   # itself plus whatever is mentioned in TEST_AUXFILES.
   #
   if (-d "$unit_src_dir/$test") {
-    local (*DIR);
-    if (!  opendir(DIR,"$unit_src_dir/$test")) {
-      error("can't open directory $unit_src_dir/$test");
-    }
-    my $direlem;
-    while ( defined($direlem = readdir(DIR)) ) {
-      next if ( $direlem eq "." || $direlem eq ".." );
-      CTI::treelink("$unit_src_dir/$test/$direlem", "$unit_work_dir/$testbase/$direlem");
-    }
-    close DIR;
+    CTI::treelink("$unit_src_dir/$test", "$unit_work_dir/$testbase");
   } else {
     my @file_list = "$test";
     my $af_list = getEnvVar("TEST_AUXFILES");

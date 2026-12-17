@@ -447,3 +447,18 @@ and within the copied replay. The fixture checks that `CLEAN=true` removes a pas
 uses a work root named `saved[1]` to verify that application cleanup
 preserves the matching sibling workspace in `saved1`.
 [ARM64 observations](workspace-finalization-arm64.json)
+
+## Classic source staging and debugger access
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+with `-B /src/validation/classic-shell-audit/source_workspace_paths.py --classic-home /opt/cti`
+as the final arguments.
+
+The application fixture stages a bracketed unit and source directory,
+verifies the source links, and reproduces the output mismatch in a copy.
+The scripted fixture selects a directory alias, stages a dangling
+fixture link, and replays the saved invoker in a copy. The meta-driver
+fixture uses `saved[1]` and `saved1` to check that only the selected work
+root gets shared debugger permissions. It checks the legacy core mode,
+group directory access, and the modes of an archived core and a linked
+core target. [ARM64 observations](source-workspace-paths-arm64.json)
