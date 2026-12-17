@@ -31,16 +31,22 @@ def cutoff(value):
         raise APIError(400, "invalid_cutoff", "Choose a valid date for the retention cutoff.") from error
 
 
-def eligible_runs(store, latest, before):
+def eligible_runs(store, latest, before, *, target=None, keep_runs=()):
     runs = {key: value["data"] for (kind, key), value in latest.items() if kind == "run"}
     run_ids = {identity("run", list(key)): key for key in runs}
+    tickets = tuple(TestLauncher.tickets(latest.values()))
+    ticket_targets = {job["run_id"]: job.get("target") for _, receipt in tickets for job in receipt["jobs"]}
+    if any(identifier not in run_ids for identifier in keep_runs):
+        raise APIError(400, "unknown_retained_run", "The keep file contains a run ID unavailable in this store.")
     attempt_runs = {}
     attempt_parents = []
-    protected = set()
+    protected = {run_ids[identifier] for identifier in keep_runs if identifier in run_ids}
     parents = defaultdict(set)
     for key, run in runs.items():
         started = started_at(run)
-        if run.get("state") != "completed" or not started or started.date() >= before or run.get("docker_job"):
+        provider = run.get("target_id") or ticket_targets.get(identity("run", list(key)))
+        if ((target is not None and provider != target) or run.get("state") != "completed"
+                or not started or started.date() >= before or run.get("docker_job")):
             protected.add(key)
         if run.get("rerun_of") in run_ids:
             parents[key].add(run_ids[run["rerun_of"]])
@@ -83,7 +89,7 @@ def eligible_runs(store, latest, before):
                 protected.add(attempt_runs[attempt])
 
     # Keep a web submission intact while any of its jobs must remain.
-    for _, ticket in TestLauncher.tickets(latest.values()):
+    for _, ticket in tickets:
         jobs = ticket["jobs"]
         keys = {run_ids[job["run_id"]] for job in jobs if job["run_id"] in run_ids}
         if len(keys) != len(jobs):
@@ -107,14 +113,14 @@ def eligible_runs(store, latest, before):
     return {key: run for key, run in runs.items() if key not in protected}, run_ids
 
 
-def prune_rows(store, history, before):
+def prune_rows(store, history, before, *, target=None, keep_runs=()):
     latest = {}
     for entry, _ in history:
         for record in entry["records"]:
             key = record["kind"], tuple(record["key"])
             if key not in latest or record["version"] > latest[key]["version"]:
                 latest[key] = record
-    selected, run_ids = eligible_runs(store, latest, before)
+    selected, run_ids = eligible_runs(store, latest, before, target=target, keep_runs=keep_runs)
     saved = {}
     owned_pins = set()
     selected_plans = set()
@@ -192,18 +198,25 @@ def cleanup(store, head, retained, candidates):
 
 
 class Retention:
-    def __init__(self, store):
+    def __init__(self, store, *, target=None, keep_runs=()):
         self.store = store
+        self.target = target
+        self.keep_runs = tuple(sorted(set(keep_runs)))
+        self.scope = {"target": target, "keep_runs": list(self.keep_runs)} if target is not None or self.keep_runs else {}
 
     def plan(self, before, head, history, digests):
-        selected, transactions, kept = prune_rows(self.store, history, before)
+        selected, transactions, kept = prune_rows(self.store, history, before, target=self.target,
+                                                 keep_runs=self.keep_runs)
         reclaim = digests - kept
         ordered = sorted(selected.items(), key=lambda item: (started_at(item[1]), item[0]), reverse=True)
         impact = {"before": before.isoformat(), "runs": len(selected), "objects": len(reclaim),
                   "bytes": sum(self.store.object_file(digest).stat().st_size for digest in reclaim),
                   "samples": [{"id": identity("run", list(key)), "label": run["label"], "started_at": run["started_at"]}
                               for key, run in ordered[:PREVIEW_LIMIT]]}
-        token = sha256(canonical([head, impact["before"]]))
+        identity_fields = [head, impact["before"]]
+        if self.scope:
+            identity_fields.append(self.scope)
+        token = sha256(canonical(identity_fields))
         return {"preview_id": token, **impact}, transactions, kept, reclaim
 
     def preview(self, body):
@@ -229,8 +242,8 @@ class Retention:
                                  if record["kind"] == "annotation" and record["key"] == [key]), None)
                 if previous is not None:
                     report = previous["report"]
-                    if report["before"] != before.isoformat():
-                        raise APIError(409, "retention_changed", "The cutoff changed. Preview again.")
+                    if report["before"] != before.isoformat() or previous.get("scope", {}) != self.scope:
+                        raise APIError(409, "retention_changed", "The cutoff or scope changed. Preview again.")
                     cleanup(self.store, head, digests, set(previous["objects"]))
                     return report
                 report, transactions, kept, reclaim = self.plan(before, head, history, digests)
@@ -238,7 +251,10 @@ class Retention:
                     raise APIError(409, "retention_changed", "The results store changed. Preview again.")
                 if not report["runs"]:
                     return report
-                transactions.append((key, [row("annotation", [key], {"report": report, "objects": sorted(reclaim)})]))
+                receipt = {"report": report, "objects": sorted(reclaim)}
+                if self.scope:
+                    receipt["scope"] = self.scope
+                transactions.append((key, [row("annotation", [key], receipt)]))
                 updated = publish_checkpoint(self.store, head, transactions)
                 cleanup(self.store, updated, kept, reclaim)
                 return report

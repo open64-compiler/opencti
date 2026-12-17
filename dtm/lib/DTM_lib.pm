@@ -72,7 +72,7 @@ $Dtm_Java_Home      = $ENV{'DTM_JAVA_HOME'};
 $Dtm_Java_Options   = $ENV{'DTM_JAVA_OPTIONS'};
 $Dtm_Conf_Data      = read_dtm_config();
 
-my $Dtm_Binary      = get_dtm_home() . qq(/bin/dtm.pl);                
+my $Dtm_Binary      = get_dtm_home() . qq(/bin/dtm.py);
 
 
 

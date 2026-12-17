@@ -13,6 +13,16 @@ use File::Basename qw(basename);
 
 our (@Test_Schedule, %SCHED_Menu, $SCHED_Title, $SCHED_old_log, $SCHED_show_setup,
      $SCHED_Cache_dir, $SCHED_known_failures, $SCHED_filterout_KF);
+# Operator compatibility for trusted executable schedules and caches.
+if (@ARGV && $ARGV[0] eq '--operator-cache') {
+    shift @ARGV;
+    die "Supply one absolute cache file path\n" unless @ARGV == 1 && $ARGV[0] =~ m{^/} && -f $ARGV[0];
+    my $cache = CTI_lib::retrieve_cache($ARGV[0]);
+    print JSON::PP->new->utf8->encode($cache || {});
+    exit;
+}
+my $operator = @ARGV && $ARGV[0] eq '--operator-schedule';
+shift @ARGV if $operator;
 my $editable = @ARGV && $ARGV[0] eq '--editable-failures';
 my $failures = $editable || (@ARGV && $ARGV[0] eq '--failures');
 shift @ARGV if $failures;
@@ -21,6 +31,21 @@ die "Usage: export-classic-schedule [--failures|--editable-failures] /absolute/p
 my $schedule = abs_path($ARGV[0]);
 my $status = do $schedule;
 die "Unable to load schedule: " . ($@ || $! || "schedule returned false") . "\n" unless $status;
+
+if ($operator) {
+    my @tests;
+    for my $test (@Test_Schedule) {
+        my %fields = %$test;
+        delete $fields{_permitted};
+        push @tests, \%fields;
+    }
+    print JSON::PP->new->utf8->encode({
+        rows => \@tests, cache_dir => $SCHED_Cache_dir,
+        home => $CTI_lib::CTI_HOME, shell => $CTI_lib::Secure_Shell,
+        cleartool => $CTI_lib::CT,
+    });
+    exit;
+}
 
 my @rows;
 for my $test (@Test_Schedule)

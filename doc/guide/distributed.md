@@ -28,11 +28,11 @@ Evidence: [machine monitoring](../../dtm/src/TestMachine.java), [task execution]
 Run verification and startup on the configured server host. Startup enforces the configured administrator account and rejects a ClearCase view environment.
 
 ```sh
-perl "$CTI_HOME/dtm/bin/dtm.pl" -verify
-perl "$CTI_HOME/dtm/bin/dtm.pl" -start
-perl "$CTI_HOME/dtm/bin/dtm.pl" -status
-perl "$CTI_HOME/dtm/bin/dtm.pl" -pool_status Default,Performance
-perl "$CTI_HOME/dtm/bin/dtm.pl" -dynamic
+python3 "$CTI_HOME/dtm/bin/dtm.py" classic -verify
+python3 "$CTI_HOME/dtm/bin/dtm.py" classic -start
+python3 "$CTI_HOME/dtm/bin/dtm.py" classic -status
+python3 "$CTI_HOME/dtm/bin/dtm.py" classic -pool_status Default,Performance
+python3 "$CTI_HOME/dtm/bin/dtm.py" classic -dynamic
 ```
 
 `-start` errors if the server is already reachable; it is not an idempotent start operation despite the old help wording. Its wait loop has no explicit startup deadline. If startup stalls, inspect both server logs and the Java command configuration.
@@ -72,6 +72,19 @@ python3 -B "$CTI_HOME/dtm/bin/recycle_logs.py" --config "$CTI_HOME/dtm/conf/dTM_
 ```
 
 An optional final positive integer overrides the 500,000,000-byte threshold for both logs. An existing log rotates when it exceeds the threshold. Rotation preserves the live file's inode for open writer descriptors and advances the contiguous backup chain through `.6`. The lock serializes Python recyclers of the same log. The Java writer can continue appending during copy and truncate, as with the Classic recycler. For rollback, the earlier Java classes still use `recycle_logs.pl`. The Perl `dtm.pl -start` path still performs its own startup backups, which can have higher generation numbers. [Isolated log maintenance checks](../../validation/dtm-log-maintenance/README.md)
+
+## Check a worker and clean Classic scratch
+
+\`\`\`sh
+python3 "$CTI_HOME/bin/get_load_info.py" --machine worker1 --port 5010
+python3 "$CTI_HOME/dtm/bin/cleanup_workdirs.py" --days 30 /srv/dtm/scratch
+\`\`\`
+
+The load check succeeds when CPU idle is above 2%, disk use is below 95%, and swap use is below 90%. The scratch command previews aged entries. Add \`--remove\` to remove the listed entries, or use \`--keep keep.txt\` for a local list of protected entry names. The Classic Java scheduler runs scratch maintenance through this Python command. Use a real directory path and the Classic worker account.
+
+Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.
+
+Use the [native dTM history commands](dtm-native-provider.md#inspect-or-prune-retained-results) for database-backed results on the MacBook. Those commands operate on committed runs and their artifacts.
 
 ## Web deployment layout
 

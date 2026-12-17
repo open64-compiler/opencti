@@ -101,9 +101,9 @@ class TestMachineMonitor extends Thread
         {
             TestMachine mach = (TestMachine)e.nextElement();
          
-            //  Usage: clean_by_day -days=N dir ... [-keep=file] [-REMV]
+            //  This handles Classic scratch directories. The results store has its own retention tool.
             String cmd = dTMConfig.rsh() + " " + mach.name() + " "
-                        + dTMConfig.dtmHomeDir() + "/bin/cleanup_by_day.pl "
+                        + dTMConfig.dtmHomeDir() + "/bin/cleanup_workdirs.py "
                         + "-days=5 " + mach.workDir() + " -REMV";
             try {
                 Exec.exec(cmd);

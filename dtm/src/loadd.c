@@ -28,7 +28,7 @@
  * Options:  -p <number>  listen at the specified port
  *           -d           output the debug info.
  *           -n           do not fork to become daemon (debugging)
- *           -s           file location of get_sys_info.pl usually same location
+ *           -s           file location of get_sys_info.py usually same location
  *                        as loadd.
  *           -u           test option; allows disk usage info
  *                        to be over-ridden by .loadd* file
@@ -72,7 +72,7 @@ static char host[100];
 static char *local_directory = "/tmp/dTM";
 static const char *tmp_dir = "/tmp";
 static const char *vartmp_dir = "/var/tmp";
-static char * get_sys_info = "./get_sys_info.pl";
+static char * get_sys_info = "./get_sys_info.py";
 static char sysinfo[2000];
 static char uptime[1000];
 static int havesysinfo = 0;
