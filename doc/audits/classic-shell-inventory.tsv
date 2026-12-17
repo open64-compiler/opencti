@@ -1,8 +1,8 @@
 review_group	path	declared_interpreter	macos_syntax	linux_arm64_syntax	basename_matches	example_reference_paths
 1-host-or-workspace-cleanup	Scripts/utils/cleanupFlowCollectHook.sh	/bin/sh	pass	pass	0	-
-1-host-or-workspace-cleanup	Scripts/utils/gzipAllDotSHook.sh	/bin/sh	pass	pass	1	Scripts/utils/gzipSomeFiles.sh
+1-host-or-workspace-cleanup	Scripts/utils/gzipAllDotSHook.sh	/bin/sh	pass	pass	0	-
 1-host-or-workspace-cleanup	Scripts/utils/gzipSomeFiles.sh	/bin/sh	pass	pass	0	-
-1-host-or-workspace-cleanup	Scripts/utils/removeDotOsHook.sh	/bin/sh	pass	pass	1	Scripts/utils/cleanupFlowCollectHook.sh
+1-host-or-workspace-cleanup	Scripts/utils/removeDotOsHook.sh	/bin/sh	pass	pass	0	-
 1-host-or-workspace-cleanup	bin/CTItmpclean.sh	/bin/bash	pass	pass	0	-
 1-worker-launch	Scripts/drivers/legacyTmUnitDriver.sh	/bin/sh	pass	pass	0	-
 1-worker-launch	Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh	/bin/sh	pass	pass	4	conf/default.conf, cti_perf/README.md, cti_perf/perf.rate.opt, cti_perf/perf.speed.opt

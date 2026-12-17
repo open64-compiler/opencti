@@ -79,3 +79,17 @@ The [FT11 capture](phase0-ft11-results.md) exposes a `RUN_TESTS_NEG=true` limita
 The [generated catalog](reference.md) contains the complete declared test-level names and result types. Its descriptions are copied from the configuration metadata and can contain historical language. The configuration files remain authoritative for declared keys; driver code determines actual behavior.
 
 `conf/SavedOptions.conf` adds environment names captured for reproduction. Test-level customizable options are also saved, except entries explicitly excluded by `conf/UnsavedOptions.conf`.
+
+## Classic workspace cleanup and compression
+
+Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.
+
+When dTM uses worker scratch, the hooks read `enumfile.<id>` from the original campaign's `SAVED_TEST_WORK_DIR/TMmsgs` directory as well as from the worker if a copy is present. Cleanup requires an exact `SuccessExec` for every enumerated test or an explicit whole-unit pass. Per-test pass records require an enumeration to prove completion. Failed, mixed, canceled, and incomplete runs keep their artifacts.
+
+| Hook | Operation on a passing workspace |
+| --- | --- |
+| `cleanupFlowCollectHook.sh` | Moves regular `run/flow.data*` files into the existing `run/00000001` before pruning the other visible scratch entries. Existing profiles, links, and core files are protected. A missing profile or conflicting destination leaves the scratch in place. |
+| `removeDotOsHook.sh` | With `REAL_HARDWARE_REMOVE_DOTOS=TRUE`, grants group access to directories under `run`. With `CLEAN=FALSE` it also removes regular `.o` and `.mod` files. Set `CTI_SAVE_MODS=true` to keep the modules. |
+| `gzipSomeFiles.sh` or `gzipAllDotSHook.sh` | Compresses regular `all.s` and `all.list` files at the unit root. Existing archives stay in place. The original is removed after the new archive is published. |
+
+The hooks leave symlink targets, shared hard-linked files, and nested mounts alone. When you invoke a hook by hand with a real unit workspace and without Classic result messages, put the exact `SuccessExec` verdict in the unit's `<name>.result` file to enable cleanup. [Isolated verification](../../validation/classic-shell-audit/README.md)
