@@ -106,9 +106,9 @@ The Classic meta-driver applies debugger access permissions within the selected 
 
 Set `CTI_DEBUG_META_DRIVER=true` to capture a launcher that reruns the meta-driver, including the unit's pre-run hooks. Set `CTI_DEBUG_UNIT_DRIVER=true` to capture a launcher for the unit driver after meta-driver preparation. TM records `DebugDriverRun` for the captured unit.
 
-The unit's parent directory contains the launcher and a private `<unit>.env` file. Keep them together when copying the launcher. Each invocation creates a fresh `.cti-debug.*` work root beside the launcher and prints its path. The meta-driver writes results under `TMmsgs`. The unit driver writes `driver.cmsgs`. The launcher uses the saved Classic installation and source paths.
+The unit's parent directory contains the launcher and a private `<unit>.env` file. Keep them together when copying the launcher. Each invocation creates a fresh `.cti-debug.*` work root beside the launcher and prints its path. The meta-driver writes results under `TMmsgs`. The unit driver writes `driver.cmsgs`. When data collection is enabled, each replay writes its logs under `collection/` in its private workspace. The launcher uses the saved Classic installation and source paths.
 
-When a run uses worker scratch, Classic copies unit messages and artifacts to the saved work root. A copy failure records `CopyFailNoDisk` or `CopyFailUnknown`, keeps the remaining scratch and any files already published, and reports the worker scratch path in the campaign log.
+When a run uses worker scratch, Classic copies unit messages and artifacts to the saved work root independently. A copy failure records `CopyFailNoDisk` when disk space is exhausted, or `CopyFailUnknown` when the probe fails or the cause is unknown. The other copy still runs. Classic keeps the worker scratch and any files already published, and reports the scratch path in the campaign log.
 
 ## Classic workspace cleanup and compression
 

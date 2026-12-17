@@ -470,11 +470,15 @@ with `-B /src/validation/classic-shell-audit/meta_workspace.py --classic-home /o
 as the final arguments.
 
 The fixture runs both Classic driver debug launchers twice from copied
-recipes. It verifies exact environment bytes, independent workspaces, and
-the original campaign result. A separate empty-unit run writes its
+recipes with data collection enabled. It verifies exact environment bytes,
+private collection logs, and preservation of the original campaign result
+and collection directory. A separate empty-unit run writes its
 enumeration marker to the literal work root and leaves a matching
 neighbor's enumeration alone. The two scratch scenarios check
 `TMmsgs` and unit artifacts independently, then reopen the failure in a
 copy. The disk-pressure scenario uses the Classic copy fault flag and
 checks both the published evidence and the retained worker scratch.
+Two additional runs fail the message copy, then exercise a failing `df`
+command and an invalid disk-space report. Both runs collect and replay
+the artifacts, record `CopyFailUnknown`, and log the retained scratch path.
 [ARM64 observations](meta-workspace-arm64.json)

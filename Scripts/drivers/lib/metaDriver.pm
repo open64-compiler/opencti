@@ -152,6 +152,7 @@ debug_work=$(mktemp -d "$debug_parent/.cti-debug.XXXXXX") || exit 1
 export TEST_WORK_DIR="$debug_work"
 export SAVED_TEST_WORK_DIR="$debug_work"
 export CTI_MSGS_FILE="$debug_work/driver.cmsgs"
+export CTI_COLLECT_DATA_LOGDIR="$debug_work/collection"
 export DTM_USE_REAL_WORKDIR=true
 printf 'Classic debug workspace: %s\n' "$debug_work"
 DEBUG_WORKSPACE
@@ -472,44 +473,28 @@ sub cpioFiles
      $rc = 1;
    }
 
-   # If cpio returned an error, first check if we hit the disk full
-   # error condition.  we may not encounter this case at all since TM
-   # checks for atleast a GB of disk space prior to a testrun. But in
-   # the event that this should occur, then remove the partially
-   # created work directory so we can save the log file, else exit
-   # with an appropriate error message.
-
    if ($rc != 0) {
-
-     # Restore the original msgs env var setting, since we have
-     # already copied the msgs dir to the final location at this point.
+     # Record the transfer failure in the saved campaign even if the worker
+     # could not copy its message directory.
      restoreMsgs();
-
      verbose("cpio command returned non-zero status $rc in cpioFiles()");
      warning("unable to relocate $src to $dest via $via");
 
      my $df = $ENV{CTI_DF};
      my $destination = shell_literal($dest);
      my $du = qx($df $destination);
-     error("$df command returned non-zero in sub-routine cpioFiles") if $?;
+     my $probe_ok = $? == 0;
      verbose("$df on work dir $dest returns:\n$du");
 
      my @lines = grep { /\S/ } split /\n/, $du;
      my @fields = @lines ? split(' ', $lines[-1]) : ();
-     my $availableSpace = $fields[3];
-     error("$df did not report available space for $dest")
-       unless defined($availableSpace) && $availableSpace =~ /\A\d+\z/;
+     my $available_space = $fields[3];
+     my $space_known = $probe_ok && defined($available_space) && $available_space =~ /\A\d+\z/;
+     warning("disk-space probe $df did not provide available space for $dest") unless $space_known;
 
-     #
-     # Debugging; see comment above.
-     #
-     if ($debugfail_nospace) {
-       $availableSpace = 0;
-     }
-
-     # Keep any files already published in the saved campaign. The result
-     # marks the collection incomplete and the remaining copy stays in scratch.
-     recordUnitResult($theUnit, $availableSpace == 0 ? "CopyFailNoDisk" : "CopyFailUnknown");
+     # A failed probe cannot establish disk pressure or stop the other copy.
+     my $no_space = $debugfail_nospace || ($space_known && $available_space == 0);
+     recordUnitResult($theUnit, $no_space ? "CopyFailNoDisk" : "CopyFailUnknown");
      return 0;
    }
    return 1;

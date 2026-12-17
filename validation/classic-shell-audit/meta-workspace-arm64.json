@@ -1,9 +1,11 @@
 {
   "empty_enumeration": "empty script selection wrote its literal marker and preserved the neighboring enumeration",
-  "meta_debug": "replayed twice from a copied launcher with exact saved environment and isolated workspaces",
+  "failed_disk_probe": "CopyFailUnknown kept artifact collection and replay available and reported the retained scratch path",
+  "meta_debug": "replayed twice with exact saved environment and private workspaces and collection logs",
   "partial_collection": "injected disk pressure retained both scratch and already published evidence",
   "platform": "Linux/aarch64",
   "scratch_artifacts": "collected artifacts in the exact saved workspace and replayed the failure from a copy",
   "scratch_messages": "collected messages in the exact saved workspace and replayed the failure from a copy",
-  "unit_debug": "replayed twice from a copied launcher with exact saved environment and isolated workspaces"
+  "unit_debug": "replayed twice with exact saved environment and private workspaces and collection logs",
+  "unreadable_disk_probe": "CopyFailUnknown kept artifact collection and replay available and reported the retained scratch path"
 }
