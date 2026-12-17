@@ -103,37 +103,6 @@ def host_cleanup(root):
         return observed
 
 
-def legacy_unit_launch(root):
-    launcher = ROOT / "Scripts/drivers/legacyTmUnitDriver.sh"
-    unintended = root / "unintended"
-    unintended.mkdir()
-    launch_dir = unintended / "runner"
-    launch_dir.mkdir()
-    wrong = unintended / "UTM"
-    wrong.write_text("#!/bin/sh\nprintf 'unintended fixture driver\\n'\n")
-    wrong.chmod(0o755)
-
-    blocked = root / "blocked"
-    blocked.mkdir(mode=0o600)
-    try:
-        assert blocked.is_dir() and not os.access(blocked, os.X_OK)
-        rejected = run([launcher, "Fixture/unit", blocked], cwd=launch_dir)
-        assert rejected.returncode == 2 and rejected.stdout == "", (rejected.stdout, rejected.stderr)
-    finally:
-        blocked.chmod(0o700)
-
-    workspace = root / "intended tree"
-    sources = workspace / "source directory"
-    sources.mkdir(parents=True)
-    intended = workspace / "UTM"
-    intended.write_text("#!/bin/sh\nprintf 'intended driver: %s\\n' \"$1\"\nexit 7\n")
-    intended.chmod(0o755)
-    result = run([launcher, "Fixture/unit", sources], cwd=launch_dir)
-    assert (result.returncode, result.stdout) == (7, "intended driver: run\n"), (result.stdout, result.stderr)
-    return {"failed_cd_returns_error_without_running_driver": True, "source_path_with_spaces_runs_intended_driver": True,
-            "driver_exit_status_preserved": True}
-
-
 def executable(path, body):
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(0o755)
@@ -252,6 +221,5 @@ if __name__ == "__main__":
         folder = Path(work).resolve()
         print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
                           "host_cleanup": host_cleanup(folder),
-                          "legacy_unit_launch": legacy_unit_launch(folder),
                           "clearcase_launch": clearcase_launch(folder),
                           "load_daemon_launch": load_daemon_launch(folder)}, indent=2))

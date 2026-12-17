@@ -1,5 +1,4 @@
 path	disposition	consumer_group
-Scripts/drivers/legacyTmUnitDriver.sh	site-confirmation	host-operators
 Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh	retain-caller	classic-execution
 Scripts/utils/C++peren_invoker.sh	site-confirmation	external-language-harnesses
 Scripts/utils/CPP_Peren_Invoker.sh	site-confirmation	external-language-harnesses
