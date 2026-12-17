@@ -285,3 +285,38 @@ as the final arguments. The fixture uses GCC through the Classic driver
 to verify normal and negative verdicts, multi-source and iteration order,
 saved replay with linked files, and both a blocked diagnostic path and
 a failed publication. [ARM64 observations](build-diagnostics-arm64.json)
+
+
+## Classic runtime replay and core evidence
+
+In a private copy of the saved local Classic unit, run `./<case>.run.sh`
+to replay the program with its saved environment and stdin. The recipe
+captures stdout and stderr separately and publishes their combined output
+in the workspace, in that order. Output padding, the exit-status line,
+and appended `Results/` log content still follow the saved options.
+
+With `RUN_TESTS_CHECK_CORE=true`, look for the runtime evidence directory
+printed by the recipe. `.<case>.run.*/cores/` contains all new regular
+`core` and `core.<decimal PID>` files, with their filenames and modes
+preserved. `previous-cores/` holds preexisting entries from the session,
+and the run directory also keeps stdout and stderr. A later replay uses
+a new directory. Core detection records `ExecErr` with exit status 9 if
+the configured exit check would otherwise pass. If the exit check already
+reports a program failure, the recipe saves the cores and returns that
+failure status.
+
+If opening a stream or publishing the combined output fails, the recipe
+reports `DriverInternalError` and prints the path to the available streams.
+These changes cover the local regression recipe, including tests run
+inside Docker. Windows-to-Linux and HP-UX-to-Linux still use the Classic
+cross-host execution and transfer recipe.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/runtime_replay.py --classic-home /opt/cti`
+as the final arguments. The default fixture uses small, deterministic
+core-shaped files to exercise detection and retention. To verify two real
+ELF core dumps in isolated Linux Docker, add
+`--ulimit core=1048576:1048576` to the Docker options and `--kernel-cores` to
+the Python arguments. This mode uses the container kernel's `core` filename
+pattern and caps each dump at 1 MiB.
+[ARM64 observations](runtime-replay-arm64.json)
