@@ -167,6 +167,8 @@ sub searchPathArguments {
     return -d ($explicit || $name =~ m{\A/} ? $name : "$unit_src_dir/$name");
   });
 
+  my $name = qr/[A-Za-z_][A-Za-z_0-9]*/;
+  my $reference = qr/\$(?:\{$name\}|$name)/;
   my @arguments;
   while (@paths) {
     my $path = shift @paths;
@@ -176,13 +178,12 @@ sub searchPathArguments {
       $path = shift @paths;
       error("missing path after -L in LIBS_PATH") unless defined($path) && length($path);
     }
-    if ($path =~ /\A\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(.*)\z/s) {
-      my ($variable, $suffix) = ($1 // $2, $3);
-      push @arguments, shell_literal($option) . '"${' . $variable . '}"' . shell_literal($suffix);
-    } else {
-      $path = "$unit_src_dir/$path" unless $explicit || $path =~ m{\A/};
-      push @arguments, shell_literal("$option$path");
-    }
+    my $prefix = $explicit || $path =~ m{\A(?:/|$reference)} ? "" : "$unit_src_dir/";
+    # Adjacent quoted pieces form one argument. Only named variables expand.
+    my $directory = join "", map {
+      /\A$reference\z/ ? qq{"$_"} : shell_literal($_)
+    } split /($reference)/, $path;
+    push @arguments, shell_literal("$option$prefix") . $directory;
   }
   return join " ", @arguments;
 }

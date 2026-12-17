@@ -78,7 +78,7 @@ The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, usin
 | `UNIT_DRIVER` | Selected by groups/units; global default `/bin/false` |
 | `CTI_REPORT_PASSES` | Include pass details; default false |
 
-Use `INCLUDE_PATH` and `LIBS_PATH` to pass ordered directories to the regression compiler and linker. Quote a directory containing spaces as a single word inside the option value. Bare relative directories resolve from the unit's `Src` directory. `LIBS_PATH` also accepts explicit compiler-style `-Lpath` and `-L path` entries. A leading `$NAME` or `${NAME}` can refer to a directory variable from the saved environment. `ALT_LINK_COMPILER` accepts an executable path containing spaces. Supply its options in `ALT_LINK_COMP_OPTIONS`.
+Use `INCLUDE_PATH` and `LIBS_PATH` to pass ordered directories to the regression compiler and linker. Quote a directory containing spaces as a single word inside the option value. Bare relative directories resolve from the unit's `Src` directory. `LIBS_PATH` also accepts explicit compiler-style `-Lpath` and `-L path` entries. Every `$NAME` or `${NAME}` in a directory expands from the recipe environment. The compiler or linker receives the resulting directory as one argument, including any spaces in variable values. A leading variable supplies the directory root. `ALT_LINK_COMPILER` accepts an executable path containing spaces. Supply its options in `ALT_LINK_COMP_OPTIONS`.
 
 The historical [FT11 capture](phase0-ft11-results.md) shows an older negative-runtime verdict issue. New Classic recipes with exit checking enabled record `ExecBadPass` when an expected-failure executable exits zero. Read the recorded verdict and phase outcomes for the individual case when interpreting TM's status.
 

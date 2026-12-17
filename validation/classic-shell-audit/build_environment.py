@@ -33,22 +33,27 @@ def gcc_case(root):
 def include_paths(root, home):
     unit = gcc_case(root)
     source = unit / "Src"
-    write(source / "local includes/header.h", '#define SENTENCE "ran test"\n')
-    absolute = root / "site include's"
-    write(absolute / "second.h", "#define ENROLLED 1\n")
+    workspace = root / "site include's [1]"
+    write(source / "local 0/header.h", '#define SENTENCE "ran test"\n')
+    write(workspace / "0/+DD64/second.h", "#define ENROLLED 1\n")
     write(source / "first.c", '#include <stdio.h>\n#include "header.h"\n#include "second.h"\n'
           'int main(void) { puts(SENTENCE); return ENROLLED != 1; }\n')
-    opts = {"INCLUDE_PATH": shlex.join(["local includes", "$CTI_GROUPS/../site include's"])}
+    opts = {
+        "INCLUDE_PATH": shlex.join(["local ${OPT_LEVEL}", "$WRKROOT/${OPT_LEVEL}/$DATA_MODE"]),
+        "WRKROOT": str(workspace),
+        "OPT_LEVEL": "0",
+    }
     work, log = run_driver(root, home, REGRESSION, "campaign", overrides=opts)
     assert verdict(work, REGRESSION, "first") == "SuccessExec", log
     assert (work / REGRESSION / "first.out").read_text() == "ran test\n"
-    return "GCC compiled with literal suite-relative and variable-rooted include directories containing spaces and an apostrophe"
+    return "GCC expanded every named variable in relative and rooted include directories, keeping spaces and punctuation in each argument"
 
 
 def library_paths(root, home):
     unit = gcc_case(root)
-    libs = unit / "Src" / "local libraries"
-    absolute = root / "extra libs's"
+    workspace = root / "extra libs's [1]"
+    libs = unit / "Src/local 0 libraries"
+    absolute = workspace / "0/+DD64"
     for library, function, answer in ((libs, "left", 3), (absolute, "right", 4)):
         source = write(library / f"{function}.c", f"int {function}(void) {{ return {answer}; }}\n")
         assert invoke(["/usr/bin/gcc", "-c", source, "-o", library / f"{function}.o"], root).returncode == 0
@@ -57,12 +62,14 @@ def library_paths(root, home):
     write(unit / "Src/first.c", '#include <stdio.h>\nint left(void); int right(void);\n'
           'int main(void) { puts("ran test"); return left() + right() != 7; }\n')
     opts = {
-        "LIBS_PATH": shlex.join(["local libraries", "-L", str(absolute)]),
+        "LIBS_PATH": shlex.join(["local $OPT_LEVEL libraries", "-L", "${WRKROOT}/$OPT_LEVEL/${DATA_MODE}"]),
         "LIBS": "-lleft -lright",
+        "WRKROOT": str(workspace),
+        "OPT_LEVEL": "0",
     }
     work, log = run_driver(root, home, REGRESSION, "campaign", overrides=opts)
     assert verdict(work, REGRESSION, "first") == "SuccessExec", log
-    return "GCC linked suite-relative and explicit -L directories and ran against both static libraries"
+    return "GCC expanded every named variable in relative and explicit -L directories and linked both static libraries"
 
 
 def replay_arguments(root, home):

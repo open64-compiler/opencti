@@ -574,7 +574,8 @@ with `-B /src/validation/classic-shell-audit/build_environment.py --classic-home
 as the final arguments.
 
 The ten checks run actual Classic regression campaigns with GCC, saved recipes,
-and disposable worker scratch. They cover literal search directories, alternate
+and disposable worker scratch. They cover literal search directories, expansion of multiple named variables
+within one include or library argument, alternate
 linker paths, saved arguments, exact data-mode mappings, atomic environment
 publication, environment load errors, repeatable time limits, scratch allocation,
 and collection of a newline-bearing artifact and its symlink. Replays use copies.

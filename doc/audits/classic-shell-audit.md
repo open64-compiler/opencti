@@ -135,8 +135,8 @@ Comments that mention another script provide leads for site inventory. The exter
 
 | Confirmed path | Isolated verification |
 | --- | --- |
-| Regression compiler `INCLUDE_PATH` | GCC resolved a suite-relative directory and a variable-rooted directory with spaces and an apostrophe. |
-| Regression linker `LIBS_PATH` | GCC linked two real static libraries using a suite-relative path and an explicit `-L` directory. |
+| Regression compiler `INCLUDE_PATH` | GCC expanded named variables throughout suite-relative and variable-rooted directories, including a variable value with spaces and an apostrophe. |
+| Regression linker `LIBS_PATH` | GCC linked two real static libraries using a suite-relative path and an explicit `-L` directory with multiple named variables. |
 | Saved top-level compile and link steps | A copied recipe forwarded two distinct arguments through both phases, including a flag with an embedded space. |
 | Regression linker `ALT_LINK_COMPILER` | The configured executable with punctuation and spaces in its path ran and recorded its invocation. |
 | Pre-run and saved build `DATA_MODE_MAPPING` | The shared selector used the first exact match, accepted an empty mapped flag, and reported a malformed entry. |
