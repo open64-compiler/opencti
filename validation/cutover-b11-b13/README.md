@@ -29,8 +29,9 @@ sessions from the retained bundles with read-only baselines.
 - **B13** exercises the [campaign retirement ledger](../../doc/guide/legacy-migration-priorities.md#b13-campaign-retirement-ledger)
   in a private modern dashboard. The rehearsal reads the retained run and named
   catalog, checks route absence with a read-only request, and verifies that the
-  journal and legacy source files remain intact. Production consumer inventories,
-  cutover and rollback owner assignments require the corresponding site.
+  journal and retained compatibility sources remain intact. It also verifies
+  that both retired Classic shell paths are absent. Deployment cutover and rollback
+  owner assignments remain site-specific. [Shell retirement record](../../doc/audits/classic-shell-audit.md#retired-shell-paths)
 
 See the [compact results](result.json). General iterations, Fortran and
 assembler profiles, shared-library links, and additional campaign views are

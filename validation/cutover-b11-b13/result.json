@@ -38,6 +38,10 @@
     "named_results_and_catalog_routes_verified": true,
     "retained_plan_available": true,
     "legacy_sources_present": true,
+    "retired_shell_paths_absent": [
+      "bin/www/checkin_files.sh",
+      "cti_groups/Regression/lno/Src/struct_split_regression.sh"
+    ],
     "journal_unchanged": true,
     "production_retirement": "awaiting site inventory and owner approval"
   }

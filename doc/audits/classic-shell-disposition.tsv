@@ -78,13 +78,11 @@ Scripts/utils/zinRegression15158.sh	retain-caller	bundled-campaigns
 bin/CTItmpclean.sh	site-confirmation	host-operators
 bin/inview.sh	retain-caller	classic-execution
 bin/ping_machines.sh	site-confirmation	host-operators
-bin/www/checkin_files.sh	retirement-candidate	old-clearcase-helper
 cti_groups/Applications/gsl-1.14/Src/autogen.sh	retain-caller	bundled-campaigns
 cti_groups/Applications/gsl-1.14/Src/ltmain.sh	retain-caller	bundled-campaigns
 cti_groups/Applications/gsl-1.14/Src/siman/siman_test_driver.sh	retain-distribution	vendor-distribution
 cti_groups/Applications/gsl-1.14/Src/test_gsl_histogram.sh	retain-caller	bundled-campaigns
 cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh	retain-caller	bundled-campaigns
-cti_groups/Regression/lno/Src/struct_split_regression.sh	retirement-candidate	lno-sample
 dtm/bin/inview.sh	retain-caller	classic-execution
 dtm/bin/osarch_exec.sh	retain-caller	classic-execution
 dtm/bin/rsh.sh	site-confirmation	host-operators

@@ -92,7 +92,6 @@ while (defined $authority_path) {
 chomp(my $Current_dir = qx(/bin/pwd));
 $Opt_config_file = "$Current_dir/$Opt_config_file" if $Opt_config_file && $Opt_config_file !~ /^\//;
 
-my $Checkin_files   = "$CTI_lib::CTI_HOME/bin/www/checkin_files.sh";
 my $Checkin_subtree = "$CTI_lib::CTI_HOME/bin/www/checkin_subtree.pl";
 
 my $Comment = "Automatically created by $Me\n--initiated by: $User\n";
