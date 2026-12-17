@@ -2,6 +2,8 @@
   "platform": "Linux/aarch64",
   "checks": [
     "failed_or_unknown",
+    "scheduler_cancellation",
+    "saved_enumeration",
     "flow",
     "objects",
     "compression",

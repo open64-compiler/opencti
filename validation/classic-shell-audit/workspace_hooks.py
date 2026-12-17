@@ -53,6 +53,7 @@ def fixture(base, result=b"SuccessExec\n", messages=b"Perf/case SuccessExec\n"):
         files(msgdir, {"result.1": messages})
     env = {**os.environ, "TEST_WORK_DIR": str(run_root), "CTI_MSGS_FILE": str(msgdir / "result.1"),
            "REAL_HARDWARE_REMOVE_DOTOS": "TRUE", "CLEAN": "FALSE", "CTI_SAVE_MODS": "false"}
+    env.pop("SAVED_TEST_WORK_DIR", None)
     unit.joinpath("run/00000002").chmod(0o700)
     return unit, env
 
@@ -98,6 +99,55 @@ def failed_or_unknown(base):
     for hook in (FLOW, OBJECTS, GZIP):
         invoke(hook, unit, env)
     assert tree(unit) == before
+
+
+def scheduler_cancellation(base):
+    for separate in (False, True):
+        unit, env = fixture(base / ("worker-scratch" if separate else "campaign"))
+        local_messages = Path(env["CTI_MSGS_FILE"]).parent
+        if separate:
+            saved = base / "saved campaign"
+            env["SAVED_TEST_WORK_DIR"] = str(saved)
+            messages = saved / "TMmsgs"
+        else:
+            env["SAVED_TEST_WORK_DIR"] = env["TEST_WORK_DIR"]
+            messages = local_messages
+        files(messages, {"dtm_cancel.1": b"Perf/case\n", "enumfile.1": b"Perf/case\n"})
+        before, saved_before = tree(unit), tree(messages)
+        for hook in (FLOW, OBJECTS, GZIP, ALIAS):
+            invoke(hook, unit, env)
+            assert tree(unit) == before and tree(messages) == saved_before, (separate, hook)
+
+
+def saved_enumeration(base):
+    expected = b"Perf/case/passed.c\nPerf/case/failed.c\n"
+    results = b"Perf/case/passed.c SuccessExec\n"
+    for kind in ("saved-only", "local-subset", "no-enumeration"):
+        unit, env = fixture(base / kind, None, results)
+        files(unit, {"failed/failed.result": b"ExecErr\n", "failed/test.o": b"object for failure replay\n"})
+        if kind != "no-enumeration":
+            saved = base / kind / "saved campaign"
+            env["SAVED_TEST_WORK_DIR"] = str(saved)
+            files(saved / "TMmsgs", {"enumfile.1": expected})
+        if kind == "local-subset":
+            Path(env["CTI_MSGS_FILE"]).with_name("enumfile.1").write_bytes(b"Perf/case/passed.c\n")
+        before = tree(unit)
+        for hook in (FLOW, OBJECTS, GZIP, ALIAS):
+            invoke(hook, unit, env)
+            assert tree(unit) == before, (kind, hook)
+
+    unit, env = fixture(base / "complete", None, results + b"Perf/case/failed.c SuccessExec\n")
+    saved = base / "complete" / "saved campaign"
+    env["SAVED_TEST_WORK_DIR"] = str(saved)
+    files(saved / "TMmsgs", {"enumfile.1": expected, "dtm_cancel.2": b"Perf/another-case\n"})
+    saved_before = tree(saved)
+    invoke(OBJECTS, unit, env)
+    invoke(ALIAS, unit, env)
+    invoke(FLOW, unit, env)
+    assert not (unit / "run/compiler output.o").exists()
+    assert gzip.decompress((unit / "all.s.gz").read_bytes()) == b"assembly\n"
+    assert (unit / "run/00000001/flow.data").read_bytes() == b"profile\n"
+    assert tree(saved) == saved_before
 
 
 def flow(base):
@@ -248,7 +298,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mount-case", type=Path, help="fixture root with a writable bind at campaign work/Perf/case/run/mounted evidence")
     args = parser.parse_args()
-    checks = (failed_or_unknown, flow, objects, compression, boundary)
+    checks = (failed_or_unknown, scheduler_cancellation, saved_enumeration, flow, objects, compression, boundary)
     with TemporaryDirectory(prefix="opencti-workspace-hooks-", dir="/tmp") as work:
         for check in checks:
             check(Path(work) / check.__name__)

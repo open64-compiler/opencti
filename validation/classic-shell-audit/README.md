@@ -47,6 +47,8 @@ The [ARM64 results](remote-recipes-arm64.json) cover literal arguments, parallel
 
 Run `python3 -B validation/classic-shell-audit/workspace_hooks.py` on macOS or in the offline Linux ARM64 fixture. The checks invoke each original `.sh` entry point through the Classic shell argument contract. Fixtures check file contents and permissions after failed, canceled, mixed, missing, and partially reported results, and exercise successful profile moves, object cleanup, and lossless gzip output.
 
+The scheduler fixtures put `dtm_cancel.<id>` alongside passing results, both in a shared campaign and with results in worker scratch. They verify that the hooks preserve the unit when the saved campaign enumerates an unreported test, including when a shorter enumeration is present in worker scratch. A complete result in a split workspace still runs the hooks.
+
 Run the nested-mount check in Docker with two disposable host directories. The evidence directory is writable and mounted inside the unit workspace on purpose. Both cleanup hooks must preserve its files and permissions.
 
 ~~~sh

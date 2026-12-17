@@ -2,6 +2,8 @@
   "platform": "Darwin/x86_64",
   "checks": [
     "failed_or_unknown",
+    "scheduler_cancellation",
+    "saved_enumeration",
     "flow",
     "objects",
     "compression",

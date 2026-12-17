@@ -82,7 +82,9 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 
 ## Classic workspace cleanup and compression
 
-Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks change artifacts only after an exact `SuccessExec` verdict. When Classic result messages are configured, they must contain passing verdicts for the selected unit and cover its test enumeration when that file is present. A failed, mixed, missing, or unreadable result leaves the artifacts in place.
+Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.
+
+When dTM uses worker scratch, the hooks read `enumfile.<id>` from the original campaign's `SAVED_TEST_WORK_DIR/TMmsgs` directory as well as from the worker if a copy is present. Cleanup requires an exact `SuccessExec` for every enumerated test or an explicit whole-unit pass. Per-test pass records require an enumeration to prove completion. Failed, mixed, canceled, and incomplete runs keep their artifacts.
 
 | Hook | Operation on a passing workspace |
 | --- | --- |

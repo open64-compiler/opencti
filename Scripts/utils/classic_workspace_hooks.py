@@ -87,6 +87,24 @@ def regular_file(parent, name, scope):
         yield stream if actual == noted and boundary(fd) == scope else None
 
 
+def passing_results(results, unit_name):
+    seen = set()
+    unit_result = False
+    for line in results:
+        fields = line.rstrip(b"\r\n").removeprefix(b"UNIT ").rsplit(maxsplit=1)
+        if len(fields) != 2:
+            return None
+        test, result = fields
+        if (test != unit_name and not test.startswith(unit_name + b"/")) or result != b"SuccessExec":
+            return None
+        if line.startswith(b"UNIT "):
+            if test != unit_name:
+                return None
+            unit_result = True
+        seen.add(test)
+    return (seen, unit_result) if seen else None
+
+
 def passed(unit, fd, scope, run_root, root, messages):
     name = unit.name + ".result"
     marker_exists = entry(fd, name) is not None
@@ -97,39 +115,62 @@ def passed(unit, fd, scope, run_root, root, messages):
     if not messages:
         return marker_exists
     path = Path(messages).absolute()
-    if root is None or path.parent != run_root / "TMmsgs":
+    prefix, _, task = path.name.partition(".")
+    if root is None or path.parent != run_root / "TMmsgs" or prefix != "result" or not task:
         return False
-    with child_directory(root, "TMmsgs", scope) as msgdir:
+    with ExitStack() as opened:
+        msgdir = opened.enter_context(child_directory(root, "TMmsgs", scope))
         if msgdir is None:
             return False
+
+        # Classic writes verdicts in worker scratch but keeps the enumeration
+        # and scheduler cancellation marker in the original campaign.
+        message_dirs = [(msgdir, scope)]
+        configured_saved = os.environ.get("SAVED_TEST_WORK_DIR")
+        saved = Path(configured_saved).absolute() if configured_saved else run_root
+        if saved != run_root:
+            if saved == Path(saved.anchor):
+                return False
+            try:
+                saved_root = opened.enter_context(directory(saved.resolve(strict=True)))
+            except FileNotFoundError:
+                return False
+            saved_scope = boundary(saved_root)
+            saved_messages = opened.enter_context(child_directory(saved_root, "TMmsgs", saved_scope))
+            if saved_messages is None:
+                return False
+            message_dirs.append((saved_messages, saved_scope))
+
+        cancel = f"dtm_cancel.{task}"
+        if any(entry(messages_fd, cancel) is not None for messages_fd, _ in message_dirs):
+            return False
+        unit_name = os.fsencode(str(unit))
         with regular_file(msgdir, path.name, scope) as results:
             if results is None:
                 return False
-            unit_name = os.fsencode(str(unit))
-            seen = set()
-            unit_result = False
-            for line in results:
-                fields = line.rstrip(b"\r\n").removeprefix(b"UNIT ").rsplit(maxsplit=1)
-                if len(fields) != 2:
+            outcome = passing_results(results, unit_name)
+        if outcome is None:
+            return False
+        seen, unit_result = outcome
+        # Only an explicit whole-unit pass is sufficient without an enumeration.
+        complete = unit_result or (marker_exists and seen == {unit_name})
+        enum_name = f"enumfile.{task}"
+        for messages_fd, messages_scope in message_dirs:
+            if entry(messages_fd, enum_name) is None:
+                continue
+            with regular_file(messages_fd, enum_name, messages_scope) as enumeration:
+                if enumeration is None:
                     return False
-                test, result = fields
-                if (test != unit_name and not test.startswith(unit_name + b"/")) or result != b"SuccessExec":
-                    return False
-                if line.startswith(b"UNIT "):
-                    if test != unit_name:
-                        return False
-                    unit_result = True
-                seen.add(test)
-        enum_name = "enumfile." + path.name.removeprefix("result.")
-        if not path.name.startswith("result.") or entry(msgdir, enum_name) is None:
-            return bool(seen)
-        with regular_file(msgdir, enum_name, scope) as enumeration:
-            if enumeration is None:
+                expected = {line.rstrip(b"\r\n") for line in enumeration if line.strip()}
+            if not expected:
                 return False
-            expected = {line.rstrip(b"\r\n") for line in enumeration if line.strip()}
             if unit_result:
-                return bool(expected) and all(test == unit_name or test.startswith(unit_name + b"/") for test in expected)
-            return bool(expected) and expected <= seen
+                if any(test != unit_name and not test.startswith(unit_name + b"/") for test in expected):
+                    return False
+            elif not expected <= seen:
+                return False
+            complete = True
+        return complete and all(entry(messages_fd, cancel) is None for messages_fd, _ in message_dirs)
 
 
 def same_entry(parent, name, fd):
