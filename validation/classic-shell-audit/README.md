@@ -482,3 +482,19 @@ Two additional runs fail the message copy, then exercise a failing `df`
 command and an invalid disk-space report. Both runs collect and replay
 the artifacts, record `CopyFailUnknown`, and log the retained scratch path.
 [ARM64 observations](meta-workspace-arm64.json)
+
+## Classic TM campaign paths
+
+Use the [Classic option loading, limiter, and cross-host container setup](#classic-option-loading-limiter-and-cross-host-replay)
+and bind-mount `bin/TM.pl` read-only at `/opt/cti/bin/TM.pl`. Pass
+`-B /src/validation/classic-shell-audit/tm_campaign_paths.py --classic-home /opt/cti`
+as the final arguments.
+
+The fixture repeats a selected campaign while preserving neighboring
+workspaces and logs, verifies that an invalid `.clean` log directory
+and the previous campaign survive rejection, launches a unit whose bracketed name has a
+wildcard match in the launch directory, and exercises a failed disk probe
+that produced numeric output. It also checks the order and exit status of
+literal post-processing hooks and verifies that message preparation,
+retention, and cleanup apply to the selected work root.
+[ARM64 observations](tm-campaign-paths-arm64.json)

@@ -80,6 +80,14 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 
 `conf/SavedOptions.conf` adds environment names captured for reproduction. Test-level customizable options are also saved, except entries explicitly excluded by `conf/UnsavedOptions.conf`.
 
+## Classic campaign paths and post-processing
+
+Classic `TM.pl run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before cleanup. This preserves both the previous workspace and the log directory when it matches the previous `.clean` path. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
+
+When `MIN_WORKDIR_SPACE` is set, TM checks the selected work root before enumeration. A failed or unreadable disk-space probe stops the run before any test launches.
+
+`POST_PROCESS_CMD` lists executable hooks in the order TM should run them after recording the test results. Relative names resolve under `Scripts/utils`. Quote a name within the list if it contains spaces. For example, an options file can use `export POST_PROCESS_CMD="summary.sh '/srv/cti/write report.sh'"`. Hooks run from the selected work directory. TM reports a hook's failure, keeps the test verdicts, and continues with the next hook.
+
 ## Classic unit and application hooks
 
 Set `PRE_RUN_HOOKS`, `POST_RUN_HOOKS`, or `APPLICATION_SETUP_HOOKS` to an ordered, whitespace-separated list of executable hook names under `Scripts/utils`. Classic passes the unit name and the active unit work directory to each hook. Pre-run and post-run hooks also receive a file path under `TMmsgs`. Append report text to that file for inclusion in the campaign log.

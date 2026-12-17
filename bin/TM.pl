@@ -26,8 +26,11 @@ use IO::Socket;
 use FileHandle;
 use File::Path;
 use File::Basename;
+use File::Spec;
+use File::Temp qw(tempdir);
 use Data::Dumper;
 use Getopt::Long;
+use Text::ParseWords qw(shellwords);
 use Cwd;
 
 use FindBin qw($Bin);
@@ -41,6 +44,7 @@ use lib "$Bin/../Scripts/drivers/lib";
 use recordTestResult;
 use generateUnitList;
 use metaDriver;
+use emitScriptUtils qw(shell_literal);
 use getEnvVar;
 
 usage() if (@ARGV == 0);
@@ -289,12 +293,7 @@ if(envVarIsTrue('CTI_COLLECT_DATA')) {
 # clean command is redundant here
 foreach my $subcmd (@subCmds) {
    if ($subcmd eq "run") {
-      system("rm -rf $TestWorkDir.clean") if -d "$TestWorkDir.clean";
-      if (-d $TestWorkDir) {
-         system("mv $TestWorkDir $TestWorkDir.clean");
-         system("rm -rf $TestWorkDir.clean > /dev/null 2>&1 &");
-         system("rm -rf $Log");
-      }
+      resetCampaignWorkspace();
       runTM();
    } 
    elsif ($subcmd eq "remaster") {
@@ -315,6 +314,35 @@ system "mailx -s $Log $Send_Log < $Log 2>/dev/null" if $Send_Log;
 exit 0;
 
 #----------------------------------------------------------------------
+sub removeCampaignPaths {
+   return unless @_;
+   my @paths = map { File::Spec->rel2abs($_) } @_;
+   system("rm", "-rf", @paths) == 0 or die "Cannot remove campaign paths: @paths\n";
+}
+
+sub resetCampaignWorkspace {
+   my $work = File::Spec->rel2abs($TestWorkDir);
+   # The log path can be the retired cleanup directory.
+   die "Cannot use a directory as campaign log $Log\n" if -d $Log && ! -l $Log;
+
+   # Clear the retired name left by older versions before using a unique
+   # directory for this invocation's background cleanup.
+   removeCampaignPaths("$work.clean") if -d "$work.clean";
+   return unless -d $work;
+
+   my $staging = tempdir(".cti-tm-clean.XXXXXX", DIR => dirname($work));
+   if (! rename($work, "$staging/work")) {
+      my $reason = $!;
+      rmdir($staging);
+      die "Cannot rotate campaign workspace $work: $reason\n";
+   }
+   if (-e $Log || -l $Log) {
+      unlink($Log) or die "Cannot remove campaign log $Log: $!; previous workspace retained at $staging/work\n";
+   }
+   system("/bin/sh", "-c", 'rm -rf "$1" >/dev/null 2>&1 &', "tm-clean", $staging) == 0
+      or warn "Cannot schedule cleanup of $staging\n";
+}
+
 sub usage {
     my $msg = shift || '';
 
@@ -444,15 +472,17 @@ sub runTM
       for (my $id=1; $id <= $unitCount; ++$id) {
          my $unit = $unitList[$id - 1];
          $ENV{CTI_TASK_ID} = $id;
-         system("$metaDrv -unit $unit -uid $id") && print("The metadriver failed for unit $id:$unit\n");
+         system { $metaDrv } $metaDrv, "-unit", $unit, "-uid", $id;
+         print "The metadriver failed for unit $id:$unit\n" if $?;
          processUnitResult("$id:$unit", $id, $unitCount-$id);
       }
    }
 
    # run the post process command(s), if any
    my $postCmd = $ENV{POST_PROCESS_CMD} || '';
-   if ($postCmd) {
-      my @cmds = split /\s/, $postCmd;
+   if ($postCmd =~ /\S/) {
+      my @cmds = shellwords($postCmd);
+      warn "Invalid POST_PROCESS_CMD list\n" unless @cmds;
       for my $cmd (@cmds) {
          next unless $cmd =~ /\S/;
          # use a script under $CTI_lib::CTI_HOME/Scripts/utils, if non-abs path is used
@@ -460,7 +490,14 @@ sub runTM
          chdir $TestWorkDir or die "Couldn't change directory to $TestWorkDir, $!";
          print STDERR "TM: invoking POST_PROCESS_CMD $cmd\n"
             if defined $ENV{SHOW_SCRIPT_TRACE} && $ENV{SHOW_SCRIPT_TRACE} =~ /^true$/i;
-         system("$cmd") && print("TM: postCmd $cmd failed with status $?\n");
+         my $status = system { $cmd } $cmd;
+         if ($status == -1) {
+            print "TM: postCmd $cmd could not start: $!\n";
+         } elsif ($status & 127) {
+            print "TM: postCmd $cmd terminated by signal ", $status & 127, "\n";
+         } elsif ($status != 0) {
+            print "TM: postCmd $cmd failed with status ", $status >> 8, "\n";
+         }
       }
    }
 
@@ -471,8 +508,7 @@ sub runTM
    }
    else {
      # Remove the TMmsgs directory and its contents
-     system("rm -rf $msg_dir");
-     system("rm -rf $TestWorkDir/log.header");
+     removeCampaignPaths($msg_dir, "$TestWorkDir/log.header");
    }
 }
 #----------------------------------------------------------------------
@@ -524,16 +560,15 @@ sub createWorkDir
    my $MinWorkSpace = $ENV{MIN_WORKDIR_SPACE};
    if ( $MinWorkSpace ) {
       my $df = $ENV{CTI_DF};
-      my $du = qx($df $TestWorkDir | tail -1); 
+      my $destination = shell_literal($TestWorkDir);
+      my $report = qx($df $destination);
+      die "Error: $df command failed for $TestWorkDir\n" if $?;
 
-      # If non-zero exit code, then flag an error 
-      die "Error: $df command failed!\n" if $?;
-
-      my @elem=split /\s+/, $du;
-      my $availableSpace=$elem[3];
-
-      # If nondigit , then flag an error 
-      die "Error: $df command failed!\n" unless $availableSpace !~ /\D/; 
+      my @rows = grep { /\S/ } split /\n/, $report;
+      my @fields = @rows ? split(' ', $rows[-1]) : ();
+      my $availableSpace = $fields[3];
+      die "Error: $df did not report available space for $TestWorkDir\n"
+         unless defined($availableSpace) && $availableSpace =~ /\A\d+\z/;
 
       if ( $availableSpace < ($MinWorkSpace * 1024) ) {
          die ("Error: Not enough disk space in work dir $TestWorkDir!\n" .
@@ -546,13 +581,16 @@ sub createWorkDir
    $ENV{SAVED_TEST_WORK_DIR}=$TestWorkDir;
 
    # create CTI_MSGS_DIR
+   die "Cannot use a linked message directory: $msg_dir\n" if -l $msg_dir;
    if (! -d $msg_dir) {
       mkdir $msg_dir, 0777;
       die "Could not create message dir: $msg_dir\n" unless -d $msg_dir;
    }
    else {
-      # clean up CTI_MSGS_DIR
-      system("rm -rf $msg_dir/*");
+      opendir(my $directory, $msg_dir) or die "Cannot read message directory $msg_dir: $!\n";
+      my @entries = grep { ! /^\./ } readdir($directory);
+      closedir($directory);
+      removeCampaignPaths(map { "$msg_dir/$_" } @entries);
    }
 }
 #----------------------------------------------------------------------
