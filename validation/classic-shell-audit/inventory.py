@@ -14,7 +14,7 @@ CLEANUP = {"bin/CTItmpclean.sh", "Scripts/utils/cleanupFlowCollectHook.sh",
            "Scripts/utils/removeDotOsHook.sh",
            "Scripts/utils/gzipSomeFiles.sh"}
 LAUNCHERS = {"bin/inview.sh", "dtm/bin/inview.sh", "dtm/bin/osarch_exec.sh",
-             "dtm/bin/rsh.sh", "Scripts/drivers/legacyTmUnitDriver.sh",
+             "dtm/bin/rsh.sh",
              "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh"}
 RUNTIME_DIRS = ("Scripts", "bin", "conf", "cti", "cti_groups", "cti_perf", "cti_regression",
                 "dtm", "lib", "tools", "www", "validation/h20-pilot")

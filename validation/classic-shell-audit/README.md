@@ -6,7 +6,7 @@ Run the Python operator parity suite on loopback and disposable results stores. 
 python3 -B validation/python-operator-tools/check.py
 ```
 
-Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks top-level and nested dTM protection, explicit roots inside dTM, ordinary removal, and a blocked directory change in the legacy unit launcher.
+Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks top-level and nested dTM protection, explicit roots inside dTM, and ordinary removal.
 
 ```sh
 shell_syntax_capture=$(mktemp)
@@ -603,3 +603,10 @@ and a master to an offline mock SVN client with the old ClearCase wrapper
 absent. The B13 fixture checks both retired paths and the retained compatibility
 sources. The gzip and selector retirement checks compare the archived alias and\nwrapper against their canonical replacements in disposable campaign workspaces\nand on loopback TCP fixtures. Deployment checks use the
 [closeout handoff](../../doc/audits/classic-shell-audit.md#site-handoff-and-rollback).
+
+The host and worker caller audit exercised the archived positional UTM launcher
+and compared it with the shipped Classic manager's `-unit` invocation.
+The archived launcher reached the external UTM only with its original
+positional arguments. The stock regression driver enumerated and passed the C
+fixture. The host cleanup and SSH wrapper checks still cover their active
+compatibility contracts. [Caller audit](../../doc/audits/classic-shell-audit.md#retired-shell-paths)

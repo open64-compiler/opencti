@@ -13,11 +13,6 @@
     "old_directories_with_spaces_and_newlines_removed": true,
     "socket_preserved": true
   },
-  "legacy_unit_launch": {
-    "failed_cd_returns_error_without_running_driver": true,
-    "source_path_with_spaces_runs_intended_driver": true,
-    "driver_exit_status_preserved": true
-  },
   "clearcase_launch": {
     "same_view_preserves_arguments_environment_and_exit_status": true,
     "mock_setview_preserves_arguments_environment_and_exit_status": true,
