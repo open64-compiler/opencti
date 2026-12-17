@@ -151,3 +151,20 @@ The fixture compares verdicts with and without collection, checks the
 saved recipes and diagnostics, and replays a comparison failure twice under
 the same process ID. Both replays preserve their individual logs and the
 original attempt's logs. [ARM64 observations](collection-scripts-arm64.json)
+
+## Classic validation verdicts
+
+Use the [Classic campaign collection container command above](#classic-campaign-collection)
+with `-B /src/validation/classic-shell-audit/validation_verdicts.py --classic-home /opt/cti`
+as the final arguments. The fixture runs both Classic drivers against temporary
+case trees. The actual Perf/ex1 run hook uses an offline mock transport and
+the checked-in benchmark and comparator.
+
+On application hook replay, the saved run wrapper moves a previous regular
+`compare.results` into a unique `.cti-previous-compare.*` directory under the
+test workspace and reports that location. Hook completion and status zero
+are required before the wrapper accepts a new regular marker. An empty marker
+permits `SuccessExec` and a nonempty marker records `DiffPgmOut`. A failed hook
+records `ExecErr` with its exit status in the diagnostic. The regression
+fixture verifies that a checked negative test retains `ExecBadPass` when the
+executable returns zero. [ARM64 observations](validation-verdicts-arm64.json)

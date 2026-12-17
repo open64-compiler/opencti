@@ -287,10 +287,42 @@ sub applicationDriver {
 	    error("Couldn't open $Run_script, $!");
         emitScriptPreamble(\*SCRIPT, $Apps_name, "validate", $me_fullpath,
 			   $esave_file);
-        print SCRIPT "./$Runhook_script\n";
-        print SCRIPT "if [ ! -f compare.results ] ; then echo ExecErr > ${Apps_name}.result ; exit 1; fi\n";
-        print SCRIPT "if [ -s compare.results ] ; then echo DiffPgmOut > ${Apps_name}.result ; exit 1; fi\n";
-        print SCRIPT "exit 0\n";
+        print SCRIPT "RUN_HOOK=\"./$Runhook_script\"\n";
+        print SCRIPT "RESULT_FILE=\"./${Apps_name}.result\"\n";
+        print SCRIPT <<'APPLICATION_RUN_HOOK';
+marker=./compare.results
+hook_error() {
+    printf '%s\n' "$1" >&2
+    printf '%s\n' ExecErr > "$RESULT_FILE"
+    exit 1
+}
+
+# Only a marker produced by this invocation can describe its result.
+if [ -e "$marker" ] || [ -L "$marker" ]; then
+    if [ -L "$marker" ] || [ ! -f "$marker" ]; then
+        hook_error "Cannot preserve nonregular comparison marker $marker"
+    fi
+    previous=$(mktemp -d ./.cti-previous-compare.XXXXXX) ||
+        hook_error "Cannot allocate a directory for the previous comparison marker"
+    mv "$marker" "$previous/compare.results" ||
+        hook_error "Cannot preserve previous comparison marker $marker"
+    printf 'Previous comparison marker saved at %s/compare.results\n' "$previous" >&2
+fi
+
+hook_status=0
+"$RUN_HOOK" || hook_status=$?
+if [ "$hook_status" -ne 0 ]; then
+    hook_error "Application run hook exited with status $hook_status"
+fi
+if [ -L "$marker" ] || [ ! -f "$marker" ]; then
+    hook_error "Application run hook did not produce a regular comparison marker"
+fi
+if [ -s "$marker" ]; then
+    printf '%s\n' DiffPgmOut > "$RESULT_FILE"
+    exit 1
+fi
+exit 0
+APPLICATION_RUN_HOOK
         close SCRIPT;
         chmod 0775, $Run_script or 
 	    error("Couldn't change $Run_script permissions, $!");

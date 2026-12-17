@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "validation/phase0/legacy/fixtures"
 
 
-def run_driver(root, home, selection, name, collection=None):
+def run_driver(root, home, selection, name, collection=None, *, overrides=None):
     options = root / f"{name}.opt"
     lines = [
         (FIXTURES / "phase0.opt").read_text(),
@@ -28,6 +29,8 @@ def run_driver(root, home, selection, name, collection=None):
         lines += ["export CTI_COLLECT_DATA=true", f'export CTI_COLLECT_DATA_LOGDIR="{collection}"']
     else:
         lines.append("export CTI_COLLECT_DATA=false")
+    if overrides:
+        lines.extend(f"export {key}={shlex.quote(value)}" for key, value in overrides.items())
     options.write_text("\n".join(lines) + "\n")
     work = root / name
     tm_log = root / f"{name}.tm.log"
