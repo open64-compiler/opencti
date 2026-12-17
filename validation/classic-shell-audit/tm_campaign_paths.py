@@ -55,14 +55,19 @@ def rerun(root, home):
         time.sleep(0.05)
     assert not list(root.glob(".cti-tm-clean.*"))
 
-    log_directory = root / "directory-log"
-    fixture_file(log_directory / "earlier", "protected data at an invalid log destination\n")
+    campaign_evidence = "previous campaign evidence\n"
+    log_evidence = "protected data at an invalid log destination\n"
+    marker = fixture_file(saved / "previous-campaign", campaign_evidence)
     original = (saved / REGRESSION / "first.result").read_bytes()
-    blocked = run_with_options(root, home, root / f"{name}.opt", saved, log_directory)
-    assert blocked.returncode != 0 and "Cannot use a directory as campaign log" in blocked.stderr, blocked
-    assert (log_directory / "earlier").read_text() == "protected data at an invalid log destination\n"
-    assert (saved / REGRESSION / "first.result").read_bytes() == original
-    return "replaced only the selected run and refused to rotate it when the log destination was a directory"
+    for log_directory in (root / "directory-log", root / f"{name}.clean"):
+        previous_log = fixture_file(log_directory / "earlier", log_evidence)
+        blocked = run_with_options(root, home, root / f"{name}.opt", saved, log_directory)
+        assert blocked.returncode != 0 and "Cannot use a directory as campaign log" in blocked.stderr, blocked
+        assert marker.read_text() == campaign_evidence
+        assert previous_log.read_text() == log_evidence
+        assert (saved / REGRESSION / "first.result").read_bytes() == original
+        assert not list(root.glob(".cti-tm-clean.*"))
+    return "rejected both log directories before cleanup, preserving the previous campaign and its .clean sibling"
 
 
 def dispatch(root, home):

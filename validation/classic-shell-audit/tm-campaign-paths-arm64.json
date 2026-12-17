@@ -4,5 +4,5 @@
   "dispatch": "passed the exact bracketed unit to the meta-driver after enumeration",
   "platform": "Linux/aarch64",
   "post_process": "ran quoted literal hook paths in order and reported exit 7 while keeping the test verdict",
-  "rerun": "replaced only the selected run and refused to rotate it when the log destination was a directory"
+  "rerun": "rejected both log directories before cleanup, preserving the previous campaign and its .clean sibling"
 }

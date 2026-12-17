@@ -82,7 +82,7 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 
 ## Classic campaign paths and post-processing
 
-Classic `TM.pl run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before rotation. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
+Classic `TM.pl run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before cleanup. This preserves both the previous workspace and the log directory when it matches the previous `.clean` path. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
 
 When `MIN_WORKDIR_SPACE` is set, TM checks the selected work root before enumeration. A failed or unreadable disk-space probe stops the run before any test launches.
 

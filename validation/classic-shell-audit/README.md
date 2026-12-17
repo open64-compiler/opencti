@@ -491,7 +491,8 @@ and bind-mount `bin/TM.pl` read-only at `/opt/cti/bin/TM.pl`. Pass
 as the final arguments.
 
 The fixture repeats a selected campaign while preserving neighboring
-workspaces and logs, launches a unit whose bracketed name has a
+workspaces and logs, verifies that an invalid `.clean` log directory
+and the previous campaign survive rejection, launches a unit whose bracketed name has a
 wildcard match in the launch directory, and exercises a failed disk probe
 that produced numeric output. It also checks the order and exit status of
 literal post-processing hooks and verifies that message preparation,

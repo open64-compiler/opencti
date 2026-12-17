@@ -322,11 +322,13 @@ sub removeCampaignPaths {
 
 sub resetCampaignWorkspace {
    my $work = File::Spec->rel2abs($TestWorkDir);
+   # The log path can be the retired cleanup directory.
+   die "Cannot use a directory as campaign log $Log\n" if -d $Log && ! -l $Log;
+
    # Clear the retired name left by older versions before using a unique
    # directory for this invocation's background cleanup.
    removeCampaignPaths("$work.clean") if -d "$work.clean";
    return unless -d $work;
-   die "Cannot use a directory as campaign log $Log\n" if -d $Log && ! -l $Log;
 
    my $staging = tempdir(".cti-tm-clean.XXXXXX", DIR => dirname($work));
    if (! rename($work, "$staging/work")) {
