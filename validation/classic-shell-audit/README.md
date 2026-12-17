@@ -216,4 +216,8 @@ as the final arguments. The fixture exercises Classic scratch copy-back
 through the application and regression drivers, with a stand-in analyzer
 and synthetic compiler build logs. It also checks literal path relocation,
 shared and missing metadata, and a transcript replay in a relocated
-workspace. [ARM64 observations](triage-scripts-arm64.json)
+workspace. An explicit external `HP_BE_DEBUG=KEEP=...` directory keeps its
+location during copy-back. Classic updates its regular build log to point at
+the saved workspace using an atomic replacement that preserves any other
+hardlinks. Symlinked keep directories and build logs keep their links and
+target contents. [ARM64 observations](triage-scripts-arm64.json)

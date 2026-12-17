@@ -133,6 +133,57 @@ exit($ENV{'TRIAGE_FIXTURE_EXIT'} || 0);
     }
 
 
+
+def external_keep_campaign(root, home):
+    shutil.copytree(FIXTURES / "groups/Regression", root / "groups/Regression")
+    (root / "home").mkdir()
+    keep = root / "configured-keep"
+    keep.mkdir()
+    original = root / "original-buildlog.xml"
+    compiler = root / "recording-cc"
+    executable(compiler, f"original={shlex.quote(str(original))}\n" + r'''
+keep=$(printf '%s\n' "$HP_BE_DEBUG" | sed 's/^KEEP=//; s/:.*//')
+if [ ! -e "$keep/buildlog.xml" ]; then
+    printf '<build><file>%s/runtime_error.c</file></build>\n' "$PWD" > "$original" || exit 1
+    ln "$original" "$keep/buildlog.xml" || exit 1
+fi
+exec /usr/bin/gcc "$@"
+''')
+    analyzer = root / "external-analyzer.pl"
+    analyzer.write_text(r'''
+use strict;
+my %options = @ARGV;
+my $file = "$options{'--keep-directory'}/buildlog.xml";
+open(my $log, '<', $file) or die "Cannot open $file: $!";
+my $xml = do { local $/; <$log> };
+my ($source) = $xml =~ m{<file>(.*?)</file>};
+if (!defined($source) || !-f $source) {
+    print "Source from build log unavailable: $source\n";
+    exit 17;
+}
+print "Source from build log: $source\n";
+''')
+
+    saved, log = run_driver(
+        root, home, "Regression/FT02", "saved",
+        overrides={"DTM_USE_REAL_WORKDIR": "false", "HP_BE_DEBUG": f"KEEP={keep}:NOCOPY",
+                   "TRIAGE_SCRIPT": str(analyzer), "CC": str(compiler)},
+    )
+    work = saved / "Regression/FT02"
+    assert verdict(saved, "Regression/FT02", "runtime_error") == "ExecErr", log
+    result = replay(work, "runtime_error")
+    assert result.returncode == 0, (result, (work / "runtime_error.triage.out").read_text())
+    buildlog = keep / "buildlog.xml"
+    saved_source = work / "runtime_error.c"
+    assert ElementTree.parse(buildlog).findtext("file") == str(saved_source)
+    assert f"Source from build log: {saved_source}\n" == (work / "runtime_error.triage.out").read_text()
+    old_source = Path(ElementTree.parse(original).findtext("file"))
+    assert not old_source.exists() and old_source != saved_source
+    assert original.read_text() == f"<build><file>{old_source}</file></build>\n"
+    assert not buildlog.samefile(original)
+    return "reopened from the configured external directory after scratch removal and preserved the hardlink target"
+
+
 def literal_relocation(root, home):
     worker = root / "worker[4].copy"
     retained = root / "saved's workspace"
@@ -155,6 +206,14 @@ def literal_relocation(root, home):
     original = root / "original XML"
     original.hardlink_to(buildlog)
     (linked_keep / "buildlog.xml").symlink_to(original)
+    external = root / "external evidence"
+    external.mkdir()
+    (external / "buildlog.xml").write_text(document)
+    linked_directory = leaf / "linked-directory.keep"
+    linked_directory.symlink_to(external, target_is_directory=True)
+    external_linked_log = root / "external linked log"
+    external_linked_log.mkdir()
+    (external_linked_log / "buildlog.xml").symlink_to(original)
 
     keep_option = shlex.quote(str(keep))
     for number in (1, 2):
@@ -164,7 +223,7 @@ def literal_relocation(root, home):
     executable(unrelated_script, f"printf '%s\\n' {keep_option}\n")
 
     env = {**os.environ, "SAVED_TEST_WORK_DIR": str(retained), "TEST_WORK_DIR": str(worker)}
-    for directory in (keep, linked_keep, missing_keep):
+    for directory in (keep, linked_keep, missing_keep, f"{linked_directory}/./", external_linked_log):
         rewritten = subprocess.run(
             ["/usr/bin/perl", "-I", home / "Scripts/drivers/lib", "-MgenerateTriageScript",
              "-e", 'fixTriageKeepDirectory(@ARGV)', directory, unit, case],
@@ -175,6 +234,8 @@ def literal_relocation(root, home):
     assert buildlog.stat().st_mode & 0o777 == 0o640 and original.read_text() == document
     assert (linked_keep / "buildlog.xml").is_symlink()
     assert not (missing_keep / "buildlog.xml").exists()
+    assert linked_directory.is_symlink() and (external / "buildlog.xml").read_text() == document
+    assert (external_linked_log / "buildlog.xml").is_symlink()
     for number in (1, 2):
         readback = subprocess.check_output([leaf / f"{case}.iter_{number}.triage.sh"], text=True)
         assert readback.strip() == str(retained / unit / "probe.keep")
@@ -196,6 +257,7 @@ def main():
         evidence = {
             "platform": f"{os.uname().sysname}/{os.uname().machine}",
             "campaign": triage_campaign(root / "campaign", args.classic_home),
+            "external_keep": external_keep_campaign(root / "external", args.classic_home),
             "relocation": literal_relocation(root / "literal", args.classic_home),
         }
     print(json.dumps(evidence, indent=2))

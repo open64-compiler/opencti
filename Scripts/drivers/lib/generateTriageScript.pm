@@ -29,8 +29,9 @@ use vars qw( @ISA @EXPORT $VERSION );
 @EXPORT = qw(&generateTriageScript &doTriage &getHpBeDebugKeepDir &fixTriageKeepDirectory &cleanTriageKeepDirectory);
 $VERSION = "1.00";
 
-use Cwd qw(abs_path getcwd);
+use Cwd qw(getcwd);
 use File::Basename qw(dirname);
+use File::Spec;
 use File::Temp qw(tempfile);
 use FindBin;
 use lib "$FindBin::Bin/lib";
@@ -116,9 +117,10 @@ sub fixTriageKeepDirectory
   }
   return if $worker eq $saved;
 
-  my $cwd = getcwd();
-  my $keep = abs_path($triage_keep_dir);
-  if (defined($keep) && -d $keep && ($keep eq $cwd || index($keep, "$cwd/") == 0)) {
+  # A configured KEEP directory can outlive the worker outside its workspace.
+  # Normalize trailing separators before checking the directory itself for a link.
+  my $keep = File::Spec->canonpath($triage_keep_dir);
+  if (!-l $keep && -d $keep) {
     relocate_file("$keep/buildlog.xml", [$worker, xml_path($worker)], xml_path($saved));
   }
 
