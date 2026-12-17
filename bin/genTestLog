@@ -68,14 +68,28 @@ while (<$snapshot>) {
 close($snapshot) or die "Can't close env file $envFile: $!\n";
 $ENV{'CTI_HOME'} = abs_path("$Bin/..");
 $ENV{'TEST_WORK_DIR'} = $WorkDir;
-$ENV{'LOG'} = $Log || (($saved{'TEST_WORK_DIR'} // '') eq $WorkDir && $saved{'LOG'}
-                      ? $saved{'LOG'} : "$WorkDir/log");
+my $originalWorkDir = $saved{'TEST_WORK_DIR'} // '';
+my $recordedLog = $saved{'LOG'} // '';
+my $inOriginal = $originalWorkDir eq $WorkDir;
+$ENV{'LOG'} = $Log || ($inOriginal && $recordedLog ? $recordedLog : "$WorkDir/log");
 $ENV{'CTI_REPORT_PASSES'} = $saved{'CTI_REPORT_PASSES'} // '';
 $ENV{'CTI_START_TIME'} = $saved{'CTI_START_TIME'} // (stat($envFile))[9];
 $ENV{'CTI_USE_RESULT_FILE'} = 'true';
 
-my ($units, $tests, $finished, $available) = savedResultProgress($WorkDir);
-die "No unit results under $WorkDir/TMmsgs\n" unless $available;
-$ENV{'CTI_TOTAL_UNITS'} = $units;
-$ENV{'CTI_TOTAL_TESTS'} = $tests;
-generateLog($units - $finished);
+# Resolve older final reports within a copy, using only local files.
+my $priorLog = $inOriginal && $recordedLog ? $recordedLog : undef;
+if (!$inOriginal) {
+   my @candidates = ("$WorkDir/log");
+   unshift @candidates, "$WorkDir/$1"
+      if $originalWorkDir && $recordedLog =~ m{\A\Q$originalWorkDir\E/(.+)\z};
+   my $copyRoot = abs_path($WorkDir);
+   for my $candidate (@candidates) {
+      next unless -f $candidate && !-l $candidate;
+      my $resolved = abs_path($candidate);
+      if (defined($resolved) && index($resolved, "$copyRoot/") == 0) {
+         $priorLog = $resolved;
+         last;
+      }
+   }
+}
+rebuildSavedLog($priorLog);

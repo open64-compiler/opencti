@@ -520,10 +520,10 @@ and bind-mount `bin/genTestLog` read-only at `/opt/cti/bin/genTestLog`. Pass
 `-B /src/validation/classic-shell-audit/result_reporting.py --classic-home /opt/cti`
 as the final arguments.
 
-The seven isolated fixtures exercise the case verdict reader, completed
-unit reconciliation, file-backed progress, cancellation-only results,
-standalone reporting from a copied campaign, hook report ordering, and
-summary publication. The copies include partial and malformed result
-records, files with neighboring bracketed names, and an existing summary
-whose contents must survive a failed refresh.
+The nine isolated fixtures cover case verdicts, completed unit reconciliation,
+file-backed progress, cancellation-only results, standalone reports, campaign
+membership, hook ordering, and summary publication. They verify that Missing
+verdicts survive a copy with only the saved messages or an older final report.
+Extra message files cannot contribute results, and missing enumeration or
+invalid TMUnits entries leave the existing summary intact.
 [ARM64 observations](result-reporting-arm64.json)

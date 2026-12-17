@@ -149,6 +149,84 @@ def standalone(root, home):
     return "rebuilt partial progress in a copied campaign without overwriting the original log"
 
 
+def finished_reports(root, home):
+    original = root / "original"
+    records = seed(original, [
+        ("First", ["First/pass", "First/missing"]),
+        ("Second", ["Second/no-results"]),
+    ])
+    worker_result = "First/pass SuccessExec\n"
+    raw = put(records / "result.1", worker_result)
+    output = original / "recorded.log"
+    partial = render(home, original, 'processUnitResult("1:First", 1, 1);',
+                     total=3, units=2, output=output, use_files=True)
+    assert partial.returncode == 0, partial
+    copied_partial = root / "copied partial"
+    shutil.copytree(original, copied_partial, ignore=shutil.ignore_patterns("recorded.log"))
+    result = regenerate(home, copied_partial)
+    assert result.returncode == 0, result
+    log = (copied_partial / "log").read_text()
+    assert "PASS=1,  FAIL=1,  RUNNING=1" in log, log
+    assert "First/missing\n" in log and "Second/no-results\n" not in log, log
+
+    finished = render(home, original, 'processUnitResult("2:Second", 2, 0);',
+                      total=3, units=2, output=output, use_files=True)
+    assert finished.returncode == 0, finished
+
+    def assert_finished(log):
+        assert "PASS=1,  FAIL=2,  RUNNING=0" in log, log
+        assert "# End Time was" in log and "MISSING TEST FAILURES" in log, log
+        assert "First/missing\n" in log and "Second/no-results\n" in log, log
+
+    assert_finished(output.read_text())
+    copied_finished = root / "copied finished"
+    shutil.copytree(original, copied_finished, ignore=shutil.ignore_patterns("recorded.log"))
+    older = root / "older archived campaign"
+    shutil.copytree(original, older, ignore=shutil.ignore_patterns("unit_finished.*"))
+    result = regenerate(home, original)
+    assert result.returncode == 0, result
+    assert_finished(output.read_text())
+    assert raw.read_text() == worker_result
+    shutil.rmtree(original)
+    for copy in (copied_finished, older):
+        result = regenerate(home, copy)
+        assert result.returncode == 0, result
+        assert_finished((copy / "log").read_text())
+        assert (copy / "TMmsgs/result.1").read_text() == worker_result
+        assert not (copy / "TMmsgs/result.2").exists()
+    return "preserved Missing after a unit finished, including a worker with no result and an older final report"
+
+
+def campaign_membership(root, home):
+    records = seed(root, [("First", ["First/pass"]), ("Second", ["Second/pass"])])
+    put(records / "result.1", "First/pass SuccessExec\n")
+    put(records / "result.2", "Second/pass SuccessExec\n")
+    extra = put(records / "enumfile.9", "Ghost/stray\n")
+    extra_result = put(records / "result.9", "Ghost/stray ExecErr\n")
+    put(records / "unit_finished.9", "")
+
+    live = render(home, root, "generateLog(0);", total=2, units=2, use_files=True)
+    assert live.returncode == 0, live
+    result = regenerate(home, root)
+    assert result.returncode == 0, result
+    previous = (root / "recorded.log").read_text()
+    for log in (previous, (root / "summary.log").read_text()):
+        assert "TOTAL TESTS=2,  PASS=2,  FAIL=0,  RUNNING=0" in log, log
+        assert "Ghost/stray" not in log and "Second/pass" in log, log
+
+    (records / "enumfile.2").unlink()
+    missing = regenerate(home, root)
+    assert missing.returncode != 0 and "Missing enumeration for unit 2 (Second)" in missing.stderr, missing
+    assert (root / "recorded.log").read_text() == previous
+
+    put(root / "TMUnits", "1  First\n1  Second\n")
+    duplicate = regenerate(home, root)
+    assert duplicate.returncode != 0 and "Invalid TMUnits entry 2" in duplicate.stderr, duplicate
+    assert (root / "recorded.log").read_text() == previous
+    assert extra.read_text() == "Ghost/stray\n" and extra_result.read_text() == "Ghost/stray ExecErr\n"
+    return "used TMUnits for live and saved results and refused missing enumeration or duplicate IDs before publication"
+
+
 def hook_reports(root, home):
     records = seed(root, [("Zeta", ["Zeta/test"]), ("Alpha", ["Alpha/test"])])
     put(records / "run.1.Pre", "Zeta old hook\n")
@@ -204,7 +282,10 @@ def atomic_summary(root, home):
     return "kept the old log on failed publication and preserved the target of a linked summary"
 
 
-CHECKS = (case_reader, live_reconciliation, file_backed, cancellation, standalone, hook_reports, atomic_summary)
+CHECKS = (
+    case_reader, live_reconciliation, file_backed, cancellation, standalone,
+    finished_reports, campaign_membership, hook_reports, atomic_summary,
+)
 
 
 def main():

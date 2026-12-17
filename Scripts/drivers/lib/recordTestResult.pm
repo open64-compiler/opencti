@@ -26,9 +26,10 @@ use strict;
 use Exporter ();
 use vars qw( @ISA @EXPORT $VERSION );
 @ISA = qw( Exporter );
-@EXPORT = qw(&readTestResultTypes &recordUnitResult &recordTestResult &readAndRecordTestResult &generateLogHeader &processUnitResult &generateLog &writeErrLog &appendErrLogToLog &readResultFilesIntoHash &savedResultProgress &setUnitList &saveUnitList &restoreUnitList);
+@EXPORT = qw(&readTestResultTypes &recordUnitResult &recordTestResult &readAndRecordTestResult &generateLogHeader &processUnitResult &generateLog &writeErrLog &appendErrLogToLog &readResultFilesIntoHash &rebuildSavedLog &setUnitList &saveUnitList &restoreUnitList);
 $VERSION = "2.00";
 
+use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
 use File::Basename;
 use File::Spec;
 use File::Temp ();
@@ -231,45 +232,12 @@ sub readAndRecordTestResult
 # The following variables are used to manipulate the (partial and accumulated) result.
 #
 ##################################################################################
+my $unitList;
 my %testResult = ();   # the whole (actually accumulated) test result
 my $testFinished = 0;  # the number of tests in %testResult
 my $testFailed = 0;    # the number of failed tests in %testResult
-my %completedUnits;    # units confirmed finished by processUnitResult
 
-##################################################################################
-#
-# Internal function appendCanceledUnitToResult($enumfile);
-#
-# The function is called from processUnitResult(). It puts all tests in
-# a unit ($enumfile) to hash %testResult.
-#
-##################################################################################
-sub appendCanceledUnitToResult
-{
-   my $enumfile = shift;
-   local(*ENUM);
-   open(ENUM, "<$enumfile") or die("can't open $enumfile");
-   $testResult{'Cancelled'} = [] unless defined $testResult{'Cancelled'};
-   my $canceledGroup = $testResult{'Cancelled'};
-   while (<ENUM>) {
-      if (/^(\S+)/) {
-         ++$testFinished;
-         ++$testFailed;
-         push @$canceledGroup, $1;
-      }
-   } 
-   close(ENUM);
-}
-
-##################################################################################
-#
-# Internal function appendUnitToResult($enumfile, $unitresult)
-#
-# The function is called from processUnitResult(). It reads in the tests from
-# a unit result file and add them to the hash %testResult. It also checks the
-# unit result file against unit enumfile to see if there are missing tests.
-#
-##################################################################################
+# Read a worker result as either a unit verdict or per-case verdicts.
 sub readUnitResults
 {
    my ($unitresult) = @_;
@@ -290,87 +258,96 @@ sub readUnitResults
    return ($unitResult, \%runtest);
 }
 
-sub appendUnitToResult
+# Reconcile a selected unit with its enumeration. Unreported cases in a
+# completed unit are Missing, while a live unit can still report them later.
+sub appendUnitResults
 {
-   my ($enumfile, $unitresult, $in_progress) = @_;
+   my ($enumfile, $resultfile, $cancelled, $completed) = @_;
    my $reportPass = ($ENV{'CTI_REPORT_PASSES'} || '') eq 'true';
    readTestResultTypes() unless %resultTypes;
-   my ($unitResult, $runtest) = readUnitResults($unitresult);
+   my ($unitResult, $runtest) = $cancelled ? ("Cancelled", {})
+                              : defined($resultfile) ? readUnitResults($resultfile) : (undef, {});
 
+   my ($tests, $pending) = (0, 0);
    open(my $enumeration, "<", $enumfile) or die "can't open $enumfile: $!";
    while (<$enumeration>) {
       next unless /^(\S+)/;
       my $test = $1;
-      next if $in_progress && !defined($unitResult) && !exists($runtest->{$test});
-      my $result = $unitResult // $runtest->{$test} // "Missing";
+      ++$tests;
+      my $result = $unitResult // $runtest->{$test};
+      if (!defined($result) && !$completed) {
+         ++$pending;
+         next;
+      }
+      $result //= "Missing";
       $result = "DriverInternalError" unless exists $resultTypes{$result};
       ++$testFinished;
-      next if $result eq "SuccessExec" && ! $reportPass;
+      next if $result eq "SuccessExec" && !$reportPass;
       ++$testFailed if $result ne "SuccessExec";
       push @{$testResult{$result}}, $test;
    }
-   close($enumeration);
+   close($enumeration) or die "can't close $enumfile: $!";
+   return ($tests, $pending);
 }
 
-##################################################################################
-#
-# function: readResultFilesIntoHash()
-#
-# Read all test result files and put tests into the hash %testResult,
-# which is used to generate the log file. The function is used only
-# when CTI_USE_RESULT_FILE is equal to true.
-#
-##################################################################################
-sub enumeratedResultIds
-{
-   my ($messages) = @_;
-   opendir(my $directory, $messages) or die "can't open $messages: $!";
-   my @ids;
-   for my $file (readdir($directory)) {
-      push @ids, $1 if $file =~ /\Aenumfile\.([1-9][0-9]*)\z/ && -f "$messages/$file";
-   }
-   closedir($directory);
-   return sort { $a <=> $b } @ids;
-}
-
-sub savedResultProgress
-{
-   my ($workdir) = @_;
-   my $messages = "$workdir/TMmsgs";
-   my @ids = enumeratedResultIds($messages);
-   my ($tests, $finished, $available) = (0, 0, 0);
-   for my $id (@ids) {
-      my $path = "$messages/enumfile.$id";
-      my $result = "$messages/result.$id";
-      my $cancelled = -f "$messages/dtm_cancel.$id";
-      my $has_result = -f $result;
-      my ($unit_result, $case_results) = $has_result && !$cancelled ? readUnitResults($result) : (undef, {});
-      my $pending = 0;
-      open(my $enumeration, "<", $path) or die "can't open $path: $!";
-      while (<$enumeration>) {
-         next unless /^(\S+)/;
-         ++$tests;
-         ++$pending unless exists $case_results->{$1};
-      }
-      close($enumeration);
-      ++$available if $cancelled || $has_result;
-      ++$finished if $cancelled || defined($unit_result) || ($has_result && !$pending);
-   }
-   return (scalar(@ids), $tests, $finished, $available);
-}
-
+# TMUnits is authoritative. A saved unit without enumeration prevents a
+# reliable report, while unrelated files cannot add units to this campaign.
 sub readResultFilesIntoHash
 {
+   my ($rebuilding, $campaignFinished) = @_;
+   $unitList || restoreUnitList();
    my $messages = "$ENV{'TEST_WORK_DIR'}/TMmsgs";
-   for my $id (enumeratedResultIds($messages)) {
-      my $enumeration = "$messages/enumfile.$id";
+   my ($tests, $remaining, $available) = (0, 0, 0);
+   for my $id (1 .. @$unitList) {
       my $result = "$messages/result.$id";
-      if (-f "$messages/dtm_cancel.$id") {
-         appendCanceledUnitToResult($enumeration);
-      } elsif (-f $result) {
-         appendUnitToResult($enumeration, $result, !$completedUnits{$id});
+      my $hasResult = -f $result;
+      my $cancelled = -f "$messages/dtm_cancel.$id";
+      my $completed = $campaignFinished || -f "$messages/unit_finished.$id";
+      my $hasStatus = $completed || $cancelled || $hasResult;
+      next unless $rebuilding || $hasStatus;
+
+      my $enumeration = "$messages/enumfile.$id";
+      if (!-f $enumeration) {
+         die "Missing enumeration for unit $id ($unitList->[$id - 1]): $enumeration\n" if $rebuilding;
+         next;
       }
+      my ($count, $pending) = appendUnitResults(
+         $enumeration, $hasResult ? $result : undef, $cancelled, $completed);
+      $tests += $count;
+      ++$available if $hasStatus;
+      ++$remaining if !$hasStatus || $pending;
    }
+   return ($tests, $remaining, $available);
+}
+
+# Older campaigns have no per-unit completion files. A retained report
+# with the same campaign header and a final footer establishes completion.
+sub savedLogFinished
+{
+   my ($path, $workdir) = @_;
+   return 0 unless defined($path) && -f $path && open(my $log, "<", $path);
+   open(my $header, "<", "$workdir/log.header") or return 0;
+   while (my $expected = <$header>) {
+      my $actual = <$log>;
+      return 0 if !defined($actual) || $actual ne $expected;
+   }
+   return 0 unless tell($header) > 0;
+   my $size = -s $log;
+   seek($log, $size > 1024 ? $size - 1024 : 0, 0) or return 0;
+   my $tail;
+   return read($log, $tail, 1024) && $tail =~ /^# End Time was [^\r\n]+\r?\n\z/m;
+}
+
+sub rebuildSavedLog
+{
+   my ($priorLog) = @_;
+   my $workdir = $ENV{'TEST_WORK_DIR'};
+   restoreUnitList();
+   my ($tests, $remaining, $available) = readResultFilesIntoHash(1, savedLogFinished($priorLog, $workdir));
+   die "No unit results under $workdir/TMmsgs\n" unless $available;
+   $ENV{'CTI_TOTAL_UNITS'} = scalar(@$unitList);
+   $ENV{'CTI_TOTAL_TESTS'} = $tests;
+   publishLog($remaining);
 }
 
 ##################################################################################
@@ -386,7 +363,7 @@ sub readResultFilesIntoHash
 #
 # 3) there is a process problem. 
 #
-# By calling appendCanceledUnitToResult() or appendUnitToResult(), the
+# By calling appendUnitResults(), the
 # function accumulates the finished unit result into hash %testResult. 
 # Then it uses the contents in the hash to generate the partial log
 # via generateLog().
@@ -406,7 +383,6 @@ sub processUnitResult
   my $unit = shift;
   my $tid = shift;
   my $taskCount = shift;
-  $completedUnits{$tid} = 1;
 
   my $TestWorkDir = $ENV{'TEST_WORK_DIR'};
   my $unitresult = "$TestWorkDir/TMmsgs/result.$tid";
@@ -420,12 +396,22 @@ sub processUnitResult
   # propagate to the dTM client machine. We try 3 times in 3 seconds.
   my $rCount = 3;
   while ($rCount-- && ! -f $cancelfile && ! -f $unitresult ) { sleep(1); }
+  # The TM client receives completion separately from the worker's case
+  # stream. Persist it in the campaign so standalone reports can recover it.
+  my $finished = "$TestWorkDir/TMmsgs/unit_finished.$tid";
+  if (!-f $finished) {
+     sysopen(my $marker, $finished, O_WRONLY | O_CREAT | O_EXCL) or die "can't create $finished: $!";
+     close($marker) or die "can't close $finished: $!";
+  }
+
   if (! -f $cancelfile && ! -f $unitresult ) {
      my $emsg;
      if (! -e $enumfile) {
         $emsg = "PROCESS ERROR: neither $cancelfile file nor $unitresult file"
 	. " found. Something was wrong while running $unit\n";
-        } else {
+        } elsif (-s $enumfile) {
+        $emsg = "WARNING: Finished unit $unit did not report results for its selected tests\n";
+     } else {
         $emsg = "WARNING : Running empty unit or all the tests are skipped in $unit\n";
         }
     print $emsg;
@@ -436,15 +422,6 @@ sub processUnitResult
       print "$cmdline\n\n";
     }
     writeErrLog($emsg);
-    
-    # Look for errors/warnings and append them to error log.
-    if (-f $errfile) {
-      writeFileToErrLog($errfile);
-    }
-    if (-f $warnfile) {
-      writeFileToErrLog($warnfile);
-    }
-    return;
   }
 
   # Look for errors/warnings and append them to error log.
@@ -457,13 +434,8 @@ sub processUnitResult
 
   my $useresultfile = $ENV{'CTI_USE_RESULT_FILE'} || '';
   $useresultfile = '' unless ($useresultfile eq 'true');
-  if (! $useresultfile) {
-    if (-f $cancelfile) {
-      appendCanceledUnitToResult($enumfile);
-    }
-    elsif (-f $unitresult) {
-      appendUnitToResult($enumfile, $unitresult);
-    }
+  if (!$useresultfile && -f $enumfile) {
+    appendUnitResults($enumfile, -f $unitresult ? $unitresult : undef, -f $cancelfile, 1);
   }
   generateLog($taskCount);
 }
@@ -474,11 +446,9 @@ sub processUnitResult
 #   pass the unit list down to this module, and set $unitList
 #
 ##################################################################################
-my $unitList = 0;
 sub setUnitList
 {
    $unitList = shift;
-   %completedUnits = ();
 }
 sub saveUnitList
 {
@@ -495,22 +465,17 @@ sub saveUnitList
 sub restoreUnitList
 {
    my $unitFile = "$ENV{'TEST_WORK_DIR'}/TMUnits";
-   if (! -f $unitFile) {
-      print STDERR "Can't find file $unitFile\n";
-      return 0;
-   }
-   local(*UNIT);
-   my $rt = open(UNIT, "<$unitFile");
-   if (! $rt) {
-      print STDERR "Can't open file $unitFile\n";
-      return 0;
-   }
+   open(my $units, "<", $unitFile) or die "can't open $unitFile: $!\n";
    my @uList;
-   while (<UNIT>) {
-      /\d+\s+(\S+)/ && push @uList, $1;
+   while (<$units>) {
+      my $expected = @uList + 1;
+      die "Invalid TMUnits entry $expected in $unitFile\n"
+         unless /\A([1-9][0-9]*)[ \t]+(\S+)[ \t]*\r?\n?\z/ && $1 eq $expected;
+      push @uList, $2;
    }
+   close($units) or die "can't close $unitFile: $!\n";
+   die "No campaign units in $unitFile\n" unless @uList;
    $unitList = \@uList;
-   close UNIT;
    return 1;
 }
 
@@ -525,8 +490,15 @@ sub restoreUnitList
 ##################################################################################
 sub generateLog
 {
-   my $remainingUnits = shift;
+   my ($remainingUnits) = @_;
+   $unitList || restoreUnitList();
+   readResultFilesIntoHash() if ($ENV{'CTI_USE_RESULT_FILE'} || '') eq 'true';
+   publishLog($remainingUnits);
+}
 
+sub publishLog
+{
+   my ($remainingUnits) = @_;
    my $workdir = $ENV{'TEST_WORK_DIR'};
    my $totalUnits = $ENV{'CTI_TOTAL_UNITS'};
    my $Log = File::Spec->rel2abs($ENV{'LOG'});
@@ -537,11 +509,6 @@ sub generateLog
    $useresultfile = '' unless ($useresultfile eq 'true');
 
    readTestResultTypes() unless %resultTypes;
-   $unitList || restoreUnitList() or die "cannot restore the campaign unit list\n";
-
-   # if CTI_USE_RESULT_FILE==true, load all result files into %testResult
-   readResultFilesIntoHash() if $useresultfile;
-
    # Publish a complete summary and keep the previous one on any failure.
    open(SRC, "<", $logheader) or die "can't open $logheader: $!";
    my @mode = !-l $Log && -f $Log ? stat($Log) : ();

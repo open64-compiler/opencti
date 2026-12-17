@@ -92,6 +92,8 @@ When `MIN_WORKDIR_SPACE` is set, TM checks the selected work root before enumera
 
 Keep `DTM_SAVE_MSGS_DIR=true` when saving a Classic campaign for later reporting. Run `bin/genTestLog -w WORKDIR` to rebuild the report from the numbered enumeration, result, and cancellation files. The reporter uses the recorded log path when working in the original campaign. In a copy, it defaults to `WORKDIR/log`. Use `-l FILE` to select a different output path.
 
+Completion markers in `TMmsgs` preserve Missing verdicts when a finished worker returned only some of its results. For older campaigns, keep the completed summary with the saved work directory as `log` or at its recorded location inside the copy. The reporter verifies the summary header before using it as evidence of completion. `TMUnits` defines campaign membership. If a listed unit is missing its enumeration, the command reports the affected unit and preserves the prior summary.
+
 A saved report counts the test cases it can see in worker results and leaves unreported cases running until their unit is complete. Classic treats a cancellation marker as the verdict for that unit. Prepared reports replace the previous summary after successful publication, so a refresh failure leaves the last available report intact.
 
 ## Classic unit and application hooks
