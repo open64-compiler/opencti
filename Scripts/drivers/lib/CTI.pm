@@ -29,21 +29,41 @@ use File::Spec;
 use File::Temp qw(tempdir);
 
 #-----------------------------------------------------------------------
-sub treelink # recursive symbolic link for all files in s_dir to t_dir
-{ my @caller = caller;
-  my $s_dir = shift or die("@caller" . ": treelink: Please specify a source directory !");
-  my $t_dir = shift or die("@caller" . ": treelink: Please specify a target directory !");
-  die("@caller" . ": treelink: $s_dir directory doesn\'t exist !") unless -e $s_dir;
-
-  find sub
-    { my $s = $File::Find::name;
-      return if $s =~ m|/\.svn$| || $s =~ m|/\.svn/|;
-      (my $t = $s) =~ s|$s_dir||;
-      $t = "$t_dir${t}";
-      if(-e $t)       { print STDERR "@caller" . ": treelink: $t already exist\n"; }
-      elsif(-f || -l) { symlink $s, $t or warn("@caller" . ": treelink: Couldn\'t create $t link, $!"); } # it\'s a file or a link
-      elsif(-d)       { mkpath $t or warn("@caller" . ": treelink: Couldn\'t create $t directory, $!"); } # it\'s a directory
-    }, $s_dir;
+# Link a source tree into a prepared workspace. Resolve only the selected
+# root so a directory case can be an alias without traversing nested links.
+sub treelink {
+  my ($source, $destination) = @_;
+  die "treelink: source and destination paths are required" unless $source && $destination;
+  my $root = File::Spec->rel2abs($source);
+  die "treelink: source path $source does not exist" unless -e $root;
+  if (-d $root) {
+    die "treelink: cannot read source directory $source" unless -r $root && -x $root;
+    $root = abs_path($root) or die "treelink: cannot resolve source directory $source";
+  }
+  my $work = File::Spec->rel2abs($destination);
+  find({no_chdir => 1, wanted => sub {
+    my $entry = $File::Find::name;
+    if ($entry ne $root && basename($entry) eq ".svn") {
+      $File::Find::prune = 1;
+      return;
+    }
+    my $target = $work . substr($entry, length($root));
+    if (-d $entry && ! -l $entry) {
+      return if -d $target && ! -l $target;
+      if (-e $target || -l $target) {
+        warn "treelink: cannot create directory $target: path already exists";
+        $File::Find::prune = 1;
+      } else {
+        mkpath($target);
+      }
+    } elsif (-l $entry || -f $entry) {
+      if (-e $target || -l $target) {
+        warn "treelink: cannot create link $target: path already exists";
+      } else {
+        symlink($entry, $target) or warn "treelink: cannot link $target: $!";
+      }
+    }
+  }}, $root);
 }
 #-----------------------------------------------------------------------
 

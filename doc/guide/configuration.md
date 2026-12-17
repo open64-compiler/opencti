@@ -98,6 +98,10 @@ Classic regression and file-based script drivers move retained case files into t
 
 With `CLEAN=true`, passing cases can be removed after their verdicts are recorded. Application cleanup uses the exact application workspace path. Failed cases retain their evidence.
 
+Classic application and directory-based script drivers stage source trees as links. Directory-based script cases can select a source directory through an alias. Nested symlinks remain links to the source tree, including entries that are dangling in the original fixture. Keep the source tree available when replaying a saved recipe that uses those links.
+
+The Classic meta-driver applies debugger access permissions within the selected work root. It makes legacy `core` files readable and workspace directories group-writable. Local runtime recipes manage cores inside their own run archives.
+
 ## Classic workspace cleanup and compression
 
 Select these hooks by name in `POST_RUN_HOOKS`. They need Python 3.9 or later on the worker, and Linux workers need `/proc/self/fdinfo` to identify workspace mount boundaries. The Classic meta-driver supplies the workspace under `TEST_WORK_DIR/<unit>` and the path to its unit result messages. The hooks check for the task's `dtm_cancel.<id>` marker in both the worker and saved campaign `TMmsgs` directories. Cancellation takes precedence over a passing result.
