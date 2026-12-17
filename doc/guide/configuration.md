@@ -88,6 +88,14 @@ When `MIN_WORKDIR_SPACE` is set, TM checks the selected work root before enumera
 
 `POST_PROCESS_CMD` lists executable hooks in the order TM should run them after recording the test results. Relative names resolve under `Scripts/utils`. Quote a name within the list if it contains spaces. For example, an options file can use `export POST_PROCESS_CMD="summary.sh '/srv/cti/write report.sh'"`. Hooks run from the selected work directory. TM reports a hook's failure, keeps the test verdicts, and continues with the next hook.
 
+### Classic saved campaign reports
+
+Keep `DTM_SAVE_MSGS_DIR=true` when saving a Classic campaign for later reporting. Run `bin/genTestLog -w WORKDIR` to rebuild the report from the numbered enumeration, result, and cancellation files. The reporter uses the recorded log path when working in the original campaign. In a copy, it defaults to `WORKDIR/log`. Use `-l FILE` to select a different output path.
+
+Completion markers in `TMmsgs` preserve Missing verdicts when a finished worker returned only some of its results. For older campaigns, keep the completed summary with the saved work directory as `log` or at its recorded location inside the copy. The reporter verifies the summary header before using it as evidence of completion. `TMUnits` defines campaign membership. If a listed unit is missing its enumeration, the command reports the affected unit and preserves the prior summary.
+
+A saved report counts the test cases it can see in worker results and leaves unreported cases running until their unit is complete. Classic treats a cancellation marker as the verdict for that unit. Prepared reports replace the previous summary after successful publication, so a refresh failure leaves the last available report intact.
+
 ## Classic unit and application hooks
 
 Set `PRE_RUN_HOOKS`, `POST_RUN_HOOKS`, or `APPLICATION_SETUP_HOOKS` to an ordered, whitespace-separated list of executable hook names under `Scripts/utils`. Classic passes the unit name and the active unit work directory to each hook. Pre-run and post-run hooks also receive a file path under `TMmsgs`. Append report text to that file for inclusion in the campaign log.
