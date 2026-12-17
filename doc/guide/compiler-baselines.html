@@ -1,0 +1,60 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare experimental compilers against named baselines — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="compare-experimental-compilers-against-named-baselines">Compare experimental compilers against named baselines</h1>
+<p><a href="index.html">Documentation home</a> · <a href="web-dashboard-quickstart.html">Dashboard quickstart</a></p>
+<p>OpenCTI can compare one Local Docker or Java dTM submission against <code>release_baseline</code>, <code>latest_stable</code>, or both. The selected aliases resolve to retained, approved results before the experimental compiler runs. Moving an alias affects future submissions. The original submission keeps its exact reference, and failure replay uses the original captured test and oracle.</p>
+<h2 id="register-and-approve-references">Register and approve references</h2>
+<p>Use a private JSON file for the baseline maintainer and a separate private JSON file for the higher-privilege baseline retention administrator. Each file contains an <code>actor</code> identifier and a <code>token</code> generated for that role. Keep the files outside the checkout with mode <code>0600</code>. The retention administrator and maintainer tokens must differ from one another and from ordinary API credentials. For shared deployments, grant filesystem write access to the results store only to the service account and authorized storage operators.</p>
+<p>Start the dashboard with its ordinary options and add these arguments. The two roles can be configured independently.</p>
+<pre><code>--baseline-maintainer-credentials &quot;$MAINTAINER_GRANT&quot; \
+--baseline-admin-credentials &quot;$RETENTION_ADMIN_GRANT&quot;</code></pre>
+<p>Register the version using <code>compilerName_YYYY_MM_DD_HH_MM</code> in UTC, the compiler&#x27;s pinned Docker image ID, and the full source revision. Submit the reference tests and record their completed run IDs from Run matrix. Approve the alias from those runs. One approval can include multiple run IDs, for example if a submission split into separate plans.</p>
+<pre><code>python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$MAINTAINER_GRANT&quot; \
+  register open64_2026_12_16_18_30 &quot;$RELEASE_IMAGE_ID&quot; &quot;$RELEASE_GIT_REVISION&quot;
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$MAINTAINER_GRANT&quot; \
+  approve release_baseline open64_2026_12_16_18_30 &quot;$RELEASE_RUN_ID&quot;
+
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$MAINTAINER_GRANT&quot; \
+  register open64_2026_12_16_22_00 &quot;$STABLE_IMAGE_ID&quot; &quot;$STABLE_GIT_REVISION&quot;
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$MAINTAINER_GRANT&quot; \
+  approve latest_stable open64_2026_12_16_22_00 &quot;$STABLE_RUN_ID&quot;</code></pre>
+<p>The image ID must have the full <code>sha256:</code> prefix and digest. Use runs from the dashboard&#x27;s primary store. A version cannot be reused for a different image or source revision. The approval checks that the stored results and their frozen plans identify the registered compiler image. Each alias is maintained independently for its covered suite and comparison profiles.</p>
+<h2 id="compare-a-submission">Compare a submission</h2>
+<p>In **Submit tests**, choose the experimental compiler, target, preset, and tests. Under **Compare against**, select one or both aliases and use **Check baseline coverage** to see the versions and comparable case count. You can submit with partial coverage. A compile-only reference and a runtime reference have different coverage. The comparison also checks the pinned suite inputs, target profile, and effective test options. A different compiler image can still be comparable.</p>
+<p>Open **Baseline comparisons** from the run&#x27;s **Results** page or **Run matrix**. The report shows regressions, recoveries, and changed failures per reference, and it links to the exact candidate and reference attempts. Cases with missing or incompatible reference evidence or unfinished execution are shown separately from regressions. If a maintainer moves an alias between preview and submission, the submitted run displays the actual snapshot it captured.</p>
+<h2 id="retire-and-prune-a-protected-snapshot">Retire and prune a protected snapshot</h2>
+<p>Ordinary retention keeps approved compiler baseline runs and their evidence, even after an alias advances. A baseline retention administrator can retire and prune a superseded snapshot. Reassign its active aliases first. A retained submission, replay, or debugging session that depends on the snapshot or its exclusive runs blocks pruning. Evidence still shared by other retained runs or snapshots survives.</p>
+<pre><code>python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; list
+
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$RETENTION_ADMIN_GRANT&quot; \
+  retire &quot;$SNAPSHOT_ID&quot; --reason &quot;Superseded release reference&quot;
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$RETENTION_ADMIN_GRANT&quot; \
+  prune-preview &quot;$SNAPSHOT_ID&quot; --reason &quot;Superseded release reference&quot;
+python3 -B -m cti.compiler_baseline_cli --port &quot;$CTI_PORT&quot; --credentials &quot;$RETENTION_ADMIN_GRANT&quot; \
+  prune-apply &quot;$SNAPSHOT_ID&quot; --reason &quot;Superseded release reference&quot; --preview-id &quot;$PREVIEW_ID&quot;</code></pre>
+<p>Use the same snapshot, administrator, and reason for preview and apply. If the store changes, create a new preview. The store records the administrator, reason, compiler version, snapshot, and prune receipt.</p>
+<p>The <a href="../../validation/named-baselines/README.md">isolated validation</a> exercises both aliases against one experimental compiler run and verifies the protected prune rules.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main></body></html>

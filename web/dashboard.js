@@ -111,6 +111,10 @@ function renderRuns() {
             + " latest failures · " + previous[2] + "/" + previous[0] + " previous failures";
     }
     const selected = runRows.find(item => item.id === run.value);
+    const report = get("named-baseline-report");
+    report.hidden = !selected?.baseline_comparison;
+    if (selected?.baseline_comparison)
+        report.setAttribute("href", sourcePrefix + selected.baseline_comparison);
     const regression = get("regression-summary");
     const result = selected?.regression;
     const baseline = result?.reference;

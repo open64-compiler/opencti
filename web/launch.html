@@ -100,6 +100,13 @@
           <input type="text" id="flags" maxlength="180" spellcheck="false" autocomplete="off" placeholder="e.g. -g">
           <small id="flags-hint">Flags are added to the selected recipe.</small>
         </div>
+        <fieldset id="compiler-baselines" class="field" hidden>
+          <legend>Compare against</legend>
+          <label><input type="checkbox" value="release_baseline"> release_baseline</label>
+          <label><input type="checkbox" value="latest_stable"> latest_stable</label>
+          <button id="baseline-coverage" type="button" disabled>Check baseline coverage</button>
+          <div id="baseline-status" role="status"></div>
+        </fieldset>
         <div class="launch-review">
           <strong id="selection-title" aria-live="polite">0 tests selected</strong>
           <button id="clear" type="button" disabled>Clear</button>

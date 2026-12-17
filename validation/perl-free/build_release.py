@@ -31,6 +31,7 @@ FILES = (
     "tools/native-worker.Dockerfile", "tools/dtm-provider.Dockerfile", "tools/dtm-provider-worker",
     "dtm/conf/dTM_conf.xml", "dtm/bin/dtm.py", "dtm/bin/cleanup_by_day.py", "tools/cti_reservation/README.md",
     "doc/guide/dtm-native-provider.md", "doc/guide/dtm-native-provider.html",
+    "doc/guide/compiler-baselines.md", "doc/guide/compiler-baselines.html",
     "conf/TestLevelCustomizableOptions.conf", "conf/TestResultTypes.conf",
     "conf/SavedOptions.conf", "conf/UnsavedOptions.conf",
     "doc/guide/h20-gemm-quickstart.html", "doc/guide/installation.html",

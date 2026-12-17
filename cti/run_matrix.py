@@ -107,7 +107,10 @@ def run_cell(cell, prefix):
     detail = time or run.get("slot") or run["label"]
     if regressions:
         detail += f' · {regressions:,} regression' + ("s" if regressions != 1 else "")
-    return f'<td class="{style}"><a href="{url}"{attributes} title="{escape(run["label"])}">{result}</a><small>{escape(detail)}</small></td>'
+    comparison = run.get("baseline_comparison")
+    reference = f'<small><a href="{prefix}{comparison}">Baselines</a></small>' if comparison else ""
+    return (f'<td class="{style}"><a href="{url}"{attributes} title="{escape(run["label"])}">{result}</a>'
+            f'<small>{escape(detail)}</small>{reference}</td>')
 
 
 def matrix_query(query):
@@ -152,6 +155,8 @@ def activity_row(job):
         progress = url.replace("/?run=", "/run-progress?run=", 1)
         results = (f'<a href="{escape(url, quote=True)}">Results</a> '
                    f'<a href="{escape(progress, quote=True)}">Run progress</a>')
+    if job.get("baseline_comparison"):
+        results += f' <a href="{escape(job["baseline_comparison"], quote=True)}">Baseline comparisons</a>'
     error = f'<small>{escape(job["error"])}</small>' if job["error"] else ""
     return (f'<tr><th scope="row">{escape(job["compiler"])}<small>{escape(text)}</small></th>'
             f'<td>{escape(target)}</td><td>{escape(status)}{error}</td><td>{results}</td></tr>')

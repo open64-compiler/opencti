@@ -117,6 +117,7 @@ class Catalog:
                          if not self.unavailable_objects else {})
         future_failure_rules = active_rules(records)
         approved_runs = {}
+        compared_runs = set()
         remote_cases = {}
         for row in records:
             kind, key, value = (row[field] for field in ("kind", "key", "data"))
@@ -129,6 +130,8 @@ class Catalog:
                     self.test_labels[identity("campaign", key[:1]), key[1]] = value.get("label") or key[1]
                 elif kind == "annotation" and key[0].startswith("open64-revisions:") and value.get("revision"):
                     approved_runs[key[0]] = identity("run", [key[0], value["revision"]])
+                elif kind == "annotation" and key[0].startswith("web-test-launch:"):
+                    compared_runs.update(job["run_id"] for job in value.get("jobs", []) if job.get("compiler_baselines"))
                 elif kind == "annotation" and key[0].startswith(KNOWN_FAILURE_PREFIX):
                     self.failure_annotations[key[0].removeprefix(KNOWN_FAILURE_PREFIX)].append({**value, "version": row["version"]})
                 continue
@@ -185,6 +188,8 @@ class Catalog:
                 view["attempt_id"] = identity("attempt", key[:4])
             self.items[kind][item_id] = view
 
+        for run_id in compared_runs & self.items["run"].keys():
+            self.items["run"][run_id]["baseline_comparison"] = "/baseline-comparison?run=" + run_id
         for run_id in approved_runs.values():
             if run_id in self.items["run"]:
                 self.items["run"][run_id]["approved_reference"] = True

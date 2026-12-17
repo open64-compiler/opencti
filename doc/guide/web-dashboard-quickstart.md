@@ -112,6 +112,8 @@ python3 -B -m cti.serve --state-dir "$state" --port 8765 \
 
 Press Ctrl-C in the server terminal to stop the web service. Start it later with the same state directory to reopen the results.
 
+To compare a Local Docker or Java dTM submission against an approved reference compiler, select either or both named baselines and check coverage before submitting. [Register, use, and administer compiler baselines](compiler-baselines.md)
+
 ## Watch a local run and reopen a failure
 
 Select several local tests on **Submit tests**, then open **Run progress** from the submission row. The page updates the counts and individual test rows from the saved run as verdicts are collected. You can reload or bookmark its URL to return to the same run. The view shows recorded attempt states such as **Queued**, **Running**, and **Failed**. Local Docker workers also report individual phases, including **Compile**, **Run**, and **Compare**. These updates are saved in the run journal, so opening the run URL in a new tab or browser restores the latest recorded phase. Final verdicts and debugging sessions become available after evidence collection.

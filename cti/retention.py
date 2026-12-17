@@ -7,6 +7,7 @@ import sqlite3
 
 from .api import APIError, Route
 from .catalog import Catalog
+from .compiler_baselines import SNAPSHOT, approval_records, held_run_ids, now, registry_lock, snapshot_request
 from .ingest import row
 from .known_failures import PREFIX as KNOWN_FAILURE
 from .records import SHA256, StoreError, canonical, identity, references
@@ -31,7 +32,7 @@ def cutoff(value):
         raise APIError(400, "invalid_cutoff", "Choose a valid date for the retention cutoff.") from error
 
 
-def eligible_runs(store, latest, before, *, target=None, keep_runs=()):
+def eligible_runs(store, latest, before, *, target=None, keep_runs=(), only_runs=None, excluding_snapshot=None):
     runs = {key: value["data"] for (kind, key), value in latest.items() if kind == "run"}
     run_ids = {identity("run", list(key)): key for key in runs}
     tickets = tuple(TestLauncher.tickets(latest.values()))
@@ -40,12 +41,14 @@ def eligible_runs(store, latest, before, *, target=None, keep_runs=()):
         raise APIError(400, "unknown_retained_run", "The keep file contains a run ID unavailable in this store.")
     attempt_runs = {}
     attempt_parents = []
-    protected = {run_ids[identifier] for identifier in keep_runs if identifier in run_ids}
+    held = held_run_ids(latest.values(), excluding_snapshot) | set(keep_runs)
+    protected = {run_ids[identifier] for identifier in held if identifier in run_ids}
     parents = defaultdict(set)
     for key, run in runs.items():
         started = started_at(run)
         provider = run.get("target_id") or ticket_targets.get(identity("run", list(key)))
-        if ((target is not None and provider != target) or run.get("state") != "completed"
+        if ((only_runs is not None and identity("run", list(key)) not in only_runs)
+                or (target is not None and provider != target) or run.get("state") != "completed"
                 or not started or started.date() >= before or run.get("docker_job")):
             protected.add(key)
         if run.get("rerun_of") in run_ids:
@@ -113,14 +116,15 @@ def eligible_runs(store, latest, before, *, target=None, keep_runs=()):
     return {key: run for key, run in runs.items() if key not in protected}, run_ids
 
 
-def prune_rows(store, history, before, *, target=None, keep_runs=()):
+def prune_rows(store, history, before, *, target=None, keep_runs=(), only_runs=None, excluding_snapshot=None):
     latest = {}
     for entry, _ in history:
         for record in entry["records"]:
             key = record["kind"], tuple(record["key"])
             if key not in latest or record["version"] > latest[key]["version"]:
                 latest[key] = record
-    selected, run_ids = eligible_runs(store, latest, before, target=target, keep_runs=keep_runs)
+    selected, run_ids = eligible_runs(store, latest, before, target=target, keep_runs=keep_runs, only_runs=only_runs,
+                                     excluding_snapshot=excluding_snapshot)
     saved = {}
     owned_pins = set()
     selected_plans = set()
@@ -151,6 +155,8 @@ def prune_rows(store, history, before, *, target=None, keep_runs=()):
         for record in transaction["records"]:
             kind, key = record["kind"], record["key"]
             if (kind in RUN_CHILDREN and tuple(key[:2]) in selected) or (kind == "pin" and key[0] in owned_pins):
+                continue
+            if kind == "annotation" and excluding_snapshot and key == [SNAPSHOT + excluding_snapshot]:
                 continue
             if kind == "annotation" and key[0] in saved:
                 record = {**record, "data": saved[key[0]], "objects": []}
@@ -224,7 +230,7 @@ class Retention:
         if set(body) != {"before"}:
             raise APIError(400, "invalid_prune", "Enter a cutoff date to preview pruning.")
         try:
-            with self.store.locked():
+            with registry_lock(self.store), self.store.locked():
                 return self.plan(before, *self.store.verified_history())[0]
         except (OSError, StoreError, sqlite3.Error) as error:
             raise APIError(503, "retention_unavailable", "Could not verify the primary results store.") from error
@@ -236,7 +242,7 @@ class Retention:
             raise APIError(400, "invalid_prune", "Preview the pruning operation first.")
         key = RECEIPT + token
         try:
-            with self.store.locked():
+            with registry_lock(self.store), self.store.locked():
                 head, history, digests = self.store.verified_history()
                 previous = next((record["data"] for entry, _ in history for record in entry["records"]
                                  if record["kind"] == "annotation" and record["key"] == [key]), None)
@@ -260,6 +266,68 @@ class Retention:
                 return report
         except (OSError, StoreError, sqlite3.Error) as error:
             raise APIError(503, "retention_unavailable", "Pruning could not finish. Retry the same preview to reconcile it.") from error
+
+    def baseline_plan(self, identifier, reason, actor, head, history, digests):
+        records = [record for entry, _ in history for record in entry["records"]]
+        snapshots, aliases = approval_records(records)
+        snapshot = snapshots.get(identifier)
+        if not snapshot or snapshot["state"] != "retired":
+            raise APIError(409, "baseline_not_retired", "Retire the retained reference before pruning it.")
+        used = identifier in aliases.values() or any(
+            ref["snapshot"] == identifier
+            for _, ticket in TestLauncher.tickets(records)
+            for job in ticket["jobs"]
+            for ref in job.get("compiler_baselines", {}).values()
+        )
+        if used:
+            raise APIError(409, "baseline_in_use", "An active alias or retained submission still needs this reference.")
+        owned = set(snapshot["runs"]) - held_run_ids(records, identifier)
+        selected, transactions, kept = prune_rows(self.store, history, date.max, only_runs=owned,
+                                                   excluding_snapshot=identifier)
+        if owned != {identity("run", list(key)) for key in selected}:
+            raise APIError(409, "baseline_evidence_in_use", "Retained results, replay or debugging still need this evidence.")
+        reclaim = digests - kept
+        scope = {"snapshot": identifier, "reason": reason, "actor": actor}
+        token = sha256(canonical([head, "compiler-baseline-prune", scope]))
+        report = {"snapshot": identifier, "version": snapshot["version"], "preview_id": token,
+                  "runs": len(selected), "objects": len(reclaim),
+                  "bytes": sum(self.store.object_file(digest).stat().st_size for digest in reclaim)}
+        return report, scope, transactions, kept, reclaim
+
+    def preview_baseline(self, body, actor):
+        identifier, reason = snapshot_request(body, {"snapshot", "reason"})
+        with registry_lock(self.store), self.store.locked():
+            return self.baseline_plan(identifier, reason, actor, *self.store.verified_history())[0]
+
+    def apply_baseline(self, body, actor):
+        identifier, reason = snapshot_request(body, {"snapshot", "reason", "preview_id"})
+        token = body["preview_id"]
+        if not isinstance(token, str) or not SHA256.fullmatch(token):
+            raise APIError(400, "invalid_prune", "Preview the baseline pruning operation first.")
+        key = RECEIPT + token
+        with registry_lock(self.store), self.store.locked():
+            head, history, digests = self.store.verified_history()
+            previous = next((record["data"] for entry, _ in history for record in entry["records"]
+                             if record["kind"] == "annotation" and record["key"] == [key]), None)
+            if previous is not None:
+                if previous.get("scope") != {"snapshot": identifier, "reason": reason, "actor": actor}:
+                    raise APIError(409, "retention_changed", "The administrator or scope changed. Preview again.")
+                cleanup(self.store, head, digests, set(previous["objects"]))
+                return previous["report"]
+            # Reject stale previews before computing any deletion.
+            expected = sha256(canonical([head, "compiler-baseline-prune", {
+                "snapshot": identifier, "reason": reason, "actor": actor,
+            }]))
+            if token != expected:
+                raise APIError(409, "retention_changed", "The results store changed. Preview again.")
+            report, scope, transactions, kept, reclaim = self.baseline_plan(identifier, reason, actor, head, history, digests)
+            audited = {"state": "pruned", "id": identifier, "version": report["version"], "pruned_at": now(), **scope}
+            receipt = {"report": report, "scope": scope, "objects": sorted(reclaim)}
+            transactions.append((key, [row("annotation", [SNAPSHOT + identifier], audited),
+                                       row("annotation", [key], receipt)]))
+            updated = publish_checkpoint(self.store, head, transactions)
+            cleanup(self.store, updated, kept, reclaim)
+            return report
 
     def resolve(self, path):
         if path == "/v1/admin/retention/preview":

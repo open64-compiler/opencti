@@ -1,6 +1,7 @@
 """Browse repository tests and launch selections from retained native plans."""
 
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -17,6 +18,7 @@ from .adapters.regression_catalog import ResolutionError
 from .api import APIError, Route
 from .backends.docker import DockerWorker, PLATFORM, WorkerError, WORKER_LABEL as LOCAL_LABEL
 from .catalog import identity
+from . import compiler_baselines as baselines
 from .distribution import CATALOG
 from .ingest import BINARY_LIMIT, row
 from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
@@ -165,7 +167,11 @@ class TestLauncher:
             return compilers, demo_launch.TESTS, choices
         compilers, tests, bindings = {}, {}, {}
         seen = set()
+        registered = {}
         for store, records in self.plan_sources(inventory):
+            if store.root == self.store.root:
+                registered = {entry["data"]["image"]: version
+                              for version, entry in baselines.annotations(records, baselines.BUILD).items()}
             prefix = "native-plan:"
             plan_ids = [record["key"][0].removeprefix(prefix) for record in records
                         if record["kind"] == "pin" and record["key"][0].startswith(prefix)]
@@ -181,7 +187,7 @@ class TestLauncher:
                 for test in plan["tests"]:
                     tests[test["id"]] = test["unit"]
                 image = plan["image_id"]
-                compilers[LOCAL, image] = self.labels.get(image, "Worker image · " + image[7:19])
+                compilers[LOCAL, image] = registered.get(image, self.labels.get(image, "Worker image · " + image[7:19]))
                 try:
                     require_runnable(plan)
                 except ResolutionError as exc:
@@ -361,23 +367,32 @@ class TestLauncher:
             self.store.commit(key, [row("annotation", [key], {"name": group["name"], "tests": group["tests"]})])
         return group
 
-    def submit(self, body):
-        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
-        ticket, compiler, tests = (body.get(key) for key in ("request_id", "compiler", "tests"))
+    def launch_selection(self, body):
+        compiler, tests = (body.get(key) for key in ("compiler", "tests"))
         machine = body.get("machine", LOCAL)
         preset = body.get("preset", DEFAULT_PRESET)
         optimization = body.get("optimization", "")
-        if (set(body) - {"request_id", "machine", "compiler", "tests", "preset", "optimization", "flags"}
-                or not isinstance(ticket, str) or not REQUEST.fullmatch(ticket)
+        if (set(body) - {"machine", "compiler", "tests", "preset", "optimization", "flags", "comparison_baselines"}
                 or not isinstance(machine, str) or not isinstance(compiler, str) or not isinstance(preset, str)
                 or optimization not in LEVELS
                 or not isinstance(tests, list) or not 1 <= len(tests) <= 40
                 or any(not isinstance(test, str) for test in tests) or len(set(tests)) != len(tests)):
             raise APIError(400, "invalid_selection", "Choose a compiler, valid options, and 1–40 distinct tests.")
+        chosen = baselines.requested_aliases(body.get("comparison_baselines", []))
+        if chosen and (machine not in baselines.TARGETS or self.demo or self.catalog_only):
+            raise APIError(409, "baseline_target_unsupported", "Named baselines require Local Docker or Java dTM.")
+        flags = flags_from_text(body.get("flags", ""))
+        return {"machine": machine, "compiler": compiler, "tests": sorted(tests), "preset": preset,
+                "optimization": optimization, "flags": flags,
+                **({"comparison_baselines": chosen} if chosen else {})}
+
+    def submit(self, body):
+        if self.catalog_only: raise APIError(403,"submission_disabled","This service exposes inventory only; execution is disabled.")
+        ticket = body.get("request_id")
+        if not isinstance(ticket, str) or not REQUEST.fullmatch(ticket):
+            raise APIError(400, "invalid_selection", "Use a valid submission request ID.")
         try:
-            flags = flags_from_text(body.get("flags", ""))
-            request = {"machine": machine, "compiler": compiler, "tests": sorted(tests),
-                       "preset": preset, "optimization": optimization, "flags": flags}
+            request = self.launch_selection({key: value for key, value in body.items() if key != "request_id"})
             with (self.store.root / ".web-launch-submit.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 previous = self.ticket(ticket, self.store.records())
@@ -385,7 +400,9 @@ class TestLauncher:
                     if self.selection(previous["selection"]) != request:
                         raise APIError(409, "request_changed", "This submission already has a different selection.")
                     return self.status(ticket)
-                self.enqueue(ticket, request)
+                guard = baselines.registry_lock(self.store) if request.get("comparison_baselines") else nullcontext()
+                with guard:
+                    self.enqueue(ticket, request)
         except APIError:
             raise
         except StoreError as exc:
@@ -419,6 +436,29 @@ class TestLauncher:
             machine_label = dtm_provider.LABEL
         else:
             machine_label = LOCAL_LABEL if machine == LOCAL else self.h20.machines[machine]["label"]
+        native, plans, remote = self.selected_plans(selection, bindings)
+        # Snapshot every recipe and resolve aliases before publishing the durable ticket.
+        jobs, objects = [], {}
+        names = selection.get("comparison_baselines", [])
+        registry = baselines.approval_records(self.store.records()) if names else None
+        for packet, plan in self.prepare_native_plans(selection, native, plans, compiler_label):
+            plan["launch_settings"].update(target_machine=machine_label, target_id=machine)
+            pinned = pin_plan(self.store, packet, plan)
+            campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
+            job = {"target": machine, "campaign": campaign, "plan_id": pinned["id"],
+                   "tests": [test["id"] for test in plan["tests"]]}
+            if names:
+                job["compiler_baselines"] = baselines.bind(plan, packet, names, registry)
+            jobs.append(job)
+        for test in remote:
+            job, captured = self.h20.queue_job(test, machine, compiler, optimization, flags)
+            jobs.append(job)
+            objects.update(captured)
+        self.write_ticket(ticket, selection, compiler_label, machine_label, jobs, objects)
+
+    def selected_plans(self, selection, bindings):
+        machine, compiler, preset, optimization, flags = (
+            selection[key] for key in ("machine", "compiler", "preset", "optimization", "flags"))
         native = defaultdict(set)
         plans, remote = {}, []
         for test in selection["tests"]:
@@ -437,21 +477,37 @@ class TestLauncher:
                 check_flags(flags)
                 native[plan["id"]].add(test)
                 plans[plan["id"]] = source, plan
-        # Snapshot every recipe before publishing the durable ticket.
-        jobs, objects = [], {}
+        return native, plans, remote
+
+    def prepare_native_plans(self, selection, native, plans, compiler_label):
         for parent_id in sorted(plans):
             source, original = plans[parent_id]
-            packet, plan = selected_native_plan(source, original, native[parent_id], compiler_label, preset, optimization, flags)
-            plan["launch_settings"].update(target_machine=machine_label, target_id=machine)
-            pinned = pin_plan(self.store, packet, plan)
-            campaign = native_dsl.CAMPAIGN if pinned["schema"] == native_dsl.PLAN else CAMPAIGN
-            jobs.append({"target": machine, "campaign": campaign, "plan_id": pinned["id"],
-                         "tests": [test["id"] for test in plan["tests"]]})
-        for test in remote:
-            job, captured = self.h20.queue_job(test, machine, compiler, optimization, flags)
-            jobs.append(job)
-            objects.update(captured)
-        self.write_ticket(ticket, selection, compiler_label, machine_label, jobs, objects)
+            yield selected_native_plan(source, original, native[parent_id], compiler_label, selection["preset"],
+                                       selection["optimization"], selection["flags"])
+
+    def baseline_preview(self, body):
+        try:
+            selection = self.launch_selection(body)
+            names = selection.get("comparison_baselines", [])
+            if not names:
+                return {"jobs": []}
+            labels, _, bindings = self.available()
+            label = labels.get((selection["machine"], selection["compiler"]))
+            if label is None:
+                raise APIError(409, "compiler_unavailable", "Choose a configured compiler.")
+            native, plans, _ = self.selected_plans(selection, bindings)
+            registry = baselines.approval_records(self.store.records())
+            jobs = []
+            for packet, plan in self.prepare_native_plans(selection, native, plans, label):
+                references = baselines.bind(plan, packet, names, registry)
+                jobs.append({"tests": [item["id"] for item in plan["tests"]], "references": references})
+            return {"jobs": jobs}
+        except StoreError as error:
+            raise APIError(503, "store_unavailable", "The launcher could not verify the results store.") from error
+        except APIError:
+            raise
+        except (OSError, ValueError) as error:
+            raise APIError(400, "invalid_launch", str(error)) from error
 
     def write_ticket(self, ticket, selection, compiler_label, machine_label, jobs, objects=None):
         objects = objects or {}
@@ -535,7 +591,10 @@ class TestLauncher:
                 "allocation": scheduler.get("allocation"), "remote_ack": remote.get("remote_ack"),
                 "connection": remote.get("connection"), "missing": remote.get("missing", []),
                 "results": result_prefix + "/?run=" + job["run_id"] if run else None,
-                "totals": run.get("totals") if run else None}
+                "totals": run.get("totals") if run else None,
+                **({"compiler_baselines": baselines.comparison_links(job),
+                    "baseline_comparison": "/baseline-comparison?run=" + job["run_id"]}
+                   if job.get("compiler_baselines") else {})}
 
     def status(self, ticket, records=None):
         records = self.store.records() if records is None else records
@@ -811,6 +870,8 @@ class TestLauncher:
             return Route(read=self.catalog)
         if path == "/v1/test-launch/groups":
             return Route(read=self.groups, write=self.save_group, json_body=True)
+        if path == "/v1/test-launch/baseline-preview":
+            return Route(write=self.baseline_preview, json_body=True)
         if path == "/v1/test-launch/submissions":
             return Route(write=self.submit, json_body=True)
         match = re.fullmatch(r"/v1/test-launch/submissions/([0-9a-f]{32})", path)

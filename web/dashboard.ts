@@ -6,7 +6,7 @@ type Run = {id: string; campaign_id: string; label: string; state: string; total
             presentation?: {label: string; complete: boolean; totals: number[] | null; observed_totals: number[] | null; issues: string[]};
             test_groups?: string[]; worker_image?: string;
             raw_counts?: number[]; normalization?: string; order?: number; compiler?: string; options?: Record<string, string>;
-            log_digest?: string; regression?: Regression; approved_reference?: boolean};
+            log_digest?: string; regression?: Regression; approved_reference?: boolean; baseline_comparison?: string};
 type RemoteAttempt = {connection: string; last_contact?: string; collection: string; state?: string;
                       allocation?: string; cancel_requested?: boolean; job_id?: string; observation?: string;
                       last_observed?: string; missing?: string[]};
@@ -149,6 +149,9 @@ function renderRuns() {
             + " latest failures · " + previous[2] + "/" + previous[0] + " previous failures";
     }
     const selected = runRows.find(item => item.id === run.value);
+    const report = get("named-baseline-report");
+    report.hidden = !selected?.baseline_comparison;
+    if (selected?.baseline_comparison) report.setAttribute("href", sourcePrefix + selected.baseline_comparison);
     const regression = get("regression-summary");
     const result = selected?.regression;
     const baseline = result?.reference;
