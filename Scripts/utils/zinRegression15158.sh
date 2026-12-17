@@ -21,4 +21,19 @@
 #
 # ====================================================================
 
-grep "LOOP WAS VECTORIZED" $1
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    printf 'Usage: %s diagnostic-file\n' "$0" >&2
+    exit 2
+fi
+
+diagnostics=$1
+case "$diagnostics" in
+    -*) diagnostics=./$diagnostics ;;
+esac
+status=0
+grep -F 'LOOP WAS VECTORIZED' "$diagnostics" || status=$?
+# An empty filtered stream is valid. The comparison decides its verdict.
+case "$status" in
+    0|1) exit 0 ;;
+    *) exit "$status" ;;
+esac

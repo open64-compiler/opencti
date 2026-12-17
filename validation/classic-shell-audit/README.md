@@ -65,3 +65,21 @@ rm -rf "$lab"
 ~~~
 
 The [ARM64 results](workspace-hooks-arm64.json) cover the nested writable mount. The [macOS results](workspace-hooks-macos.json) cover the local filesystem fixtures.
+
+## Classic campaign callers
+
+Run `python3 -B validation/classic-shell-audit/campaign_scripts.py` with
+Perl, Make, and a C++ compiler on `PATH`. The check copies its sources
+and masters to disposable directories. It generates the Classic
+comparison using the checked-in LNO options, feeds it controlled
+diagnostics, and checks the raw diagnostic and resulting verdict.
+
+The same check builds `Perf/ex1` through its `Makefile.perf`, runs and
+reopens recipes for the three recorded datasets, and checks explicit
+`SPECOUT`, execution failures, missing masters, recipe publication,
+and prior-workspace preservation. Use the existing offline ARM64
+Docker command with `campaign_scripts.py --classic-home /opt/cti`
+as the Python entry point arguments to also verify the reference case
+through the configured Classic application driver. The driver checks
+cover input-only overrides for both `test` and `train` and explicit
+overrides that intentionally select the other dataset's master. [ARM64 observations](campaign-scripts-arm64.json) · [macOS observations](campaign-scripts-macos.json)
