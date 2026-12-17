@@ -280,7 +280,7 @@ sub processTest {
   # execute the meta-script. 
   #
   my $meta_script = 
-      generateMetaScript($testbase, $me_fullpath, @metascript_list);
+      generateMetaScript($testbase, $me_fullpath, { $invoker_script => $runout_file }, @metascript_list);
   
   # Perl for some reason installs a sigfpe handler that is 
   # different from the Unix default. This cause certain tests

@@ -117,3 +117,37 @@ a copy of the shipped HMMER tree through `Makefile.CTI`. The full
 application suite passed all 120 bundled exercises and published an empty
 comparison marker. A separate run through the configured Classic `TM.pl`
 application driver returned `SuccessExec`. [ARM64 observations](hmmer-scripts-arm64.json) · [macOS observations](hmmer-scripts-macos.json)
+
+## Classic campaign collection
+
+The Classic options file can set `CTI_COLLECT_DATA=true` and
+`CTI_COLLECT_DATA_LOGDIR` to the desired log root. `TM.pl` creates a directory named
+`<options-filename>.collect` there for the case logs. If the root is omitted,
+the directory goes beside the TM summary log. Generated campaign recipes
+report an unavailable collection directory before they start the test.
+A replay writes its own log while preserving earlier logs. If workers reuse
+the same process ID on the same day, Classic adds a numeric suffix before
+the `.log` extension.
+
+Run the fixture with the configured Classic launcher in an offline ARM64
+container. It uses temporary copies of the phase 0 regression cases,
+the checked-in Perf/ex1 application and its baseline, and the external
+script adoption fixture.
+
+```bash
+root="$(pwd -P)"
+docker run --rm --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,mode=1777 --user nobody \
+  --mount "type=bind,source=$root,target=/src,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib/generateMetaScript.pm,target=/opt/cti/Scripts/drivers/lib/generateMetaScript.pm,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib/regressionDriver.pm,target=/opt/cti/Scripts/drivers/lib/regressionDriver.pm,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib/applicationDriver.pm,target=/opt/cti/Scripts/drivers/lib/applicationDriver.pm,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib/scriptDriver.pm,target=/opt/cti/Scripts/drivers/lib/scriptDriver.pm,readonly" \
+  --entrypoint /usr/bin/python3 opencti:phase0-legacy-ft01-ft03 \
+  -B /src/validation/classic-shell-audit/collection_scripts.py --classic-home /opt/cti
+```
+
+The fixture compares verdicts with and without collection, checks the
+saved recipes and diagnostics, and replays a comparison failure twice under
+the same process ID. Both replays preserve their individual logs and the
+original attempt's logs. [ARM64 observations](collection-scripts-arm64.json)

@@ -1,0 +1,13 @@
+{
+  "platform": "Linux/aarch64",
+  "verdicts_with_and_without_collection": {
+    "compile_error": "CompileErr",
+    "runtime_error": "ExecErr",
+    "output_mismatch": "DiffPgmOut",
+    "ex1": "SuccessExec",
+    "case": "ScriptTestFailure"
+  },
+  "logs": "literal directory with spaces and brackets, commands and stage statuses retained",
+  "replay": "two replays using the same PID retained separate logs and preserved prior logs",
+  "blocked_log_directory": "setup reported failure before executing the compiler"
+}

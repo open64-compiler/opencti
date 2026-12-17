@@ -40,6 +40,7 @@ use locateTools;
 #
 # Usage: $script = generateMetaScript($testname,
 #                                     $driverpath,
+#                                     \%phase_logs,
 #                                     $script1, $tag1, $longerr1,
 #                                     $script2, $tag2, $longerr2,
 #                                     ...);
@@ -50,7 +51,8 @@ use locateTools;
 # step for the test, e.g. compile, link etc. 
 #
 # First argument for this routine is that test name, second argument
-# is path of the calling driver module, then remaining arguments are 
+# is path of the calling driver module. The third argument maps stage
+# scripts to their output or diagnostic files for collection. Remaining arguments are
 # tuples of the form 
 # 
 #    <script,tag,longerrtag>
@@ -73,6 +75,7 @@ sub generateMetaScript
 {
   my $test = shift;
   my $driver_path = shift;
+  my $phase_logs = shift;
   my $count = 1;
 
   my $meta_script = "${test}.sh";
@@ -86,65 +89,72 @@ sub generateMetaScript
   print SCRIPT ". ./${test}.env\n";
   
   my $is_collect = $ENV{CTI_COLLECT_DATA} && $ENV{CTI_COLLECT_DATA} =~ /^true$/i;
-  my ($compiler_revision, $compiler_vendor) = split /\s+/, $ENV{COMPILER_VERSION}, 2;
-  $compiler_revision = '' unless $compiler_revision;
-  $compiler_vendor   = '' unless $compiler_vendor;
+  if ($is_collect) {
+    my ($revision, $vendor) = split /\s+/, getEnvVar("COMPILER_VERSION"), 2;
+    my $log_basename = shell_literal($test);
+    print SCRIPT "COLLECT_TEST=$log_basename\n";
+    print SCRIPT <<'COLLECT_SETUP';
+# The collection folder may contain whitespace and other literal characters.
+if [ -z "$CTI_COLLECT_DATA_LOGDIR" ]; then
+    printf '%s\n' 'CTI_COLLECT_DATA_LOGDIR is required for data collection' >&2
+    exit 1
+fi
+COLLECT_DIR=$CTI_COLLECT_DATA_LOGDIR
+case "$COLLECT_DIR" in
+    /*) ;;
+    *) COLLECT_DIR=./$COLLECT_DIR ;;
+esac
+COLLECT_STEM="$COLLECT_DIR/$COLLECT_TEST.$(date +%Y_%m_%d).$$"
+COLLECT_FILE="$COLLECT_STEM.log"
 
-  if($is_collect) {
-      print SCRIPT "\n";
-      print SCRIPT 'DATE=`date +%Y_%m_%d`', "\n";
-      print SCRIPT 'COLLECT_FILE=$CTI_COLLECT_DATA_LOGDIR/', $test, '.$DATE.$$.log', "\n";
-      print SCRIPT 'COLLECT_DIR=`dirname $COLLECT_FILE`', "\n";
-      print SCRIPT 'mkdir -p dirname $COLLECT_DIR', "\n";
-      print SCRIPT 'rm -f $COLLECT_FILE', "\n";
+collection_error() {
+    printf 'Cannot create Classic collection log %s\n' "$COLLECT_FILE" >&2
+    exit 1
+}
 
-      print SCRIPT 'echo "#--- Header" >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo DATE=`date +%Y-%m-%d_%H%M` >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo USER=$USER >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo TESTUNIT=', get_test_unit(), ' >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo VENDOR=', $compiler_vendor, ' >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo REVISION=', $compiler_revision, ' >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo HOSTNAME=`hostname` >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo OS_DISTRO=', get_os_distro(), ' >> $COLLECT_FILE', "\n";
+mkdir -p "$COLLECT_DIR" || collection_error
+COLLECT_SEQUENCE=0
+# Workers can reuse PIDs on the same day. Reserve each candidate exclusively
+# so a concurrent worker cannot claim the same log.
+while [ -e "$COLLECT_FILE" ] || [ -L "$COLLECT_FILE" ] ||
+      ! (umask 077; set -C; : > "$COLLECT_FILE") 2>/dev/null; do
+    if [ ! -e "$COLLECT_FILE" ] && [ ! -L "$COLLECT_FILE" ]; then
+        collection_error
+    fi
+    COLLECT_SEQUENCE=$((COLLECT_SEQUENCE + 1))
+    COLLECT_FILE="$COLLECT_STEM.$COLLECT_SEQUENCE.log"
+done
 
-      print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo C compiler=$CC >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo CXX compiler=$CXX >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo FC compiler=$FC >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo Data mode flag=$DATA_MODE_FLAG >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo OPT level=${CTI_OPT_SIGN}O$OPT_LEVEL >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo C flags=$CFLAGS $CC_OPTIONS $EXTRA_CFLAGS >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo CXX flags=$CXXFLAGS $CXX_OPTIONS $EXTRA_CXXFLAGS >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo FC flags=$FC_OPTIONS $EXTRA_FFLAGS >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo LD flags=$LDFLAGS $EXTRA_LDFLAGS >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo ALL flags=$CFLAGS $CC_OPTIONS $EXTRA_CFLAGS $CXXFLAGS $CXX_OPTIONS $EXTRA_CXXFLAGS $FC_OPTIONS $EXTRA_FFLAGS $LDFLAGS $EXTRA_LDFLAGS >> $COLLECT_FILE', "\n";
+collect_recipe() {
+    # Log the saved command as text. Never interpret the recipe to report it.
+    awk -v target="$2" '
+        /^# variable-expanded / { expanded = 1; in_section = 1; next }
+        in_section && /^#$/ { in_section = 0; next }
+        in_section { print; next }
+        target != "" && /(^|\/)gmake[[:space:]]/ && $0 ~ ("[[:space:]]" target "[[:space:]]") {
+            fallback = fallback $0 "\n"
+        }
+        END { if (!expanded) printf "%s", fallback }
+    ' "$1"
+}
 
-      print SCRIPT 'if [ -r ' , $test, '.compile.sh ]; then', "\n";
-      print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo "#--- Compile CMD" >> $COLLECT_FILE', "\n";
-      print SCRIPT 'perl -ne \'print if $i; $i = 1 if /^# variable-expanded/; $i = 0 if /^#$/\' ', $test, '.compile.sh >> $COLLECT_FILE', "\n";
-      print SCRIPT 'if [ $? -ne 1 ]; then', "\n";
-      print SCRIPT 'eval echo `grep \'gmake.*compile\' ', $test, '.compile.sh | sed -e \'s/>>.*$//\'` >> $COLLECT_FILE', "\n";
-      print SCRIPT 'fi', "\n";
-      print SCRIPT 'fi', "\n";
-
-      print SCRIPT 'if [ -r ' , $test, '.link.sh ]; then', "\n";
-      print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo "#--- Link CMD" >> $COLLECT_FILE', "\n";
-      print SCRIPT 'perl -ne \'print if $i; $i = 1 if /^# variable-expanded/; $i = 0 if /^#$/\' ', $test, '.link.sh >> $COLLECT_FILE', "\n";
-      print SCRIPT 'fi', "\n";
-
-      print SCRIPT 'if [ -r ' , $test, '.run.sh ]; then', "\n";
-      print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-      print SCRIPT 'echo "#--- Run CMD" >> $COLLECT_FILE', "\n";
-      print SCRIPT 'perl -ne \'print if $i; $i = 1 if /^# variable-expanded/; $i = 0 if /^#$/\' ', $test, '.run.sh >> $COLLECT_FILE', "\n";
-      print SCRIPT 'if [ $? -ne 1 ]; then', "\n";
-      print SCRIPT 'eval echo `grep \'gmake.*validate\' ', $test, '.run.sh | sed -e \'s/>>.*$//\'` >> $COLLECT_FILE', "\n";
-      print SCRIPT 'fi', "\n";
-      print SCRIPT 'fi', "\n";
-
-      print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-      print SCRIPT '', "\n";
+{
+    printf '%s\n' '#--- Header' "DATE=$(date +%Y-%m-%d_%H%M)" "USER=$USER"
+COLLECT_SETUP
+    for my $entry ("TESTUNIT=" . get_test_unit(), "VENDOR=" . ($vendor // ''),
+                   "REVISION=" . ($revision // ''), "OS_DISTRO=" . get_os_distro()) {
+      print SCRIPT "    printf '%s\\n' ", shell_literal($entry), "\n";
+    }
+    print SCRIPT <<'COLLECT_HEADER';
+    printf '%s\n\n' "HOSTNAME=$(hostname)"
+    printf '%s\n' "C compiler=$CC" "CXX compiler=$CXX" "FC compiler=$FC"
+    printf '%s\n' "Data mode flag=$DATA_MODE_FLAG" "OPT level=${CTI_OPT_SIGN}O$OPT_LEVEL"
+    printf '%s\n' "C flags=$CFLAGS $CC_OPTIONS $EXTRA_CFLAGS"
+    printf '%s\n' "CXX flags=$CXXFLAGS $CXX_OPTIONS $EXTRA_CXXFLAGS"
+    printf '%s\n' "FC flags=$FC_OPTIONS $EXTRA_FFLAGS" "LD flags=$LDFLAGS $EXTRA_LDFLAGS"
+    printf '%s\n' "ALL flags=$CFLAGS $CC_OPTIONS $EXTRA_CFLAGS $CXXFLAGS $CXX_OPTIONS $EXTRA_CXXFLAGS $FC_OPTIONS $EXTRA_FFLAGS $LDFLAGS $EXTRA_LDFLAGS"
+} >> "$COLLECT_FILE" || exit 1
+COLLECT_HEADER
   }
 
   # Each param after test is name of script
@@ -212,25 +222,35 @@ sub generateMetaScript
       $count ++;
     }
 
-    if($is_collect) {
-        print SCRIPT 'echo >> $COLLECT_FILE', "\n";
-        print SCRIPT 'echo "#---   ', ucfirst $tag, ' started" >> $COLLECT_FILE', "\n";
-        print SCRIPT "\$CTI_TIME_COMMAND $cmd > \$COLLECT_FILE.tmp 2>&1\n";
+    if ($is_collect) {
+      my $label = ucfirst $tag;
+      if (exists $phase_logs->{$scr}) {
+        my ($phase) = split / /, $tag;
+        my %targets = (compile => "compile", run => "validate");
+        print SCRIPT "printf '\\n%s\\n' ", shell_literal("#--- $label CMD"), ' >> "$COLLECT_FILE"', "\n";
+        print SCRIPT "printf '%s\\n' ", shell_literal("Recipe: ./$scr"), ' >> "$COLLECT_FILE"', "\n";
+        print SCRIPT "collect_recipe ", shell_literal("./$scr"), " ", shell_literal($targets{$phase} // ''),
+                     ' >> "$COLLECT_FILE"', "\n";
+      }
+      print SCRIPT "printf '\\n%s\\n' ", shell_literal("#---   $label started"), ' >> "$COLLECT_FILE"', "\n";
+      print SCRIPT 'COLLECT_TMP=$(mktemp "$COLLECT_FILE.XXXXXX") || exit 1', "\n";
+      print SCRIPT "\$CTI_TIME_COMMAND $cmd > \"\$COLLECT_TMP\" 2>&1\n";
     }
     else {
-        print SCRIPT "$cmd\n";
+      print SCRIPT "$cmd\n";
     }
 
     print SCRIPT "RET=\$\?\n";
 
-    if($is_collect) {
-        my $tag_log = $tag eq 'compile' ? 'comp' : $tag;
-        my $suffix = $tag eq 'run' ? $ENV{OUTPUT_MASTER_SUFFIX} : $ENV{ERROR_MASTER_SUFFIX};
-        print SCRIPT "cat ./$test.$tag_log.$suffix >> \$COLLECT_FILE 2>/dev/null\n";
-        print SCRIPT 'cat $COLLECT_FILE.tmp >> $COLLECT_FILE', "\n";
-        print SCRIPT 'rm $COLLECT_FILE.tmp', "\n";
-        print SCRIPT 'echo "#---   ', ucfirst $tag, ' finished: $RET" >> $COLLECT_FILE', "\n";
-        print SCRIPT "if (test \$RET -ne 0) then echo Done. >> \$COLLECT_FILE ; fi\n";
+    if ($is_collect) {
+      if (exists $phase_logs->{$scr}) {
+        my $stage_log = shell_literal("./$phase_logs->{$scr}");
+        print SCRIPT "if [ -f $stage_log ]; then cat $stage_log >> \"\$COLLECT_FILE\"; fi\n";
+      }
+      print SCRIPT 'if cat "$COLLECT_TMP" >> "$COLLECT_FILE"; then rm -f "$COLLECT_TMP"; fi', "\n";
+      print SCRIPT "printf '%s %s\\n' ", shell_literal("#---   " . ucfirst($tag) . " finished:"),
+                   ' "$RET" >> "$COLLECT_FILE"', "\n";
+      print SCRIPT 'if [ "$RET" -ne 0 ]; then printf "%s\n" Done. >> "$COLLECT_FILE"; fi', "\n";
     }
 
     if ($do_limit) {
@@ -246,11 +266,18 @@ sub generateMetaScript
   print SCRIPT "\#\n";
   print SCRIPT "\# test passed; script complete \n";
   print SCRIPT "echo SuccessExec > ${test}.result\n";
-  print SCRIPT 'echo Done. >> $COLLECT_FILE', "\n" if $is_collect;
+  print SCRIPT 'printf "%s\n" Done. >> "$COLLECT_FILE"', "\n" if $is_collect;
   print SCRIPT "exit 0\n";
   close SCRIPT;
   chmod 0777, "$meta_script";
   return $meta_script;
+}
+
+# Quote a literal that the generated script must read without expanding.
+sub shell_literal {
+  my ($value) = @_;
+  $value =~ s/'/'"'"'/g;
+  return "'$value'";
 }
 
 # Subroutine: emitIterationHooks
