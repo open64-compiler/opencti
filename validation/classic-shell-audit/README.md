@@ -264,3 +264,24 @@ as the final arguments. The fixture builds C support once for two cases,
 replays the saved phases after worker scratch removal and relocation, and
 checks failures for a missing directory, a compiler diagnostic, and a
 linked build destination. [ARM64 observations](auxiliary-build-arm64.json)
+
+## Classic compile and link diagnostic replay
+
+The regression driver generates `<case>.compile.sh` and, when linking is
+enabled, `<case>.link.sh`. Replay these from a private copy of the saved
+unit. Both phases capture stdout before stderr in `<case>.err`. Compile
+starts a new log by default. Link appends to the compile diagnostics,
+and later compile iterations append when `MULTIPLE_ITERATIONS_ERR_ACCUM`
+is enabled. Each phase publishes its completed log without modifying
+linked files in the original workspace.
+
+If the recipe reports `DriverInternalError` while writing diagnostics,
+inspect the reported `.cti-build-log.*` directory for the available
+streams and combined log.
+
+Use the [Classic comparison replay container command](#classic-comparison-replay)
+with `-B /src/validation/classic-shell-audit/build_diagnostics.py --classic-home /opt/cti`
+as the final arguments. The fixture uses GCC through the Classic driver
+to verify normal and negative verdicts, multi-source and iteration order,
+saved replay with linked files, and both a blocked diagnostic path and
+a failed publication. [ARM64 observations](build-diagnostics-arm64.json)
