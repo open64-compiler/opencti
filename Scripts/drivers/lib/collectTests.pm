@@ -30,7 +30,6 @@ use vars qw( @ISA @EXPORT $VERSION );
 @EXPORT = qw(&collectTests &enumerateTests);
 $VERSION = "1.00";
 
-use File::Basename;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use extToCompiler;
@@ -39,6 +38,7 @@ use getEnvVar;
 use chopSrcExtension;
 use cti_error;
 use openFile;
+use refineTestList qw(filterTestList);
 
 # 
 # Subroutine: collectTests
@@ -74,12 +74,8 @@ sub collectTests {
   }
   my $file;
   while ( defined($file = readdir(DIR)) ) {
-    if ( $file eq "." || $file eq ".." ) {
-      next;
-    }
-    if ($file =~ /.*\.tmconfig$/) {
-      next;
-    }
+    next unless -f "$dir/$file";
+    next if $file =~ /\.tmconfig$/;
 
     if ($file =~ /.*\.list$/) {
       my $lf = "$dir/$file";
@@ -145,41 +141,11 @@ sub collectTests {
   }
 
   close DIR;
-  @$discovered = keys %testhash if defined $discovered;
+  my @tests = keys %testhash;
+  @$discovered = @tests if defined $discovered;
 
-  # If TESTS is set, delete anything in the hashtable that is *not* in TESTS.
-
-  # Elements in TESTS list are assumed to NOT be fully qualified.
-
-  my $include_tests = getEnvVar("TESTS");
-  if ($include_tests ne "") {
-    my @list = split /\s+/, $include_tests;
-    my %tmphash;
-    for my $t (@list) {
-      $tmphash{$t} = 1;
-    }
-    for my $test (keys %testhash) {
-      delete $testhash{$test} if ! exists $tmphash{$test};
-    }
-  }
-
-  # If SKIP_SELECTIONS is set, delete anything in the hashtable that *is* in
-  # SKIP_SELECTIONS.
-
-  # Elements in skip list are assumed to be fully qualified.
-
-  my $exclude_tests = getEnvVar("SKIP_SELECTIONS");
-  if ($exclude_tests ne "") {
-    my @list = split /\s+/, $exclude_tests;
-    for my $t (@list) {
-      my $name = basename($t);
-      if ($t eq "${unit}/${name}") {
-        delete $testhash{$name} if exists $testhash{$name};
-      }
-    }
-  }
-
-  return %testhash;
+  my @selected = filterTestList($unit, \@tests);
+  return map { $_ => $testhash{$_} } @selected;
 }
 
 # 

@@ -75,7 +75,7 @@ sub locateMaster {
   my $master_name = "${test}.${tag}";
   my $qual_setting = getEnvVar($qual_var);
   if ($qual_setting ne "") {
-    my @qual_var_list = split / /, $qual_setting;
+    my @qual_var_list = split ' ', $qual_setting;
     my $qualvar;
     $master_name = "$test";
     for $qualvar (@qual_var_list) {
@@ -107,11 +107,8 @@ sub locateMaster {
   # to the master.
   # 
   my $symlname = "${master_name}.master";
-  my $mp = getEnvVar("MASTER_FILE_PATH");
-  if ($mp eq "") {
-    error("no setting for MASTER_FILE_PATH variable");
-  }
-  my @mp_list = split / /, $mp;
+  my @mp_list = split ' ', getEnvVar("MASTER_FILE_PATH");
+  error("no setting for MASTER_FILE_PATH variable") unless @mp_list;
   my $mdir;
   my $mlist = "";
   my $epath;

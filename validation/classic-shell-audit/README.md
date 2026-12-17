@@ -540,3 +540,17 @@ The GCC collision fixture checks full and filtered runs and a literal override
 for the dashed case. The multi-source fixture rebuilds a saved compile recipe
 from a copy.
 [ARM64 observations](option-layers-arm64.json)
+
+## Classic selection, compiler maps, and master lookup
+
+Use the [Classic configuration and test discovery container setup](#classic-configuration-and-test-discovery)
+and bind-mount `Scripts/generateUnitList.pm` read-only at `/opt/cti/Scripts/generateUnitList.pm`.
+Pass `-B /src/validation/classic-shell-audit/selection_masters.py --classic-home /opt/cti`
+as the final arguments.
+
+The ten checks cover root and overlapping selections, subgroup skips, scoped
+children, invalid hierarchy, source discovery, case filtering, compiler maps,
+qualifiers, and ordered master selection. The fixtures use local GCC and
+Classic script campaigns, force the Perl fallback for case and master lookups,
+and replay a comparison in a disposable copy.
+[ARM64 observations](selection-masters-arm64.json)
