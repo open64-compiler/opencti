@@ -1,5 +1,7 @@
 #! /bin/sh
 
+set -e
+
 echo "If you use a recent version of autotools, this script is obsolete"
 echo "Just run autoreconf -i -f -v instead"
 echo

@@ -1,0 +1,21 @@
+{
+  "platform": "Darwin/x86_64",
+  "histogram": {
+    "program_exit_7": "failed, with raw output and stderr retained",
+    "program_exit_77": "failed, with raw output and stderr retained",
+    "different_output": "failed, with normalized output retained",
+    "crlf_output": "pass, with earlier evidence preserved"
+  },
+  "bootstrap": {
+    "libtoolize": "stopped at the failed step",
+    "aclocal": "stopped at the failed step",
+    "autoheader": "stopped at the failed step",
+    "automake": "stopped at the failed step",
+    "autoconf": "stopped at the failed step",
+    "success": "ran all five stages with original arguments"
+  },
+  "host_detection": {
+    "aarch64": "aarch64-unknown-linux-gnu",
+    "x86_64": "x86_64-unknown-linux-gnu"
+  }
+}
