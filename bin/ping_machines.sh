@@ -42,7 +42,7 @@ while (( try > 0 )); do
       if [ "$trial" = "" ]; then continue; fi
       # echo "Selecting ${machines[index]}"
       #/usr/sbin/ping $trial -n 1 -m 1 > /dev/null 2>&1
-      ${CTI_HOME}/bin/get_load_info.pl --machine $trial --port 5010 > /dev/null 2>&1
+      ${CTI_HOME}/bin/get_load_info.py --machine $trial --port 5010 > /dev/null 2>&1
       test_exit=$?
       if [ test_exit -eq 1 ]; then
          first_chooice="$trial" # machine busy but may get selected anyway

@@ -135,7 +135,7 @@ public class UnitTask
          return true;
       }
       String cmd = dTMConfig.rsh()+" "+mach.name()+" "+ dTMConfig.dtmHomeDir()
-                   + "/bin/dtm_killPS.pl -ppid1 -id=" + theIdString;
+                   + "/bin/dtm_killPS.py -ppid1 -id=" + theIdString;
       try 
       {
          // Kill the task...
@@ -181,7 +181,7 @@ public class UnitTask
       runcmd = dTMConfig.rsh() + " " + machine().name() + 
          (group().clearcaseView().equals("None")? "" : " " +
            dTMConfig.dtmHomeDir() + "/bin/inview.sh " + group().clearcaseView()) + 
-         " " + dTMConfig.dtmHomeDir() + "/bin/dtm_runUTM.pl" +
+         " " + dTMConfig.dtmHomeDir() + "/bin/dtm_runUTM.py" +
          " -id=" + theIdString + " -w=" + group().workDir();
 
       if (NativePilot.enabled()) {

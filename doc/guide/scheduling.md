@@ -35,16 +35,35 @@ TestInfo->new(
 ## Validate and launch
 
 ```sh
-perl "$CTI_HOME/bin/tm-schedule.pl" -s ./local.sched -validate
-perl "$CTI_HOME/bin/tm-schedule.pl" -s ./local.sched -no_match -run -dryrun
-perl "$CTI_HOME/bin/tm-schedule.pl" -s ./local.sched -no_match -run
+python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -validate
+python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run -dryrun
+python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run
 ```
 
-Review validation output; validation prints warnings and is not a proof of a successful test run. A schedule with syntax errors can produce warnings rather than an immediate abort, so also inspect diagnostics and the reported set of selected tests. Loading a schedule executes its Perl code even in validation or dry-run mode. The dry-run code prints constructed commands and can create log directories; it does not launch TM subprocesses.
+Validation reports missing options, work directories, and logs. The launcher stops on a schedule read or parse error. Use only trusted site schedules because the Classic exporter evaluates their Perl code even in validation or dry-run mode. A dry run prints the command with \`test_setting\` in place of the run action and leaves the log directories alone.
 
 The scheduler filters records by day, view/work-root tag, and optional key. `-no_match` avoids requiring the current view/work-root tag to match a record. `-day mon` selects a day; `-key local` filters by key; `-ignore_days` bypasses the record's day constraint. A sibling `<schedule>.frozen` file prevents invocation. `-run` waits for the launched child commands. Launcher output is redirected to `<LOGNAME>.tmout`, separately from TM's summary log.
 
-Evidence: [tm-schedule.pl](../../bin/tm-schedule.pl), [TestInfo.pm](../../lib/TestInfo.pm).
+The Python launcher invokes the configured Classic \`TM.pl\` for the test itself. For a Perl-free local Docker regression, use the [native TM entry point](../../bin/TM.py) with a qualified packet or retained plan. The full Classic checkout provides \`tm-schedule.py\` and the trusted schedule exporter. [Python launcher](../../bin/tm-schedule.py) · [Classic exporter](../../tools/export-classic-schedule)
+
+## Compare timings and failure caches
+
+Use the two reports on a configured Classic checkout with trusted schedules and caches.
+
+\`\`\`sh
+python3 "$CTI_HOME/bin/check_test_times.py" -s /srv/cti/daily.sched -day mon,tue
+python3 "$CTI_HOME/bin/show_regressions.py" -between /srv/cti/reference.sched -and /srv/cti/daily.sched -day mon
+\`\`\`
+
+The timing tool reads each log's first \`TIME_TAKEN\` record and reports the span from the earliest start to the latest finish per day. It accepts comma-separated paths and glob patterns in \`-s\`. The regression report matches log basenames across the two schedules and lists new failure keys. Add \`-refresh\` to rebuild the two daily Classic caches with the configured updater before comparing them.
+
+For Classic SPEC CPU2006, source the suite's \`shrc\` so \`runspec\` is on \`PATH\`, then generate an options file.
+
+\`\`\`sh
+python3 "$CTI_HOME/bin/generate_SPEC_CTI_options.py" -config my.cfg -tune base -benchmark int > spec.opt
+\`\`\`
+
+Add \`-profile\` to select the profiling pass. [Parity checks](../../validation/python-operator-tools/README.md)
 
 ## View Classic schedules in the React dashboard
 

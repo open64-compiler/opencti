@@ -46,3 +46,27 @@ Open **Results** to inspect case artifacts. Use **Open debugging session** on a 
 The [execution-provider API](execution-providers.md) exposes capabilities, checks, submission, status, cancellation, and results under `/v1/execution-providers/java-dtm`. Submissions are durable in the laptop results store. Reconnecting the dashboard to the same spool resumes observation. If the Java process is replaced before it confirms a job, that ticket is marked **Connection unknown**. Review its saved state before submitting another run. Java’s in-memory queue cannot be recovered from the spool. Keep the spool for diagnosis and keep retained results in their existing store.
 
 The [fixed-fixture dTM pilot](dtm-native-pilot.md) remains available for testing the Java scheduler in isolation. This provider is for qualified local ARM64 regressions. Site dTM pools, SSH workers, Slurm allocations, and B02 follow their own deployment and verification procedures.
+
+
+## Inspect or prune retained results
+
+Run the commands from the OpenCTI checkout or an installed native package. Set \`CTI_STATE\` to the results directory used by your dashboard.
+
+\`\`\`sh
+python3 dtm/bin/dtm.py history --state-dir "$CTI_STATE" --limit 20
+python3 dtm/bin/dtm.py history --state-dir "$CTI_STATE" --run-id "$RUN_ID"
+python3 dtm/bin/dtm.py history --state-dir "$CTI_STATE" --ticket "$SUBMISSION_ID"
+\`\`\`
+
+History reads the local results store even when the scheduler is stopped. A run or ticket lookup includes stored per-test verdicts and evidence status. History also reports queued submissions from the saved ticket. Use the dashboard or \`dtm.py results --port PORT SUBMISSION_ID\` for the provider's current collection response.
+
+To review cleanup candidates, use the date cutoff or an age in days. Age defaults to 30 days. A cutoff refers to the local calendar day and only runs earlier than that day are eligible.
+
+\`\`\`sh
+python3 dtm/bin/cleanup_by_day.py --state-dir "$CTI_STATE" --days 30
+python3 dtm/bin/cleanup_by_day.py --state-dir "$CTI_STATE" --before YYYY-MM-DD --apply PREVIEW_ID
+\`\`\`
+
+Use the cutoff and preview ID returned by the first command. Add \`--keep FILE\` to both calls to hold specific 64-character run IDs. The keep file accepts whitespace-separated IDs and \`#\` comments. Cleanup is scoped to completed Java dTM runs. The store's retention rules protect active runs, approved baselines, registered debugging sessions, referenced evidence, and artifacts shared with retained runs. If new results arrive after preview, generate a fresh preview. Retrying a successful apply with the same preview ID reconciles the same cleanup.
+
+The cleanup command uses the same verified results-store transaction as the dashboard. It updates the journal, the SQLite projection, and the artifact store together. [Disposable database checks](../../validation/python-operator-tools/README.md)

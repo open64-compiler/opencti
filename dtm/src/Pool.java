@@ -121,7 +121,7 @@ class Pool
            e.hasMoreElements(); ) {
          TestMachine tm = (TestMachine)e.nextElement();
          String cmd = dTMConfig.rsh() + " " + tm.name() + " " +
-                      dTMConfig.dtmHomeDir() + "/bin/dtm_killPS.pl -9 -allps";
+                      dTMConfig.dtmHomeDir() + "/bin/dtm_killPS.py -9 -allps";
          try {
             Exec.exec(cmd);
          }

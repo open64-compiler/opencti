@@ -78,7 +78,7 @@
     <loadmonitor>loadd</loadmonitor>
     <loadmonport>{CONFIGURE_loadmonport}</loadmonport>
     <loadmontimeout>10</loadmontimeout>
-    <sysinfo>get_sys_info.pl</sysinfo>
+    <sysinfo>get_sys_info.py</sysinfo>
     <admin>{CONFIGURE_admin}</admin>
     <webaccount>{CONFIGURE_webaccount}</webaccount>
     <defworkdir>/tmp/dTM</defworkdir>

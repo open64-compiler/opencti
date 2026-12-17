@@ -216,7 +216,7 @@ if ($DTM_HOME)
 # global variables & tools
 $TM               = qq($CTI_HOME/bin/TM.pl);
 $AddTestTool      = qq($CTI_HOME/bin/www/addtest.pl);
-$Tm_schedule      = qq($CTI_HOME/bin/tm-schedule.pl);
+$Tm_schedule      = qq($CTI_HOME/bin/tm-schedule.py);
 $Update_cache     = qq($CTI_HOME/bin/www/update_cache.pl);
 $CTI_default_conf = qq($CTI_HOME/conf/default.conf);
 $Bk               = '&nbsp;';
@@ -1740,9 +1740,9 @@ sub get_cti_pool_hosts {
     $enabled = $enabled && $enabled eq 'disabled' ? 'false' : 'true';
 
     my @hosts = ();
-    # my ($err, $ret) = run_cmd(qq($DTM_HOME/bin/dtm.pl -pool_status $pool));
+    # my ($err, $ret) = run_cmd(qq($DTM_HOME/bin/dtm.py -pool_status $pool));
     # for my $line (split /\n/, $ret) {
-    my @lines = qx($DTM_HOME/bin/dtm.pl -pool_status $pool);
+    my @lines = qx($DTM_HOME/bin/dtm.py -pool_status $pool);
     chomp @lines; 
     for my $line (@lines) {
         next if $line =~ m/^\s*#|^\s*$/; # skip comments and empty lines

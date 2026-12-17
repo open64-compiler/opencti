@@ -32,7 +32,7 @@ def configured_logs(config):
     return paths
 
 
-def recycle(log, threshold):
+def recycle(log, threshold, *, backups=BACKUPS):
     try:
         info = log.stat()
     except FileNotFoundError:
@@ -49,9 +49,9 @@ def recycle(log, threshold):
         if os.fstat(live.fileno()).st_size <= threshold:
             return
 
-        backups = [log.with_name(f"{log.name}.{index}") for index in range(1, BACKUPS + 1)]
+        generations = [log.with_name(f"{log.name}.{index}") for index in range(1, backups + 1)]
         existing = []
-        for backup in backups:
+        for backup in generations:
             if backup.is_symlink() or (backup.exists() and not backup.is_file()):
                 raise ValueError(f"Expected a regular dTM log backup: {backup}")
             if not backup.exists():
@@ -68,9 +68,9 @@ def recycle(log, threshold):
                 os.fchmod(staged.fileno(), 0o664)
                 staged.flush()
                 os.fsync(staged.fileno())
-            for source, target in reversed(list(zip(existing, backups[1:]))):
+            for source, target in reversed(list(zip(existing, generations[1:]))):
                 source.replace(target)
-            temporary.replace(backups[0])
+            temporary.replace(generations[0])
             live.truncate(0)
         finally:
             temporary.unlink(missing_ok=True)

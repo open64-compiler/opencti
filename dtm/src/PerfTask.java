@@ -187,7 +187,7 @@ public class PerfTask
             // there might be some ctiguru processes running on the machine,
             // clean them up prior to releasing the lock.
             String cmd = dTMConfig.rsh() + " " + machname + " " +
-                         dTMConfig.dtmHomeDir() + "/bin/dtm_killPS.pl -allps";
+                         dTMConfig.dtmHomeDir() + "/bin/dtm_killPS.py -allps";
             try {
                Exec.exec(cmd);
             } 

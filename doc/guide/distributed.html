@@ -40,11 +40,11 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>Evidence: <a href="../../dtm/src/TestMachine.java">machine monitoring</a>, <a href="../../dtm/src/UnitTask.java">task execution</a>, <a href="../../dtm/src/dTMConfig.java">configuration parser</a>.</p>
 <h2 id="verify-start-and-inspect">Verify, start, and inspect</h2>
 <p>Run verification and startup on the configured server host. Startup enforces the configured administrator account and rejects a ClearCase view environment.</p>
-<pre><code>perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -verify
-perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -start
-perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -status
-perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -pool_status Default,Performance
-perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -dynamic</code></pre>
+<pre><code>python3 &quot;$CTI_HOME/dtm/bin/dtm.py&quot; classic -verify
+python3 &quot;$CTI_HOME/dtm/bin/dtm.py&quot; classic -start
+python3 &quot;$CTI_HOME/dtm/bin/dtm.py&quot; classic -status
+python3 &quot;$CTI_HOME/dtm/bin/dtm.py&quot; classic -pool_status Default,Performance
+python3 &quot;$CTI_HOME/dtm/bin/dtm.py&quot; classic -dynamic</code></pre>
 <p><code>-start</code> errors if the server is already reachable; it is not an idempotent start operation despite the old help wording. Its wait loop has no explicit startup deadline. If startup stalls, inspect both server logs and the Java command configuration.</p>
 <p>After confirming worker readiness, enable a worker with <code>-enable worker1</code>. Disable one using <code>-disable worker1 -info maintenance</code>. <code>-cancel &#x27;GROUP:2,5..8&#x27;</code> cancels selected tasks; <code>-cancel &#x27;GROUP:-1&#x27;</code> cancels a group&#x27;s tasks. <code>-stop</code> stops the service. Use these operations only as part of deliberate pool administration.</p>
 <p>To submit tests, use your configured options file and a new work/log location:</p>
@@ -62,6 +62,12 @@ perl &quot;$CTI_HOME/dtm/bin/dtm.pl&quot; -dynamic</code></pre>
 <p>To run the same maintenance manually, use the scheduler account and pass the same XML file:</p>
 <pre><code>python3 -B &quot;$CTI_HOME/dtm/bin/recycle_logs.py&quot; --config &quot;$CTI_HOME/dtm/conf/dTM_conf.xml&quot;</code></pre>
 <p>An optional final positive integer overrides the 500,000,000-byte threshold for both logs. An existing log rotates when it exceeds the threshold. Rotation preserves the live file&#x27;s inode for open writer descriptors and advances the contiguous backup chain through <code>.6</code>. The lock serializes Python recyclers of the same log. The Java writer can continue appending during copy and truncate, as with the Classic recycler. For rollback, the earlier Java classes still use <code>recycle_logs.pl</code>. The Perl <code>dtm.pl -start</code> path still performs its own startup backups, which can have higher generation numbers. <a href="../../validation/dtm-log-maintenance/README.md">Isolated log maintenance checks</a></p>
+<h2 id="check-a-worker-and-clean-classic-scratch">Check a worker and clean Classic scratch</h2>
+<p>\<code>\</code>\<code>sh python3 &quot;$CTI_HOME/bin/get_load_info.py&quot; --machine worker1 --port 5010 python3 &quot;$CTI_HOME/dtm/bin/cleanup_workdirs.py&quot; --days 30 /srv/dtm/scratch \</code>\<code>\</code></p>
+<p>The load check succeeds when CPU idle is above 2%, disk use is below 95%, and swap use is below 90%. The scratch command previews aged entries. Add <code>--remove</code> to remove the listed entries, or use <code>--keep keep.txt</code> for a list of protected entry names in the scratch directory. A keep list can be a symlink to a regular file. If cleanup cannot read the specified list, it stops before removing entries from that directory. The Classic Java scheduler runs scratch maintenance through this Python command. Use a real directory path and the Classic worker account.</p>
+<p>During scheduler handover, <code>getlock</code> retries a failed connection for Classic batch jobs up to five times at three-minute intervals. Once the connection opens, it sends the lock request once.</p>
+<p>Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.</p>
+<p>Use the <a href="dtm-native-provider.html#inspect-or-prune-retained-results">native dTM history commands</a> for database-backed results on the MacBook. Those commands operate on committed runs and their artifacts.</p>
 <h2 id="web-deployment-layout">Web deployment layout</h2>
 <p>Serve <code>www/</code> as the CTI document root. It contains symlinks to <code>doc/</code>, <code>conf/</code>, <code>bin/</code>, and <code>dtm/</code>; <code>www/index.html</code> resolves to <code>doc/index.html</code>. Configure symlink handling and CGI execution deliberately in the web server. The default configurator&#x27;s user-home symlink instead points at the repository root, so reconcile that with the <code>www/</code> document-root layout rather than assuming it is a complete web deployment.</p>
 <table><thead><tr><th>URL relative to CTI web root</th><th>Purpose</th></tr></thead><tbody>
