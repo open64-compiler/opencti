@@ -87,22 +87,22 @@ all:
 	  echo "If you really want to rebuild from source, move or delete the" ;\
 	  echo "binaries/ subdirectory."; \
 	else\
-	  (cd squid;     ${MAKE}; ${MAKE} module);\
-	  (cd src;       ${MAKE}; ${MAKE} module);\
-	  (cd testsuite; ${MAKE});\
+	  (cd squid && ${MAKE} && ${MAKE} module) &&\
+	  (cd src && ${MAKE} && ${MAKE} module) &&\
+	  (cd testsuite && ${MAKE});\
 	fi
 
 # check: compiles and runs test suite in testsuite/
 #       These are public tests, distributed with the package.
 #
 check:	
-	(cd testsuite; make check)
+	(cd testsuite && ${MAKE} check)
 
 squid/libsquid.a:
-	(cd squid; make; make module)
+	(cd squid && ${MAKE} && ${MAKE} module)
 
 src/libhmmer.a: 
-	(cd src;   make; make module)
+	(cd src && ${MAKE} && ${MAKE} module)
 
 
 # install: installs the binaries in BINDIR/
@@ -142,9 +142,9 @@ bindist:
 # "make clean" removes almost everything except configuration files.
 #
 clean:
-	(cd src;       make clean)
-	(cd squid;     make clean)
-	(cd testsuite; make clean)
+	(cd src && ${MAKE} clean)
+	(cd squid && ${MAKE} clean)
+	(cd testsuite && ${MAKE} clean)
 	-rm -f *.o *~ Makefile.bak core TAGS gmon.out
 
 # "make distclean" leaves a pristine source distribution.

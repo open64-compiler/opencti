@@ -37,7 +37,7 @@ LIBS     = @LIBS@ -lm
 
 ## Archiver command
 #
-AR     = @AR@ rcv
+AR     = @AR@
 RANLIB = @RANLIB@
 
 ## instructions for installing man pages
