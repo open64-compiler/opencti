@@ -95,8 +95,12 @@ def saved_flags(log):
                 name, sep, _ = item.partition("=")
                 if not sep or not re.fullmatch(r"[A-Za-z_]\w*", name):
                     raise ValueError("Unsupported saved override.")
-                if name not in SESSION_KEYS and not name.endswith("_TESTS"):
-                    result.extend([match[1], item])
+                # RUN_TESTS and LINK_TESTS are execution controls, including
+                # their group/unit overrides. Only discard stale case lists.
+                execution = re.search(r"(?:^|_)(?:RUN|LINK)_TESTS$", name)
+                if name in SESSION_KEYS or (name.endswith("_TESTS") and not execution):
+                    continue
+                result.extend([match[1], item])
     return result
 
 
@@ -198,8 +202,12 @@ def remaster(log, params, env, tests, rule, single):
             raise ValueError("Select one baseline action.")
         button = buttons[0]
         kind = button.rsplit("_", 1)[1]
-        _, _, _, _, parent = case_layout(log, tests[0])
+        _, _, _, _, targets = case_layout(log, tests[0])
+        saved = targets.get(kind)
+        if not saved or not (saved.missing if button.startswith("master_") else saved.diff):
+            raise ValueError("Reopen this case and select an available baseline action.")
         if button.startswith("alt_master_"):
+            parent = saved.parent
             value = params.get("path_alt_master_" + kind, "")
             if not parent or not FILE.fullmatch(value) or value.endswith("/"):
                 raise ValueError("Select a file in the original master directory.")

@@ -118,14 +118,20 @@ def working_file(file, stem, err, out):
     )
 
 
-def inventory(directory, stem, extensions, roots):
+def master_suffixes(directory, stem, roots):
     settings = read_settings(directory / (stem + ".env"), roots, "ERROR_MASTER_SUFFIX", "OUTPUT_MASTER_SUFFIX")
-    err = settings.get("ERROR_MASTER_SUFFIX") or "err"
-    out = settings.get("OUTPUT_MASTER_SUFFIX") or "out"
+    return {"err": settings.get("ERROR_MASTER_SUFFIX") or "err",
+            "out": settings.get("OUTPUT_MASTER_SUFFIX") or "out"}
+
+
+def inventory(directory, stem, extensions, roots, *, suffixes=None):
+    suffixes = suffixes or master_suffixes(directory, stem, roots)
+    err, out = suffixes["err"], suffixes["out"]
     working, sources = [], []
     if not directory.is_dir():
         return working, sources
-    linked_sources = {stem + "." + suffix for suffix in (*extensions, err + ".master", "out.master")}
+    # Keep the historical .out.master alias visible alongside a custom output link.
+    linked_sources = {stem + "." + suffix for suffix in (*extensions, err + ".master", out + ".master", "out.master")}
     windows_links = {stem + "." + suffix + ".lnk" for suffix in extensions}
     for path in sorted(directory.iterdir()):
         name = path.name

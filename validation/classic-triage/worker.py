@@ -27,7 +27,11 @@ def main():
     log = Path("/tmp/summary.log")
     text = Path("/saved/summary.log").read_text().replace("/export/alpha/fri", "/tmp")
     # Imported logs can carry -x overrides. TM would otherwise clean the original work.
-    log.write_text(text.replace("# http:", f'# -x "TEST_WORK_DIR={work}" "LOG={log}"\n# http:'))
+    compile_only = os.environ.get("TRIAGE_COMPILE_ONLY") == "1"
+    flags = f'# -x "TEST_WORK_DIR={work}" "LOG={log}" "Regression_Reference_TESTS=B.c"'
+    if compile_only:
+        flags += ' "RUN_TESTS=false" "LINK_TESTS=false"'
+    log.write_text(text.replace("# http:", flags + "\n# http:"))
     revision = sha256(log.read_bytes()).hexdigest()
     policy = Path("/tmp/site.json")
     policy.write_text(json.dumps({"origin": "https://fixture.test", "logs": {str(log): {
@@ -57,14 +61,24 @@ def main():
         sleep(.1)
     unit = result.with_suffix(".work") / "Regression/Reference"
     assert [p.name for p in unit.glob("*.result")] == ["D.result"], result.read_text()
-    assert (unit / "D.result").read_text().strip() == "DiffPgmOut"
-    assert (unit / "D.out.diff").stat().st_size > 0
+    verdict = (unit / "D.result").read_text().strip()
+    if compile_only:
+        # A success tag alone does not tell us whether the program ran.
+        assert (unit / "D.compile.sh").is_file() and (unit / "D.o").stat().st_size > 0
+        for name in ("D.link.sh", "D", "D.run.sh", "D.out", "D.compare-out.sh", "D.out.diff"):
+            assert not (unit / name).exists(), name
+        assert verdict == "SuccessExec", verdict
+    else:
+        assert verdict == "DiffPgmOut" and (unit / "D.out.diff").stat().st_size > 0
     env.update(REQUEST_METHOD="GET", QUERY_STRING=urlencode({"log": str(result), "arg": case}))
     reopened = subprocess.check_output([sys.executable, "-B", "/src/www/cgi-bin/chk_test_errors.cgi"],
                                        cwd="/tmp", env=env, text=True, timeout=30)
-    assert "D.out.diff" in reopened and "D.compare-out.sh" in reopened, reopened[:500]
+    assert "D.compile.sh" in reopened, reopened[:500]
+    if not compile_only:
+        assert "D.out.diff" in reopened and "D.compare-out.sh" in reopened, reopened[:500]
     assert snapshot() == before and sha256(log.read_bytes()).hexdigest() == revision
-    print(json.dumps({"selected": case, "verdict": "DiffPgmOut", "reopened": True, "originals_unchanged": True}))
+    print(json.dumps({"selected": case, "verdict": verdict, "reopened": True, "originals_unchanged": True,
+                      "runtime_output": (unit / "D.out").is_file()}))
 
 
 if __name__ == "__main__":

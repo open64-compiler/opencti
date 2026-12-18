@@ -14,11 +14,13 @@ PR #108 revision `7a627a297be3a466c10abd6fd39291958c3af55c`.
 ## Repeat in an isolated checkout
 
 Use a full Git history, Python 3.9+, Perl with CGI.pm and CGI::Pretty for the
-historical comparison, and the cached local `opencti:phase0-legacy-ft01-ft03`
+historical comparison, Node.js, Chrome or Chromium and the cached local `opencti:phase0-legacy-ft01-ft03`
 image used by the [previous batch](../classic-failure-tools/README.md).
-Run from the checkout root.
+Run from the checkout root. Set `CTI_CHROME_PATH` to the browser executable
+if you use a different location from the default macOS Chrome or Playwright Chromium.
 
 ```sh
+npm --prefix web ci --ignore-scripts
 python3 -B -m unittest discover -s validation/classic-triage -v
 python3 -B validation/classic-triage/check.py > /tmp/opencti-triage.json
 diff -u validation/classic-triage/result.json /tmp/opencti-triage.json
@@ -28,15 +30,26 @@ The [check](check.py) exercises the real report and editor links, compares the
 Perl and Python selection fields, checkbox state, submit controls and preview
 semantics, and follows the links to copied case evidence. The old preview writes
 an options file in a separate throwaway directory. The new preview writes none.
-The [result](result.json) includes three fresh saved-recipe verdicts and an
-independent rerun. Both Docker runs use a read-only filesystem, unprivileged
+The intentional selection change is checked separately. With `ALL=1`, the Perl
+forms also selected passes. Python selects failures only. The [browser
+check](browser.cjs) clicks both rendered forms offline and checks the submitted
+field names for seven sections. It distinguishes groups sharing `CF`, `PE` or
+`UNK` and preserves an explicitly selected pass when clearing all failures.
+
+The [result](result.json) includes three fresh saved-recipe verdicts and two
+independent reruns. The Docker runs use a read-only filesystem, unprivileged
 identity, private tmpfs and no network. The [rerun worker](worker.py) substitutes
 a local transport for SSH, runs the image's actual Classic TM for D.c only,
-checks the fresh output diff and reopens the new case page. The test compares
+checks the fresh output diff and reopens the new case page. The second rerun
+retains `LINK_TESTS=false` and `RUN_TESTS=false` while discarding an obsolete
+selection. It reopens the object-only result and checks that no link, runtime
+or output comparison artifacts were created. The test compares
 the original summary and input and case bytes before and after replay.
 
 The [action tests](test_actions.py) record SSH arguments for batch, single
-and alternate remaster. They check dTM host selection, stale revisions,
+and alternate remaster. They submit the controls rendered for custom output
+and diagnostic suffixes with separate master directories, check a missing
+master and reject ambiguous or unavailable actions. They check dTM host selection, stale revisions,
 changed work paths, reused filenames and failure responses. No live dTM, SSH,
 mail, ClearCase, repository writes or B02 hardware are required. Site-specific
 SCM behavior, external mail delivery and live handoffs remain deployment checks.

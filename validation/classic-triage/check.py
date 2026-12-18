@@ -3,6 +3,7 @@ from hashlib import sha256
 from html import unescape
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -73,11 +74,13 @@ def hashes(*roots):
             for root in roots for path in root.rglob("*") if path.is_symlink() or path.is_file()}
 
 
-def rerun(source):
+def rerun(source, *, compile_only=False):
     args = ["docker", "run", "--rm", "--network", "none", "--pull=never", "--read-only",
             "--user", "nobody", "--cap-drop", "ALL", "--tmpfs", "/tmp:rw,exec,nosuid,mode=1777",
             "--tmpfs", "/fixtures:rw,noexec,nosuid,mode=1777", "-e", "TRIAGE_FIXTURE=offline",
             "--mount", f"type=bind,source={source},target=/saved,readonly"]
+    if compile_only:
+        args += ["-e", "TRIAGE_COMPILE_ONLY=1"]
     for name in ("lib", "cti", "tools", "www/cgi-bin", "validation/classic-triage"):
         args += ["--mount", f"type=bind,source={ROOT / name},target=/src/{name},readonly"]
     args += ["--entrypoint", "/usr/bin/python3", FAILURES["IMAGE"], "-B", "/src/validation/classic-triage/worker.py"]
@@ -114,6 +117,28 @@ def previews(site, env, summary, work, python):
             for part in ("remaster-test.pl", "-type err,out", "-user review", "-scm SVN",
                          "-dir " + str(folder), PREFIX + "B.c", PREFIX + "D.c"):
                 assert part in output, output
+
+
+def browser_selection(site, env, cases):
+    # The first two pairs share real registry abbreviations, the third has
+    # two unregistered labels. None should select its neighbour.
+    groups = [("PASSES", "pass"), ("COMPILATION FAILURES", "compile"), ("CADVISE FAILURE", "cadvise"),
+              ("PRERUNHOOK ERRORS", "pre"), ("POSTRUNHOOK ERRORS", "post"),
+              ("SITE A", "site1"), ("SITE B", "site2")]
+    log = cases / "groups.log"
+    log.write_text("# TOTAL TESTS=7, PASS=1, FAIL=6\n" + "".join(
+        f"# Total Number of {group} = 1\nRegression/Unit/{name}.c\n" for group, name in groups))
+    forms = []
+    for name in (RERUN, REMASTER):
+        output = REF["request"](site, env, name, {"log": log})
+        path = cases / (name + ".html")
+        path.write_text(output[output.index("<!doctype"):])
+        forms.append(path)
+    chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    browser = dict(os.environ)
+    if chrome.is_file():
+        browser.setdefault("CTI_CHROME_PATH", str(chrome))
+    subprocess.run(["node", HERE / "browser.cjs", *forms], env=browser, check=True, timeout=90)
 
 
 def exercise(root):
@@ -164,6 +189,13 @@ def exercise(root):
             assert log.destinations(name) == [{"log": str(summary)}]
             for options in ({}, {"ALL": "1", "show": "2"}, {"show": "all"}):
                 selection = Form(get(name, **log.destinations(name)[0], **options))
+                if options.get("ALL"):
+                    # Perl preselected passes. Check that intentional difference
+                    # before comparing the remaining fields, buttons and links.
+                    for passing in ("A.c", "E.c"):
+                        key = "ck_PAS_" + PREFIX + passing
+                        assert selection.inputs[key] == ("", not python)
+                        selection.inputs[key] = ("", False)
                 captured[name, str(options)] = (selection.inputs, selection.buttons, selection.destinations(CASE))
         manual = Form(get(REMASTER))
         captured["manual"] = (manual.inputs, manual.buttons)
@@ -187,14 +219,17 @@ def exercise(root):
                 assert captured[key] == value, (key, captured[key], value)
         else:
             expected = captured
+    browser_selection(site, env, cases)
     replay = FAILURES["replay"](names)
     attempt = rerun(source)
+    compiled = rerun(source, compile_only=True)
     assert hashes(*protected) == before and summary.read_bytes() == digest
     return {"perl_reference": BASE, "pages": list(PAGES), "matched_log_cases": len(cases_in_log),
             "matched_action_forms": len(captured) - 1, "matched_editor_detail_links": len(links),
             "matched_previews": ["rerun_selection_and_flags", "remaster_targets_and_options"],
+            "browser_selection": {"forms": [RERUN, REMASTER], "distinct_groups": 7, "failures_only": True},
             "session_adapter_present": True, "replay": replay, "classic_tm_rerun": attempt,
-            "protected_evidence_unchanged": True}
+            "classic_tm_compile_only": compiled, "protected_evidence_unchanged": True}
 
 
 if __name__ == "__main__":

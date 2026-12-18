@@ -1,6 +1,7 @@
 """Exercise the four real CGI programs with disposable dTM and SSH recorders."""
 from hashlib import sha256
 from html import unescape
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from lib.classic_triage_actions import reserve, rerun_options
+from lib.classic_triage import load_log
+from lib.classic_triage_actions import reserve, rerun_options, saved_flags
 
 CASE = "chk_test_errors.cgi"
 LOG = "get-log-file.cgi"
@@ -23,6 +25,29 @@ REMASTER = "remaster-test.cgi"
 TEST = "Regression/Unit/one.c"
 CHOICE = "ck_ODF_" + TEST
 ORIGIN = "https://classic.example.test"
+
+
+class CaseForm(HTMLParser):
+    """Submit the controls shown next to an actual artifact."""
+    def __init__(self, html):
+        super().__init__()
+        self.fields = {}
+        self.actions = {}
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "details":
+            self.artifact = fields["id"]
+        elif tag == "input":
+            name = fields["name"]
+            if fields.get("type") == "submit":
+                self.actions.setdefault(self.artifact, {})[name] = fields["value"]
+            else:
+                self.fields[name] = fields["value"]
+
+    def press(self, artifact, button, **changes):
+        return {**self.fields, button: self.actions[artifact][button], **changes}
 
 
 class Actions(unittest.TestCase):
@@ -143,6 +168,16 @@ print("alpha:available:aarch64:node:true:true")
         self.assertEqual(len(list(self.work.glob("rerun.*.opt"))), 2)
         self.assertEqual(sha256(self.log.read_bytes()).hexdigest(), self.digest)
 
+    def test_execution_settings_survive_both_override_phases(self):
+        for phase in ("-px", "-x"):
+            with self.subTest(phase=phase), patch.dict(os.environ, self.env):
+                self.log.write_text(f'# {phase} "RUN_TESTS=false" "LINK_TESTS=false" '
+                                    '"Regression_Unit_RUN_TESTS=false" "Regression_Unit_LINK_TESTS=false" '
+                                    '"Regression_Unit_TESTS=stale.c" "TESTS=stale.c" "LOG=/old" "TEST_WORK_DIR=/old"\n')
+                self.assertEqual(saved_flags(load_log(str(self.log))),
+                                 [phase, "RUN_TESTS=false", phase, "LINK_TESTS=false",
+                                  phase, "Regression_Unit_RUN_TESTS=false", phase, "Regression_Unit_LINK_TESTS=false"])
+
     def test_occupied_rerun_paths_including_dangling_links_are_preserved(self):
         (self.work / "rerun.1.opt").write_text("old options")
         (self.work / "rerun.2.log").symlink_to("missing")
@@ -155,6 +190,7 @@ print("alpha:available:aarch64:node:true:true")
         self.assertTrue((self.work / "rerun.3.work").is_dir())
 
     def test_batch_single_and_alternate_remaster_use_authoritative_fields(self):
+        (self.unit / "one.err.master").symlink_to(self.groups / "missing.err")
         forms = [(REMASTER, {**self.batch, "ck_ODF_Regression/Unit/two.c": ""}),
                  (CASE, self.single), (CASE, {**self.single, "master_err": "1"}),
                  (CASE, {**self.single, "alt_master_out": "1", "path_alt_master_out": "alternate.out"})]
@@ -177,6 +213,57 @@ print("alpha:available:aarch64:node:true:true")
         self.assertIn("Regression/Unit/two.c", calls[0][3])
         self.assertIn(str(self.groups / "alternate.out"), calls[-1][3])
         self.assertEqual(self.master.read_text(), "expected\n")
+
+    def test_custom_master_buttons_and_handoff_match_saved_suffixes(self):
+        (self.unit / "one.env").write_text('export OUTPUT_MASTER_SUFFIX="trace"\nexport ERROR_MASTER_SUFFIX="diag"\n')
+        (self.unit / "one.out").rename(self.unit / "one.trace")
+        (self.unit / "one.out.diff").rename(self.unit / "one.trace.diff")
+        (self.unit / "one.out.master").rename(self.unit / "one.trace.master")
+        diagnostics = self.groups / "diagnostics"
+        diagnostics.mkdir()
+        (self.unit / "one.diag").write_text("diagnostic\n")
+        (self.unit / "one.diag.diff").write_text("diff\n")
+        (self.unit / "one.diag.master").symlink_to(diagnostics / "one.diag")
+        (self.unit / "one.unknown.diff").write_text("unclassified\n")
+        form = CaseForm(self.request(CASE, {"log": str(self.log), "arg": TEST}, get=True))
+        self.assertNotIn("one.unknown.diff", form.actions)
+        for suffix, kind, parent in (("trace", "out", self.groups), ("diag", "err", diagnostics)):
+            diff = f"one.{suffix}.diff"
+            self.assertEqual(set(form.actions[diff]), {"remaster_" + kind, "alt_master_" + kind})
+            self.assertEqual(form.fields["path_alt_master_" + kind], str(parent) + "/")
+            for prefix in ("remaster_", "alt_master_"):
+                params = form.press(diff, prefix + kind, **{"path_alt_master_" + kind: "alternate"})
+                response = self.request(CASE, params)
+                self.assertIn("Remaster command completed", response)
+                args = shlex.split(self.calls()[-1][3])
+                self.assertEqual(args[args.index("-type") + 1], kind)
+                if prefix == "alt_master_":
+                    self.assertEqual(args[args.index("-master") + 1], str(parent / "alternate"))
+        self.assertEqual(self.master.read_text(), "expected\n")
+
+    def test_ambiguous_master_suffixes_never_launch(self):
+        (self.unit / "one.env").write_text('export ERROR_MASTER_SUFFIX="out"\n')
+        form = CaseForm(self.request(CASE, {"log": str(self.log), "arg": TEST}, get=True))
+        self.assertFalse(form.actions)
+        for kind in ("out", "err"):
+            self.assertIn("Status: 400", self.request(CASE, {**form.fields, "remaster_" + kind: "1"}))
+        self.assertFalse(self.records.exists())
+
+    def test_missing_custom_output_master_and_wrong_kind(self):
+        (self.unit / "one.env").write_text('export OUTPUT_MASTER_SUFFIX="trace"\n')
+        (self.unit / "one.out.master").unlink()
+        (self.unit / "one.out").rename(self.unit / "one.trace")
+        (self.unit / "one.out.diff").rename(self.unit / "one.trace.diff")
+        (self.unit / "one.trace.master").symlink_to(self.groups / "missing.trace")
+        form = CaseForm(self.request(CASE, {"log": str(self.log), "arg": TEST}, get=True))
+        self.assertEqual(set(form.actions["one.trace.master"]), {"master_out"})
+        for wrong in ("master_err", "remaster_err"):
+            self.assertIn("Status: 400", self.request(CASE, {**form.fields, wrong: "1"}))
+        self.assertFalse(self.records.exists())
+        self.assertIn("Remaster command completed",
+                      self.request(CASE, form.press("one.trace.master", "master_out")))
+        args = shlex.split(self.calls()[0][3])
+        self.assertEqual(args[args.index("-type") + 1], "out")
 
     def test_wrong_user_origin_pool_selection_or_summary_never_launches(self):
         for overrides in ({"REMOTE_USER": "guest"}, {"HTTP_ORIGIN": "https://elsewhere.invalid"},

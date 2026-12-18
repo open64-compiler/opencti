@@ -13,6 +13,14 @@
     "rerun_selection_and_flags",
     "remaster_targets_and_options"
   ],
+  "browser_selection": {
+    "forms": [
+      "rerun_test.cgi",
+      "remaster-test.cgi"
+    ],
+    "distinct_groups": 7,
+    "failures_only": true
+  },
   "session_adapter_present": true,
   "replay": {
     "B.c": "CompileErr",
@@ -23,8 +31,16 @@
     "selected": "Regression/Reference/D.c",
     "verdict": "DiffPgmOut",
     "reopened": true,
-    "originals_unchanged": true
+    "originals_unchanged": true,
+    "runtime_output": true
+  },
+  "classic_tm_compile_only": {
+    "selected": "Regression/Reference/D.c",
+    "verdict": "SuccessExec",
+    "reopened": true,
+    "originals_unchanged": true,
+    "runtime_output": false
   },
   "protected_evidence_unchanged": true,
-  "unit_checks": 27
+  "unit_checks": 32
 }

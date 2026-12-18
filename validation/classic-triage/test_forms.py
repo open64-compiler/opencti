@@ -70,16 +70,25 @@ class ActionForms(unittest.TestCase):
         page = Form(render(self.log, "rerun", {"ALL": "1", "dir": "forged", "scm": "other"}))
         self.assertEqual(page.method, "post")
         self.assertEqual(page.buttons, ["Start rerun", "Preview it !"])
-        self.assertEqual(page.groups, [None, "PAS", "CF"])
-        self.assertEqual(page.selected, ["ck_PAS_Regression/Unit/ok.c", "ck_CF_Regression/Unit/a&+.c",
-                                         "ck_CF_Regression/Unit/b.c"])
+        self.assertEqual(page.groups, [None, "1", "2"])
+        self.assertEqual(page.selected, ["ck_CF_Regression/Unit/a&+.c", "ck_CF_Regression/Unit/b.c"])
         expected = dict(log=str(self.path), revision=self.log.revision, dir=str(self.root / "work"),
                         cti_groups="/groups", scm="SVN", view="test<&>", run_view="test<&>",
                         dtm_pool="p:h1,h2", send_log="case+triage@example.test")
-        self.assertEqual(page.fields, {**expected, **dict.fromkeys(page.selected, "")})
+        self.assertEqual(page.fields, {**expected, **dict.fromkeys(page.selected, ""), "ck_PAS_Regression/Unit/ok.c": ""})
         self.assertIn(("get-options-file.cgi", {"file": ["/configs/a+b.opt"], "view": ["test<&>"]}), page.links)
         self.assertIn(("chk_test_errors.cgi", {"log": [str(self.path)], "details": ["1000"],
                                                "arg": ["Regression/Unit/a&+.c"]}), page.links)
+
+    def test_all_failures_preserves_explicit_selection(self):
+        passed = "ck_PAS_Regression/Unit/ok.c"
+        first = "ck_CF_Regression/Unit/a&+.c"
+        second = "ck_CF_Regression/Unit/b.c"
+        for action in ("rerun", "remaster"):
+            with self.subTest(action=action):
+                self.assertEqual(Form(render(self.log, action, {"ALL": "1"})).selected, [first, second])
+                page = Form(render(self.log, action, {"ALL": "1", passed: "", first: "off"}))
+                self.assertEqual(page.selected, [passed, second])
 
     def test_wrkroot_and_per_case_selection(self):
         self.path.write_text(self.log.text.replace("# VIEW --> test<&>", "# WRKROOT --> /tmp/work"))
@@ -121,7 +130,8 @@ class ActionForms(unittest.TestCase):
             self.assertEqual(Form(render(self.log, "rerun", {})).fields["send_log"], "")
         os.environ["HTTP_COOKIE"] = "send_log_ck=%22%3E%3Cscript%3E"
         html = render(self.log, "remaster", {"comment": '"><img src=x>'})
-        self.assertNotIn('"><script>', html)
+        self.assertEqual(html.count("<script>"), 1)  # Only the selection controls.
+        self.assertEqual(Form(html).fields["send_log"], '"><script>')
         self.assertNotIn("<img", html)
         self.assertIn("&quot;&gt;&lt;script&gt;", html)
 

@@ -15,15 +15,35 @@ from lib.cti_dashboard_metadata import failure_codes
 
 ROOT = Path(__file__).resolve().parents[1]
 SELECTION_SCRIPT = """<script>
-function checkAllCheckboxes(form, master) {
-    for (const box of form.querySelectorAll('input[type="checkbox"]')) box.checked = master.checked;
-}
-function checkGroupCheckboxes(form, master) {
-    const prefix = "ck_" + master.dataset.group + "_";
-    for (const box of form.querySelectorAll('input[type="checkbox"]')) {
-        if (box.name.startsWith(prefix)) box.checked = master.checked;
+(() => {
+    const form = document.currentScript.closest("form");
+    const sections = new Map();
+    const failures = [];
+    for (const box of form.querySelectorAll("input[data-section]")) {
+        const id = box.dataset.section;
+        if (!sections.has(id)) sections.set(id, []);
+        sections.get(id).push(box);
+        if (box.hasAttribute("data-failure")) failures.push(box);
     }
-}
+    const masters = new Map();
+    for (const box of form.querySelectorAll("input[data-group]"))
+        masters.set(box, sections.get(box.dataset.group) || []);
+    for (const box of form.querySelectorAll("input[data-all-failures]"))
+        masters.set(box, failures);
+    function sync() {
+        for (const [master, boxes] of masters) {
+            master.disabled = boxes.length === 0;
+            master.checked = boxes.length > 0 && boxes.every(box => box.checked);
+            master.indeterminate = !master.checked && boxes.some(box => box.checked);
+        }
+    }
+    form.addEventListener("change", ({target}) => {
+        if (target.type !== "checkbox") return;
+        for (const box of masters.get(target) || []) box.checked = target.checked;
+        sync();
+    });
+    sync();
+})();
 </script>"""
 MANUAL = """<h3>Manual Remastering</h3>
 <form method="post" name="remaster">
@@ -71,19 +91,20 @@ def summary_rows(log, action, params, codes):
     if "SEND_LOG" not in log.header:
         yield "# SEND_LOG    --> " + edits.pop("SEND_LOG")
 
-    number = 0
+    number = section = 0
     for line in log.text.splitlines():
         setting = re.match(r"^(?:# )?(\w+)\s*-->\s*", line)
         if setting and setting[1] in edits and setting[1] in log.header:
             yield escape(setting[0]) + edits.pop(setting[1])
         elif TOTALS.match(line):
-            yield (escape(line) + '     <label><input type="checkbox" '
-                   'onclick="checkAllCheckboxes(this.form, this)"> check/uncheck all failures</label>')
-        elif group := re.match(r"# Total Number of (.+?) =\s*\d+", line):
+            yield (escape(line) + '     <label><input type="checkbox" data-all-failures>'
+                   ' check/uncheck all failures</label>')
+        elif re.fullmatch(r"# Total Number of (.+?) =\s*\d+\s*", line):
             number = 1  # Classic includes the heading in each group's diagnostic counter.
-            code = escape(codes.get(group[1]) or "UNK")
-            yield (escape(line) + f'     <label><input type="checkbox" data-group="{code}" '
-                   'onclick="checkGroupCheckboxes(this.form, this)"> check/uncheck group</label>')
+            # Distinct sections can share a short result code (CF, PE or UNK).
+            section += 1
+            yield (escape(line) + f'     <label><input type="checkbox" data-group="{section}">'
+                   ' check/uncheck group</label>')
         elif (test := line.strip()) in log.cases:
             number += 1
             if number == limit:
@@ -91,9 +112,12 @@ def summary_rows(log, action, params, codes):
             code = codes.get(log.cases[test]) or "UNK"
             name = f"ck_{code}_{test}"
             # CGI.pm's checkboxes have an empty value. A supplied field overrides ALL.
-            selected = params[name] == "" if name in params else checked
+            failure = log.cases[test].casefold() != "passes"
+            selected = params[name] == "" if name in params else checked and failure
             mark = ' checked="checked"' if selected else ""
-            box = f'<input type="checkbox" name="{escape(name)}" value="" aria-label="{escape(test)}"{mark}>'
+            kind = " data-failure" if failure else ""
+            box = (f'<input type="checkbox" name="{escape(name)}" value="" aria-label="{escape(test)}"'
+                   f' data-section="{section}"{kind}{mark}>')
             yield box + case_link(log, test, limit is None or number < limit)
         else:
             yield header_line(log, line)
@@ -110,7 +134,7 @@ def render(log, action, params):
         "cti_groups": log.header.get("CTI_GROUPS", ""), "dir": log.header.get("TEST_WORK_DIR", ""),
     }
     body = StringIO()
-    body.write(metadata(log) + SELECTION_SCRIPT + f'<form method="post" name="CTI {action}">')
+    body.write(metadata(log) + f'<form method="post" name="CTI {action}">')
     for name, value in hidden.items():
         body.write(f'<input type="hidden" name="{name}" value="{escape(value)}">')
     body.write("<pre><code>")
@@ -122,5 +146,5 @@ def render(log, action, params):
             raise ValueError("The complete selection form exceeds the display limit.")
         body.write(row + "\n")
     body.write(f'</code></pre><input type="submit" name="submit" value="Start {action}"> '
-               '<input type="submit" name="submit" value="Preview it !"></form>')
+               '<input type="submit" name="submit" value="Preview it !">' + SELECTION_SCRIPT + '</form>')
     return body.getvalue()
