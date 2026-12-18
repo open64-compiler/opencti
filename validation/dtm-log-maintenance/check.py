@@ -13,6 +13,8 @@ import tempfile
 from xml.sax.saxutils import escape
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+from validation.retired_perl import oracle_root
 JAVA_CHECK = """public class RecycleLogsCheck {
     public static void main(String[] args) throws Exception {
         dTMConfig.initConfig(args[0]);
@@ -33,8 +35,8 @@ def fixture(home, error_name="error.log"):
     logs.mkdir(parents=True)
     for name in ("bin", "lib"):
         (home / name).mkdir()
-    for name in ("lib/DTM_global.env", "lib/DTM_lib.pm", "bin/recycle_logs.pl",
-                 "lib/dtm_logs.py", "bin/recycle_logs.py"):
+    for name in ("lib/DTM_global.env", "lib/DTM_lib.pm",
+                 "lib/dtm_logs.py", "lib/dtm_classic.py", "bin/recycle_logs.py"):
         shutil.copy2(REPO / "dtm" / name, home / name)
     template = (REPO / "dtm/conf/dTM_conf.xml").read_text()
     config = home / "test profile.xml"
@@ -60,6 +62,8 @@ def compare(root, perl):
             config, logs = fixture(home, error_name=error_name)
             for name, data in files.items():
                 (logs / name).write_bytes(data)
+            if version == "classic":
+                shutil.copy2(oracle_root() / "dtm/bin/recycle_logs.pl", home / "bin/recycle_logs.pl")
             command = ([perl, home / "bin/recycle_logs.pl"] if version == "classic"
                        else [sys.executable, "-B", home / "bin/recycle_logs.py", "--config", config])
             environ = {**os.environ, "DTM_CONF": str(config)}
@@ -89,6 +93,14 @@ def compare(root, perl):
     result = both("missing log", {"server.log.1": log})
     assert result == {"server.log.1": log}
 
+    config, logs = fixture(root / "legacy-alias")
+    legacy_alias = config.parent / "bin/recycle_logs.pl"
+    legacy_alias.symlink_to("recycle_logs.py")
+    (logs / "server.log").write_bytes(log)
+    run([legacy_alias, "10"], cwd=root, env={**os.environ, "DTM_CONF": str(config)})
+    assert not (logs / "server.log").read_bytes()
+    assert (logs / "server.log.1").read_bytes() == log
+
     config, logs = fixture(root / "blocked")
     (logs / "server.log").write_bytes(log)
     (logs / "server.log.1").write_bytes(b"prior")
@@ -107,7 +119,7 @@ def compare(root, perl):
     assert set(item.name for item in logs.iterdir()) == {"server.log", "server.log.1"}
     assert (logs / "server.log.1").read_bytes() == payload and not (logs / "server.log").read_bytes()
 
-    return {"classic_perl_and_python_backups_and_modes_match": True, "keeps_live_log_inode": True,
+    return {"classic_perl_and_python_backups_and_modes_match": True, "legacy_alias_uses_dtm_conf": True, "keeps_live_log_inode": True,
             "append_descriptor_stays_live": True, "strict_and_independent_size_checks": True,
             "six_backups_and_gaps_match": True, "missing_logs_ignored": True,
             "higher_startup_backup_preserved": True, "overlapping_runs_produce_one_complete_backup": True,

@@ -106,6 +106,5 @@ if (! -f "${new_file}.Result") {
 #
 # Compare the retrieved output against the master.
 #
-exit invokePythonOrPerl("$FindBin::Bin/../diffCompare.py",
-                        "$FindBin::Bin/../diffCompare.pl",
-                        $test, $newf, $master_file, $fail);
+exit invokeScript("$FindBin::Bin/../diffCompare.py",
+                  $test, $newf, $master_file, $fail);

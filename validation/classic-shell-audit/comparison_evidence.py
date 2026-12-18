@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sys
 import shlex
 import shutil
 import subprocess
@@ -13,6 +14,9 @@ from collection_scripts import run_driver, verdict
 from generated_hooks import REGRESSION, regression_setup
 from option_layers import write
 from remote_recipes import executable
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from validation.retired_perl import oracle_root
 from script_invocation import MERGED_OUTPUT, UNIT as SCRIPT_UNIT, prepare as prepare_script
 
 
@@ -122,10 +126,18 @@ def filter_interpreter(root, home):
 
 def comparator_interpreter(root, home):
     perl = tool(root, "configured comparator perl", '#!/bin/sh\ntest "$1" = -w || exit 7\nexec /usr/bin/perl "$@"\n')
-    work, _, env = setup(root, home, CTI_PERL=str(perl))
+    custom = tool(root, "custom comparator.pl", '#!/usr/bin/perl\nexit 0;\n')
+    work, _, env = setup(root / "custom", home, CTI_PERL=str(perl), COMPARATOR=str(custom))
     observed = compare(work, env)
     assert observed.returncode == 0, observed
-    return "the generated stock comparator kept the Perl path literal and preserved its separate -w option"
+    for name in ("outDiff.pl", "outDiff.py", str(home / "Scripts/utils/outDiff.pl")):
+        work, _, env = setup(root / ("stock-" + str(len(list(root.iterdir())))), home,
+                             CTI_PERL="/missing/fixture/perl", COMPARATOR=name)
+        observed = compare(work, env)
+        assert observed.returncode == 0, observed
+        recipe = (work / "compare.sh").read_text()
+        assert "/Scripts/utils/outDiff.py" in recipe and "/missing/fixture/perl" not in recipe
+    return "custom Perl interpreter arguments stayed literal; all stock comparator names selected Python"
 
 
 def raw_filter_failure(root, home):
@@ -288,7 +300,7 @@ def alternate_missing(root, home):
 def stock_command(home, lane):
     if lane == "python":
         return ["/usr/bin/python3", "-B", home / "Scripts/utils/diffCompare.py"]
-    return ["/usr/bin/perl", home / "Scripts/utils/diffCompare.pl"]
+    return ["/usr/bin/perl", oracle_root() / "Scripts/utils/diffCompare.pl"]
 
 
 def diff_status(root, home):
@@ -310,7 +322,7 @@ def diff_status(root, home):
     return "both stock diff paths kept tool diagnostics and a signaled wrapper reported a comparison error"
 
 
-def perl_fallback_paths(root, home):
+def archived_perl_paths(root, home):
     write(root / "-new [copy].err", "first value\n")
     write(root / "-saved [master].err", "previous value\n")
     args = ["case", "-new [copy].err", "-saved [master].err", "DiffCcLdMsg"]
@@ -320,7 +332,7 @@ def perl_fallback_paths(root, home):
     assert "first value" in report.read_text() and "previous value" in report.read_text()
     python = command([*stock_command(home, "python"), *args], root, os.environ)
     assert python.returncode == 0 and python.stdout == perl.stdout, python
-    return "the Perl fallback took leading dashes, brackets, and spaces literally and matched the Python verdict"
+    return "the archived Perl comparator took leading dashes, brackets, and spaces literally and matched the Python verdict"
 
 
 def atomic_diff_report(root, home):
@@ -446,7 +458,7 @@ CHECKS = (
     filter_interpreter, comparator_interpreter, filter_failures,
     linked_filter_output, blocked_filter_output, missing_saved_master, failed_comparator,
     malformed_verdict, linked_verdict, blocked_verdict, alternate_pass, alternate_mismatch,
-    alternate_missing, diff_status, perl_fallback_paths, atomic_diff_report,
+    alternate_missing, diff_status, archived_perl_paths, atomic_diff_report,
     comparator_sidecars, mutating_filter_inputs, legacy_literal_filter_names,
 )
 

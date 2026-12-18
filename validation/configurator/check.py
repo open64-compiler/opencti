@@ -19,7 +19,8 @@ CONFIG = runpy.run_path(str(ROOT / "configure.py"))
 TEMPLATES = CONFIG["TEMPLATES"]
 RUNTIME = subprocess.check_output(["git", "grep", "-l", "-F", CONFIG["DEFAULT_PERL"], "HEAD", "--",
                                   *CONFIG["RUNTIME_DIRS"]], cwd=ROOT, text=True).splitlines()
-RUNTIME = tuple(line.removeprefix("HEAD:") for line in RUNTIME)
+RUNTIME = tuple(name for line in RUNTIME if (ROOT / (name := line.removeprefix("HEAD:"))).is_file()
+                and not (ROOT / name).is_symlink())
 
 
 def run(command, directory, env, inputs="", code=0):
@@ -37,7 +38,7 @@ def responses(root, perl, java, *, webroot=""):
 def sample(root):
     root.mkdir()
     shutil.copytree(ROOT / "cti", root / "cti", ignore=shutil.ignore_patterns("__pycache__"))
-    files = dict.fromkeys((*TEMPLATES, *RUNTIME, "configure.py", "configure.pl",
+    files = dict.fromkeys((*TEMPLATES, *RUNTIME, "configure.py",
                           "lib/CTI_lib.pm", "lib/TestInfo.pm", "dtm/lib/DTM_lib.pm", "bin/TM.pl"))
     for name in files:
         target = root / name
@@ -78,7 +79,7 @@ def compare(root, perl):
     link.unlink()
     deployment.rename(root / "old")
 
-    entries = [[sys.executable, "./configure.py"], ["./configure.py"], [perl, "./configure.pl"], ["./configure.pl"]]
+    entries = [[sys.executable, "./configure.py"], ["./configure.py"]]
     for number, command in enumerate(entries):
         sample(deployment)
         archive = deployment / "validation/evidence"
@@ -108,7 +109,7 @@ def compare(root, perl):
     assert all((deployment / name).read_bytes() == before for name, before in snapshots.items())
     assert not link.exists()
     return {"matched_template_count": len(TEMPLATES), "matched_perl_runtime_files": len(runtime),
-            "invocation_forms": ["python3 configure.py", "./configure.py", "perl configure.pl", "./configure.pl"],
+            "invocation_forms": ["python3 configure.py", "./configure.py"],
             "executable_mode_and_symlink_preserved": True, "default_web_link_and_repeat_run": True,
             "dependency_and_eof_failures_leave_deployment_unchanged": True, "original_evidence_preserved": True}
 

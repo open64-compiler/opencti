@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import runpy
 import socket
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -25,16 +26,20 @@ from cti.records import identity
 from cti.store import Store, sha256
 from cti.test_launcher import TICKET
 from validation.phase6 import test_retention
+from validation.retired_perl import oracle_root
 
 
 @contextmanager
-def reply(payload, received=None):
+def reply(payload, received=None, *, probe=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(5)
 
         def serve():
+            if probe:
+                with listener.accept()[0]:
+                    pass
             with listener.accept()[0] as client:
                 if received is not None:
                     with client.makefile("rb") as request:
@@ -59,7 +64,7 @@ class ClassicOperatorTests(unittest.TestCase):
             self.env.pop(key, None)
 
     def invoke(self, script, *args, legacy=False):
-        directory = ROOT / "bin"
+        directory = (oracle_root() if legacy else ROOT) / "bin"
         interpreter, suffix = ("perl", ".pl") if legacy else (sys.executable, ".py")
         return subprocess.run([interpreter, directory / (script + suffix), *args], cwd=self.root, env=self.env,
                               text=True, capture_output=True, timeout=20)
@@ -286,7 +291,7 @@ class DtmClassicTests(unittest.TestCase):
     def invoke(self, script, *args, legacy=False, env=None):
         suffix = ".pl" if legacy else ".py"
         interpreter = "perl" if legacy else sys.executable
-        result = subprocess.run([interpreter, ROOT / "dtm/bin" / (script + suffix), *args],
+        result = subprocess.run([interpreter, (oracle_root() if legacy else ROOT) / "dtm/bin" / (script + suffix), *args],
                                 text=True, capture_output=True, timeout=12, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -315,6 +320,90 @@ class DtmClassicTests(unittest.TestCase):
             release = self.invoke("releaselock", "--config", conf, "worker", env={**env, "TM_INVOKER": "fixture"})
         self.assertEqual(received, ["RELEASELOCK%worker%fixture"])
         self.assertEqual(release, "Machine released: worker\n")
+
+    def test_archived_scheduler_lock_and_release_wire_parity(self):
+        conf = self.root / "dTM_conf.xml"
+        config = "<dTM><server><host>127.0.0.1</host><port>{}</port><dtmhome>" + str(self.root) + "</dtmhome><log>server.log</log><errorlog>error.log</errorlog></server></dTM>"
+        environment = {**os.environ, "DTM_CONF": str(conf), "DTM_GROUP_ID": "11", "DTM_TASK_ID": "22",
+                       "TM_INVOKER": "fixture"}
+        for name, args, payload in (
+            ("dtm", ("-pool_status", "Default"), b"CURPOOLSTATE%Default%1%worker:aarch64:8:true:true:\n"),
+            ("getlock", ("-locktime=3", "-waittime=1", "-info=fixture", "worker"), b"worker\n"),
+            ("releaselock", ("worker",), b"Machine released: worker\n"),
+        ):
+            results = []
+            for legacy in (True, False):
+                received = []
+                with reply(payload, received, probe=legacy and name == "dtm") as port:
+                    conf.write_text(config.format(port))
+                    output = self.invoke(name, *args, legacy=legacy, env=environment)
+                results.append((received, output))
+            self.assertEqual(results[0], results[1], (name, results))
+
+    def test_legacy_worker_binary_aliases(self):
+        aliases = {"dtm_runUTM.pl": "dtm_runUTM.py", "cleanup_by_day.pl": "cleanup_workdirs.py",
+                   "dtm_killPS.pl": "dtm_killPS.py", "recycle_logs.pl": "recycle_logs.py"}
+        for name, target in aliases.items():
+            self.assertEqual((ROOT / "dtm/bin" / name).readlink(), Path(target))
+        scratch = self.root / "cleanup"
+        scratch.mkdir()
+        hold = scratch / "hold"
+        hold.touch()
+        old = scratch / "old"
+        old.touch()
+        (scratch / "keep").write_text("hold\n")
+        aged = time.time() - 6 * 86400
+        for path in scratch.iterdir():
+            os.utime(path, (aged, aged))
+        result = subprocess.run([ROOT / "dtm/bin/cleanup_by_day.pl", "-days=5", "-keep=keep",
+                                 scratch, "-REMV"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(hold.exists())
+        self.assertTrue((scratch / "keep").exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Classic ps layout parity is qualified on Linux")
+    def test_targeted_process_tree_dryrun_and_alias_cancellation(self):
+        command = ("import subprocess,sys,time; "
+                   "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
+                   "print(child.pid,flush=True); child.wait()")
+        with subprocess.Popen([sys.executable, "-c", command], stdout=subprocess.PIPE,
+                              text=True, start_new_session=True) as worker:
+            try:
+                child = int(worker.stdout.readline())
+                config = self.root / "dTM_conf.xml"
+                config.write_text("<dTM><server></server></dTM>")
+                env = {**os.environ, "DTM_CONF": str(config)}
+                old = self.invoke("dtm_killPS", f"-pid={worker.pid}", "-dryrun", legacy=True, env=env)
+                current = self.invoke("dtm_killPS", f"-pid={worker.pid}", "-dryrun", env=env)
+                def victims(output):
+                    lines = [line for line in output.splitlines() if line.startswith("kill ")]
+                    self.assertLessEqual(len(lines), 1)
+                    return set(map(int, lines[0].split()[2:])) if lines else set()
+                # The archived fixed-column ps parser can miss descendants on
+                # modern Linux. It must not select any unrelated process.
+                self.assertLessEqual(victims(old), {worker.pid, child})
+                self.assertEqual(victims(current), {worker.pid, child})
+                self.assertIsNone(worker.poll())
+                cancelled = subprocess.run([ROOT / "dtm/bin/dtm_killPS.pl", f"-pid={worker.pid}"],
+                                           env=env, capture_output=True, timeout=10)
+                self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
+                worker.wait(timeout=5)
+                self.assertEqual(worker.returncode, -signal.SIGTERM)
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    state = subprocess.run(["ps", "-p", str(child), "-o", "stat="],
+                                           capture_output=True, text=True).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("The targeted descendant survived cancellation")
+            finally:
+                try:
+                    os.killpg(worker.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def invoke_getlock(self, port, environment):
         conf = self.root / "handover.xml"
@@ -384,15 +473,23 @@ class DtmClassicTests(unittest.TestCase):
         config = self.root / "dTM_conf.xml"
         config.write_text("<dTM>\n<server>\n</server>\n</dTM>\n")
         outcomes = []
-        for legacy in (True, False):
-            stdout = self.invoke("dtm_runUTM", "-w=" + str(self.root), "-id=11:22:Unit/case",
-                                 legacy=legacy, env={**os.environ, "DTM_CONF": str(config)})
+        for lane in ("archived", "python", "alias"):
+            argv = ("-w=" + str(self.root), "-id=11:22:Unit/case")
+            environment = {**os.environ, "DTM_CONF": str(config)}
+            if lane == "alias":
+                invocation = subprocess.run([ROOT / "dtm/bin/dtm_runUTM.pl", *argv], env=environment,
+                                            capture_output=True, text=True, timeout=12)
+                self.assertEqual(invocation.returncode, 0, invocation.stderr)
+                stdout = invocation.stdout
+            else:
+                stdout = self.invoke("dtm_runUTM", *argv, legacy=lane == "archived", env=environment)
             self.assertRegex(stdout, r"PID \d+")
             self.assertIn("%%RTN%% 0", stdout)
             output = self.root / "runUTM.out.22"
             outcomes.append(output.read_text())
             output.unlink()
-        self.assertEqual(*outcomes)
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[0], outcomes[2])
         self.assertEqual(outcomes[0], "11\n22\n-unit\nUnit/case\n-uid\n22\n")
 
     def test_scratch_cleanup_preserves_symlink_target_and_keep_list(self):

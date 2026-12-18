@@ -99,7 +99,7 @@ The substitution list in `configure.py` includes:
 - Regression and performance option/schedule templates.
 - Web scripts and selected older documentation files.
 
-It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Selecting a different Perl path updates references in the legacy runtime directories of the deployment copy. Historical evidence and native worker definitions keep their pinned interpreter paths. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory. Existing scripts can still call `./configure.pl` or `perl configure.pl`. Both commands forward to Python. The [configurator parity check](../../validation/configurator/README.md) covers all supported invocation forms.
+It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Selecting a different Perl path updates references in the legacy runtime directories of the deployment copy. Historical evidence and native worker definitions keep their pinned interpreter paths. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory. Update any setup script that invokes the historical `configure.pl` to invoke `python3 configure.py` or `./configure.py`. The [configurator parity check](../../validation/configurator/README.md) compares both Python invocation forms with the archived original Perl command.
 
 Check the relevant configuration files afterward:
 

@@ -37,7 +37,7 @@ OPEN64_DEFAULTS = {
     "EXT_TO_FE": "c:CC i:CC C:CXX cc:CXX cxx:CXX cpp:CXX f:FC f90:FC F:FC F90:FC i90:FC for:FC FOR:FC s:CC",
     "LANG_TYPE": "ALL", "TIME_LIMIT": "40", "CT_CHECK_EXIT": "true", "LINK_TESTS": "true", "RUN_TESTS": "true",
     "OUTPUT_COMPARE": "true", "RUN_TESTS_PAD_OUTPUT": "true", "OUTPUT_MASTER_SUFFIX": "out",
-    "OUTPUT_COMPARE_SCRIPT": "outDiff.pl", "CTI_OPT_SIGN": "-", "MASTER_FILE_PATH": "../Masters",
+    "OUTPUT_COMPARE_SCRIPT": "outDiff.py", "CTI_OPT_SIGN": "-", "MASTER_FILE_PATH": "../Masters",
 }
 READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
 READ_OPTIONS = f"""\

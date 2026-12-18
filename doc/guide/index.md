@@ -85,7 +85,7 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 | Run a compiler regression unit locally | `bin/TM.pl -nod` | None |
 | Run an application locally | `bin/TM.pl -nod`, application make wrapper | GNU make and application dependencies |
 | Share test machines | `bin/TM.pl -d` | Java dTM server, SSH, shared paths, load monitors |
-| Launch predefined test sets | `bin/tm-schedule.pl` | dTM only when the schedule requests distributed execution |
+| Launch predefined test sets | `bin/tm-schedule.py` | dTM only when the schedule requests distributed execution |
 | Browse results or launch tests on the web | `www/cgi-bin/`, `dtm/www/cgi-bin/` | Configured CGI/PHP web server and execution accounts |
 
 ## Documentation scope

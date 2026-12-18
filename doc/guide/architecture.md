@@ -46,7 +46,7 @@ User / site scheduler / web launch form
           /                   \                          |
  local unit loop         dTM client -- Java server       |
           |                   |                          |
-          |             worker dtm_runUTM.pl             |
+          |             worker dtm_runUTM.py             |
           \___________________/                          |
                  |                                       |
            meta-driver ----------------------------------+
@@ -269,7 +269,7 @@ There are two resource decisions: a unit can compile on a normal dTM worker and 
 
 The baseline is a template requiring engineering work, not a ready-made benchmark service. For example, `Perf/ex1/Src/Makefile.perf` forwards `FLAGS` while the leaf `Makefile` consumes `CFLAGS`; the wrapper does not establish that all selected flags reach that leaf build. Its vanilla run path refers to unit-local `bin/run_utils`, whereas the tracked helpers reside at `Perf/bin/run_utils`. These are source-observed integration mismatches to validate and repair before claiming measurements, not runtime failures reproduced by this documentation work.
 
-Evidence: [performance generator](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh), [sample wrapper](../../cti_groups/Perf/ex1/Src/Makefile.perf), [leaf makefile](../../cti_groups/Perf/ex1/Src/Makefile), [speed options](../../cti_perf/perf.speed.opt), [rate options](../../cti_perf/perf.rate.opt), [getlock](../../dtm/bin/getlock.pl), [PerfScheduler](../../dtm/src/PerfScheduler.java).
+Evidence: [performance generator](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh), [sample wrapper](../../cti_groups/Perf/ex1/Src/Makefile.perf), [leaf makefile](../../cti_groups/Perf/ex1/Src/Makefile), [speed options](../../cti_perf/perf.speed.opt), [rate options](../../cti_perf/perf.rate.opt), [getlock](../../dtm/bin/getlock.py), [PerfScheduler](../../dtm/src/PerfScheduler.java).
 
 ## Adapting externally scripted suites
 
@@ -299,7 +299,7 @@ User-facing administration is assembled from files and tools rather than a singl
 | Select or exclude tests | `SELECTIONS` for groups/units, `TESTS` for individual regression/script names, `SKIP_SELECTIONS` or `-skip` for exclusions |
 | Inspect effective settings | `TM.pl ... test_setting`; inspect unit/test scripts for the later hierarchical customizations |
 | Run locally or remotely | `TM.pl -nod` or `TM.pl -d`; choose fresh work/log paths and explicit mail policy |
-| Repeat planned campaigns | `.sched` records plus `tm-schedule.pl`; a site scheduler supplies recurring invocation |
+| Repeat planned campaigns | `.sched` records plus `tm-schedule.py`; a site scheduler supplies recurring invocation |
 | Monitor progress | Summary log, launcher `.tmout`, dTM task/pool displays, and web schedule reports |
 | Investigate failure | Preserve environment and work artifacts; rerun emitted phase scripts under the configured shell |
 | Classify accepted outstanding failures | Known-failure editor/cache; retain the failing result rather than changing the oracle |
@@ -326,18 +326,18 @@ The site operator configures installation paths/interpreters, accounts, shared s
 | --- | --- | --- |
 | Deployment | `configure.py`, global `.env` files, `conf/default.conf` | Set absolute paths and tools; inspect in-place substitutions; retain a clean configuration baseline |
 | Worker inventory and pools | `dtm/conf/dTM_conf.xml` | Define host attributes, normal/performance pools, users, default scratch locations and services |
-| dTM server | `dtm.pl`, `dTMServer`, `Listener`, `RequestManager` | Verify configuration, start as configured admin on configured host, monitor logs, manage lifecycle |
+| dTM server | `dtm.py`, `dTMServer`, `Listener`, `RequestManager` | Verify configuration, start as configured admin on configured host, monitor logs, manage lifecycle |
 | Normal unit capacity | `TaskScheduler`, `TaskGroup`, `TaskAssignment`, `TestMachine` | Enable/disable workers; inspect queues/constraints; cancel or reschedule tasks deliberately |
 | Worker health | Native `loadd` plus `TestMachineMonitor` | Supply the correct architecture binary, remote execution, scratch access, and load-monitor connectivity |
 | Performance capacity | `PerfScheduler`, `PerfTask`, performance pool | Observe reservations; allocate suitable machines; cancel/release stale work deliberately |
 | Web surface | `www/cgi-bin`, `dtm/www/cgi-bin`, execution accounts | Configure CGI/PHP, readable logs/cache, intended write permissions, and access controls |
 | Retention | Run paths, server logs, cleanup utilities | Define what to archive and when it is safe to remove it |
 
-Representative commands are `dtm.pl -verify`, `-start`, `-status`, `-pool_status Default,Performance`, `-dynamic`, `-enable host`, `-disable host -info reason`, `-cancel GROUP:RANGE`, and `-resched GROUP:TASK`. Dynamic machine/pool operations also exist. Treat persistent XML definitions and dynamic server changes as distinct state that must be reconciled deliberately.
+Representative commands are `dtm.py -verify`, `-start`, `-status`, `-pool_status Default,Performance`, `-dynamic`, `-enable host`, `-disable host -info reason`, `-cancel GROUP:RANGE`, and `-resched GROUP:TASK`. Dynamic machine/pool operations also exist. Treat persistent XML definitions and dynamic server changes as distinct state that must be reconciled deliberately.
 
 The server persists machine state in `dtm/log/TestMachineState.log` and `PerfMachineState.log` and includes foreground/background state-transfer logic. This is specific state-recovery code, not evidence of a transactional job database or guaranteed recovery of every in-flight task. Startup is not idempotent: `-start` errors if the server is reachable, and its startup wait loop has no explicit deadline.
 
-Evidence: [dTM client/launcher](../../dtm/bin/dtm.pl), [server configuration](../../dtm/src/dTMConfig.java), [server startup/state recovery](../../dtm/src/dTMServer.java), [task scheduler](../../dtm/src/TaskScheduler.java), [request handling](../../dtm/src/RequestManager.java), [distributed operations](distributed.md).
+Evidence: [dTM client/launcher](../../dtm/bin/dtm.py), [server configuration](../../dtm/src/dTMConfig.java), [server startup/state recovery](../../dtm/src/dTMServer.java), [task scheduler](../../dtm/src/TaskScheduler.java), [request handling](../../dtm/src/RequestManager.java), [distributed operations](distributed.md).
 
 ## How harnesses are managed
 
@@ -395,7 +395,7 @@ The [FT14 isolated lifecycle experiment](phase0-ft14-results.md) separates persi
 
 The [FT15 experiment](phase0-ft15-results.md) captured a stale empty marker masking an application run-hook failure. The current Classic hook wrapper requires a successful hook and a new regular `compare.results`. It preserves an earlier regular marker in the test workspace and records `ExecErr` with the hook status when execution fails. FT15 also verifies independent compile and validation against the application check and independent script invocation and comparison. Script exit-check policy is embedded in emitted recipes even though it is pruned from `.env`. The script driver concatenates stdout before stderr and rejects multiple iterations. [Classic validation checks](../../validation/classic-shell-audit/README.md#classic-validation-verdicts)
 
-Evidence: [worker launcher](../../dtm/bin/dtm_runUTM.pl), [copy-back and hooks](../../Scripts/drivers/lib/metaDriver.pm), [result reconciliation](../../Scripts/drivers/lib/recordTestResult.pm), [application script generation](../../Scripts/drivers/lib/applicationDriver.pm).
+Evidence: [worker launcher](../../dtm/bin/dtm_runUTM.py), [copy-back and hooks](../../Scripts/drivers/lib/metaDriver.pm), [result reconciliation](../../Scripts/drivers/lib/recordTestResult.pm), [application script generation](../../Scripts/drivers/lib/applicationDriver.pm).
 
 ## Modernization boundaries and first decisions
 

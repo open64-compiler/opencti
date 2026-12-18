@@ -253,7 +253,7 @@ COMPARE_REPLAY
 
   # Site comparators can consume other files in their working directory.
   # The two stock wrappers only read the supplied output and master.
-  if ($path ne "$stock/outDiff.pl" && $path ne "$stock/errDiff.pl") {
+  if ($path !~ /^\Q$stock\E\/(?:outDiff|errDiff)\.(?:pl|py)$/) {
     my $perl = shell_literal(getEnvVar("CTI_PERL") || $^X);
     my $stager = shell_literal("$stock/stageCompareWorkspace.pl");
     print SCRIPT "    compare_cwd=\"\$compare_dir/workspace\"\n";

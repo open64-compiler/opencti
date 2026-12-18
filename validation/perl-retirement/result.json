@@ -1,0 +1,60 @@
+{
+  "revision_oracle": "e514eb87547a94fba1627e947185285682fafef1",
+  "inventory": {
+    "reviewed": 25,
+    "removed_paths": 20,
+    "python_symlinks": {
+      "dtm_runUTM.pl": "dtm_runUTM.py",
+      "dtm_killPS.pl": "dtm_killPS.py",
+      "cleanup_by_day.pl": "cleanup_workdirs.py",
+      "recycle_logs.pl": "recycle_logs.py"
+    },
+    "retained": [
+      "dtm/bin/get_sys_info.pl"
+    ],
+    "actual_perl_implementations_removed": 24,
+    "remaining_production": 117
+  },
+  "caller_audit": {
+    "local_configuration_files_checked": 56859,
+    "candidate_name_matches": 0,
+    "crontab_matches": 0,
+    "confirmed_bytecode_callers": [
+      "UnitTask.class",
+      "Pool.class",
+      "PerfTask.class",
+      "TestMachineMonitor.class",
+      "dTMServer.class"
+    ],
+    "historical_loadd_binaries": 3
+  },
+  "macos": {
+    "operator_tests_passed": 21,
+    "linux_only_cancellation_skipped_on_macos": true,
+    "diff_fixtures": 7,
+    "hpt_tests": 9,
+    "log_maintenance_parity": true,
+    "configurator_templates": 15,
+    "configurator_runtime_files": 78
+  },
+  "linux_arm64": {
+    "operator_tests_passed": 22,
+    "diff_fixtures": 7,
+    "hpt_tests": 9,
+    "stock_dispatch_current_and_archived_each": 16,
+    "classic_comparison_checks": 23,
+    "classic_configured_post_run_campaigns": 4,
+    "classic_workspace_checks": 7,
+    "log_maintenance_parity": true,
+    "legacy_log_alias_uses_dtm_conf": true,
+    "old_cleanup_namespace_error_observed": true,
+    "old_process_listing_defect_observed": true,
+    "targeted_parent_and_descendant_cancelled": true,
+    "java_bytecode_aliases_inspected": true,
+    "rebuilt_java_maintenance_perl_free": true,
+    "classic_configurator_java": "17.0.21.1",
+    "native_b11_b13_passed": true,
+    "native_original_evidence_preserved": true
+  },
+  "b02": "user_verification_computer"
+}
