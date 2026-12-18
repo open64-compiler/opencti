@@ -97,6 +97,9 @@ def main(argv=None):
             plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
                                 native_only=True, regression_only=True, resource_policy=policy,
                                 linux_toolchain=args.linux_toolchain)
+        elif args.action == "run" and args.provider == "java-dtm":
+            # The managed controller validates pinned CPU and approved GPU plans.
+            plan = {"id": args.plan}
         else:
             plan = retained_plan(store, args.plan)
             if (plan.get("options_reader") != NATIVE_OPTIONS

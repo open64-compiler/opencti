@@ -116,7 +116,7 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --plan "$PLAN_ID" \
 
 With `backend` omitted or set to `auto`, local macOS uses Docker. A Linux controller with provisioned `linux_hosts` uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use `"backend":"docker"` to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.
 
-Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports `os`, `arch`, `service` and `device_type: cpu` before dispatch. A GPU-equipped workstation can also execute GPU jobs through a configured GPU provider. Shared CPU and GPU resource accounting across providers requires further qualification. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
+Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports `os`, `arch`, `service` and `device_type: cpu` before dispatch. A GPU-equipped native Linux workstation can also execute approved CUDA applications through the managed GPU reservation provider. Each GPU application reserves one compatible GPU UUID and uses one slot from the same CPU grant as native regression units. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
 
 | Plan platform | XML architecture | ELF machine |
 | --- | --- | --- |
@@ -197,7 +197,7 @@ For a site that uses several execution profiles or wants recognizable physical h
 }
 ```
 
-This metadata describes host capabilities. The native CPU profile keeps its established scheduler admission and resource grants. Detected GPU devices appear as GPU capability information even when the managed pool has yet to implement GPU reservation dispatch. The hardware panel and its API data require administrator credentials.
+This metadata describes host capabilities. The hardware panel and its API data require administrator credentials. For GPU dispatch, configure a trusted direct Linux profile and enable GPU reservations as described below.
 
 ### Size grants from physical cores
 
@@ -273,6 +273,51 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
 **Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison. Active scheduler handover and offline collection after loss of worker storage remain outside this deployment.
+
+
+### Configure mixed CPU and GPU scheduling
+
+On a direct Linux SSH worker, add GPU staging to the private pool configuration. The machine name must match an existing native Linux execution profile already mapped under `physical_hosts`. Its `nvcc` setting identifies the installed CUDA compiler. Create the staging directory beforehand under the worker account with mode 700.
+
+```json
+{
+  "physical_hosts": {
+    "gpu-workstation": {
+      "profiles": ["gpu-workstation"],
+      "nvcc": "/home/shin/.local/opt/cuda-13.0.48/bin/nvcc"
+    }
+  },
+  "gpu_hosts": {
+    "gpu-workstation": {"staging": "/home/shin/opencti-gpu-jobs"}
+  },
+  "approved_gpu_plans": []
+}
+```
+
+Register each application after preparing its host-generated CUDA sources and reference data. The executable `run-cti-test.sh` must produce `compare.results`, which is empty on success. The application uses `NVCC`, `CUDA_VISIBLE_DEVICES` and `CTI_GPU_ARCH` on the workstation. The plan pins the complete input directory, worker version, test label, Linux platform, CUDA target, minimum GPU memory, optional exact model and queue-plus-execution deadline.
+
+```sh
+python3 -m cti.dtm_gpu --pool-root "$POOL" \
+    --source "$HOME/gpu_test/CUDA/ada/Src" --test "Ada GEMM" \
+    --target sm_89 --memory-mib 1024 --timeout 120 \
+    --artifact gemm-output.f32 --artifact kernel.sass
+```
+
+Add the printed plan ID to `approved_gpu_plans` and restart the controller. Only the administrator can register and approve application code. In **dTM pools**, choose a registered GPU application or enter a retained CPU plan ID. The application's hardware requirements determine the eligible workers. The ordinary Java dTM pool selection and priority apply to both job types.
+
+Test Manager uses the same command for either plan type.
+
+```sh
+OPENCTI_DTM_TOKEN="$CLIENT_TOKEN" python3 bin/TM.py --state-dir "$STATE" \
+    run --provider java-dtm --dtm-port "$PORT" --plan "$PLAN" \
+    --pool Default --run-key ada-gemm-001
+```
+
+The managed API accepts the same JSON request for CPU and GPU plans at `POST /v1/dtm/jobs` with `plan`, `run_key`, and optional `pool` and `priority`. Use `GET /v1/dtm/jobs`, `GET /v1/dtm/jobs/RUN_KEY` and `POST /v1/dtm/jobs/RUN_KEY/cancel` with an empty JSON body for list, status and cancellation. Authenticate with the pool client credential. Results link to the dashboard, with the pinned inputs, physical UUID, comparison output and verified artifact manifest retained in the state store.
+
+A GPU worker must have an enabled, fresh CPU grant, a matching CUDA target and sufficient GPU memory. If all eligible GPUs are claimed, the job waits in the durable dTM queue. Once a board is selected, Java admits the task to the CPU grant on that exact Linux worker. Both CPU and GPU jobs consume one CPU slot. The GPU board remains reserved through remote execution and collection. On the workstation a per-account UUID lock also coordinates standalone [workstation GPU runs](workstation-gpu.md). On controller restart, dTM reconnects to any journaled GPU attempt by its original reservation ID before admitting new work.
+
+The hardware panel shows whether GPU scheduling is enabled, the discovered boards and the dTM reservation for each UUID. The board lock governs cooperating workloads under the configured Linux account. Programs outside that reservation service and other Linux accounts can still access the same devices. The managed GPU provider runs one GPU application per plan on a single board. The H20 Slurm provider remains available for H20 allocations.
 
 ## Inspect or prune retained results
 

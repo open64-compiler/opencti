@@ -19,6 +19,7 @@ from .backends.docker import DockerWorker, LIMITS
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
 from .dtm_hardware import HardwareInventory
+from .dtm_gpu import GpuScheduler
 from .worker_profiles import LinuxProfile, worker_for
 from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
 from .dtm_worker import classic_results, stage_group, RECEIPT
@@ -212,7 +213,18 @@ class Managed:
                 if job["state"] not in TERMINAL or job["state"] == "unknown":
                     if job["state"] == "cancelling":
                         job["cancel_requested"] = True
-                    restore(store, root, job)
+                    if job.get("gpu_job"):
+                        task = job["tasks"]["1"]
+                        if task["state"] == "running" or task.get("gpu_result"):
+                            job["state"] = "unknown"
+                        else:
+                            job.pop("gpu", None)
+                            job.update(group=None, state="cancelled" if job.get("cancel_requested") else "queued",
+                                       generation=self.generation)
+                            job["tasks"] = {"1": {"unit": task["unit"],
+                                                 "state": "cancelled" if job["state"] == "cancelled" else "queued"}}
+                    else:
+                        restore(store, root, job)
             save(self.journal, self.jobs)
         self.error = None
         self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
@@ -236,9 +248,13 @@ class Managed:
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
             self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
+            self.gpu = GpuScheduler(self)
             for job in self.jobs.values():
                 if job["state"] == "unknown":
-                    self.reconcile(job)
+                    if not job.get("gpu_job"):
+                        self.reconcile(job)
+                    elif job["tasks"]["1"].get("gpu_result"):
+                        self.gpu.finish(job)
             self.probe(initial=True)
             self.thread = Thread(target=self.pump, daemon=True)
             self.thread.start()
@@ -271,6 +287,10 @@ class Managed:
 
     def reconcile(self, job):
         """Inspect an interrupted allocation. Do not launch or infer a successful return."""
+        if job.get("gpu_job"):
+            check(job["state"] == "unknown", "GPU attempt is not interrupted", 409)
+            # An interrupted GPU allocation is reconciled by its original reservation ID.
+            return job
         check(job["state"] in ("unknown", "incomplete"), "Job is not interrupted", 409)
         check(job["generation"] != self.generation or job["state"] != "unknown",
               "Restart the scheduler before reconciling an uncertain group", 409)
@@ -346,6 +366,9 @@ class Managed:
               "Pool outside user policy", 403)
         check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
         check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
+        if plan_id in self.gpu.plans:
+            check(not parent and not units, "Submit a fresh GPU run key")
+            return self.gpu.submit(body, actor, priority)
         if self.direct:
             check(plan_id in self.approved, "Direct execution requires an operator-approved plan", 403)
         plan = retained_plan(self.store, plan_id)
@@ -374,7 +397,8 @@ class Managed:
             self.command("DROP", ticket)
             raise
         job = self.jobs[key] = {**body, "arch": target, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
-                                "ticket": ticket, "tasks": tasks, "state": "unknown"}
+                                "ticket": ticket, "tasks": tasks, "state": "unknown",
+                                "requirements": {"device_type": "cpu", "cpu_slots": 1, "platform": plan["platform"]}}
         if parent:
             job.update(retry_of=parent["run_key"], attempt=parent.get("attempt", 1) + 1)
             parent["retry_key"] = key
@@ -385,6 +409,21 @@ class Managed:
         return job
 
     def cancel(self, job):
+        if job.get("gpu_job"):
+            if job["state"] == "unknown" or job["state"] not in TERMINAL:
+                job["cancel_requested"] = True
+                if job["state"] == "unknown":
+                    pass  # Recovery continues to poll the original remote attempt.
+                elif job["group"] is None:
+                    job["state"] = "cancelled"
+                    job.pop("queue_reason", None)
+                    job["tasks"]["1"]["state"] = "cancelled"
+                else:
+                    job["state"] = "cancelling"
+                    save(self.journal, self.jobs)
+                    self.command("KILL", job["ticket"])
+                save(self.journal, self.jobs)
+            return job
         if job["state"] not in TERMINAL:
             for tid in job["tasks"]:
                 (self.root / job["ticket"] / "TMmsgs" / ("dtm_cancel." + tid)).touch()
@@ -401,7 +440,15 @@ class Managed:
     def tick(self):
         if time.time() - self.inventory.sample > 10:
             self.probe()
-        active = {j["ticket"]: j for j in self.jobs.values() if j["state"] not in TERMINAL}
+        for job in self.jobs.values():
+            if job.get("gpu_job") and job["state"] == "unknown":
+                self.gpu.advance(job)
+        if self.inventory.healthy_until > time.time():
+            for job in sorted(self.jobs.values(), key=lambda j: -j.get("priority", 0)):
+                if job.get("gpu_job") and job["state"] == "queued" and job["group"] is None:
+                    self.gpu.admit(job)
+        active = {j["ticket"]: j for j in self.jobs.values()
+                  if j["state"] not in TERMINAL and (not j.get("gpu_job") or j["group"] is not None)}
         if not active:
             self.fleet.trim(self.inventory.state)
             return
@@ -421,6 +468,11 @@ class Managed:
                 task.update(machine=value, state="running", started=time.time())
                 if job["state"] != "cancelling":
                     job["state"] = "running"
+                if job.get("gpu_job"):
+                    check(value == job["gpu"]["machine"], "GPU allocation on wrong worker")
+                    job.pop("queue_reason", None)
+                    save(self.journal, self.jobs)
+                    continue
                 plan = retained_plan(self.store, job["plan"])
                 worker = worker_for(plan)
                 try:
@@ -445,6 +497,11 @@ class Managed:
                 timeout = 30 + count * (worker.limits["timeout_seconds"] + 10)
                 self.executions[ticket, tid] = self.pool.submit(launch, work, tid, binding, endpoint, timeout)
             else:
+                if job.get("gpu_job"):
+                    check(task.get("gpu_result"), "GPU completion without verified evidence")
+                    task["state"] = "returned"
+                    save(self.journal, self.jobs)
+                    continue
                 task.update(state="failed", finished=time.time(), dispatch=int(value))
                 try:
                     if value in ("0", "5"):
@@ -473,6 +530,23 @@ class Managed:
                 self.command("COMPLETE", ticket, task["identity"], code)
                 del self.executions[ticket, tid]
         for ticket, job in active.items():
+            if job.get("gpu_job"):
+                task = job["tasks"]["1"]
+                if task["state"] == "running":
+                    if not task.get("gpu_result"):
+                        self.gpu.advance(job)
+                    continue
+                if task["state"] == "queued" and job["state"] != "cancelling":
+                    continue
+                if self.command("DROP", ticket) != "OK":
+                    continue
+                if task.get("gpu_result"):
+                    self.gpu.finish(job)
+                else:
+                    task["state"] = job["state"] = "cancelled"
+                    job.pop("queue_reason", None)
+                    save(self.journal, self.jobs)
+                continue
             tasks = list(job["tasks"].values())
             if any(t["state"] == "running" for t in tasks):
                 continue
@@ -555,6 +629,8 @@ class Managed:
     def request(self, route, actor, role, body):
         if route == "jobs" and body is not None:
             return self.submit(body, actor)
+        if route == "jobs" and body is None:
+            return [job for job in self.jobs.values() if job["owner"] == actor or role == "admin"]
         if route.startswith("jobs/"):
             parts = route.split("/")
             job = self.jobs.get(parts[1])
@@ -579,7 +655,12 @@ class Managed:
                 visible.append(job)
         if body is not None:
             check(role == "admin", "Administrator credential required", 403)
-            return self.inventory.change(route, body, actor, busy, referenced)
+            claims = self.gpu.claims().values()
+            check(not any(route == "pools/" + (claim["pool"] or "") + "/members/remove"
+                          and body.get("machine") == claim["machine"] for claim in claims),
+                  "Cancel or finish the GPU reservation before detaching its selected worker", 409)
+            reserved = [claim["machine"] for claim in claims if claim["state"] == "queued"]
+            return self.inventory.change(route, body, actor, busy + reserved, referenced)
         snapshot = self.inventory.snapshot(busy)
         if role != "admin":
             snapshot.pop("recent")
@@ -589,9 +670,12 @@ class Managed:
         if route == "pools":
             if role == "admin":
                 snapshot["hardware"] = self.hardware.snapshot(snapshot, self.fleet.hosts.samples)
+                for host in snapshot["hardware"]:
+                    host["gpu"]["enabled"] = any(p in self.gpu.hosts for p in host["profiles"])
+                snapshot["gpu_claims"] = self.gpu.claims()
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
                     "backend": "linux" if self.direct else "docker",
-                    "jobs": visible, "platform": ", ".join(self.profiles),
+                    "jobs": visible, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),
                     "worker_image": None if self.direct else self.worker.image}
         if route == "allocations":
             return visible

@@ -2,12 +2,15 @@
 """Stage, run, and collect one private, bounded OpenCTI H20 workspace."""
 import base64
 import csv
+from contextlib import suppress
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -153,6 +156,12 @@ def execute(work, expected):
     settings = packet["settings"]
     flags = checked_compiler_flags(settings.get("compiler_flags", []))
     publish(work / "gpu.json", inventory({**settings, "inputs_sha256": expected}))
+    return run_payload(work, packet, expected, flags, {})
+
+
+def run_payload(work, packet, expected, flags, binding):
+    """Run the pinned CTI application with its scheduler-supplied device binding."""
+    settings = packet["settings"]
     payload = work / "payload"
     payload.mkdir(mode=0o700)
     for name, item in packet["files"].items():
@@ -164,7 +173,7 @@ def execute(work, expected):
     entry = within(payload, settings["entry"])
     print(f"OpenCTI staged inputs SHA-256: {expected}", flush=True)
     started = time.monotonic()
-    environment = {**os.environ, "NVCC": settings["nvcc"]}
+    environment = {**os.environ, **binding, "NVCC": settings["nvcc"]}
     if "compiler_flags" in settings:
         environment["NVCC_APPEND_FLAGS"] = " ".join(flags)
     result = subprocess.run([str(entry), *settings["argv"]], cwd=payload, env=environment, check=False)
@@ -184,6 +193,136 @@ def execute(work, expected):
                                     "elapsed_seconds": round(time.monotonic() - started, 3),
                                     "inputs_sha256": expected})
     return 0 if verdict == "passed" else 1
+
+
+def check_workstation(spec):
+    """Validate a one-board identity before it is used as a lock name or device filter."""
+    if (set(spec) != {"uuid", "model", "target"} or
+            not re.fullmatch(r"GPU-[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", spec["uuid"]) or
+            spec["uuid"] != spec["uuid"].lower().replace("gpu-", "GPU-", 1) or
+            not re.fullmatch(r"cuda/sm_[0-9]{2,3}", spec["target"]) or not spec["model"]):
+        raise ValueError("expected one canonical GPU UUID, model and CUDA target")
+
+
+def gpu_lock(uuid):
+    locks = Path.home() / ".local/state/opencti/gpu-locks"
+    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return (locks / uuid).open("a")
+
+
+def workstation(work, expected, lock_fd=None):
+    """Pin inventory and hold one per-user UUID lock through compile and compare."""
+    raw = read(work / "packet.json", LIMIT)
+    if digest(raw) != expected:
+        raise ValueError("workstation input packet changed")
+    packet = json.loads(raw)
+    settings = packet["settings"]
+    spec = settings["workstation"]
+    check_workstation(spec)
+    if packet["schema"] != PACKET or settings["target"] != spec["target"] or settings["gpu_count"] != 1:
+        raise ValueError("inconsistent workstation packet")
+    flags = checked_compiler_flags(settings.get("compiler_flags", []))
+    with gpu_lock(spec["uuid"]) if lock_fd is None else os.fdopen(lock_fd, "a") as lock:
+        # The supervisor owns the same open file description until all children stop.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        acquired = time.time()
+        fields = ("name", "uuid", "compute_cap", "driver_version", "memory.total")
+        result = subprocess.check_output(["nvidia-smi", "-i", spec["uuid"],
+            "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"], text=True, timeout=15)
+        rows = list(csv.reader(result.splitlines(), skipinitialspace=True))
+        if len(rows) != 1 or len(rows[0]) != len(fields):
+            raise ValueError("expected exactly one physical GPU")
+        board = dict(zip(fields, rows[0]))
+        if (board["uuid"] != spec["uuid"] or board["name"] != spec["model"] or
+                "cuda/sm_" + board["compute_cap"].replace(".", "") != spec["target"] or
+                int(board["memory.total"]) < settings.get("memory_mib", 1)):
+            raise ValueError("reserved workstation GPU does not match requested identity")
+        machine_id = Path("/etc/machine-id")
+        value = machine_id.read_text().strip() if machine_id.exists() else ""
+        if not value or value == "uninitialized":
+            value = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        host_id = digest(value.encode())
+        if settings.get("host_id", host_id) != host_id:
+            raise ValueError("GPU reservation is on the wrong Linux host")
+        publish(work / "gpu.json", {"hostname":socket.gethostname(), "host_id":host_id, "gpu": board,
+            "target":spec["target"], "lock_acquired":acquired, "inputs_sha256":expected,
+            "nvcc":subprocess.check_output([settings["nvcc"], "--version"], text=True, timeout=15)})
+        return run_payload(work, packet, expected, flags, {"CUDA_VISIBLE_DEVICES":spec["uuid"],
+                           "CTI_GPU_ARCH":spec["target"].split("/")[1]})
+
+
+def start_workstation(work, expected):
+    """Keep the run independent of SSH, with one dispatcher per durable attempt."""
+    if not DIGEST.fullmatch(expected) or digest(read(work / "packet.json", LIMIT)) != expected:
+        raise ValueError("invalid workstation packet identity")
+    with (work / "dispatch.lock").open("a") as claim:
+        try:
+            fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if (work / "terminal.json").exists():
+            return
+        if (work / "started.json").exists():
+            # The supervisor and timeout process no longer hold the dispatch lock.
+            # An interrupted attempt must never be executed a second time.
+            publish(work / "terminal.json", {"returncode": 125, "finished": time.time(),
+                                              "inputs_sha256": expected})
+            return
+        with (work / "stdout.log").open("ab") as out, (work / "stderr.log").open("ab") as err:
+            subprocess.Popen([sys.executable, str(work / "worker.py"), "supervise", expected, str(claim.fileno())],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
+                pass_fds=(claim.fileno(),))
+
+
+def supervise(work, expected, lock_fd):
+    """Bound waiting and execution; keep the dispatch lock until the process group stops."""
+    settings = json.loads(read(work / "packet.json", LIMIT))["settings"]
+    seconds = settings.get("timeout_seconds", 900)
+    if type(seconds) is not int or not 1 <= seconds <= 1800:
+        raise ValueError("invalid workstation deadline")
+    publish(work / "started.json", {"inputs_sha256": expected, "started": time.time()})
+    cancelled = work / "cancel.json"
+    spec = settings["workstation"]
+    check_workstation(spec)
+    deadline = time.monotonic() + seconds
+    code = 130
+    with gpu_lock(spec["uuid"]) as lock:
+        print("Waiting for", spec["uuid"], flush=True)
+        while not cancelled.exists():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                code = 124
+                break
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                time.sleep(min(.2, remaining))
+                continue
+            process = subprocess.Popen(["timeout", "-k", "10", str(remaining), sys.executable,
+                                        str(work / "worker.py"), "workstation", expected, str(lock.fileno())],
+                                       start_new_session=True, pass_fds=(lock_fd, lock.fileno()))
+            while process.poll() is None:
+                if cancelled.exists():
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                    break
+                time.sleep(.2)
+            # GNU timeout can exit before a descendant that ignored SIGTERM.
+            # Stop its process group while we still hold the GPU UUID lock.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            if not cancelled.exists():
+                code = process.returncode
+            break
+    publish(work / "terminal.json", {"returncode": code, "finished": time.time(),
+                                      "inputs_sha256": expected})
+    return code
 
 
 def artifact_range(path, start=0, length=0):
@@ -238,6 +377,14 @@ def transfer(argv):
         raise ValueError("unexpected remote workspace link")
     if action == "stage":
         stage(root, work, args[0], base64.b64decode(args[1], validate=True))
+    elif action == "start-workstation":
+        start_workstation(work, args[0])
+    elif action == "cancel-workstation":
+        expected, = args
+        if digest(read(work / "packet.json", LIMIT)) != expected:
+            raise ValueError("incorrect cancellation identity")
+        if not (work / "terminal.json").exists():
+            publish(work / "cancel.json", {"inputs_sha256": expected})
     elif action == "manifest":
         print(json.dumps(manifest(work, json.loads(args[0]))))
     elif action == "fetch":
@@ -273,6 +420,10 @@ def transfer(argv):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "workstation":
+        sys.exit(workstation(Path(__file__).resolve().parent, sys.argv[2], int(sys.argv[3])))
+    if len(sys.argv) == 4 and sys.argv[1] == "supervise":
+        sys.exit(supervise(Path(__file__).resolve().parent, sys.argv[2], int(sys.argv[3])))
     if len(sys.argv) == 2 and DIGEST.fullmatch(sys.argv[1]):
         sys.exit(execute(Path(__file__).resolve().parent, sys.argv[1]))
     transfer(sys.argv[1:])

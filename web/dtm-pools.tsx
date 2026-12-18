@@ -5,16 +5,19 @@ type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:numb
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
 type Machine = {os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
 type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
+type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
+type GPUPlan = {id:string; test:string; requirements:GPURequirements};
+type GPUClaim = {run_key:string; machine:string; state:string};
 type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null;
-    gpu:{at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null}};
+    gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null}};
 type Grant = {slots:number; expires:number};
-type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Task = {gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Job = {gpu_job?:boolean; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
-    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[];
+    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[];
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
 };
 type Body = Record<string,unknown>;
@@ -56,9 +59,9 @@ function Hardware({data}:{data:Snapshot}) {
                 </div>
                 <div className="hardware-title gpu-title"><h4>CUDA GPU capability</h4><span>{state==="pending" ? "Discovering devices" : state==="unavailable" ? "GPU inventory unavailable" : state==="no_devices" ? "No NVIDIA devices detected" : `${devices.length} detected ${devices.length===1?"GPU":"GPUs"}`}</span></div>
                 {!!devices.length && <>
-                    <p className="hardware-identities">dTM GPU reservation integration pending · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
-                    <div className="table-scroll"><table aria-label={`${host.label} GPU devices`}><thead><tr><th>Device / UUID</th><th>CUDA target</th><th>VRAM used / total</th><th>GPU utilization</th><th>Driver</th></tr></thead>
-                        <tbody>{devices.map(gpu=><tr key={gpu.uuid}><th>{gpu.model}<small><code>{gpu.uuid}</code></small></th><td>{gpu.target}</td><td>{gpu.used_mib??"—"} / {gpu.memory_mib} MiB</td><td>{gpu.utilization===null?"—":`${gpu.utilization}%`}</td><td>{gpu.driver}</td></tr>)}</tbody></table></div>
+                    <p className="hardware-identities">{host.gpu.enabled ? "GPU reservations enabled · shared CPU slots" : "GPU reservations disabled"} · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
+                    <div className="table-scroll"><table aria-label={`${host.label} GPU devices`}><thead><tr><th>Device / UUID</th><th>CUDA target</th><th>VRAM used / total</th><th>GPU utilization</th><th>Driver</th><th>Reservation</th></tr></thead>
+                        <tbody>{devices.map(gpu=><tr key={gpu.uuid}><th>{gpu.model}<small><code>{gpu.uuid}</code></small></th><td>{gpu.target}</td><td>{gpu.used_mib??"—"} / {gpu.memory_mib} MiB</td><td>{gpu.utilization===null?"—":`${gpu.utilization}%`}</td><td>{gpu.driver}</td><td>{data.gpu_claims?.[gpu.uuid] ? <>{data.gpu_claims[gpu.uuid].run_key}<small>{data.gpu_claims[gpu.uuid].state}</small></> : host.gpu.enabled && state==="detected" ? "Unclaimed" : "Unavailable"}</td></tr>)}</tbody></table></div>
                 </>}
             </article>;
         })}
@@ -75,6 +78,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const [notice, setNotice] = useState("");
     const [pending, setPending] = useState(false);
     const [machine,setMachine] = useState("");
+    const [planId,setPlanId] = useState("");
     const [action, setAction] = useState(actions[0]);
     const [refresh, setRefresh] = useState(0);
     const [retry, setRetry] = useState<{path:string; body:Body}>();
@@ -212,12 +216,16 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 </form>
             </details>)}
         </section>}
-        <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>Use a pinned plan from this store.</span></div>
+        <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>CPU and approved CUDA plans</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
             const priority=form.get("priority");
             void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
-            <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan"/></label>
+            {!!data.gpu_plans?.length && <label className="wide">Registered GPU application<select value={data.gpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
+                <option value="">Choose an application or enter a CPU plan ID</option>
+                {data.gpu_plans.map(p=><option key={p.id} value={p.id}>{p.test} · {p.requirements.target} · {p.requirements.memory_mib} MiB · {p.id.slice(0,8)}</option>)}</select></label>}
+            <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan" value={planId} onChange={e=>setPlanId(e.target.value)}/></label>
+            {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s.</p>)}
             <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
             <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
             <label>Run key<input required maxLength={64} name="run_key"/></label>
@@ -225,18 +233,21 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
         {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
-            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · priority {job.priority??2} · {job.state}</h3>
+            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · {job.gpu_job ? "GPU" : "CPU"} · priority {job.priority??2} · {job.state}</h3>
             {job.retry_of && <span>Retry of {job.retry_of}</span>}
             {job.retry_key && <span>Retried as {job.retry_key}</span>}
             {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
                 <button disabled={pending} onClick={()=>{if(confirm("Retry only lost units from "+job.run_key+"?"))
                     void send("jobs/"+job.run_key+"/retry",{run_key:crypto.randomUUID()});}}>Retry lost units</button>}
-            {data.role==="admin" && ["incomplete","unknown"].includes(job.state) &&
+            {data.role==="admin" && !job.gpu_job && ["incomplete","unknown"].includes(job.state) &&
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
-            {["running","queued"].includes(job.state) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {(["running","queued"].includes(job.state) || (job.gpu_job && job.state==="unknown")) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {job.queue_reason && <p>{job.queue_reason}</p>}
+            {job.gpu_job && job.state==="unknown" && <p>Reconnecting to the original GPU reservation.</p>}
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}
                 {t.endpoint?.process && <span title={t.endpoint.process}> · Linux PID <code>{t.endpoint.worker_pid}</code></span>}
                 {t.endpoint?.container && <span title={t.endpoint.container}> · Docker <code>{t.endpoint.container.slice(0,12)}</code></span>}
+                {t.gpu_uuid && <span title={t.gpu_uuid}> · GPU <code>{t.gpu_uuid.slice(0,17)}</code></span>}
                 {" · "}{t.state} {t.attempts?.map(a=>a.tag).join(", ")}
                 {t.error && <span> · {t.error}</span>}
                 {t.transfer_sha256 && <span title={t.transfer_sha256}> · Evidence verified </span>}

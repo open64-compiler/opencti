@@ -100,7 +100,7 @@ python3 -B -m cti.serve --state-dir &quot;$CTI_STATE&quot; --port 0 --dtm-pool-r
   --provider java-dtm --pool Default --dtm-port &quot;$PORT&quot; --run-key nightly-001</code></pre>
 <h3 id="automatic-worker-selection-and-target-matching">Automatic worker selection and target matching</h3>
 <p>With <code>backend</code> omitted or set to <code>auto</code>, local macOS uses Docker. A Linux controller with provisioned <code>linux_hosts</code> uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use <code>&quot;backend&quot;:&quot;docker&quot;</code> to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.</p>
-<p>Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports <code>os</code>, <code>arch</code>, <code>service</code> and <code>device_type: cpu</code> before dispatch. A GPU-equipped workstation can also execute GPU jobs through a configured GPU provider. Shared CPU and GPU resource accounting across providers requires further qualification. An x86-64 executable requires <code>x86_64</code>. An idle <code>riscv64</code> machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.</p>
+<p>Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports <code>os</code>, <code>arch</code>, <code>service</code> and <code>device_type: cpu</code> before dispatch. A GPU-equipped native Linux workstation can also execute approved CUDA applications through the managed GPU reservation provider. Each GPU application reserves one compatible GPU UUID and uses one slot from the same CPU grant as native regression units. An x86-64 executable requires <code>x86_64</code>. An idle <code>riscv64</code> machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.</p>
 <table><thead><tr><th>Plan platform</th><th>XML architecture</th><th>ELF machine</th></tr></thead><tbody>
 <tr><td><code>linux/amd64</code></td><td><code>x86_64</code></td><td>62</td></tr>
 <tr><td><code>linux/arm64</code></td><td><code>aarch64</code></td><td>183</td></tr>
@@ -147,7 +147,7 @@ ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes builder-b \
     }
   }
 }</code></pre>
-<p>This metadata describes host capabilities. The native CPU profile keeps its established scheduler admission and resource grants. Detected GPU devices appear as GPU capability information even when the managed pool has yet to implement GPU reservation dispatch. The hardware panel and its API data require administrator credentials.</p>
+<p>This metadata describes host capabilities. The hardware panel and its API data require administrator credentials. For GPU dispatch, configure a trusted direct Linux profile and enable GPU reservations as described below.</p>
 <h3 id="size-grants-from-physical-cores">Size grants from physical cores</h3>
 <p>In **dTM pools → Manage capacity**, select **Grant slots** for a new grant or **Change grant** to adjust an existing one. Enter a reason and apply. New grants default to **80% of available cores**, rounded down with a one-worker minimum. For example, 18 cores give 14 workers and 128 cores give 102. Existing smaller grants stay in place. Each slot runs one unit. Increasing capacity helps when multiple units are ready.</p>
 <p>The probe groups Linux hardware threads by their core sibling sets and uses the cores available to the worker. The Classic XML <code>&lt;cpus&gt;</code> value does not cap managed worker grants. On a local Mac the controller also reads <code>hw.physicalcpu</code> and uses the smaller of the host and Docker VM counts. A remote VM can report only the topology exposed by its hypervisor. Check that count against the hardware before granting capacity. Missing or stale topology blocks new placements.</p>
@@ -200,6 +200,33 @@ python3 -B validation/dtm-python-worker/site.py --targets &quot;$CHECK_DIR/targe
 </tbody></table>
 <p>Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.</p>
 <p>**Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison. Active scheduler handover and offline collection after loss of worker storage remain outside this deployment.</p>
+<h3 id="configure-mixed-cpu-and-gpu-scheduling">Configure mixed CPU and GPU scheduling</h3>
+<p>On a direct Linux SSH worker, add GPU staging to the private pool configuration. The machine name must match an existing native Linux execution profile already mapped under <code>physical_hosts</code>. Its <code>nvcc</code> setting identifies the installed CUDA compiler. Create the staging directory beforehand under the worker account with mode 700.</p>
+<pre><code>{
+  &quot;physical_hosts&quot;: {
+    &quot;gpu-workstation&quot;: {
+      &quot;profiles&quot;: [&quot;gpu-workstation&quot;],
+      &quot;nvcc&quot;: &quot;/home/shin/.local/opt/cuda-13.0.48/bin/nvcc&quot;
+    }
+  },
+  &quot;gpu_hosts&quot;: {
+    &quot;gpu-workstation&quot;: {&quot;staging&quot;: &quot;/home/shin/opencti-gpu-jobs&quot;}
+  },
+  &quot;approved_gpu_plans&quot;: []
+}</code></pre>
+<p>Register each application after preparing its host-generated CUDA sources and reference data. The executable <code>run-cti-test.sh</code> must produce <code>compare.results</code>, which is empty on success. The application uses <code>NVCC</code>, <code>CUDA_VISIBLE_DEVICES</code> and <code>CTI_GPU_ARCH</code> on the workstation. The plan pins the complete input directory, worker version, test label, Linux platform, CUDA target, minimum GPU memory, optional exact model and queue-plus-execution deadline.</p>
+<pre><code>python3 -m cti.dtm_gpu --pool-root &quot;$POOL&quot; \
+    --source &quot;$HOME/gpu_test/CUDA/ada/Src&quot; --test &quot;Ada GEMM&quot; \
+    --target sm_89 --memory-mib 1024 --timeout 120 \
+    --artifact gemm-output.f32 --artifact kernel.sass</code></pre>
+<p>Add the printed plan ID to <code>approved_gpu_plans</code> and restart the controller. Only the administrator can register and approve application code. In **dTM pools**, choose a registered GPU application or enter a retained CPU plan ID. The application&#x27;s hardware requirements determine the eligible workers. The ordinary Java dTM pool selection and priority apply to both job types.</p>
+<p>Test Manager uses the same command for either plan type.</p>
+<pre><code>OPENCTI_DTM_TOKEN=&quot;$CLIENT_TOKEN&quot; python3 bin/TM.py --state-dir &quot;$STATE&quot; \
+    run --provider java-dtm --dtm-port &quot;$PORT&quot; --plan &quot;$PLAN&quot; \
+    --pool Default --run-key ada-gemm-001</code></pre>
+<p>The managed API accepts the same JSON request for CPU and GPU plans at <code>POST /v1/dtm/jobs</code> with <code>plan</code>, <code>run_key</code>, and optional <code>pool</code> and <code>priority</code>. Use <code>GET /v1/dtm/jobs</code>, <code>GET /v1/dtm/jobs/RUN_KEY</code> and <code>POST /v1/dtm/jobs/RUN_KEY/cancel</code> with an empty JSON body for list, status and cancellation. Authenticate with the pool client credential. Results link to the dashboard, with the pinned inputs, physical UUID, comparison output and verified artifact manifest retained in the state store.</p>
+<p>A GPU worker must have an enabled, fresh CPU grant, a matching CUDA target and sufficient GPU memory. If all eligible GPUs are claimed, the job waits in the durable dTM queue. Once a board is selected, Java admits the task to the CPU grant on that exact Linux worker. Both CPU and GPU jobs consume one CPU slot. The GPU board remains reserved through remote execution and collection. On the workstation a per-account UUID lock also coordinates standalone <a href="workstation-gpu.html">workstation GPU runs</a>. On controller restart, dTM reconnects to any journaled GPU attempt by its original reservation ID before admitting new work.</p>
+<p>The hardware panel shows whether GPU scheduling is enabled, the discovered boards and the dTM reservation for each UUID. The board lock governs cooperating workloads under the configured Linux account. Programs outside that reservation service and other Linux accounts can still access the same devices. The managed GPU provider runs one GPU application per plan on a single board. The H20 Slurm provider remains available for H20 allocations.</p>
 <h2 id="inspect-or-prune-retained-results">Inspect or prune retained results</h2>
 <p>Run the commands from the OpenCTI checkout or an installed native package. Set \<code>CTI_STATE\</code> to the results directory used by your dashboard.</p>
 <p>\<code>\</code>\<code>sh python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --limit 20 python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --run-id &quot;$RUN_ID&quot; python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --ticket &quot;$SUBMISSION_ID&quot; \</code>\<code>\</code></p>
