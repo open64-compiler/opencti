@@ -7,6 +7,7 @@ type PromotionCase = {schedule: string; case: string; native_attempt: string; te
 type Promotion = {reviewer: string; reason: string} &
     (PromotionCase | {cases: (PromotionCase & {master_path: string})[]});
 export type Review = {id: string; unit: string; base_revision: string; state: State; changes: Change[];
+    enrollment?: {test: string; author: string; email: string; comment: string; diagnostic?: {baseline: string}};
     promotion?: Promotion};
 
 export const plans = "/v1/adoption-plans";

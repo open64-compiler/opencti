@@ -235,9 +235,29 @@ class TestLauncher:
     def catalog(self):
         return self.browse()[0]
 
+    def inventory(self):
+        return (TestInventory(self.inventory_sources) if self.inventory_sources is not None
+                else TestInventory.for_stores(self.sources))
+
+    def enrollment(self, review):
+        """Look up selected bindings, excluding unrelated plans with the same test names."""
+        if review["state"] != "ready" or review.get("promotion"):
+            raise APIError(409, "generation_unavailable", "Stage the reviewed enrollment before checking the catalog.")
+        inventory = self.inventory()
+        try:
+            _, _, bindings = self.available(inventory=inventory)
+        except (OSError, StoreError) as error:
+            raise APIError(503, "catalog_unavailable", "Could not verify the native plan catalog.") from error
+        unit = review["unit"]
+        enrolled = review.get("enrollment", {}).get("test")
+        tests = sorted({test for (test, _, _, _), (_, _, plan, _) in bindings.items()
+                        if plan and plan.get("adoption_generation") == review["id"]
+                        and (not enrolled or test == enrolled)
+                        and (test == unit or test.startswith(unit + "/"))})
+        return {"tests": tests, "catalog_only": self.catalog_only, "partial": bool(inventory.unavailable)}
+
     def browse(self):
-        inventory = (TestInventory(self.inventory_sources) if self.inventory_sources is not None
-                     else TestInventory.for_stores(self.sources))
+        inventory = self.inventory()
         queued_catalog = self.h20.catalog() if self.h20 is not None else None
         compilers, tests, bindings = self.available(queued_catalog, inventory)
         inventory.register(tests)

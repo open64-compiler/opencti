@@ -11,9 +11,11 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "b97e255c5dc6db646eadbf06b37ecb17e2ff37d1"
 P1_RETIRED = {"describe-cti-options.cgi", "describe-test-results.cgi", "cti-session-identity.cgi"}
-RETIRED = P1_RETIRED | {"bucketize.cgi", "get-build-log.cgi", "get-triage-log-file.cgi", "awk_show_failures.sh", "awk_show_failures_group.sh"}
+RETIRED = P1_RETIRED | {"bucketize.cgi", "get-build-log.cgi", "get-triage-log-file.cgi",
+                        "awk_show_failures.sh", "awk_show_failures_group.sh", "webserver_run.pl",
+                        "webserver_run.cgi"}
 EXCLUDED = {".github", "validation", "tests", "doc", "output", "skills"}
-REFERENCE = re.compile(rb"(?<![\w.-])([\w-]+\.cgi|awk_show_failures(?:_group)?\.sh)(?![\w.-])")
+REFERENCE = re.compile(rb"(?<![\w.-])([\w-]+\.cgi|awk_show_failures(?:_group)?\.sh|webserver_run\.pl)(?![\w.-])")
 # These functions build a CGI URL from a literal stem, sometimes on the next line.
 BUILDERS = {"cti/classic_schedules.py": "link", "cti/classic_failures.py": "classic"}
 
@@ -51,7 +53,7 @@ def scan(historical):
             first = data.split(b"\n", 1)[0]
             engine = "Perl" if b"perl" in first else "Python" if b"python" in first else "unknown"
             endpoints[path.name] = (name, engine)
-        if path.name in RETIRED and path.suffix == ".sh":
+        if path.name in RETIRED and path.suffix != ".cgi":
             helpers.add(path.name)
         if b"\0" in data:
             continue
@@ -71,7 +73,9 @@ def main():
     assert not remaining and not (set(current) - set(old)), "Update the web cutover inventory"
     for name in RETIRED:
         assert not after[name], (name, after[name])
-        expected = {"www/cgi-bin/bucketize.cgi"} if name in helpers else set()
+        expected = {"www/cgi-bin/bucketize.cgi"} if name.endswith(".sh") else set()
+        if name == "webserver_run.cgi":
+            expected = {"bin/www/webserver_run.pl"}
         if name == "get-build-log.cgi":
             expected = {"Scripts/utils/docVarTestPostRunHook.pl"}
         if name in P1_RETIRED:

@@ -6,7 +6,7 @@ a{color:var(--link);text-underline-offset:.2em}
 a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #0d8496;outline-offset:3px}
 .shell{width:min(91rem,calc(100% - 4rem));margin:auto}
 .masthead{background:#132538;color:#e6eef4;border-bottom:3px solid #428f9a}
-.masthead-content{display:flex;align-items:center;gap:1rem;min-height:4rem}
+.masthead-content{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;min-height:4rem}
 .brand{color:#fff;font-size:1.22rem;font-weight:750;text-decoration:none}
 .skip{margin-left:auto;color:#d4edf3}
 main{padding:2rem 0 3rem}

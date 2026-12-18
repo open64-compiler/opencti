@@ -6,7 +6,8 @@ type Artifact = {
     metadata: {mode: string; size: number; modified: string} | null;
     preview: {head: string; tail: string; binary: boolean; truncated: boolean};
     links: {options?: string; tmout?: string; rerun?: string; remaster?: string; harness?: string; report?: string};
-    tests: {test: string; result: string; detail?: string; saved?: string; terminal?: string; passed?: boolean; diagnostic?: string}[];
+    tests: {test: string; result: string; detail?: string; saved?: string; terminal?: string; passed?: boolean; diagnostic?: string;
+            rerun_review?: string; promotion_review?: string}[];
     test_count: number; page: number; page_size: number;
 };
 
@@ -184,6 +185,8 @@ function App() {
                     <ul>{cases.map((item, i) => <li key={i}>
                         <strong>{item.test}</strong> · {item.result}
                         {item.detail ? <> · <a href={item.detail}>Details</a></> : !passed && " · No saved details"}
+                        {item.rerun_review && <> · <a href={item.rerun_review}>Review native rerun</a></>}
+                        {item.promotion_review && <> · <a href={item.promotion_review}>Review baseline promotion</a></>}
                         {item.terminal && <> · <a href={item.terminal}>Open in Terminal</a></>}
                         {item.diagnostic && <p className="classic-diagnostic">{item.diagnostic}</p>}
                         {item.saved && <SavedFiles key={item.saved} url={item.saved}/>}

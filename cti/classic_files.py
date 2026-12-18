@@ -14,7 +14,7 @@ from lib.cti_artifacts import MAX_BYTES, artifact_fd, option_lines, read_artifac
 from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
-from .classic_details import case_id, log_header, preview
+from .classic_details import action_link, case_id, log_header, preview
 from .classic_links import BUILD_FILES, file_key, file_link
 from .classic_schedules import DAYS, absolute, iter_summary_failures, text as checked_text
 
@@ -216,6 +216,28 @@ class ClassicFiles:
         except OSError as exc:
             raise APIError(403, "classic_file_unavailable", "The registered artifact could not be read within its approved roots.") from exc
 
+    def review_links(self, name, identifier, detail, single):
+        details = self.failures.details
+        if not detail or not details.reruns or not (attempt := details.reruns.attempts.get((name, identifier))):
+            return {}
+        links = {}
+        try:
+            # Only a single row can supersede a whole form. Verify its evidence
+            # first. For a multi-case log, verify on click to bound page cost.
+            if single:
+                record = details.captured_case(name, identifier)
+                pack = details.paths[name]
+                if details.reruns.view(name, identifier, pack, record).get("attempt") != attempt:
+                    return {}
+            links["rerun_review"] = action_link(detail, "rerun", attempt)
+            if details.promotion:
+                if single:
+                    details.promotion.candidate(name, identifier, pack, record, details.promotion.records())
+                links["promotion_review"] = action_link(detail, "remaster", attempt)
+        except APIError:
+            pass  # Preserve any independently qualified action and the original form for the other.
+        return links
+
     def log_links(self, name, item, raw, page):
         text = raw.decode("utf-8", errors="replace")
         header = log_header(text)
@@ -236,11 +258,6 @@ class ClassicFiles:
             links["options"] = self.href(name, "options", options)
         digest = sha256(raw).hexdigest()
         base = self.failures.schedules.classic_url
-        # Moving the reader must not strand the operator's live TM forms.
-        # Never infer a Classic writer from a native-only definition or producer URL.
-        if (base and item.role == "log" and self.schedules[name]["schema"] == "opencti.classic-schedule/v1"):
-            for action, handler in (("rerun", "rerun_test.cgi"), ("remaster", "remaster-test.cgi")):
-                links[action] = base.rstrip("/") + "/cgi-bin/" + handler + "?" + urlencode({"log": item.path})
         bindings = self.failures.bindings()
         messages = {}
         if name in self.failures.paths:
@@ -269,15 +286,25 @@ class ClassicFiles:
             if result.lower() == "passes":
                 tests.append({"test": test, "result": result, "passed": True})
                 continue
-            detail = self.failures.details.href(name, item.path, digest, test) if self.failures.details else None
-            saved = f"/v1/classic-details/{name}/{case_id(item.path, digest, test)}" if detail else None
+            details = self.failures.details
+            detail = details.href(name, item.path, digest, test) if details else None
+            identifier = case_id(item.path, digest, test)
+            saved = f"/v1/classic-details/{name}/{identifier}" if detail else None
+            reviews = self.review_links(name, identifier, detail, count == 1)
             if not detail and base:
                 detail = base.rstrip("/") + "/cgi-bin/chk_test_errors.cgi?" + urlencode(
                     {"log": item.path, "arg": test, "details": 1000})
             binding = bindings.get((item.path, test))
-            tests.append({"test": test, "result": result, "detail": detail, "saved": saved,
+            tests.append({"test": test, "result": result, "detail": detail, "saved": saved, **reviews,
                           "diagnostic": messages.get((test, result)),
                           "terminal": terminal_link(binding[1]) if binding and binding[0] == digest else None})
+        # Only a single-case log has an unambiguous per-case replacement for the
+        # whole form. Multi-case and pass selection still need the site controls.
+        if base and item.role == "log" and self.schedules[name]["schema"] == "opencti.classic-schedule/v1":
+            for action, handler, review in (("rerun", "rerun_test.cgi", "rerun_review"),
+                                            ("remaster", "remaster-test.cgi", "promotion_review")):
+                if count != 1 or not tests or review not in tests[0]:
+                    links[action] = base.rstrip("/") + "/cgi-bin/" + handler + "?" + urlencode({"log": item.path})
         return links, tests, count
 
     def resolve(self, path, query):

@@ -132,17 +132,18 @@ def check_retirement_boundaries(store, plan, failed_run, pgo, *, browser=False):
         server.server_close()
     assert snapshot == store.records() and plan in retained
     for path in ("Scripts/sortUnitList.pm", "Scripts/utils/HPCodeAdvisorReportHook.sh",
-                 "www/cgi-bin/webserver_run.cgi", "bin/CTItmpclean.py", "dtm/bin/rsh.py"):
+                 "bin/CTItmpclean.py", "dtm/bin/rsh.py"):
         assert (ROOT / path).is_file(), path
     retired = ("bin/www/checkin_files.sh",
                "cti_groups/Regression/lno/Src/struct_split_regression.sh",
                "bin/CTItmpclean.sh", "dtm/bin/rsh.sh")
-    for path in retired:
+    gateway = ("www/cgi-bin/webserver_run.cgi", "bin/www/webserver_run.pl")
+    for path in retired + gateway:
         assert not (ROOT / path).exists() and not (ROOT / path).is_symlink(), path
     return {"campaign": "isolated exact native plans", "read_only_legacy_route_probe": 404,
             "named_results_and_catalog_routes_verified": True, "retained_plan_available": True,
             "legacy_sources_present": True, "retired_shell_paths_absent": list(retired),
-            "journal_unchanged": True,
+            "retired_web_gateway_absent": list(gateway), "journal_unchanged": True,
             "production_retirement": "awaiting site inventory and owner approval"}
 
 

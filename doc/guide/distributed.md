@@ -141,3 +141,15 @@ Serve `www/` as the CTI document root. It contains symlinks to `doc/`, `conf/`, 
 The CGI tools execute commands and modify test/result data under configured accounts. Review account permissions, repository assumptions, and access controls before exposing them. The original Apache 2.2 configuration syntax is not a ready-made configuration for a current server. Static documentation needs no CGI or PHP execution.
 
 To browse configured schedules in React, follow [the Classic schedule export and registration steps](scheduling.md#view-classic-schedules-in-the-react-dashboard). For schedules and performance settings, continue with [scheduling](scheduling.md). For annotations, see [known failures](known-failures.md).
+
+### Open a Classic dTM bookmark in the pilot dashboard
+
+Use this switch only for a dedicated [native dTM pilot](dtm-native-pilot.md#view-and-cancel-pilot-attempts-in-react). Leave `OPENCTI_DTM_PILOT_URL` **unset** on Classic or mixed sites. The pilot supports individual saved tickets. Machine enablement, pool administration and group or user cancellation still require Classic controls.
+
+1. Start the dashboard in the isolated Linux pilot environment with `--state-dir`, `--dtm-pilot-spool` and `--dtm-pilot-port`. Verify that **Run matrix → dTM pilot** shows the expected tickets.
+2. Set `OPENCTI_DTM_PILOT_URL` for **both the PHP and CGI processes** on this dedicated deployment. Use the exact dashboard address, for example `http://127.0.0.1:8010/dtm-pilot`. The browser must reach that loopback address. Use the dashboard HTTP port here and keep the Java scheduler port in `--dtm-pilot-port`.
+3. Open `dtm/www/cgi-bin/dTMState.php`. It now opens the React ticket list and discards all old parameters. To stop one attempt, find its ticket, choose **Cancel** and confirm. Refresh the page and verify that other tickets remain unchanged.
+
+While the switch is set, `dtm/www/cgi-bin/dtmcmd.cgi` rejects direct requests with HTTP 410. The PHP page rejects old submissions with HTTP 409. An empty or invalid address returns HTTP 503 on the PHP page and keeps Classic commands disabled. Test both paths before reopening the site. Block the retired command path at the web server if the CGI process cannot receive the setting.
+
+To restore Classic, verify the original scheduler and access controls, unset the variable in both environments and reload the services. Keep the pilot spool and collected evidence intact.

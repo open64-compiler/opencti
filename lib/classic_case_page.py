@@ -194,6 +194,9 @@ Host:     {escape(host(directory, stem, log.roots))}
 
 {listing}
 </code></pre>"""
+    if review := destination("remaster", log.path):
+        return header + link(review, "Review baseline promotion") + "".join(
+            files(log, working, sources, count, params=params))
     fields = {"log": str(log.path), "revision": log.revision, "test": test, "view": view,
               "work_dir": str(directory), "master_dir": master_dir,
               "cti_groups": log.header.get("CTI_GROUPS", ""),

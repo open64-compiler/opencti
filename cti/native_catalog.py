@@ -254,8 +254,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)
     if qualification is not None:
         regression_suite.attach(catalog, qualification)
-    if generation is not None:
-        service.check_promotion_comparisons(plan_id, catalog["tests"])
+    enrollment = service.check_promotion_comparisons(plan_id, catalog["tests"]) if generation is not None else {}
+    if enrollment and not native_only:
+        fail("enrollment_options", "Resolve direct Add tests generations with native options.")
     if worker_profile is not None:
         for test in catalog["tests"]:
             test["phase_timeout_seconds"] = worker_profile["phase_timeout_seconds"]
@@ -269,8 +270,18 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 test["options"][key] = {"value": value, "origin": "pinned build profile"}
             test["compile_only"] = True
     if native_only:
-        tools = {tool for test in catalog["tests"]
-                 for tool in build_recipe(test, entries, native_only=True).get("tools", [])}
+        tools = set()
+        for test in catalog["tests"]:
+            recipe = build_recipe(test, entries, native_only=True)
+            tools.update(recipe.get("tools", []))
+            if enrollment.get("outputs") and test["id"] == enrollment["test"]:
+                # A later option override can bypass comparison or select a different
+                # master even though the reviewed files are present in the packet.
+                expected = {f"groups/{test['unit']}/Masters/{name}" for name in enrollment["outputs"]}
+                actual = recipe.get("baseline", {}).get(recipe["stem"] + ".out.master")
+                run = next((phase for phase in recipe["phases"] if phase["name"] == "run"), {})
+                if actual not in expected or run.get("pad") != enrollment["output_padding"]:
+                    fail("enrollment_comparison_changed", "Restore the reviewed runtime master and output padding.")
         if compile_profile is not None:
             build_preflight(worker, compile_profile, uuid.uuid4().hex)
         elif qualification is not None:

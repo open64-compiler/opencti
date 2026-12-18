@@ -151,7 +151,8 @@ def exercise(root):
                          classic_failure_links=links, classic_link_origin=ORIGIN, legacy_url=ORIGIN)
     base = f"http://127.0.0.1:{server.server_address[1]}"
     index = root / "routes.json"
-    export = [sys.executable, "-B", "-m", "cti.classic_navigation", "--base", base, "--classic-schedule",
+    export = [sys.executable, "-B", "-m", "cti.classic_navigation", "--base", base, "--git-enrollment",
+              "--start-tests", "--classic-schedule",
               f"demo={schedule}", "--classic-failures", f"demo={snapshot}", "--classic-details", f"demo={archive}",
               "--classic-artifact-root", str(cases), "--classic-file", extra[0], "--classic-file", extra[1],
               "--alias", REMOTE + "=" + staged.name]
@@ -178,11 +179,12 @@ def exercise(root):
         summary, opt = url("log", log), url("options", options)
         detail, tm = url("case", log, CASE), url("tmout", tmout)
         schedule_link = url("schedule", sched)
-        contains(page("show-schedule", sched=sched, old_log="OK"), opt, summary, tm, schedule_link)
+        contains(page("show-schedule", sched=sched, old_log="OK"), opt, summary, tm, schedule_link,
+                 base + "/classic-start?start=demo")
         report = page("show-failures", sched=sched, old_log="OK", known_failures=1, show_rerun=1)
         contains(report, opt, summary, detail, schedule_link, TERMINAL, url("log", rerun),
                  url("daily-cache", cases / "cache/errors.fri.cache"), url("known-cache", cases / "cache/errors.known_failures.cache"))
-        contains(page("addtest"), base + "/registries#options")
+        contains(page("addtest"), base + "/registries#options", base + "/test-adoption")
         contains(report, base + "/registries#results")
         contains(page("get-log-file", log=log), opt, tm, detail, TERMINAL)
         expanded = page("get-log-file", log=log, details=20)
@@ -221,6 +223,7 @@ def exercise(root):
                               "update_known_failures"], "registered_options_tm_summary_rerun_and_caches": True,
             "dtm_php_staged_log_alias_tail_literal_filter_and_unregistered_fallback": True,
             "site_registry_links": True, "classic_action_forms_reachable": True, "duplicate_catalog_rejected": True, "no_browser_catalog": True,
+            "react_start_and_git_add_tests": True,
             "active_terminal_binding": True, "wrong_origin_and_reused_slot_denied": True,
             "terminal_at_and_above_8_mib": True, "large_changed_linked_and_passing_logs_denied": True,
             "oversized_line_continuation_ignored": True,

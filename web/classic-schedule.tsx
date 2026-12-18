@@ -73,6 +73,8 @@ function Matrix({data}: {data: Schedule}) {
         {actions.length > 0 && <nav aria-label="Classic schedule links" className="schedule-links">
             {actions.map((item, index) => <Link key={index} href={item.href}>{item.label}</Link>)}
         </nav>}
+        {!data.links.start && <p>Start tests unavailable. Ask the dashboard operator to register the site with
+            <code> --classic-start-config</code> or bind a native plan with <code>--classic-launch</code>.</p>}
         <div className="table-scroll">
             <table className="schedule-table">
                 <thead><tr>

@@ -13,6 +13,7 @@
   "classic_action_forms_reachable": true,
   "duplicate_catalog_rejected": true,
   "no_browser_catalog": true,
+  "react_start_and_git_add_tests": true,
   "active_terminal_binding": true,
   "wrong_origin_and_reused_slot_denied": true,
   "terminal_at_and_above_8_mib": true,

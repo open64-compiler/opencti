@@ -1,4 +1,5 @@
-<!--
+<?php
+/*
  ====================================================================
 
  Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
@@ -20,8 +21,28 @@
  MA  02110-1301, USA.
 
  ====================================================================
--->
-<?php
+*/
+
+// A dedicated pilot deployment has no Classic queues or machine controls.
+// Resolve its bookmark before loading XML, opening sockets or reading any
+// request fields. Only the dashboard can select a durable pilot ticket.
+$pilot = getenv('OPENCTI_DTM_PILOT_URL');
+if ($pilot !== false) {
+    header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
+    header('Content-Type: text/plain; charset=UTF-8');
+    if (!preg_match('~\Ahttp://127\.0\.0\.1:([1-9][0-9]{0,4})/dtm-pilot\z~', $pilot, $match)
+        || intval($match[1]) > 65535) {
+        http_response_code(503);
+        exit("Check the site dTM pilot dashboard address.\n");
+    }
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') {
+        http_response_code(409);
+        exit("Review the ticket in the dTM pilot dashboard.\n");
+    }
+    header('Location: ' . $pilot, true, 303);
+    exit;
+}
 
 $thisphpscript = "dTMState.php";
 
@@ -452,9 +473,9 @@ function machineStateTable($machineState,$loadmonPort, $pattern,$archFilter,$poo
             $sys_release = str_replace(" ", "_", $loadd['Release']);
             echo "<TD ALIGN=CENTER BGCOLOR=\"$color\" style=\"padding-top:8px;padding-bottom:8px\">";
             echo "<FONT $style size=-1><b>$name</b><BR>";
-            echo "<FONT $style size=-1>$arch&nbsp;$sys_release<BR>${loadd['Flavor']}</FONT><BR>\n";
-            echo "<FONT $style size=-1>${cpus}x</FONT><FONT $style size=-1 COLOR=\"$idlecolor\">${loadd['idle']}%</FONT>&nbsp;";
-            echo "<FONT $style size=-1>du:</FONT><FONT $style size=-1 COLOR=\"$diskcolor\">${loadd['disk_util']}%</FONT><FONT $style size=-1>&nbsp;sw:</FONT><FONT $style size=-1 COLOR=\"$swapcolor\">${loadd['swap_util']}%</FONT></TD>\n";
+            echo "<FONT $style size=-1>$arch&nbsp;$sys_release<BR>{$loadd['Flavor']}</FONT><BR>\n";
+            echo "<FONT $style size=-1>{$cpus}x</FONT><FONT $style size=-1 COLOR=\"$idlecolor\">{$loadd['idle']}%</FONT>&nbsp;";
+            echo "<FONT $style size=-1>du:</FONT><FONT $style size=-1 COLOR=\"$diskcolor\">{$loadd['disk_util']}%</FONT><FONT $style size=-1>&nbsp;sw:</FONT><FONT $style size=-1 COLOR=\"$swapcolor\">{$loadd['swap_util']}%</FONT></TD>\n";
          }
 
          #

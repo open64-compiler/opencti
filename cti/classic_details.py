@@ -47,6 +47,11 @@ def case_id(log, digest, test):
     return sha256(json.dumps([log, digest, test], ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def action_link(detail, action, attempt):
+    """Review a pinned case and attempt, even if the operator later rebinds it."""
+    return detail + "&" + urlencode({"live": 1, "review": action, "attempt": attempt})
+
+
 def log_header(text):
     header = {}
     for line in text.splitlines():
@@ -545,7 +550,8 @@ class ClassicDetails:
         if not match or match[1] not in self.paths:
             return None
         name, identifier, index, download, promote = match.groups()
-        if query and (query != "live=1" or index is not None or promote):
+        review = re.fullmatch(r"live=1&review=(rerun|remaster)&attempt=([0-9a-f]{64})", query or "")
+        if query and ((query != "live=1" and not review) or index is not None or promote):
             raise APIError(400, "invalid_classic_details_request", "This route accepts only registered case and artifact identifiers.")
         pack = self.paths[name]
 
@@ -563,6 +569,10 @@ class ClassicDetails:
             data = self.view(name, identifier, pack, record)
             if query and not data["current_log"]:
                 raise APIError(409, "classic_case_stale", "The original log changed. Refresh the failure listing and link index.")
+            if review and ((data["rerun"] or {}).get("attempt") != review[2]
+                           or (review[1] == "remaster" and not data["baseline_promotion"])):
+                raise APIError(409, "classic_review_unavailable",
+                               "The linked attempt or review could not be verified. Check the saved evidence and dashboard settings.")
             return data
 
         return Route(read=read)

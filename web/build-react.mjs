@@ -7,7 +7,7 @@ const licenses = await Promise.all(
 );
 const entry = process.argv[2];
 const scripts = {"registries": "build:registries", "run-progress": "build:progress", "classic-schedule": "build:schedule", "classic-failures": "build:failures",
-                 "classic-known-failures": "build:classic-annotations", "classic-failure-details": "build:classic-details",
+                 "classic-start": "build:classic-start", "classic-known-failures": "build:classic-annotations", "classic-failure-details": "build:classic-details",
                  "classic-file": "build:classic-file", "dtm-pilot": "build:dtm-pilot", "test-adoption": "build:test-adoption"};
 if (!Object.hasOwn(scripts, entry)) throw new Error("Choose a supported React entry point.");
 await build({

@@ -34,6 +34,7 @@ class Route:
     write: Optional[Callable[..., dict]] = None
     json_body: bool = False
     authorize: Optional[Callable[..., None]] = None
+    json_limit: int = JSON_LIMIT
 
     @property
     def methods(self):
@@ -149,14 +150,14 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.problem(code, "invalid_http_request", HTTPStatus(code).phrase)
 
-    def read_json_object(self):
+    def read_json_object(self, limit=JSON_LIMIT):
         if header(self.headers, "Transfer-Encoding") is not None:
             raise APIError(HTTPStatus.BAD_REQUEST, "invalid_body", "Use a fixed Content-Length")
         length = header(self.headers, "Content-Length")
         if length is None or not re.fullmatch(r"[1-9][0-9]{0,8}", length):
             raise APIError(HTTPStatus.BAD_REQUEST, "invalid_body", "A bounded JSON body is required")
-        if int(length) > JSON_LIMIT:
-            raise APIError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body_too_large", "The JSON body exceeds 4096 bytes")
+        if int(length) > limit:
+            raise APIError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body_too_large", f"The JSON body exceeds {limit} bytes")
         content_type = header(self.headers, "Content-Type") or ""
         if content_type.split(";", 1)[0].strip().lower() != "application/json":
             raise APIError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_content_type", "Use application/json")
@@ -191,7 +192,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                     raise APIError(HTTPStatus.FORBIDDEN, "writes_disabled", "Mutation policy is unavailable")
                 authorize = route.authorize or self.server.intent_policy.authorize
                 authorize(self.headers)
-                data = route.write(self.read_json_object()) if route.json_body else route.write()
+                data = route.write(self.read_json_object(route.json_limit)) if route.json_body else route.write()
             else:
                 data = route.read()
             if isinstance(data, Payload):

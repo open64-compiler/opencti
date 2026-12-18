@@ -10,9 +10,11 @@ import sys
 from urllib.parse import urlencode
 
 from cti.classic_details import log_header
+from cti.classic_navigation import action_file_key, link_key
 from lib.classic_failure_cgi import form
 from lib.classic_navigation import terminal
 from lib.cti_artifact_cgi import read_artifact_bytes, roots_from_env
+from lib.cti_dashboard_metadata import NavigationUnavailable, navigation_links
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,21 @@ def dispatch(root, action):
     if method == "GET" and action == "remaster" and not path:
         return [], page("re-master tests", classic_action_forms.render(None, action, params))
     log = load_log(path)
+    # A case page can submit a remaster without visiting the bulk form.
+    # Check the current routing on every write, including old open tabs.
+    if (action in ("rerun", "remaster") or (action == "case" and method == "POST")) and (
+            filename := os.getenv("OPENCTI_NAVIGATION_FILE")):
+        role = "remaster" if action == "case" else action
+        links = navigation_links(filename)
+        review = links.get(link_key(role, log.path)) or links.get(
+            link_key(role + "-file", action_file_key(log.info, log.revision)))
+        if review:
+            if ((method == "GET" and set(params) == {"log"})
+                    or (action == "remaster" and params.get("submit") == "Get log file"
+                        and set(params) == {"log", "submit"})):
+                return ["Status: 303 See Other", "Location: " + review], ""
+            return ["Status: 409 Conflict"], page(
+                "Review required", 'No change was made. <a href="' + escape(review) + '">Open the native review</a>.')
     if method == "POST":
         if action == "remaster" and params.get("submit") == "Get log file":
             url = "remaster-test.cgi?" + urlencode({"log": log.path})
@@ -99,6 +116,9 @@ def dispatch(root, action):
 def main(root, action):
     try:
         headers, body = dispatch(root, action)
+    except NavigationUnavailable:
+        headers = ["Status: 503 Service Unavailable"]
+        body = page("Unavailable", "Check the private action routing. No change was made.")
     except (PermissionError, FileNotFoundError, IsADirectoryError):
         headers = ["Status: 403 Forbidden"]
         body = page("Unavailable", "Check the approved artifact roots, campaign and operator permissions.")
