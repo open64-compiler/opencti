@@ -6,7 +6,7 @@ Run the Python operator parity suite on loopback and disposable results stores. 
 python3 -B validation/python-operator-tools/check.py
 ```
 
-Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks top-level and nested dTM protection, explicit roots inside dTM, and ordinary removal.
+Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks both the Python sweeper and its historical shell entry point. The fixtures cover top-level and nested dTM protection, roots inside dTM, case-insensitive aliases when the filesystem supports them, unchanged preview reports, the completed-day cutoff, and a read-only report root with a writable child.
 
 ```sh
 shell_syntax_capture=$(mktemp)
@@ -31,7 +31,7 @@ The [audit](../../doc/audits/classic-shell-audit.md) gives the cutover prioritie
 
 ## Classic SSH and real-hardware recipes
 
-Run the mock-worker scenarios in the same container. The test invokes the current SSH wrapper, generates and executes the saved performance recipe, uses the checked-in Perf/ex1 run and comparison helpers, and exercises the Classic Perl limiter. Its SSH, copy, and lock-service executables are local stubs. The mock maps worker operations to a private directory and records calls and lock state there.
+Run the mock-worker scenarios in the same container. The test invokes the Python SSH adapter and its historical shell entry point, checks literal arguments and client status for binary and executable-text clients, then generates and executes the saved performance recipe, uses the checked-in Perf/ex1 run and comparison helpers, and exercises the Classic Perl limiter. Its SSH, copy, and lock-service executables are local stubs. The mock maps worker operations to a private directory and records calls and lock state there.
 
 ~~~sh
 docker run --rm --pull=never --network none --read-only \

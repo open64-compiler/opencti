@@ -5,13 +5,19 @@
     "empty_dtm_directory_preserved": true,
     "named_dtm_link_preserved": true,
     "outside_marker_link_does_not_overwrite_evidence": true,
+    "outside_error_log_link_does_not_overwrite_evidence": true,
+    "dry_run_preserves_existing_reports": true,
+    "whole_day_age_boundary_preserved": true,
+    "invalid_options_and_blocked_reports_preserve_scratch": true,
+    "unwritable_report_root_preserves_aged_child": true,
     "explicit_dtm_roots_skipped": true,
     "dry_run_shows_only_unprotected_removals": true,
     "old_regular_file_deleted": true,
     "old_link_deleted": true,
     "fresh_file_preserved": true,
     "old_directories_with_spaces_and_newlines_removed": true,
-    "socket_preserved": true
+    "socket_preserved": true,
+    "python_and_historical_entry_points_match": true
   },
   "clearcase_launch": {
     "same_view_preserves_arguments_environment_and_exit_status": true,
