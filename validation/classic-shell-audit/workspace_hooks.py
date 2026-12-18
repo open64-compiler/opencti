@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "Scripts/utils"
-FLOW = "cleanupFlowCollectHook.sh"
-OBJECTS = "removeDotOsHook.sh"
-GZIP = "gzipSomeFiles.sh"
+FLOW = "cleanupFlowCollectHook.py"
+OBJECTS = "removeDotOsHook.py"
+GZIP = "gzipSomeFiles.py"
 
 
 def tree(folder):
@@ -59,7 +59,7 @@ def fixture(base, result=b"SuccessExec\n", messages=b"Perf/case SuccessExec\n"):
 
 def invoke(hook, unit, env, *, code=0, name="Perf/case"):
     output = Path(env["CTI_MSGS_FILE"]).with_name("run.1.Post")
-    result = subprocess.run(["/bin/sh", HOOKS / hook, name, unit, output], env=env,
+    result = subprocess.run([HOOKS / hook, name, unit, output], env=env,
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == code, (hook, result)
     assert output.read_bytes() == b"existing hook output\n"
@@ -292,16 +292,72 @@ def nested_mount(base):
     return unit.stat().st_dev == mounted.stat().st_dev
 
 
+
+def configured_post_run_hooks(base, home):
+    from collection_scripts import run_driver, verdict
+    from generated_hooks import REGRESSION, option, regression_setup
+    from immediate_hooks import write_hook
+
+    for separate in (False, True):
+        for passing in (True, False):
+            root = base / f"scratch-{separate}-pass-{passing}"
+            unit = regression_setup(root, ("first",))
+            if not passing:
+                (unit / "Masters/first.out").write_text("different baseline\n")
+            seed = write_hook(root, home, "seed-hook-files", """mkdir -p "$2/run/00000001" "$2/run/00000002"
+printf 'profile\\n' > "$2/run/flow.data"
+printf 'reference\\n' > "$2/run/00000001/reference.out"
+printf 'scratch\\n' > "$2/run/00000002/stale"
+printf 'core evidence\\n' > "$2/run/core"
+printf 'assembly\\n' > "$2/all.s"
+printf 'listing\\n' > "$2/all.list"
+printf 'object\\n' > "$2/cleanup-probe.o"
+printf 'module\\n' > "$2/cleanup-probe.mod"
+""")
+            (unit / "tmconfig").write_text(
+                option("PRE_RUN_HOOKS", seed) + option("POST_RUN_HOOKS", OBJECTS, GZIP, FLOW)
+            )
+            work, log = run_driver(root, home, REGRESSION, "campaign", overrides={
+                "DTM_USE_REAL_WORKDIR": "false" if separate else "true",
+                "REAL_HARDWARE_REMOVE_DOTOS": "TRUE",
+                "CTI_SAVE_MODS": "false",
+                "CLEAN": "FALSE",
+            })
+            saved = work / REGRESSION
+            assert verdict(work, REGRESSION, "first") == ("SuccessExec" if passing else "DiffPgmOut"), log
+            assert (saved / "run/core").read_bytes() == b"core evidence\n"
+            assert (saved / "run/00000001/reference.out").read_bytes() == b"reference\n"
+            if passing:
+                assert not (saved / "cleanup-probe.o").exists() and not (saved / "cleanup-probe.mod").exists()
+                assert not (saved / "all.s").exists() and not (saved / "all.list").exists()
+                assert gzip.decompress((saved / "all.s.gz").read_bytes()) == b"assembly\n"
+                assert gzip.decompress((saved / "all.list.gz").read_bytes()) == b"listing\n"
+                assert (saved / "run/00000001/flow.data").read_bytes() == b"profile\n"
+                assert not (saved / "run/00000002").exists()
+            else:
+                for name, content in (("all.s", b"assembly\n"), ("all.list", b"listing\n"),
+                                      ("cleanup-probe.o", b"object\n"), ("cleanup-probe.mod", b"module\n"),
+                                      ("run/flow.data", b"profile\n"), ("run/00000002/stale", b"scratch\n")):
+                    assert (saved / name).read_bytes() == content
+                assert not list(saved.glob("all.*.gz"))
+                assert (saved / "first.env").is_file() and (saved / "first.out").is_file()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mount-case", type=Path, help="fixture root with a writable bind at campaign work/Perf/case/run/mounted evidence")
+    parser.add_argument("--classic-home", type=Path, help="configured Classic installation for the campaign checks")
     args = parser.parse_args()
     checks = (failed_or_unknown, scheduler_cancellation, saved_enumeration, flow, objects, compression, boundary)
     with TemporaryDirectory(prefix="opencti-workspace-hooks-", dir="/tmp") as work:
         for check in checks:
             check(Path(work) / check.__name__)
+        if args.classic_home:
+            configured_post_run_hooks(Path(work) / "configured", args.classic_home)
     observed = {"platform": f"{os.uname().sysname}/{os.uname().machine}",
                 "checks": [check.__name__ for check in checks]}
+    if args.classic_home:
+        observed["configured_python_post_run_hooks"] = True
     if args.mount_case:
         observed["nested_writable_mount_same_device"] = nested_mount(args.mount_case)
         observed["nested_writable_mount_preserved"] = True

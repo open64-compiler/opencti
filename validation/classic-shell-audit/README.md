@@ -45,7 +45,39 @@ The [ARM64 results](remote-recipes-arm64.json) cover literal arguments, parallel
 
 ## Classic workspace hooks
 
-Run `python3 -B validation/classic-shell-audit/workspace_hooks.py` on macOS or in the offline Linux ARM64 fixture. The checks invoke each original `.sh` entry point through the Classic shell argument contract. Fixtures check file contents and permissions after failed, canceled, mixed, missing, and partially reported results, and exercise successful profile moves, object cleanup, and lossless gzip output.
+Run `python3 -B validation/classic-shell-audit/workspace_hooks.py` on macOS or in the offline Linux ARM64 fixture. The checks invoke each executable Python hook with the Classic unit, workspace and report arguments. Fixtures check file contents and permissions after failed, canceled, mixed, missing, and partially reported results, and exercise successful profile moves, object cleanup, and lossless gzip output.
+
+Use the [Classic campaign collection container setup](#classic-campaign-collection)
+to exercise the real meta-driver. Replace its four individual driver module mounts
+with the current driver library and utility directories, and mount the current
+launcher and support files as shown below.
+
+```bash
+root="$(pwd -P)"
+docker run --rm --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,mode=1777 --user nobody \
+  --mount "type=bind,source=$root,target=/src,readonly" \
+  --mount "type=bind,source=$root/Scripts/drivers/lib,target=/opt/cti/Scripts/drivers/lib,readonly" \
+  --mount "type=bind,source=$root/Scripts/utils,target=/opt/cti/Scripts/utils,readonly" \
+  --mount "type=bind,source=$root/Scripts/saveOpt2Env,target=/opt/cti/Scripts/saveOpt2Env,readonly" \
+  --mount "type=bind,source=$root/Scripts/tmUtilities.pl,target=/opt/cti/Scripts/tmUtilities.pl,readonly" \
+  --mount "type=bind,source=$root/Scripts/limit,target=/opt/cti/Scripts/limit,readonly" \
+  --mount "type=bind,source=$root/Scripts/limit.pl,target=/opt/cti/Scripts/limit.pl,readonly" \
+  --mount "type=bind,source=$root/bin/TM.pl,target=/opt/cti/bin/TM.pl,readonly" \
+  --mount "type=bind,source=$root/bin/genTestLog,target=/opt/cti/bin/genTestLog,readonly" \
+  --mount "type=bind,source=$root/bin/filepp,target=/opt/cti/bin/filepp,readonly" \
+  --mount "type=bind,source=$root/Scripts/generateUnitList.pm,target=/opt/cti/Scripts/generateUnitList.pm,readonly" \
+  --entrypoint /usr/bin/python3 opencti:phase0-legacy-ft01-ft03 \
+  -W error -B /src/validation/classic-shell-audit/workspace_hooks.py --classic-home /opt/cti
+```
+
+The fixture selects the three Python names in `POST_RUN_HOOKS` for passing
+and failing campaigns with shared and worker-scratch directories. All seven
+direct fixture groups also passed with the three [archived shell wrappers
+and their shared Python implementation](https://github.com/open64-compiler/opencti/tree/455f6378ef5de366b63ef2395581435071804d87/Scripts/utils)
+mounted separately in the offline ARM64 container. Successful cleanup and
+compression produced identical workspace content and permissions when run on
+separate copies with fixed input timestamps.
 
 The scheduler fixtures put `dtm_cancel.<id>` alongside passing results, both in a shared campaign and with results in worker scratch. They verify that the hooks preserve the unit when the saved campaign enumerates an unreported test, including when a shorter enumeration is present in worker scratch. A complete result in a split workspace still runs the hooks.
 

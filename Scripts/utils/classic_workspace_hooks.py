@@ -288,13 +288,13 @@ def compress(parent, scope):
                 os.unlink(temporary, dir_fd=parent)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("flow", "objects", "compress"))
     parser.add_argument("unit", type=Path)
     parser.add_argument("workdir")
     parser.add_argument("output", nargs="?")  # Classic supplies a hook log path; these hooks use stdout/stderr.
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.workdir:
         parser.error("Expected a unit workspace directory")
     workdir = Path(args.workdir)
