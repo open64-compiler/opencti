@@ -17,7 +17,7 @@
     "fresh_file_preserved": true,
     "old_directories_with_spaces_and_newlines_removed": true,
     "socket_preserved": true,
-    "python_and_historical_entry_points_match": true
+    "python_and_symlink_entry_points_match": true
   },
   "clearcase_launch": {
     "same_view_preserves_arguments_environment_and_exit_status": true,

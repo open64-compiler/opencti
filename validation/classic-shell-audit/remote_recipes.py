@@ -15,7 +15,6 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 RSH = ROOT / "dtm/bin/rsh.py"
-RSH_COMPAT = ROOT / "dtm/bin/rsh.sh"
 GENERATOR = ROOT / "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh"
 TOOLS = ROOT / "cti_groups/Perf/bin/run_utils"
 
@@ -178,12 +177,12 @@ def verify_wrapper(root):
     executable(program, 'for arg do printf "%s\\000" "$arg"; done\nexit 7\n')
     args = ["two words", "", "a 'quote'", "*", "two\nlines\n", '$(printf changed)', "x;y"]
     alias = root / "site SSH wrapper"
-    alias.symlink_to(RSH_COMPAT)
-    for launcher, environment in ((RSH, env), (RSH_COMPAT, {**env, "CTI_SSH": ""}), (alias, env)):
-        result = run([launcher, "mock-worker", program, *args], local, environment)
+    alias.symlink_to(RSH)
+    for launcher, environment in (([RSH], env), ([sys.executable, RSH], {**env, "CTI_SSH": ""}), ([alias], env)):
+        result = run([*launcher, "mock-worker", program, *args], local, environment)
         assert (result.returncode, result.stdout, result.stderr) == (7, "\0".join([*args, ""]), ""), result
         for invalid in (["-invalid", program], ["mock-worker"], ["mock worker", program], ["mock-worker", ""]):
-            result = run([launcher, *invalid], local, environment)
+            result = run([*launcher, *invalid], local, environment)
             assert result.returncode == 2, result
     missing = run([RSH, "mock-worker", program], local, {**env, "CTI_SSH": str(root / "missing ssh")})
     assert missing.returncode == 127, missing
@@ -194,9 +193,9 @@ def verify_wrapper(root):
     fallback.mkdir()
     executable(fallback / client.name, "exit 99\n")
     search = os.pathsep.join((str(client.parent), str(fallback), env["PATH"]))
-    for launcher in (RSH, RSH_COMPAT):
+    for launcher in ([RSH], [alias]):
         for configured in (str(client), client.name):
-            result = run([launcher, "mock-worker", program, *args], local,
+            result = run([*launcher, "mock-worker", program, *args], local,
                          {**env, "PATH": search, "CTI_SSH": configured})
             assert (result.returncode, result.stdout, result.stderr) == (7, "\0".join([*args, ""]), ""), result
     assert len((root / "events.jsonl").read_text().splitlines()) == 7
@@ -335,7 +334,7 @@ def main():
         for name, (status, remaining) in cases.items():
             verify_recipe(root / name, name, status, remaining)
     print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
-                      "ssh_argument_round_trip": True, "python_and_historical_entry_points_match": True,
+                      "ssh_argument_round_trip": True, "python_and_symlink_entry_points_match": True,
                       "executable_text_ssh_client_preserved": True,
                       "scenarios": list(cases)}, indent=2))
     return 0

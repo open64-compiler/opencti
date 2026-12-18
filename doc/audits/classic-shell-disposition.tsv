@@ -73,7 +73,6 @@ Scripts/utils/runGdbSimWrapper.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/spec2004/spec2004_workdir_setup_hook.sh	site-confirmation	profiling-and-application
 Scripts/utils/writeErrFile.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/zinRegression15158.sh	retain-caller	bundled-campaigns
-bin/CTItmpclean.sh	site-confirmation	host-operators
 bin/inview.sh	retain-caller	classic-execution
 cti_groups/Applications/gsl-1.14/Src/autogen.sh	retain-caller	bundled-campaigns
 cti_groups/Applications/gsl-1.14/Src/ltmain.sh	retain-caller	bundled-campaigns
@@ -82,7 +81,6 @@ cti_groups/Applications/gsl-1.14/Src/test_gsl_histogram.sh	retain-caller	bundled
 cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh	retain-caller	bundled-campaigns
 dtm/bin/inview.sh	retain-caller	classic-execution
 dtm/bin/osarch_exec.sh	retain-caller	classic-execution
-dtm/bin/rsh.sh	site-confirmation	host-operators
 validation/h20-pilot/run-cti-test.sh	retain-entry	released-entry
 validation/phase0/adoption-fixtures/script/collect.sh	retain-fixture	validation-and-replay
 validation/phase0/adoption-fixtures/script/invoke.sh	retain-fixture	validation-and-replay

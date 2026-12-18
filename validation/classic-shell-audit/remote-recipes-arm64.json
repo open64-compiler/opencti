@@ -1,7 +1,7 @@
 {
   "platform": "Linux/aarch64",
   "ssh_argument_round_trip": true,
-  "python_and_historical_entry_points_match": true,
+  "python_and_symlink_entry_points_match": true,
   "executable_text_ssh_client_preserved": true,
   "scenarios": [
     "success",
