@@ -3,6 +3,11 @@
 """Classic Java dTM pool and queue administration."""
 
 import argparse
+import base64
+import hmac
+import os
+import secrets
+import time
 from pathlib import Path
 import pwd
 import re
@@ -26,7 +31,7 @@ def options(argv):
     for name in ("start", "stop", "verify", "status", "dynamic", "perfstatus"):
         commands.add_argument("-" + name, "--" + name, action="store_true")
     for name in ("cancel", "inactivate", "disable", "enable", "resched", "debug", "addmachine",
-                 "rmmachine", "perfcancel", "pool_status", *SIMPLE):
+                 "rmmachine", "detachmachine", "perfcancel", "pool_status", *SIMPLE):
         commands.add_argument("-" + name, "--" + name)
     commands.add_argument("-machine_status", "-ms", "--machine-status")
     for name in ("pool", "sameas", "frompool", "info", "user"):
@@ -88,6 +93,22 @@ def main(argv):
         def send(command, *values, **options):
             return exchange(endpoint, command, *values, **options)
 
+        def mutate(command, *values):
+            key = Path(os.environ["DTM_ADMIN_KEY_FILE"]).read_bytes()
+            if len(key) < 32:
+                raise ValueError("A Classic signing key requires at least 32 bytes")
+            fields = [command, *values, str(int(time.time())), secrets.token_hex(16)]
+            signature = hmac.digest(key, "%".join(fields).encode(), "sha256")
+            reply = send(*fields, base64.b64encode(signature).decode())
+            expected = {"ENABLE": "ENABLED", "DISABLE": "DISABLED"}.get(command, "PASS")
+            if reply.partition("%")[0] != expected:
+                raise ValueError(reply or "No acknowledgement")
+            return reply
+
+        if args.pool and not (args.addmachine or args.detachmachine):
+            raise ValueError("For one membership use -detachmachine HOST -pool POOL. -rmmachine is global.")
+        if args.detachmachine and not args.pool:
+            raise ValueError("-detachmachine requires -pool")
         if args.verify:
             return subprocess.run([*config.java(), "dTMConfig", str(config.path)]).returncode
         if args.start:
@@ -123,13 +144,32 @@ def main(argv):
                       or f"Task {group}:{tasks[0]} is inactivated.")
             else:
                 print(send("RESCHED", group, tasks[0]))
-        elif args.enable or args.disable:
+        elif args.enable or args.disable or args.addmachine or args.rmmachine or args.detachmachine:
             if args.disable and not args.info:
                 raise ValueError("-info is required when disabling a host.")
-            for name in (args.enable or args.disable).split(","):
-                host = machine_name(name)
-                print(send("ENABLE", host, username) if args.enable else
-                      send("DISABLE", host, args.user or username, clean_info(args.info)))
+            names = args.enable or args.disable or args.addmachine or args.rmmachine or args.detachmachine
+            failed = False
+            for item in names.split(","):
+                try:
+                    if args.addmachine:
+                        reply = mutate("ADDMACHINE", username, args.pool or "Default",
+                                       descriptor(config, item, args.sameas, args.frompool))
+                    else:
+                        host = machine_name(item)
+                        if args.disable:
+                            info = f"{args.user} {args.info}" if args.user else args.info
+                            reply = mutate("DISABLE", host, username, clean_info(info))
+                        elif args.enable:
+                            reply = mutate("ENABLE", host, username)
+                        elif args.detachmachine:
+                            reply = mutate("DETACHMACHINE", username, host, args.pool)
+                        else:
+                            reply = mutate("REMOVEMACHINE", username, host)
+                    print(item.partition(":")[0], reply)
+                except (ValueError, OSError) as error:
+                    print(item.partition(":")[0], "failed", error)
+                    failed = True
+            return int(failed)
         elif args.pool_status:
             for pool in args.pool_status.split(","):
                 reply = send("DUMPPOOLSTATE", pool)
@@ -152,11 +192,6 @@ def main(argv):
                 fields = item.split(":")
                 if len(fields) >= 9:
                     print(" ".join(fields[:9]), "/".join(fields[9:]))
-        elif args.addmachine:
-            machines = (descriptor(config, item, args.sameas, args.frompool) for item in args.addmachine.split(","))
-            print(send("ADDMACHINE", username, args.pool or "Default", *machines))
-        elif args.rmmachine:
-            print(send("REMOVEMACHINE", username, *map(machine_name, args.rmmachine.split(","))))
         elif args.perfstatus:
             print(send("PERFSTATUS", "idlePerfScheduler"))
         elif args.perfcancel:
@@ -169,7 +204,7 @@ def main(argv):
         else:
             for name, command in SIMPLE.items():
                 if value := getattr(args, name):
-                    print(send(command, value))
+                    print(mutate(command, username, value))
                     break
             else:
                 parser.error("specify a Classic dTM command")

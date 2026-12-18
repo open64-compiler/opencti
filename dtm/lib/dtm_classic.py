@@ -53,6 +53,8 @@ def task_identity(value):
 
 def classic_environment():
     env = dict(os.environ)
+    if not GLOBAL_FILE.exists():
+        return env
     for line in GLOBAL_FILE.read_text(encoding="utf-8").splitlines():
         if not line or line.lstrip().startswith("#"):
             continue

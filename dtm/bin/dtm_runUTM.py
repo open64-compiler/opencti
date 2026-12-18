@@ -11,6 +11,7 @@ import signal
 import socket
 import subprocess
 import sys
+from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
@@ -33,44 +34,101 @@ def restore(path):
     return env
 
 
+HOME = Path(__file__).resolve().parents[2]
+
+
+def open_log(work, task):
+    # A Java retry must never truncate a previous task log or follow a link.
+    for n in range(1000):
+        name = f"runUTM.out.{task}" + (f".retry-{n}" if n else "")
+        try:
+            return (work / name).open("x", encoding="utf-8")
+        except FileExistsError:
+            continue
+    raise ValueError("Too many saved dispatch logs")
+
+
+def site_worker(work, group, task, unit, stop, log):
+    """Run a trusted site's saved TMEnv. Never reinterpret its values as shell commands."""
+    env = restore(work / "TMEnv")
+    if env.get("TEST_WORK_DIR") != os.fspath(work):
+        raise ValueError("TEST_WORK_DIR differs from the scheduled work directory.")
+    env.update(SHELL="/bin/sh", DTM_GROUP_ID=group, DTM_TASK_ID=task)
+    drivers = Path(env["CTI_HOME"]) / "Scripts/drivers"
+    packaged = (HOME / "cti/release-tests.json").is_file()
+    # Old TM.pl jobs predate the driver field. Preserve their configured driver
+    # in a full Classic installation only. Never fall back on a Python error.
+    classic = not packaged and (drivers / "meta-driver.pl").is_file()
+    mode = env.get("DTM_WORKER_DRIVER", "classic" if classic else "python")
+    if mode == "python":
+        command = [sys.executable, "-B", str(drivers / "meta-driver.py")]
+    elif mode == "classic" and classic:
+        command = [str(drivers / "meta-driver.pl")]
+    else:
+        raise ValueError("Unavailable dTM worker driver")
+    marker = work / "TMmsgs" / f"dtm_cancel.{task}"
+    if stop.is_set() or os.path.lexists(marker):
+        return 5
+    child = subprocess.Popen([*command, "-unit", unit, "-uid", task], env=env,
+                             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    while child.poll() is None:
+        if stop.wait(0.1) or os.path.lexists(marker):
+            # Terminate the whole unit, including a driver still running hooks.
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
+            return 5
+    if stop.is_set() or os.path.lexists(marker):
+        return 5
+    # Verdicts (including a diagnosed unit failure) are carried by TMmsgs.
+    if mode == "classic":
+        return 0
+    if child.returncode == 5:
+        return 5
+    return 0 if child.returncode in (0, 17) else 3
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-id", required=True)
     parser.add_argument("-w", type=Path, required=True)
+    parser.add_argument("--unit-pipes", type=int, nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    os.umask(0o002)
     print(f"PID {os.getpid()}", flush=True)
-    child = None
-
-    def interrupt(number, frame):
-        if child is not None:
-            try:
-                os.killpg(child.pid, number)
-            except ProcessLookupError:
-                pass
-        print(f"Received {signal.Signals(number).name}: {args.id}\n%%RTN%% 5", flush=True)
-        raise SystemExit(5)
-
+    stop = Event()
     for name in ("SIGINT", "SIGQUIT", "SIGABRT", "SIGTERM"):
-        signal.signal(getattr(signal, name), interrupt)
+        signal.signal(getattr(signal, name), lambda *_: stop.set())
     try:
         group, task, unit = task_identity(args.id)
-        env = restore(args.w / "TMEnv")
-        if env.get("TEST_WORK_DIR") != os.fspath(args.w):
-            raise ValueError("TEST_WORK_DIR differs from the scheduled work directory.")
-        env.update(SHELL="/bin/sh", DTM_GROUP_ID=group, DTM_TASK_ID=task)
-        driver = Path(env["CTI_HOME"]) / "Scripts/drivers/meta-driver.pl"
-        with (args.w / f"runUTM.out.{task}").open("wb") as log:
-            child = subprocess.Popen([str(driver), "-unit", unit, "-uid", task], env=env,
-                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            child.wait()
-    except (OSError, ValueError, KeyError) as error:
-        print(f"Command failed on {socket.gethostname()}: {error}\n%%RTN%% 3", flush=True)
-        return 3
-    # Java's return marker acknowledges the dispatch. The Classic driver
-    # records its test status in TMmsgs and publishes the separate output log.
-    print("%%RTN%% 0", flush=True)
-    return 0
+        if not args.w.is_absolute() or args.w.is_symlink():
+            raise ValueError("Expected an absolute campaign directory")
+        native = os.path.lexists(args.w / "dtm-group.json")
+        os.umask(0o077 if native else 0o002)
+        if native:
+            sys.path.insert(0, str(HOME))
+            from cti.dtm_worker import run_assignment
+            worker = run_assignment
+        else:
+            worker = site_worker
+        with open_log(args.w, task) as log:
+            if args.unit_pipes:
+                if not native or min(args.unit_pipes) < 3:
+                    raise ValueError("Private worker pipes require a staged native assignment")
+                code = worker(args.w, group, task, unit, stop, log, pipes=args.unit_pipes)
+            else:
+                code = worker(args.w, group, task, unit, stop, log)
+    except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
+        print(f"Command failed on {socket.gethostname()}: {error}", flush=True)
+        code = 3
+    print(f"%%RTN%% {code}", flush=True)
+    return code
 
 
 if __name__ == "__main__":

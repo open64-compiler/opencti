@@ -80,9 +80,13 @@ class TestMachineMonitor extends Thread
                    long curTime = new Date().getTime();
                    if (curTime - mach.lastFailTime() > DownTime) 
                     {
-                      mach.enable();
-                      LogWriter.log("After " + DownTime/60000 + " minutes, "
-                                + mach.name() + " ENABLED."); 
+                      synchronized (Pool.class) {
+                         if (!mach.available() && mach.reachMaxErrorCount()) {
+                            mach.enable();
+                            LogWriter.log("After " + DownTime/60000 + " minutes, "
+                                          + mach.name() + " ENABLED.");
+                         }
+                      }
                     }
                 }
             }

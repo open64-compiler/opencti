@@ -1,0 +1,13 @@
+#dtm-pools input{font:inherit;font-size:.92rem;padding:.48rem .62rem;border:1px solid #9eb1c0;border-radius:.33rem;max-width:100%;min-width:0}
+#dtm-pools label{display:grid;gap:.25rem;font-size:.88rem;font-weight:600}
+#dtm-pools .primary{color:white;background:#175e62;border-color:#175e62}
+#dtm-pools .primary:hover{background:#13464a}
+#dtm-pools .primary:disabled{background:#587078}
+#dtm-pools .ready{color:var(--teal);font-weight:650}
+#dtm-pools .error{padding:.75rem;color:#812937;background:#fff2ed}
+#dtm-pools .wide{flex:1 1 18rem;min-width:0}
+#dtm-pools small{display:block;color:var(--muted)}
+#dtm-pools .status{display:flex;justify-content:space-between;gap:.75rem;align-items:center;flex-wrap:wrap}
+#dtm-pools details{padding:1rem}
+#dtm-pools summary{cursor:pointer;font-weight:650}
+#dtm-pools li{overflow-wrap:anywhere}

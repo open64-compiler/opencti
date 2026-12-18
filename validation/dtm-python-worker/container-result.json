@@ -1,0 +1,154 @@
+{
+  "scheduler": "sha256:966f29a88ceb10dfcd9d2f4141ec9c74c2a748c98b6dda50a8283638204f803b",
+  "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+  "machines": {
+    "a": "d6fc07acfbd1bafc6d317ff8a03ae26657eba6b2979d9c3cc1fec8a2b4cb3823",
+    "b": "b12cfaff61a9f38587358571be6291f6f959282e5d16ddec0eb64ff3313eac22"
+  },
+  "runtime": "package",
+  "browser_checked": true,
+  "isolation": {
+    "pids": [
+      34496,
+      34547
+    ],
+    "network": "none",
+    "readonly_root": true,
+    "host_mounts": 0
+  },
+  "cancellation": {
+    "running": "070f2616f96c4b582e75d63aa20e4b179439456e1c3665f32b27226fd26ff06c",
+    "phase": "run",
+    "dispatch": 5,
+    "retained": "Cancelled",
+    "queued_never_started": true
+  },
+  "cases": [
+    {
+      "host": "a",
+      "started_ns": 1797587689304690555,
+      "ended_ns": 1797587696383292169,
+      "attempt": "4da349334f2e788b6f1d9a7d6e7ae21b330d93ad62b93e204cbbfdbdb97fda89",
+      "evidence": {
+        "sha256": "5a113e88a33ece215e5a154934043b86990314e2b20455142347b7267f441102",
+        "size": 102400
+      },
+      "unit": "Regression/First",
+      "verdict": "SuccessExec"
+    },
+    {
+      "host": "b",
+      "started_ns": 1797587689330948846,
+      "ended_ns": 1797587691387936958,
+      "attempt": "f312f6641c5cb75f7f70197abe22a00042a012ecbd950952638d31117a0ba015",
+      "evidence": {
+        "sha256": "80a7e8dea300301a58e12f878e2154331d872bf0cf6c5e790e26fcc7420bc4b3",
+        "size": 102400
+      },
+      "unit": "Regression/Second",
+      "verdict": "DiffPgmOut"
+    }
+  ],
+  "overlap_ms": 2056,
+  "replay": {
+    "compile": 0,
+    "run": 0,
+    "compare": 1,
+    "original_workers_removed": true
+  },
+  "integrity": {
+    "corrupt_receipt_rejected": true,
+    "corrupt_archive_rejected": true,
+    "duplicate_import_unchanged": true
+  },
+  "campaigns": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "details": [
+      {
+        "packet": "lno-inputs.tar",
+        "plan": "80e765f54c0eb6695c1c64b38d43aaa7bf06e8f41b29a660a25d86461d81a708",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "3cda0e7977bb9a558346eaa03fd8fd357a334ea0e83023f5043a46fe3da8a741",
+            "cases": 2,
+            "transfer": "9df6ab673fb209493df1160e5da736791753455caf712509eecf4acfd80dea43"
+          }
+        ]
+      },
+      {
+        "packet": "regression-fe-c-compile-gcc-inputs.tar",
+        "plan": "0914d749e1eb1abbcddb4c5fbb40ddaf87881365d01620871f302a04b6333d28",
+        "assignments": [
+          {
+            "machine": "b",
+            "container": "fdfcac8fe56f3bedd8959ca64e1ca38f954f24ef52629f4cc3f330d41935fc53",
+            "cases": 2,
+            "transfer": "929507938cf37b489daefde063bca42c3d7a35499c34797aa11844e6969567c6"
+          }
+        ]
+      },
+      {
+        "packet": "regression-lno-case1-gcc-inputs.tar",
+        "plan": "e055c510812869d84f0a9244fa9d3d611c60e88d07be4e64b9fd8ea1b5691b5d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "7d12f4ccade523c3590289c921f3b23348500439baed05998625a1be4703f1e0",
+            "cases": 1,
+            "transfer": "642225427ed52715b78e3386b378b1ee8baff3e73927772fa0f137d1c0b144c7"
+          }
+        ]
+      },
+      {
+        "packet": "regression-sync-remaining-gcc-inputs.tar",
+        "plan": "3240ec31d21827d5b7dd6526b97b84c56c7ea9410ac55c329f12add609b8b3c2",
+        "assignments": [
+          {
+            "machine": "b",
+            "container": "4c37c81fe74912b0e2499354036954e65fed694b29400f064846b8fb4ee07ddd",
+            "cases": 71,
+            "transfer": "b362dc10c9004f0698a854d3f07bfbd5a6f8d465dc101a76a50b537f19a5d5aa"
+          }
+        ]
+      },
+      {
+        "packet": "regression-wopt-compile-gcc-inputs.tar",
+        "plan": "1d25e54a18b8b6dd2fd306010228f036e29f727b48a2124850740e97e226473d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "97039a08319d3f308e39e25a354d7ec854053225f41c4345b0aac5f863d3b465",
+            "cases": 1,
+            "transfer": "04032bb2c75648d75ac9d9e4130a8ca7c0f0d733860f57c34262b9d3bce3a4df"
+          }
+        ]
+      },
+      {
+        "packet": "sync-add-fetch-inputs.tar",
+        "plan": "02128e565759d407aaf62ead4cbc723fec6413d4c8497212309e1466e65c7c8d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "26ca4b48a00fc9ee97e17caac2a551b22c9b5bb3666ce5d3cbdcdfe6a5c8f764",
+            "cases": 5,
+            "transfer": "10c099eb06a728f09ab23d85fe964d522cc3696e17e201909f081ad900d8b0c3"
+          }
+        ]
+      },
+      {
+        "packet": "sync-fetch-add-inputs.tar",
+        "plan": "1e2dfd81ef545139a768b171b06a594121f25e0446a621180db3e83161786113",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "0fc64a7855df58ff0b44c2510096235076aace07fdd8d735aabc431907a5be2a",
+            "cases": 5,
+            "transfer": "dfbb404f2fd9ea73a41301f6a131b84695fc73a9396017d387296a25d5e90cd7"
+          }
+        ]
+      }
+    ]
+  }
+}

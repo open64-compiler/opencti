@@ -1,0 +1,103 @@
+"""Single-unit endpoint executed in the compiler container. Standard library only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+ROOT = Path("/tmp/opencti")
+INPUT = ROOT / "input"
+CANCEL = Path("/tmp/dtm-cancel")
+
+
+def emit(kind, data=b"", **fields):
+    header = dict(kind=kind, size=len(data), digest=hashlib.sha256(data).hexdigest(), **fields)
+    sys.stdout.buffer.write(json.dumps(header).encode() + b"\n" + data)
+    sys.stdout.buffer.flush()
+
+
+def receive():
+    header = json.loads(sys.stdin.buffer.readline(65536))
+    size = header["size"]
+    if not 0 <= size <= 8 * 1024 * 1024:
+        raise ValueError("Invalid transfer size")
+    data = sys.stdin.buffer.read(size)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != header["digest"]:
+        raise ValueError("Corrupt input")
+    return header, data
+
+
+def serve():
+    # The controller supplies its installed phase implementation as a fixed
+    # interpreter argument. No job-supplied Python module is imported.
+    import importlib.util
+    path = Path("/tmp/phase_worker.py")
+    path.write_text(sys.argv[1])
+    spec = importlib.util.spec_from_file_location("phase_worker", path)
+    phase = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(phase)
+    phase.IN, phase.OUT = ROOT / "recipe", ROOT / "return"
+    host = socket.gethostname()
+    if platform.machine() != "aarch64" or not all(shutil.which(tool) for tool in ("tar", "cmp", "diff", "bash")):
+        raise ValueError("Missing native worker prerequisites")
+    emit("ready", host=host, pid=os.getpid(), arch=platform.machine())
+    init, packet = receive()
+    if init["kind"] != "unit" or init["host"] != host:
+        raise ValueError("Wrong worker")
+    unit = init["identity"].split(":", 2)[2]
+    binding = init["binding"]
+    emit("accepted", binding=binding, packet=init["digest"], host=host, identity=init["identity"])
+    # Re-materialize the pinned input for every case. No mutable case
+    # workspace is reused by the next case or by a subsequent assignment.
+    original = phase.publish_progress
+
+    def progress(digest, events, name, state):
+        original(digest, events, name, state)
+        emit("progress", (phase.OUT / "progress.json").read_bytes(),
+             binding=binding, case=case, at=time.time_ns())
+
+    phase.publish_progress = progress
+    while True:
+        message, data = receive()
+        if message["binding"] != binding:
+            raise ValueError("Wrong allocation")
+        if message["kind"] == "end":
+            emit("finished", binding=binding)
+            return
+        recipe = json.loads(data)
+        case = message["case"]
+        if message["kind"] != "case" or recipe["unit"] != unit:
+            raise ValueError("Wrong unit")
+        signal.alarm(message["timeout"])
+        if ROOT.exists():
+            shutil.rmtree(ROOT)
+        INPUT.mkdir(parents=True)
+        phase.IN.mkdir()
+        phase.OUT.mkdir()
+        (phase.IN / "recipe.json").write_bytes(data)
+        subprocess.run(["/usr/bin/tar", "--no-same-owner", "-xf", "-", "-C", INPUT],
+                       input=packet, stdout=subprocess.DEVNULL, check=True)
+        started = time.time_ns()
+        phase.main(cancellation=CANCEL.exists, live_progress=True)
+        ended = time.time_ns()
+        for item in sorted(phase.OUT.iterdir()):
+            if item.name in {"trace.json", "result.json", "evidence.tar"} or item.suffix in {".stdout", ".stderr"}:
+                if item.is_symlink() or not item.is_file() or item.stat().st_nlink != 1:
+                    raise ValueError("Invalid return file")
+                with item.open("rb") as stream:
+                    if item.suffix in {".stdout", ".stderr"}:
+                        stream.seek(max(0, item.stat().st_size - phase.STREAM_LIMIT))
+                    emit("file", stream.read(), binding=binding, case=case, name=item.name)
+        emit("returned", binding=binding, case=case, recipe=message["digest"],
+             started_ns=started, ended_ns=ended, host=host)
+        signal.alarm(0)
+
+
+if __name__ == "__main__":
+    serve()

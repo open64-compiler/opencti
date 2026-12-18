@@ -48,6 +48,66 @@ docker run --rm --name opencti-dtm --platform linux/arm64 --network none --read-
 <p>Open **Results** to inspect case artifacts. Use **Open debugging session** on a replayable failure. The new Docker workspace uses the captured source, scripts, environment, baseline, and pinned compiler image. Replay uses the local debugging session and remains available after the scheduler stops.</p>
 <p>The <a href="execution-providers.html">execution-provider API</a> exposes capabilities, checks, submission, status, cancellation, and results under <code>/v1/execution-providers/java-dtm</code>. Submissions are durable in the laptop results store. Reconnecting the dashboard to the same spool resumes observation. If the Java process is replaced before it confirms a job, that ticket is marked **Connection unknown**. Review its saved state before submitting another run. Java’s in-memory queue cannot be recovered from the spool. Keep the spool for diagnosis and keep retained results in their existing store.</p>
 <p>The <a href="dtm-native-pilot.html">fixed-fixture dTM pilot</a> remains available for testing the Java scheduler in isolation. This provider is for qualified local ARM64 regressions. Site dTM pools, SSH workers, Slurm allocations, and B02 follow their own deployment and verification procedures.</p>
+<h2 id="administer-a-managed-local-pool">Administer a managed local pool</h2>
+<p>Use this opt-in deployment for per-unit Java placement on one local Linux ARM64 Docker engine. Each enabled, granted slot gets a running Python worker in its own container. A separate Docker container runs the Java scheduler. The controller checks the hostname and inspects the container ID before dispatch. Each worker runs one unit, including all of its cases, then exits. The controller provisions a replacement while the grant is active. Resource limits that differ from the prepared worker&#x27;s limits require a fresh container before launch.</p>
+<pre><code>React pool page or TM.py → authenticated Python API on the Mac
+                                ↕ inventory, grants, groups and cancellation
+                      Docker scheduler running Java
+                   TaskScheduler → TaskAssignment → UnitTask
+                                ↓ machine per unit
+                   Python controller and dtm_runUTM.py
+                        ↙ packet and recipes ↘
+             Docker worker A              Docker worker B
+              Python + GCC                 Python + GCC
+            compile, run, compare        compile, run, compare
+                        ↘ phase evidence ↙
+               Python verifier → local results store → Run matrix
+                                      ↓ captured failure
+                           Fresh private Docker replay</code></pre>
+<p>The scheduler and workers have networking disabled. Each worker has a read-only root and private temporary storage. The controller sends a pinned input packet and case recipes over private pipes. Workers return progress, streams, traces and archives through those pipes. They have no bind mounts, store access, pool credentials or Docker socket. The local engine is shared. Physical host load balancing, SSH, performance locks and remote GPUs remain outside this mode. The existing local provider and Classic server retain their own configurations.</p>
+<p>Build the scheduler image above from updated sources. Prepare a fresh directory outside the checkout and the results store. The following example defines two one-slot workers, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.</p>
+<pre><code>umask 077
+export POOL_ROOT=$(mktemp -d)
+export SCHEDULER_IMAGE=$(docker image inspect --format &#x27;{{.Id}}&#x27; opencti:dtm-scheduler)
+export QUALIFIED_GCC_IMAGE
+cat &gt; &quot;$POOL_ROOT/site.xml&quot; &lt;&lt;&#x27;XML&#x27;
+&lt;dTM&gt;
+  &lt;machine&gt;&lt;host&gt;builder-a&lt;/host&gt;&lt;os&gt;Linux&lt;/os&gt;&lt;arch&gt;aarch64&lt;/arch&gt;&lt;cpus&gt;1&lt;/cpus&gt;&lt;service&gt;native&lt;/service&gt;&lt;/machine&gt;
+  &lt;machine&gt;&lt;host&gt;builder-b&lt;/host&gt;&lt;os&gt;Linux&lt;/os&gt;&lt;arch&gt;aarch64&lt;/arch&gt;&lt;cpus&gt;1&lt;/cpus&gt;&lt;service&gt;native&lt;/service&gt;&lt;/machine&gt;
+  &lt;pool&gt;&lt;name&gt;Default&lt;/name&gt;&lt;host&gt;builder-a&lt;/host&gt;&lt;host&gt;builder-b&lt;/host&gt;&lt;/pool&gt;
+&lt;/dTM&gt;
+XML
+python3 - &lt;&lt;&#x27;PY&#x27;
+import json, os, pathlib, secrets
+settings = {&quot;scheduler_image&quot;: os.environ[&quot;SCHEDULER_IMAGE&quot;],
+            &quot;worker_image&quot;: os.environ[&quot;QUALIFIED_GCC_IMAGE&quot;],
+            &quot;admin&quot;: {&quot;actor&quot;: &quot;operator&quot;, &quot;token&quot;: secrets.token_urlsafe(32)},
+            &quot;client&quot;: {&quot;actor&quot;: &quot;tester&quot;, &quot;token&quot;: secrets.token_urlsafe(32)}}
+with (pathlib.Path(os.environ[&quot;POOL_ROOT&quot;]) / &quot;config.json&quot;).open(&quot;x&quot;) as stream:
+    json.dump(settings, stream)
+PY
+python3 -B -m cti.serve --state-dir &quot;$CTI_STATE&quot; --port 0 --dtm-pool-root &quot;$POOL_ROOT&quot;</code></pre>
+<p>Retain the pool directory across restarts. Use a private local filesystem, mode 0700 for the directory and 0600 for the credential file. Bind it to one store and worker image. Run one controller per spool. The scheduler container has networking disabled and communicates over private standard streams. Each controller probes its local Docker runtime and pinned image every ten seconds. Java blocks new placements when the probe is unavailable or older than thirty seconds.</p>
+<ol>
+<li>Follow **Run matrix → dTM pools** at the printed loopback address. Use the separate administrator token from the private file. Keep credentials out of URLs and command arguments. Browser writes also require the dashboard origin and intent.</li>
+<li>Choose **Grant slots** for each host, enter one slot and a reason, then **Enable** each machine. A blank expiry gives permanent capacity. Check that the applied revision matches the requested revision and each machine shows a distinct Docker ID. Add a pool and select **Add member** to share a host. The same grant covers all memberships. An extra registration requires an approved, previously removed XML profile.</li>
+<li>Sign out and use the client token. Under **Submit tests** enter a retained regression plan ID, a pool and a stable run key. One compatible group contains one Java task per nonempty unit. A v1 regression-suite packet covers one unit. For several units, use <code>opencti.regression-suite/v2</code> with a common worker, omit the top-level unit and key each case by its full ID such as <code>Regression/First/check.c</code>. The selection and source tree must match. See the <a href="../../validation/dtm-python-worker/managed.py">two-unit fixture</a>.</li>
+<li>Follow per-unit assignments, Docker IDs, tags and result links. The recorded ID stays with each task after its worker exits. **Evidence verified** means the controller checked the transfer manifest and published the child run. Check the verdict separately. The controller records the scheduler and grant generations, task mapping, dispatch log and per-unit receipt. It checks the returned file sizes and SHA-256 hashes in <code>units/N/transfer.json</code>, the child journal, objects, pinned plan, recipes and test identities before committing the child run to the dashboard store. Each child can be collected once. The parent job tracks totals. A failed comparison is a completed dispatch.</li>
+<li>Use **Drain** to stop placements while preserving active work. Expiry, grant reduction and revocation also leave running work intact. Detach changes one membership and refreshes queued selection. For global removal, disable, wait for active work to finish and revoke the grant. Keep Default and all configured user defaults.</li>
+</ol>
+<p>For CLI submission, provide the client token through <code>OPENCTI_DTM_TOKEN</code> and use the same state directory as the dashboard. A fallback can be specified as <code>Primary/Secondary</code>. The CLI returns 0 for success, 1 for completed test failures and 2 for incomplete work or a submission error.</p>
+<pre><code>python3 -B bin/TM.py --state-dir &quot;$CTI_STATE&quot; run --plan &quot;$PLAN_ID&quot; \
+  --provider java-dtm --pool Default --dtm-port &quot;$PORT&quot; --run-key nightly-001</code></pre>
+<h3 id="managed-api-and-recovery">Managed API and recovery</h3>
+<p>Non-browser clients send a bearer credential. All paths below are relative to <code>/v1/dtm/</code>. Mutations use JSON. Every administrative change includes the current integer <code>revision</code>, a unique <code>operation</code> string and a nonempty <code>reason</code>. For example, send <code>{&quot;operation&quot;:&quot;grant-a&quot;,&quot;revision&quot;:0,&quot;reason&quot;:&quot;nightly&quot;,&quot;machine&quot;:&quot;builder-a&quot;,&quot;slots&quot;:1,&quot;expires&quot;:0}</code> to <code>capacity-grants</code>. Repeating the identical request returns its recorded receipt. Reuse with different parameters or a stale revision returns 409. For an uncertain acknowledgement, retry the identical operation.</p>
+<table><thead><tr><th>Method and route</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>GET <code>pools</code>, <code>pools/NAME</code>, <code>machines/HOST</code>, <code>capacity-grants/HOST</code>, <code>allocations</code></td><td>Inspect inventory, grant and visible jobs. The client sees its own jobs.</td></tr>
+<tr><td>POST <code>pools</code>, <code>pools/NAME/delete</code>, <code>pools/NAME/members</code>, <code>pools/NAME/members/remove</code></td><td>Create with <code>pool</code>, delete an unused pool or change one <code>machine</code> membership.</td></tr>
+<tr><td>POST <code>machines</code>, <code>machines/HOST/enable</code>, <code>machines/HOST/drain</code>, <code>machines/HOST/disable</code>, <code>machines/HOST/remove</code></td><td>Register an approved <code>machine</code> or change admission.</td></tr>
+<tr><td>POST <code>capacity-grants</code>, <code>capacity-grants/HOST/renew</code>, <code>capacity-grants/HOST/revoke</code></td><td>Address one grant by host. Use integer slots and Unix expiry seconds on create or renew.</td></tr>
+<tr><td>POST <code>jobs</code>, GET <code>jobs/KEY</code>, POST <code>jobs/KEY/cancel</code></td><td>Submit with <code>plan</code>, <code>pool</code>, <code>run_key</code>, inspect or cancel with an empty JSON object.</td></tr>
+</tbody></table>
+<p>Drain or cancel before stopping the controller. Reopening an unchanged spool restores the approved inventory and completed jobs. A changed site XML blocks startup until reconciled. The Java queue is volatile. An interrupted group is marked unknown and blocks fresh admission to prevent duplicate execution. Preserve the spool, inspect the saved allocations and Docker containers, and reconcile outstanding work before starting a new spool. Never resubmit a job solely because its HTTP connection was lost. A lost worker, missing return marker or conflicting evidence cannot establish a passing result. Automated remote transfer, active handover and recovery of unknown allocations are outside this local deployment.</p>
 <h2 id="inspect-or-prune-retained-results">Inspect or prune retained results</h2>
 <p>Run the commands from the OpenCTI checkout or an installed native package. Set \<code>CTI_STATE\</code> to the results directory used by your dashboard.</p>
 <p>\<code>\</code>\<code>sh python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --limit 20 python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --run-id &quot;$RUN_ID&quot; python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --ticket &quot;$SUBMISSION_ID&quot; \</code>\<code>\</code></p>
@@ -56,5 +116,29 @@ docker run --rm --name opencti-dtm --platform linux/arm64 --network none --read-
 <p>\<code>\</code>\<code>sh python3 dtm/bin/cleanup_by_day.py --state-dir &quot;$CTI_STATE&quot; --days 30 python3 dtm/bin/cleanup_by_day.py --state-dir &quot;$CTI_STATE&quot; --before YYYY-MM-DD --apply PREVIEW_ID \</code>\<code>\</code></p>
 <p>Use the cutoff and preview ID returned by the first command. Add \<code>--keep FILE\</code> to both calls to hold specific 64-character run IDs. The keep file accepts whitespace-separated IDs and \<code>#\</code> comments. Cleanup is scoped to completed Java dTM runs. The store&#x27;s retention rules protect active runs, approved baselines, registered debugging sessions, referenced evidence, and artifacts shared with retained runs. If new results arrive after preview, generate a fresh preview. Retrying a successful apply with the same preview ID reconciles the same cleanup.</p>
 <p>The cleanup command uses the same verified results-store transaction as the dashboard. It updates the journal, the SQLite projection, and the artifact store together. <a href="../../validation/python-operator-tools/README.md">Disposable database checks</a></p>
+<h2 id="exercise-a-python-worker-for-a-single-java-assignment">Exercise a Python worker for a single Java assignment</h2>
+<p>The worker accepts one unit selected by the Java scheduler. The scheduler manages machines and slots. The Python worker owns the unit&#x27;s execution, cancellation and evidence. The dashboard target above continues to use local Docker. This operator exercise uses the existing <code>UnitTask.java</code> arguments and a separate directory so it leaves dashboard results intact.</p>
+<p>Start in the checkout or extracted native package with <code>CTI_STATE</code> pointing at an initialized store and <code>QUALIFIED_GCC_IMAGE</code> set to a qualified local Linux ARM64 image ID. Use a private directory on a local filesystem. The example uses group 11 for an offline dispatch.</p>
+<pre><code>work=$(mktemp -d)/campaign
+python3 -B bin/TM.py --state-dir &quot;$CTI_STATE&quot; plan \
+  --archive cti_regression/lno-inputs.tar --image &quot;$QUALIFIED_GCC_IMAGE&quot;</code></pre>
+<p>Copy the full <code>plan_id</code> from the response into <code>PLAN_ID</code>. The next command stages the selected units and pins their original packet, options, compiler image and baseline. It never sends a request to the scheduler.</p>
+<pre><code>python3 -B bin/TM.py --state-dir &quot;$CTI_STATE&quot; stage-dtm \
+  --plan &quot;$PLAN_ID&quot; --group 11 --work-dir &quot;$work&quot;
+cat &quot;$work/TMUnits&quot;
+python3 -B dtm/bin/dtm_runUTM.py -id=11:1:Regression/lno -w=&quot;$work&quot;
+cat &quot;$work/TMmsgs/result.1&quot;
+cat &quot;$work/units/1/receipt.json&quot;</code></pre>
+<p>The final Python command simulates the launch normally made by Java. Use only the group, task number and unit listed in the saved manifest. In a scheduled deployment use the actual Java group and submit units in numeric <code>TMUnits</code> order. The existing Java command launcher requires dTM installation and work paths without spaces.</p>
+<table><thead><tr><th>Observation</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>PID</code> followed by <code>%%RTN%% 0</code></td><td>The worker delivered its results. A comparison can still have failed. Check each verdict in <code>TMmsgs/result.N</code>.</td></tr>
+<tr><td><code>%%RTN%% 3</code></td><td>The assignment could not be verified or dispatched. Check <code>runUTM.out.N</code>, the saved enumeration and the launch error before retrying.</td></tr>
+<tr><td><code>%%RTN%% 5</code></td><td>The worker observed cancellation. For an actual scheduled run request cancellation through dTM so Java also records the kill.</td></tr>
+<tr><td><code>units/N/state</code></td><td>Private native store with the pinned inputs, baseline, attempt IDs and available replay evidence. Keep it with the receipt.</td></tr>
+</tbody></table>
+<p>Delivering the same completed native assignment again restores missing result files from its journal and rejects conflicting files. A new attempt needs a fresh directory. This exercise leaves the staged result in its private store. Use the managed deployment above for group submission, capacity control and automatic local collection.</p>
+<h3 id="use-an-installed-site-driver">Use an installed site driver</h3>
+<p>For a trusted Classic site using <code>TMEnv</code>, set <code>DTM_WORKER_DRIVER=python</code> in the saved environment. Set <code>CTI_HOME</code>, <code>CTI_GROUPS</code> and <code>TEST_WORK_DIR</code> to the installed tree, group tree and exact scheduled directory. Select an installed non-Perl <code>UNIT_DRIVER</code> under <code>Scripts/drivers</code>. Use literal unit settings, installed hooks under <code>Scripts/utils</code> and a fresh unit directory. The driver takes <code>-unit NAME</code> and publishes results to <code>CTI_MSGS_FILE</code>. A failing pre-hook skips execution. A post-hook warning preserves the verdict. The worker reports the retained scratch path if collection fails.</p>
+<p>This mode is for administrator-controlled deployments. Keep untrusted job content out of <code>TMEnv</code>. Use staged native plans for the bundled regressions. A full Classic tree with its Perl driver installed still honors old unmarked site jobs. The native package always requires a non-Perl driver. Neither path converts a failed Python invocation into a Perl retry.</p>
 <footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
 </main></body></html>

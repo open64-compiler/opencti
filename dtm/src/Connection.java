@@ -33,6 +33,11 @@ class Connection
 
    static boolean debug = false;
 
+   // Embedded scheduler. No externally reachable command listener.
+   Connection(Writer output) {
+      to = new PrintWriter(output, true);
+   }
+
    Connection(Socket socket)
    {
       theSocket = socket;
@@ -93,7 +98,7 @@ class Connection
          if (msg == null || msg.length() == 0) 
             return null;
 
-         LogWriter.log(1, "Got: " + msg);
+         LogWriter.log(1, "Got: " + msg.split("%", 2)[0]);
          StringTokenizer tk = new StringTokenizer(msg, delimit);
          String msgHeader = tk.nextToken();
 

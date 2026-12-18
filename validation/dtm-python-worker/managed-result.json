@@ -1,0 +1,96 @@
+{
+  "date": "2026-12-18",
+  "branch": "codex/dtm-python-worker",
+  "environment": "Local Linux ARM64 Docker with two logical worker aliases on one engine",
+  "classic": {
+    "signed_pool_administration": "passed",
+    "unsigned_and_wrong_key": "rejected",
+    "partial_failure": "reported",
+    "explicit_incompatible_host": "rejected",
+    "multi_pool_detach_and_global_removal": "passed",
+    "worker_protocol_oracle": "passed",
+    "site_driver_tests": 12,
+    "staged_dispatch_tests": 5,
+    "provider_receipt_tests": 4
+  },
+  "local_provider_reference": {
+    "campaigns": 7,
+    "successful": 87,
+    "submissions": 8,
+    "queued_and_running_cancel": "passed",
+    "original_packets_unchanged": true
+  },
+  "managed_pool": {
+    "scheduler_image": "sha256:966f29a88ceb10dfcd9d2f4141ec9c74c2a748c98b6dda50a8283638204f803b",
+    "worker_image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "campaigns": 7,
+    "cases_by_packet": [
+      2,
+      2,
+      1,
+      71,
+      1,
+      5,
+      5
+    ],
+    "successful": 87,
+    "worker_aliases_used": [
+      "a",
+      "b"
+    ],
+    "java_admission": [
+      "stale health",
+      "concurrent users",
+      "no duplicate slots",
+      "fallback",
+      "expiry",
+      "simulated lost return"
+    ],
+    "two_unit_fixture": {
+      "overlapping": true,
+      "verdicts": [
+        "SuccessExec",
+        "DiffPgmOut"
+      ],
+      "replay_exit_codes": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1
+      }
+    },
+    "browser": [
+      "credential entry",
+      "read inventory",
+      "create pool",
+      "mobile width",
+      "sign out"
+    ],
+    "controller": [
+      "denied mutation",
+      "idempotent request",
+      "revision conflict",
+      "drain",
+      "queued membership refresh",
+      "cancellation",
+      "restart"
+    ]
+  },
+  "final_package": {
+    "sha256": "bf2d52cb5b6fe839ed58b8cfdee9aedb508665d4df95fc59c25ba899a44ac02d",
+    "files": 205,
+    "checks": [
+      "classic --help",
+      "browser",
+      "two-unit fixture",
+      "cancellation",
+      "private replay",
+      "restart",
+      "receipt idempotence",
+      "corrupt receipt rejected"
+    ],
+    "scope": "The two 87-case runs used the seven packaged packets before final receipt recovery hardening. The extracted final package reran the smaller managed fixture."
+  },
+  "physical_remote_workers": false,
+  "live_gpu": false,
+  "live_b02": false
+}

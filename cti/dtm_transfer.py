@@ -1,0 +1,100 @@
+"""Stage one pinned unit over private pipes and verify the evidence on the controller."""
+import json
+import os
+
+from .dtm_pools import check, save
+from .ingest import BINARY_LIMIT
+from .native_harness import NativeHarness, WORKER_SOURCE, latest, observation, update
+from .records import identity
+from .snapshots import read_regular
+from .store import atomic_write, canonical, sha256
+
+
+class UnitTransfer(NativeHarness):
+    def __init__(self, store, plan, directory, pipes, cancelled):
+        super().__init__(store, plan)
+        self.directory = directory
+        self.bound = json.loads(read_regular(directory / "allocation.json"))
+        self.binding = sha256(canonical(self.bound))
+        self.cancelled = cancelled
+        self.source = os.fdopen(pipes[0], "rb", closefd=False)
+        self.target = os.fdopen(pipes[1], "wb", closefd=False)
+        self.transfers = []
+
+    def send(self, kind, data=b"", **fields):
+        header = dict(kind=kind, size=len(data), digest=sha256(data), binding=self.binding, **fields)
+        self.target.write(canonical(header) + b"\n" + data)
+        self.target.flush()
+
+    def receive(self, case=None):
+        header = json.loads(self.source.readline(65536))
+        check(header["binding"] == self.binding and header.get("case") == case, "Mismatched worker response")
+        size = header["size"]
+        check(type(size) is int and 0 <= size <= max(self.capture_limit, BINARY_LIMIT), "Invalid worker frame")
+        data = self.source.read(size)
+        check(len(data) == size and sha256(data) == header["digest"], "Corrupt worker frame")
+        return header, data
+
+    def run(self, run_key):
+        host, task = self.bound["machine"], self.bound["identity"]
+        check(task.split(":", 2)[2] == self.plan["units"][0] and self.bound["image"] == self.plan["image_id"]
+              and self.bound["program"] == sha256(WORKER_SOURCE.read_bytes()), "Invalid worker binding")
+        self.send("unit", self.packet, identity=task, host=host)
+        header, _ = self.receive()
+        check(header["kind"] == "accepted" and header["packet"] == self.plan["inputs_sha256"]
+              and header["host"] == host and header["identity"] == task, "Staging acknowledgement mismatch")
+        result = super().run(run_key)
+        self.send("end")
+        header, _ = self.receive()
+        check(header["kind"] == "finished", "Missing worker completion")
+        manifest = {"binding": self.binding, "input": self.plan["inputs_sha256"], "cases": self.transfers}
+        save(self.directory / "transfer.json", manifest)
+        return {**result, "transfer_sha256": sha256(canonical(manifest))}
+
+    def attempt(self, key, recipe, harness):
+        case = identity("attempt", key)
+        attempt = latest(self.store.records(), "attempt", key)
+        check(attempt["data"]["status"] == "planned", "Refusing to redispatch an existing attempt")
+        if self.cancelled():
+            self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "Cancelled"}, {}, None, recipe, harness)
+            return
+        raw = canonical(recipe)
+        digest = sha256(raw)
+        phases = [phase["name"] for phase in recipe["phases"] if phase["argv"]]
+        dispatch = {"engine": self.bound["engine"], "scope": self.scope, "container_id": self.bound["container"],
+                    "recipe_sha256": digest, "program_sha256": self.bound["program"]}
+        attempt = update(attempt, {"status": "running", "native_dispatch": dispatch,
+                                   "native_progress": {"phases": phases, "events": []}})
+        self.store.commit("native-dispatch:" + case, [attempt])
+        output = self.workspace(case) / "output"
+        self.send("case", raw, case=case, timeout=self.worker.limits["timeout_seconds"])
+        expected = {f"{phase['name']}.{i}.{stream}" for phase in recipe["phases"]
+                    for i in range(len(phase["argv"])) for stream in ("stdout", "stderr")}
+        expected.update({"trace.json", "result.json", "evidence.tar"})
+        received = {}
+        for _ in range(len(expected) + len(phases) * 2 + 1):
+            header, data = self.receive(case)
+            if header["kind"] == "returned":
+                break
+            if header["kind"] == "progress":
+                check(len(data) <= 65536, "Oversized progress")
+                atomic_write(output / "progress.json", data)
+                attempt = self.save_progress(attempt, case, output, digest)
+                events = attempt["data"]["native_progress"]["events"]
+                if events:
+                    save(self.directory / "phase.json", {"case": case, "at": header["at"], **events[-1]})
+                continue
+            check(header["kind"] == "file" and header["name"] in expected, "Unexpected worker output")
+            filename = header["name"]
+            expected.remove(filename)
+            check("/" not in filename and "\\" not in filename, "Invalid output name")
+            atomic_write(output / filename, data, mode=0o600)
+            received[filename] = {"size": len(data), "sha256": header["digest"]}
+        check(header["kind"] == "returned" and header["recipe"] == digest and header["host"] == self.bound["machine"]
+              and 0 < header["started_ns"] <= header["ended_ns"], "Missing case completion")
+        report, files, archive = observation(output, recipe, digest, None, capture_limit=self.capture_limit,
+                                             cooperative_cancellation=self.cancelled())
+        check(archive is not None or report["tag"] == "ArtifactLimit", "Unverified case evidence")
+        self.install(attempt, report, files, archive, recipe, harness)
+        self.transfers.append({"attempt": case, "recipe": digest, "files": received, "host": header["host"],
+                               "started_ns": header["started_ns"], "ended_ns": header["ended_ns"]})
