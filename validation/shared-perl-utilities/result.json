@@ -17,8 +17,24 @@
       "reporting",
       "limiters",
       "build",
-      "schedule_and_cache"
+      "schedule_and_cache",
+      "numeric_schedule",
+      "linked_diagnostics"
     ],
+    "numeric_dry_run_levels": [0, 1],
+    "changed_linked_diagnostic_visible_with_known_filter": true,
+    "unsafe_diagnostic_targets_refused": ["external", "chained_external", "cycle", "dangling", "fifo"],
+    "shared_cache": {
+      "updater_accounts": 2,
+      "caller_umask": "0022",
+      "directory_mode": "0775",
+      "daily_cache_mode": "0664",
+      "lock_mode": "0664",
+      "first_publication_backed_up": true,
+      "reused_0644_lock": true,
+      "symlink_lock_refused": true
+    },
+    "operator_tests_passed": 22,
     "classic_comparison_fixture_groups": 23,
     "classic_reporting_fixture_groups": 9,
     "auxiliary_order_and_saved_replay": true,

@@ -76,8 +76,9 @@ literal assignments, arrays and hashes, `TestInfo` records and the bounded
 option-list loops used by the bundled regression and performance
 schedules. The same tool exports schedule JSON and failure JSON v1/v2,
 including known-failure annotations, legacy status lists, log hashes and
-rerun links. It accepts Data::Dumper single-hash caches without evaluating
-them.
+rerun links. Numeric zero in a schedule loop expands to `0` in options,
+compiler settings, workspaces and logs. The reader accepts Data::Dumper
+single-hash caches without evaluating them.
 
 Other executable Classic definitions still have a trusted compatibility
 route. The Python exporter and cache updater invoke the corresponding
@@ -95,8 +96,17 @@ each daily cache during refresh, backs up the previous bytes and
 publishes atomically. The regression report's fresh refresh uses
 `--replace` instead of deleting the cache first. Trusted local cache
 refresh streams diagnostic logs and preserves diagnostic bytes, including
-logs larger than the dashboard's bounded artifact display. The web
-viewer keeps its existing size and access restrictions.
+logs larger than the dashboard's bounded artifact display. The updater
+can read a diagnostic symlink whose final target is a regular file with
+a single hard link inside the scheduled work directory. It opens the
+resolved path component by component without following further links.
+The web viewer continues to reject symlinks and enforce its size limit.
+
+New cache directories use mode `0775`. New lock and daily cache files
+use `0664` so operators and the CGI account can refresh the same cache
+through their shared group. Existing directory permissions remain under
+site control. A readable older `0644` lock can be reused on filesystems
+that support exclusive locking of a read-only descriptor.
 
 ## Qualification and site boundaries
 

@@ -33,7 +33,7 @@ def opened(stack, name, flags, parent=None):
 
 
 @contextmanager
-def artifact_fd(path, roots):
+def artifact_fd(path, roots, *, resolve_links=False):
     if not path.is_absolute() or ".." in path.parts:
         raise PermissionError
     for configured in roots:
@@ -42,7 +42,15 @@ def artifact_fd(path, roots):
         root = configured.resolve(strict=True)
         if root == Path(root.anchor):
             raise PermissionError
-        requested = path.relative_to(configured)
+        if resolve_links:
+            # The local cache updater can consume a saved diagnostic link.
+            # Open its in-workspace target through the same no-follow walk.
+            try:
+                requested = path.resolve(strict=True).relative_to(root)
+            except (RuntimeError, ValueError) as error:
+                raise PermissionError("Invalid or out-of-workspace diagnostic link") from error
+        else:
+            requested = path.relative_to(configured)
         # Walk using directory descriptors so a concurrent pathname change cannot redirect the read.
         with ExitStack() as cleanup:
             directory = opened(cleanup, root.anchor, DIRECTORY)
@@ -76,7 +84,7 @@ def read_artifact_bytes(path, roots):
 @contextmanager
 def artifact_lines(path, roots, encoding):
     """Stream a trusted local diagnostic without increasing the web view limit."""
-    with artifact_fd(path, roots) as (fd, _):
+    with artifact_fd(path, roots, resolve_links=True) as (fd, _):
         with os.fdopen(os.dup(fd), "r", encoding=encoding, errors="replace", newline="") as stream:
             yield stream
 

@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "validation/classic-shell-audit"))
 
+from cti.classic_failures import page_data, read_filters, validate_snapshot
+from cti.classic_refresh import diagnostic
 from lib.classic_exports import export, update_cache
 from lib.classic_data import read_cache
 from result_reporting import seed
@@ -178,6 +180,82 @@ def build(root, oracle):
     assert outputs[0] == outputs[1]
 
 
+def numeric_schedule(root, oracle):
+    root.mkdir()
+    schedule = root / "levels.sched"
+    schedule.write_text('''for my $opt (0, 1) {
+    new TestInfo DAYS=>[qw(fri)], OPTIONS=>"/tmp/O$opt.opt",
+        ACTIONS=>"-x OPT_LEVEL=$opt clean run", WORKDIR=>"/tmp/work.DAY.O$opt",
+        LOGNAME=>"/tmp/log.DAY.O$opt";
+}
+1;
+''')
+    env = {**os.environ, "CTI_HOME": str(oracle)}
+    args = ["--operator-schedule", schedule]
+    old = command(["perl", oracle / "tools/export-classic-schedule", *args], root, env, 0)
+    env["CTI_PERL"] = "/nonexistent/cti-perl"
+    current = command([ROOT / "tools/export-classic-schedule", *args], root, env, 0)
+    assert json.loads(old.stdout) == json.loads(current.stdout), current.stdout
+    dry_run = command([ROOT / "bin/tm-schedule.py", "-s", schedule, "-day", "fri",
+                       "-run", "-dryrun"], root, env, 0).stdout.decode()
+    for level in (0, 1):
+        assert (f"-w /tmp/work.fri.O{level} -l /tmp/log.fri.O{level} "
+                f"-f /tmp/O{level}.opt -x OPT_LEVEL={level} test_setting") in dry_run, dry_run
+
+
+def linked_diagnostics(root, oracle):
+    work = root / "work.fri"
+    case = work / "Regression/Case"
+    case.mkdir(parents=True)
+    payload = work / "saved diagnostic"
+    message = "bad.c:1: error: new failure"
+    payload.write_text(message + "\n")
+    link = case / "bad.err"
+    link.symlink_to("../../saved diagnostic")
+    before = tree(work)
+    log = root / "log.fri"
+    log.write_text(f"# TEST_WORK_DIR --> {work}\n# END OF HEADER\n# TOTAL TESTS=1,  PASS=0,  FAIL=1\n"
+                   "# Total Number of COMPILATION FAILURES = 1\nRegression/Case/bad.c\n")
+    schedule = root / "linked.sched"
+    cache = root / "cache"
+    schedule.write_text(f'$SCHED_Cache_dir="{cache}";\n$SCHED_filterout_KF=1;\n$SCHED_known_failures=1;\n'
+                        f'new TestInfo DAYS=>[qw(fri)], OPTIONS=>"{root}/test.opt", '
+                        f'WORKDIR=>"{root}/work.DAY", LOGNAME=>"{root}/log.DAY";\n1;\n')
+    args = ["-sched", schedule, "-day", "fri", "-forceit"]
+    env = {**os.environ, "CTI_HOME": str(oracle)}
+    command(["perl", oracle / "bin/www/update_cache.pl", *args], root, env, 0)
+    (cache / "errors.known_failures.cache").write_text(
+        "$Cache_data = {'" + str(log) + "' => {'Regression/Case/bad.c' => "
+        "{'ERR_TYPE'=>'COMPILATION FAILURES','ERR_MSG'=>'bad.c:1: error: old failure'}}};\n")
+    old = command(["perl", oracle / "tools/export-classic-schedule", "--editable-failures", schedule],
+                  root, env, 0)
+    env["CTI_PERL"] = "/nonexistent/cti-perl"
+    command([ROOT / "bin/www/update_cache.py", "--replace", *args], root, env, 0)
+    current = json.loads(command([ROOT / "tools/export-classic-schedule", "--editable-failures", schedule],
+                                 root, env, 0).stdout)
+    assert current == json.loads(old.stdout), current["buckets"][0]["cells"]["fri"]
+    definition = export("", schedule, ROOT)
+    validate_snapshot(current, definition)
+    page = page_data("linked", definition, current, read_filters("old_log=1", {}), None, {}, time.time())
+    cell, = [item for item in page["rows"][0]["cells"] if item]
+    failure, = cell["failures"]
+    assert failure["message"] == message and not failure["known"] and cell["visible_total"] == 1
+    assert tree(work) == before
+
+    # Web reads still reject links, including valid local targets.
+    params = (work, "Regression/Case/bad.c", "COMPILATION FAILURES", (work,))
+    assert diagnostic(*params) == ""
+    outside = root / "outside"
+    outside.write_text("bad.c:1: error: outside\n")
+    (work / "escape").symlink_to(outside)
+    os.mkfifo(work / "fifo")
+    for target in (outside, "../../escape", "bad.err", "missing", "../../fifo"):
+        link.unlink()
+        link.symlink_to(target)
+        assert diagnostic(*params, stream=True) == "", target
+    assert outside.read_text() == "bad.c:1: error: outside\n"
+
+
 def schedule_and_cache(root, oracle):
     root.mkdir()
     env = {**os.environ, "CTI_HOME": str(oracle), "TZ": "UTC"}
@@ -270,11 +348,12 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="cti-shared-utilities-") as folder:
         root = Path(folder)
-        for check in (stage, reporting, limiters, build, schedule_and_cache):
+        checks = (stage, reporting, limiters, build, schedule_and_cache, numeric_schedule, linked_diagnostics)
+        for check in checks:
             check(root / check.__name__, args.oracle)
             print(f"Passed {check.__name__}", flush=True)
     print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
-                      "archived_perl_parity": ["stage", "reporting", "limiters", "build", "schedule_and_cache"],
+                      "archived_perl_parity": [check.__name__ for check in checks],
                       "original_replay_evidence_preserved": True}, indent=2))
 
 

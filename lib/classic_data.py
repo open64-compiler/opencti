@@ -94,7 +94,9 @@ class Reader:
                 if name not in self.schedule.variables:
                     raise UnsupportedClassic(f"Unresolved schedule variable {name}")
                 resolved = self.schedule.variables[name]
-                return " ".join(map(str, resolved)) if isinstance(resolved, list) else str(resolved or "")
+                if isinstance(resolved, list):
+                    return " ".join(map(str, resolved))
+                return "" if resolved is None else str(resolved)
             escaped = token[1:]
             if escaped.startswith("x"):
                 try:

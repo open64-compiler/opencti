@@ -194,6 +194,24 @@ def publish_cache(path, data):
             temporary.unlink(missing_ok=True)
 
 
+def open_cache_lock(path):
+    # Classic cron and CGI accounts share the cache via their group. Apply
+    # the original updater's umask only while creating directories and locks.
+    previous = os.umask(0o002)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open(path, flags | os.O_RDWR | os.O_CREAT, 0o664)
+        except PermissionError:
+            # An older updater may have created a 0644 lock. Reuse its inode
+            # for flock without changing permissions or splitting the lock.
+            fd = os.open(path, flags | os.O_RDONLY)
+        return os.fdopen(fd, "rb")
+    finally:
+        os.umask(previous)
+
+
 def update_cache(path, root, day=None, selected=None, force=False, epoch=None, replace=False):
     environment = classic_environment(root)
     schedule = read_schedule(path, environment)
@@ -212,8 +230,10 @@ def update_cache(path, root, day=None, selected=None, force=False, epoch=None, r
     timestamp = epoch - offset * 86400
     directory = cache_directory(schedule, path, environment)
     cache = directory / f"errors.{day}.cache"
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / f".{cache.name}.lock").open("a") as lock:
+    with open_cache_lock(directory / f".{cache.name}.lock") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Cache lock must be a regular file with a single link")
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = {} if replace else read_cache(cache)
         selected_logs = {}
