@@ -1,0 +1,88 @@
+"""Offline tests for managed core grants, load admission and site configuration."""
+from io import StringIO
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from cti.dtm_hosts import Engine, Hosts, PROBE, pressure, thresholds
+from cti.dtm_pools import Inventory, policy, worker_limit, worker_limits
+
+IMAGE = "sha256:" + "f"*64
+TARGET = {"ssh": "builder", "engine": "a"*32}
+
+
+class Admission(unittest.TestCase):
+    def test_threads_share_a_core(self):
+        namespace = {}
+        exec(PROBE.split("cpus, cores = topology()")[0], namespace)
+        with patch("os.sched_getaffinity", create=True, return_value={0, 1, 2, 3}), patch(
+                "builtins.open", side_effect=[StringIO(s) for s in ("0,2", "1,3", "0,2", "1,3")]):
+            self.assertEqual(namespace["topology"](), (4, 2))
+
+    def test_grants(self):
+        self.assertEqual([worker_limit(n, 80) for n in (1, 8, 18, 64, 128)], [1, 6, 14, 51, 102])
+        samples = {"a": dict(at=time.time(), engine="first", cores=18, cpus=36),
+                   "b": dict(at=time.time(), engine="second", cores=18, cpus=36)}
+        state = {"machines": ["a", "b"], "grants": {"a": {"slots": 4, "expires": 0}}}
+        self.assertEqual(worker_limits(state, samples, 80), {"a": 14, "b": 14})
+        samples["b"]["engine"] = "first"
+        self.assertEqual(worker_limits(state, samples, 80), {"a": 14, "b": 10})
+        samples["a"].update(host_cores=8)
+        samples["b"]["at"] -= 31
+        self.assertEqual(worker_limits(state, samples, 80), {"a": 6, "b": 0})
+
+    def test_default_and_ceiling(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "site.xml").write_text("<dTM><machine><host>a</host><os>Linux</os><arch>x86_64</arch>"
+                "<cpus>1</cpus><service>native</service></machine><pool><name>Default</name><host>a</host></pool></dTM>")
+            fleet = Mock()
+            fleet.hosts.samples = {"a": dict(at=time.time(), engine="first", cores=128, cpus=256, idle=90)}
+            fleet.faults = set()
+            fleet.hosts.blocked.return_value = ""
+            def command(action, revision, *args):
+                return f"APPLIED%{revision}"
+            inventory = Inventory(root, command, fleet, arch="x86_64")
+            args = dict(reason="nightly", operation="first", revision=0, machine="a", expires=0)
+            with self.assertRaises(ValueError):
+                inventory.change("capacity-grants", dict(args, slots=103), "admin", [], [])
+            inventory.change("capacity-grants", args, "admin", [], [])
+            self.assertEqual(inventory.state["grants"]["a"]["slots"], 102)
+            for bad in (0, -1, 101, True, "80"):
+                with self.assertRaises(ValueError):
+                    Inventory(root, command, fleet, arch="x86_64", capacity_percent=bad)
+
+    def test_pressure(self):
+        limits = thresholds(dict(min_idle=10, max_swap_used=80))
+        sample = dict(idle=10, memory_mib=128, disk_mib=64, swap_used=80)
+        self.assertFalse(pressure(sample, limits))
+        for k, value in dict(idle=9, memory_mib=127, disk_mib=63, swap_used=81).items():
+            self.assertTrue(pressure({**sample, k: value}, limits))
+        for bad in ({"min_idle": True}, {"max_swap_used": 101}, {"extra": 0}):
+            with self.assertRaises(ValueError):
+                thresholds(bad)
+
+    def test_targets(self):
+        for bad in (None, dict(TARGET, ssh="user@-bad"), dict(TARGET, ssh="a/b"), dict(TARGET, engine="")):
+            with self.assertRaises(ValueError):
+                Hosts(Engine(IMAGE), {"ssh_hosts": {"a": bad}})
+        with self.assertRaises(ValueError):
+            Hosts(Engine(IMAGE), {"ssh_hosts": {"a": TARGET, "b": TARGET}})
+        hosts = Hosts(Engine(IMAGE), {"ssh_hosts": {"a": TARGET}})
+        with self.assertRaises(ValueError):
+            hosts.probe({"profiles": {"a": 1, "b": 1}})
+
+    def test_priority(self):
+        data = dict(priority=9000, max_priority=9999, pools=["Default"], default_pool="Default", slots=102)
+        self.assertEqual(policy(data, {"Default"}), data)
+        for bad in (dict(priority=-1), dict(max_priority=8999), dict(priority=True), dict(pools=["unknown"])):
+            with self.assertRaises(ValueError):
+                policy({**data, **bad}, {"Default"})
+
+
+if __name__ == "__main__":
+    unittest.main()

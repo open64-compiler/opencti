@@ -312,7 +312,7 @@ public class TestMachine implements Comparable
     public String numberOfCores()
     {
         if(theNumberCpus != -1){
-            return Integer.toString(theNumberCpus); 
+            return Integer.toString(numberCpus());
         }
         // if(theLoaddData == null) theLoaddData = query_loadd();
         if(theLoaddData != null   && theLoaddData.containsKey("Number of Cores")){
@@ -324,7 +324,7 @@ public class TestMachine implements Comparable
     public int    numberCpus() 
     { 
         if(theNumberCpus != -1){
-            return theNumberCpus; 
+            return ManagedPool.enabled ? ManagedPool.cores(name(), theNumberCpus) : theNumberCpus;
         }
         // if(theLoaddData == null) theLoaddData = query_loadd();
         if(theLoaddData != null   && theLoaddData.containsKey("Number of Cores")){
@@ -523,7 +523,7 @@ public class TestMachine implements Comparable
       int activeTasks = theCurrentTaskList.size();
       if (isPerf) return false;
       if (ManagedPool.enabled)
-         return ManagedPool.admits(this, activeTasks + theInactiveTaskList.size());
+         return ManagedPool.admits(this, activeTasks + theInactiveTaskList.size(), threshold);
       if (NativePilot.enabled())
          return available() && activeTasks < numberCpus();
       int totalTasks = activeTasks + theInactiveTaskList.size();

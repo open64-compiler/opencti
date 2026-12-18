@@ -22,8 +22,8 @@ from cti.store import Store
 
 def pool_run(args, plan):
     token = os.environ.get("OPENCTI_DTM_TOKEN")
-    if not token or not args.dtm_port or not 1 <= args.dtm_port <= 65535 or not args.pool:
-        raise ValueError("Set OPENCTI_DTM_TOKEN and supply --dtm-port and --pool")
+    if not token or not args.dtm_port or not 1 <= args.dtm_port <= 65535:
+        raise ValueError("Set OPENCTI_DTM_TOKEN and supply --dtm-port")
     key = args.run_key or uuid4().hex
 
     def request(method, path, data=None):
@@ -40,7 +40,12 @@ def pool_run(args, plan):
             connection.close()
 
     print("dTM run key " + key, file=sys.stderr, flush=True)
-    job = request("POST", "", {"run_key": key, "plan": plan["id"], "pool": args.pool})
+    payload = {"run_key": key, "plan": plan["id"]}
+    if args.pool is not None:
+        payload["pool"] = args.pool
+    if args.priority is not None:
+        payload["priority"] = args.priority
+    job = request("POST", "", payload)
     while job["state"] in {"queued", "running", "cancelling"}:
         time.sleep(.5)
         job = request("GET", "/" + key)
@@ -60,6 +65,7 @@ def main(argv=None):
     stage.add_argument("--work-dir", required=True, type=Path, help="new absolute campaign directory")
     run_cmd = actions.add_parser("run", help="run a packet or a saved plan and publish its results")
     run_cmd.add_argument("--provider", choices=["local", "java-dtm"], default="local")
+    run_cmd.add_argument("--priority", type=int, help="managed priority within the user policy")
     run_cmd.add_argument("--pool", help="managed primary pool or primary/fallback")
     run_cmd.add_argument("--dtm-port", type=int, help="local dashboard port")
     source = run_cmd.add_mutually_exclusive_group(required=True)
@@ -101,8 +107,8 @@ def main(argv=None):
             if args.provider == "java-dtm":
                 result = pool_run(args, plan)
             else:
-                if args.pool or args.dtm_port:
-                    raise ValueError("--pool and --dtm-port require --provider java-dtm")
+                if args.pool or args.dtm_port or args.priority is not None:
+                    raise ValueError("--pool, --priority and --dtm-port require --provider java-dtm")
                 prepared = prepare(store, plan["id"], args.run_key)
                 result = {"plan_id": plan["id"], **execute(store, prepared["run_key"])}
                 result["dashboard_path"] = "/?run=" + result["run_id"]

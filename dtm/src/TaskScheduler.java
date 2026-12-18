@@ -82,6 +82,10 @@ class TaskScheduler extends Thread
       Vector<TaskGroup> relativeGroups = new Vector<TaskGroup>();
       Iterator iter;
 
+      // Least recently served owner first among relative managed groups.
+      // Preserve priority order within each owner and absolute priority >= 9000.
+      Map<User,Long> served = new HashMap<>();
+      long turn = 0;
       while (! stop) {
 
          try {
@@ -164,6 +168,8 @@ class TaskScheduler extends Thread
             // queue, we'll only select groups that use machines that all
             // other selected groups have not used.
             // 
+            if (ManagedPool.enabled)
+               relativeGroups.sort(Comparator.comparingLong(g -> served.getOrDefault(g.user(), 0L)));
             iter = relativeGroups.iterator();
             firstGroup = null;
             while (iter.hasNext()) {
@@ -177,7 +183,7 @@ class TaskScheduler extends Thread
                   // round we didn't schedule a task from the group, this
                   // time we put it to be first in cur_groups for scheduling.
                   //
-                  if (firstGroup == null && group != lastGroup) {
+                  if (firstGroup == null && (ManagedPool.enabled || group != lastGroup)) {
                      firstGroup = group;
                      cur_groups.add(0, (group));
                   } else {
@@ -197,7 +203,7 @@ class TaskScheduler extends Thread
                // if all machines are covered by the selected groups, we
                // continue to select 8 more groups, in case someone selects
                // all machines in dTM with his couple of groups.
-               if (cur_machines.isEmpty() && ++gcount >= 8)
+               if (!ManagedPool.enabled && cur_machines.isEmpty() && ++gcount >= 8)
                   break;
             }
 
@@ -224,6 +230,7 @@ class TaskScheduler extends Thread
                      TA.launch();   // start a thread to run a new task
                      ++tcount;
                      lastGroup = group;
+                     if (ManagedPool.enabled) served.put(group.user(), ++turn);
                      if (! assignedGroups.contains(group))
                         assignedGroups.add(group);
                      done = false;
@@ -244,6 +251,7 @@ class TaskScheduler extends Thread
                         TA.launch();   // start a thread to run a new task
                         ++tcount;
                         lastGroup = group;
+                        if (ManagedPool.enabled) served.put(group.user(), ++turn);
                      }
                   }
                }

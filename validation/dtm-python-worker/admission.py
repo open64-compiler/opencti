@@ -13,27 +13,31 @@ def verify(process):
         assert response and not response.startswith("FAIL"), response
         return response
 
-    def submit(owner, key, pools):
-        group = command("OPENGRP", owner, 2, pools, "Linux", "aarch64", "null", 0,
+    def submit(owner, key, pools, priority=2):
+        group = command("OPENGRP", owner, priority, pools, "Linux", "aarch64", "null", 0,
                         "log", "native", "None", key, key, 1).split("%")[1]
         identity = group + ":1:Regression/one"
         assert command("RUN", key, 1, "Regression/one") == "ACCEPT%" + identity
         assert command("CLSGRP", key) == "GRPQUEUED%" + group
         return identity
 
+    pending = []
+
     def expect(event):
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
-            line = command("POLL")
-            if line != "EVENTS%":
-                assert line == "EVENTS%" + event, line
+            if not pending:
+                pending.extend(filter(None, command("POLL").removeprefix("EVENTS%").split("|")))
+            if pending:
+                assert pending[0] == event, (pending, event)
+                pending.pop(0)
                 return
             time.sleep(.05)
         raise AssertionError(event)
 
     def blocked():
         time.sleep(.3)
-        assert command("POLL") == "EVENTS%"
+        assert not pending and command("POLL") == "EVENTS%"
 
     now = int(time.time())
     pools = "Default,Other,Fallback"
@@ -62,6 +66,31 @@ def verify(process):
     expect(f"START%fourth%{fourth}%a:3")
     command("COMPLETE", "fourth", fourth, 0)
     expect(f"FINISH%fourth%{fourth}%0")
+    assert command("VERSION") == "MANAGED%2"
+    command("APPLY", 4, pools, a + ":96:1", b)
+    urgent = submit("release", "urgent", "Default", 9000)
+    blocked()
+    command("LIMIT", "alice", 1)
+    ordinary = submit("alice", "ordinary", "Default", 2)
+    preferred = submit("alice", "preferred", "Default", 20)
+    other = submit("bob", "other", "Default", 1)
+    command("APPLY", 5, pools, a + f":95:{now+100}", b)
+    for key, ident in [("urgent", urgent), ("preferred", preferred), ("other", other), ("ordinary", ordinary)]:
+        expect(f"START%{key}%{ident}%a:1")
+        command("COMPLETE", key, ident, 0)
+        expect(f"FINISH%{key}%{ident}%0")
+    # One owner cannot occupy a second slot through another group or pool.
+    command("APPLY", 6, pools, a + f":20:{now+100}", "b:1:1:0:Default:1:90:" + str(now+100))
+    one = submit("alice", "one", "Default")
+    expect(f"START%one%{one}%b:1")
+    two = submit("alice", "two", "Default")
+    blocked()
+    command("LIMIT", "alice", 2)
+    expect(f"START%two%{two}%a:1")
+    for key, ident in [("one", one), ("two", two)]:
+        command("COMPLETE", key, ident, 0)
+        expect(f"FINISH%{key}%{ident}%0")
+    print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")
     print("Passed stale health, concurrent users, shared capacity, fallback, expiry and lost-worker accounting")
 
 

@@ -32,6 +32,7 @@ class TaskAssignment extends Thread
       task.machine(mach);
       mach.addTask(task);
       task.group().markTaskRunning(task);
+      if (ManagedPool.enabled) ManagedPool.reserve(task.group().user());
       incTaskCount();
    }
 
@@ -44,6 +45,7 @@ class TaskAssignment extends Thread
             theTask.machine(null);
             theTask.group().retryTask(theTask);
          } finally {
+            if (ManagedPool.enabled) ManagedPool.release(theTask.group().user());
             decTaskCount();
          }
          throw failure;
@@ -61,6 +63,7 @@ class TaskAssignment extends Thread
          theTask.conn().send("FINISH", theTask.idString() + " launch failed");
          theTask.group().removeRunningTask(theTask);
       } finally {
+         if (ManagedPool.enabled) ManagedPool.release(theTask.group().user());
          decTaskCount();
       }
    }

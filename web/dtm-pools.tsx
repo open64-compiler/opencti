@@ -1,12 +1,15 @@
 import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
 
-type Machine = {status:string; mode:string; active:number; available:number; containers:string[]};
+type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
+type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
+type Machine = {load?:Load; status:string; mode:string; active:number; available:number; containers:string[]};
 type Grant = {slots:number; expires:number};
-type Task = {unit:string; machine?:string; endpoint?:{container:string}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container:string}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Job = {priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
-    revision:number; applied:number; sample:number; scheduler:string; role:string;
+    platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
+    capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
     grants:Record<string,Grant>; jobs:Job[];
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
@@ -36,6 +39,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
     const [pending, setPending] = useState(false);
+    const [machine,setMachine] = useState("");
     const [action, setAction] = useState(actions[0]);
     const [refresh, setRefresh] = useState(0);
     const [retry, setRetry] = useState<{path:string; body:Body}>();
@@ -98,9 +102,13 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const pools = Object.entries(data?.pools ?? {});
     const choices = action==="Register machine"
         ? Object.keys(data?.profiles ?? {}).filter(host=>!data?.machines[host]) : machines.map(([host])=>host);
+    const selected = choices.includes(machine) ? machine : choices[0];
+    const maxSlots = data?.worker_limits[selected] ?? 1;
+    const own = data?.policies[data.actor];
+    const permitted = pools.filter(([key])=>!own?.pools.length || own.pools.includes(key));
     const tasks = data?.jobs.flatMap(job=>Object.values(job.tasks)) ?? [];
     return <>
-        <div className="status"><p className="eyebrow">{data ? "Local Docker · "+data.role+" · Java "+data.scheduler.slice(0,8)
+        <div className="status"><p className="eyebrow">{data ? "Docker · "+data.actor+" · "+data.role+" · Java "+data.scheduler.slice(0,8)
             +" · Applied "+data.applied+" of "+data.revision+" · Last probe "+when(data.sample) : "Connecting to the scheduler"}</p>
             <div className="actions"><button onClick={()=>setRefresh(refresh+1)}>Refresh</button><button onClick={logout}>Sign out</button></div></div>
         {error && <p className="error" role="alert">{error}</p>}
@@ -113,48 +121,87 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <div className="overview-stat"><strong>{machines.reduce((n,[,m])=>n+m.active,0)}</strong>Running units</div>
             <div className="overview-stat changed"><strong>{tasks.filter(t=>t.state==="queued").length}</strong>Queued units</div>
         </div>
-        <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>Linux ARM64 · native regression</span></div>
-        <div className="table-scroll"><table><thead><tr>{["Machine","Docker containers","Pools","Status","Granted / CPUs","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform} · native regression</span></div>
+        <div className="table-scroll"><table><thead><tr>{["Machine","Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
-            return <tr key={host}><th>{host}</th>
+            const load = m.load;
+            return <tr key={host}><th>{host}<small>{load?.transport.toUpperCase()}</small></th>
             <td>{m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
-            <td className={m.status==="ready"?"ready":""}>{m.status}</td><td>{g?.slots??0} / {data.profiles[host]}</td>
+            <td className={m.status==="ready"?"ready":""}>{m.status}</td>
+            <td>{load ? <>{load.idle}% CPU idle · {load.swap_used}% swap used<small>{when(load.at)}</small></> : "Unavailable"}</td>
+            <td>{load ? load.memory_mib+" / "+load.disk_mib+" MiB" : "—"}</td>
+            <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+" engine cores" : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
             <td>{m.active}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. Each machine shares one grant across its pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles on one Docker engine share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>
             <form className="filters" onSubmit={e=>{e.preventDefault();change(new FormData(e.currentTarget));}}>
                 <label>Action<select value={action} onChange={e=>setAction(e.target.value)}>{actions.map(a=><option key={a}>{a}</option>)}</select></label>
-                {!action.includes("pool") && <label>Machine<select required name="machine">{choices.map(h=><option key={h}>{h}</option>)}</select></label>}
+                {!action.includes("pool") && <label>Machine<select required name="machine" value={selected??""} onChange={e=>setMachine(e.target.value)}>{choices.map(h=><option key={h}>{h}</option>)}</select></label>}
                 {action==="Create pool" ? <label>New pool<input required name="pool"/></label> :
                  (action.includes("member")||action==="Delete pool") && <label>Pool<select name="pool">{pools.map(([p])=><option key={p}>{p}</option>)}</select></label>}
                 {["Grant slots","Change grant"].includes(action) && <>
-                    <label>Slots<input required type="number" name="slots" min="1" max="64" defaultValue="1"/></label>
+                    <label>Worker slots {maxSlots ? "(1 to "+maxSlots+")" : "(none available)"}<input key={action+selected+maxSlots+"-"+data.revision} required type="number" name="slots"
+                        min="1" max={maxSlots} defaultValue={action==="Grant slots"?maxSlots:Math.min(data.grants[selected]?.slots??maxSlots,maxSlots)}/>
+                        <small>{data.machines[selected]?.load?.cores??"Unknown"} engine cores · {data.capacity_percent}% worker limit</small></label>
                     <label>Expires locally (optional)<input type="datetime-local" name="expires"/></label></>}
                 <label className="wide">Reason<input required name="reason" maxLength={240}/></label>
                 <button className="primary" disabled={pending||!!error||data.applied!==data.revision}>Apply change</button>
             </form>
             <details><summary>Recent changes</summary><ol>{data.recent.map(r=><li key={r.revision}>#{r.revision} · {r.actor} · {r.route} · {r.request.reason}</li>)}</ol></details>
         </section>}
+        {data.role==="admin" && <section className="panel">
+            <div className="panel-head"><h2>Scheduling policies</h2><span>Priorities from 9000 take precedence over ordinary work.</span></div>
+            {Object.entries(data.policies).map(([actor,p])=><details key={actor}>
+                <summary>{actor} · {p.default_pool} · priority {p.priority} · up to {p.slots} concurrent units</summary>
+                <form key={data.revision} className="filters" onSubmit={e=>{
+                    e.preventDefault();
+                    const form=new FormData(e.currentTarget);
+                    const allowed=String(form.get("allowed")).split(",").map(v=>v.trim()).filter(Boolean);
+                    void send("policies/"+actor,{revision:data.revision,operation:crypto.randomUUID(),reason:form.get("policyReason"),
+                        default_pool:form.get("defaultPool"),pools:allowed,priority:Number(form.get("priority")),
+                        max_priority:Number(form.get("max")),slots:Number(form.get("limit"))});
+                }}>
+                    <label>Default pool<select name="defaultPool" defaultValue={p.default_pool}>{pools.map(([k])=><option key={k}>{k}</option>)}</select></label>
+                    <label>Allowed pools (comma separated, blank for all)<input name="allowed" defaultValue={p.pools.join(", ")}/></label>
+                    <label>Default priority<input required type="number" min="0" max="9999" name="priority" defaultValue={p.priority}/></label>
+                    <label>Maximum priority<input required type="number" min="0" max="9999" name="max" defaultValue={p.max_priority}/></label>
+                    <label>Concurrent units<input required type="number" min="1" max="1024" name="limit" defaultValue={p.slots}/></label>
+                    <label>Policy reason<input required name="policyReason" maxLength={240}/></label>
+                    <button disabled={pending||!!error||data.applied!==data.revision}>Save policy</button>
+                </form>
+            </details>)}
+        </section>}
         <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>Use a pinned plan from this store.</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
-            void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key")});}}>
+            const priority=form.get("priority");
+            void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
+                              ...(priority ? {priority:Number(priority)} : {})});}}>
             <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan"/></label>
-            <label>Pool<select name="pool">{pools.map(([p])=><option key={p}>{p}</option>)}</select></label>
+            <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
+            <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
             <label>Run key<input required maxLength={64} name="run_key"/></label>
             <button className="primary" disabled={pending||!!error}>Queue plan</button>
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
         {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
-            <div className="status"><h3>{job.run_key} · {job.pool} · {job.state}</h3>
+            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · priority {job.priority??2} · {job.state}</h3>
+            {job.retry_of && <span>Retry of {job.retry_of}</span>}
+            {job.retry_key && <span>Retried as {job.retry_key}</span>}
+            {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
+                <button disabled={pending} onClick={()=>{if(confirm("Retry only lost units from "+job.run_key+"?"))
+                    void send("jobs/"+job.run_key+"/retry",{run_key:crypto.randomUUID()});}}>Retry lost units</button>}
+            {data.role==="admin" && ["incomplete","unknown"].includes(job.state) &&
+                <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
             {["running","queued"].includes(job.state) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}
                 {t.endpoint && <span title={t.endpoint.container}> · Docker <code>{t.endpoint.container.slice(0,12)}</code></span>}
                 {" · "}{t.state} {t.attempts?.map(a=>a.tag).join(", ")}
+                {t.error && <span> · {t.error}</span>}
                 {t.transfer_sha256 && <span title={t.transfer_sha256}> · Evidence verified </span>}
                 {t.run_id && <a href={"/?run="+t.run_id}>Results</a>}</li>)}</ul>
         </div>)}</section></>}

@@ -357,6 +357,7 @@ public class TaskGroup
    }
 
    private TaskAssignment assign(boolean secondary) {
+      if (ManagedPool.enabled && !ManagedPool.canRun(user())) return null;
       Vector candMachines = thePrimaryPool;
       if (secondary) {
          if (theSecondaryPool == null)

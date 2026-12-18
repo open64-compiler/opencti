@@ -2,6 +2,7 @@
 import json
 import os
 
+from .dtm_mailbox import Mailbox
 from .dtm_pools import check, save
 from .ingest import BINARY_LIMIT
 from .native_harness import NativeHarness, WORKER_SOURCE, latest, observation, update
@@ -17,21 +18,34 @@ class UnitTransfer(NativeHarness):
         self.bound = json.loads(read_regular(directory / "allocation.json"))
         self.binding = sha256(canonical(self.bound))
         self.cancelled = cancelled
-        self.source = os.fdopen(pipes[0], "rb", closefd=False)
-        self.target = os.fdopen(pipes[1], "wb", closefd=False)
+        self.mailbox = pipes if isinstance(pipes, Mailbox) else None
+        if self.mailbox:
+            check(self.mailbox.identifier == self.bound["container"]
+                  and self.mailbox.engine.engine_id() == self.bound["engine"], "Wrong Docker engine")
+        else:
+            self.source = os.fdopen(pipes[0], "rb", closefd=False)
+            self.target = os.fdopen(pipes[1], "wb", closefd=False)
         self.transfers = []
 
     def send(self, kind, data=b"", **fields):
         header = dict(kind=kind, size=len(data), digest=sha256(data), binding=self.binding, **fields)
-        self.target.write(canonical(header) + b"\n" + data)
+        frame = canonical(header) + b"\n" + data
+        if self.mailbox:
+            self.mailbox.send(frame)
+            return
+        self.target.write(frame)
         self.target.flush()
 
     def receive(self, case=None):
-        header = json.loads(self.source.readline(65536))
+        if self.mailbox:
+            header, data = self.mailbox.receive(max(self.capture_limit, BINARY_LIMIT))
+        else:
+            header = json.loads(self.source.readline(65536))
         check(header["binding"] == self.binding and header.get("case") == case, "Mismatched worker response")
         size = header["size"]
         check(type(size) is int and 0 <= size <= max(self.capture_limit, BINARY_LIMIT), "Invalid worker frame")
-        data = self.source.read(size)
+        if not self.mailbox:
+            data = self.source.read(size)
         check(len(data) == size and sha256(data) == header["digest"], "Corrupt worker frame")
         return header, data
 
@@ -48,6 +62,8 @@ class UnitTransfer(NativeHarness):
         header, _ = self.receive()
         check(header["kind"] == "finished", "Missing worker completion")
         manifest = {"binding": self.binding, "input": self.plan["inputs_sha256"], "cases": self.transfers}
+        if self.mailbox:
+            manifest["reconnects"] = self.mailbox.reconnects
         save(self.directory / "transfer.json", manifest)
         return {**result, "transfer_sha256": sha256(canonical(manifest))}
 

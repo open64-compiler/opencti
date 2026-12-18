@@ -1,5 +1,5 @@
-"""Local managed Java dTM deployment with one private pipe and staged Python workers."""
-from concurrent.futures import ThreadPoolExecutor
+"""Managed Java dTM with local or SSH Docker engines and staged Python workers."""
+from concurrent.futures import Future, ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -15,8 +15,9 @@ from uuid import uuid4
 from .api import APIError, Route, equal, header
 from .backends.docker import DockerWorker
 from .dtm_containers import Fleet
+from .dtm_hosts import ARCH
 from .worker_profiles import worker_for
-from .dtm_pools import Inventory, check, name, save
+from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
 from .dtm_worker import classic_results, stage_group, RECEIPT
 from .ingest import BINARY_LIMIT
 from .native_catalog import CAMPAIGN, retained_plan, NATIVE_OPTIONS
@@ -36,12 +37,16 @@ def launch(work, task, binding, endpoint, timeout):
             "-id=" + binding["identity"], "-w=" + str(work)]
     save(directory / "allocation.json", binding)
     save(work / "TMmsgs" / ("dTMcmdline." + task), args)
-    pipes = (endpoint.process.stdout.fileno(), endpoint.process.stdin.fileno())
-    result = subprocess.run([*args, "--unit-pipes", *map(str, pipes)], pass_fds=pipes,
-                            timeout=timeout, capture_output=True, cwd=directory)
-    if endpoint.process.wait(timeout=10) != 0:
-        return -1
+    if endpoint.mailbox:
+        result = subprocess.run([*args, "--unit-mailbox"], input=canonical(endpoint.worker.target),
+                                timeout=timeout, capture_output=True, cwd=directory)
+    else:
+        pipes = (endpoint.process.stdout.fileno(), endpoint.process.stdin.fileno())
+        result = subprocess.run([*args, "--unit-pipes", *map(str, pipes)], pass_fds=pipes,
+                                timeout=timeout, capture_output=True, cwd=directory)
     (directory / "dispatch.log").write_bytes(result.stdout + result.stderr)
+    if endpoint.process and result.returncode in (0, 5) and endpoint.process.wait(timeout=10) != 0:
+        return -1
     lines = result.stdout.splitlines()
     markers = [line for line in lines if line.startswith(b"%%RTN%% ")]
     if (not lines or not re.fullmatch(rb"PID [1-9][0-9]*", lines[0])
@@ -140,6 +145,8 @@ def restore(store, root, job):
             task["dispatch"] = returned["dispatch"]
             receipt = collect(store, work, job, tid)
             task.update(state=receipt["state"], attempts=receipt["attempts"], run_id=receipt["run_id"])
+            task.pop("error", None)
+            task.pop("retryable", None)
             if "transfer_sha256" in receipt:
                 task["transfer_sha256"] = receipt["transfer_sha256"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -153,50 +160,54 @@ def restore(store, root, job):
 class Managed:
     def __init__(self, root, store):
         self.root, self.store = root, store
-        credentials = root / "config.json"
-        for path in (root, credentials):
+        credential_file = root / "config.json"
+        for path in (root, credential_file):
             check(not path.is_symlink() and path.stat().st_uid == os.getuid()
                   and not path.stat().st_mode & 0o077, "Use a private pool directory and credentials")
-        self.config = json.loads(credentials.read_bytes())
-        for role in ("admin", "client"):
-            check(isinstance(self.config, dict) and isinstance(self.config.get(role), dict)
-                  and isinstance(self.config[role].get("token"), str), "Invalid pool credential")
-            name(self.config[role].get("actor"))
-            check(re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", self.config[role]["token"]), "Invalid pool credential")
-        check(self.config["admin"]["token"] != self.config["client"]["token"], "Use distinct pool credentials")
-        check(self.config["admin"]["actor"] != self.config["client"]["actor"], "Use distinct pool actors")
-        self.worker = DockerWorker(self.config.get("worker_image"), platform="linux/arm64")
-        scheduler = DockerWorker(self.config.get("scheduler_image"), platform="linux/arm64")
+        self.config = json.loads(credential_file.read_bytes())
+        self.users = credentials(self.config)
+        platform = self.config.get("platform", "linux/arm64")
+        self.worker = DockerWorker(self.config.get("worker_image"), platform=platform)
+        scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
         scheduler.verify_runtime()
         self.owner = (root / "controller.lock").open("a")
         fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         binding = root / "binding.json"
         expected = {"store": sha256(str(store.root.resolve()).encode()), "worker": self.worker.image}
+        if self.config.get("ssh_hosts"):
+            expected["ssh_hosts"] = sha256(canonical(self.config["ssh_hosts"]))
         if binding.exists():
             check(json.loads(binding.read_bytes()) == expected, "Pool spool belongs to another store or worker image")
         else:
             save(binding, expected)
         self.generation = uuid4().hex
         self.lock, self.stop = Lock(), Event()
-        self.jobs, self.executions = {}, {}
+        self.jobs, self.executions, self.cleanup_after = {}, {}, {}
         self.journal = root / "jobs.json"
         if self.journal.exists():
             self.jobs = json.loads(self.journal.read_bytes())
             for job in self.jobs.values():
                 if job["state"] not in TERMINAL or job["state"] == "unknown":
+                    if job["state"] == "cancelling":
+                        job["cancel_requested"] = True
                     restore(store, root, job)
             save(self.journal, self.jobs)
         self.error = None
-        self.pool = ThreadPoolExecutor(max_workers=64)
-        self.fleet = Fleet(self.worker, self.generation)
+        self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
+        self.fleet = Fleet(self.worker, self.generation, self.config)
         with (root / "scheduler.log").open("ab") as log:
             self.java = subprocess.Popen(["docker", "run", "--rm", "-i", "--pull=never", "--network", "none",
                                           "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                                           "--entrypoint", "java", scheduler.image, "-cp", "/opt/opencti-dtm/classes",
                                           "ManagedPool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
         try:
-            self.inventory = Inventory(root, self.command, self.fleet)
-            self.probe()
+            check(self.command("VERSION") == "MANAGED%2", "Rebuild the managed scheduler image")
+            self.inventory = Inventory(root, self.command, self.fleet, self.users, ARCH[platform],
+                                       self.config.get("capacity_percent", 80))
+            for job in self.jobs.values():
+                if job["state"] == "unknown":
+                    self.reconcile(job)
+            self.probe(initial=True)
             self.thread = Thread(target=self.pump, daemon=True)
             self.thread.start()
         except Exception:
@@ -215,48 +226,100 @@ class Managed:
         check(reply and not reply.startswith("FAIL%"), reply or "Java scheduler disconnected", 503)
         return reply
 
-    def probe(self):
+    def probe(self, initial=False):
         inv = self.inventory
         inv.sample = int(time.time())
-        try:
-            self.worker.verify_runtime()
-            previous = self.fleet.faults.copy()
-            self.fleet.reconcile(inv.state)
-            if previous != self.fleet.faults:
-                inv.apply()
-            inv.healthy_until = inv.sample + 30
-        except ValueError:
-            inv.healthy_until = 0
+        if not initial:
+            self.fleet.hosts.probe(inv.state)
+            inv.apply()
+        inv.healthy_until = inv.sample + 30
         if any(job["state"] == "unknown" for job in self.jobs.values()):
             inv.healthy_until = 0
         self.command("HEALTH", inv.healthy_until)
 
-    def submit(self, body, actor):
-        check(set(body) == {"pool", "plan", "run_key"}, "Supply pool, plan and run_key")
+    def reconcile(self, job):
+        """Inspect an interrupted allocation. Do not launch or infer a successful return."""
+        check(job["state"] in ("unknown", "incomplete"), "Job is not interrupted", 409)
+        check(job["generation"] != self.generation or job["state"] != "unknown",
+              "Restart the scheduler before reconciling an uncertain group", 409)
+        work = self.root / job["ticket"]
+        for tid, task in job["tasks"].items():
+            directory = work / "units" / tid
+            if task["state"] == "queued":
+                # The old JVM cannot dispatch. A worker is always journaled before launch.
+                task.update(state="failed", retryable=True, error="Queue interrupted before dispatch")
+            elif task["state"] == "running" or (task["state"] == "failed" and
+                                                  (directory / "returned.json").exists()):
+                try:
+                    with (directory / "dispatch.lock").open("a") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        endpoint = task["endpoint"]
+                        engine = self.fleet.hosts.engine(task["machine"])
+                        check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
+                        found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
+                                               job["generation"], endpoint["container"])
+                        if found and found.state not in ("dead", "exited"):
+                            continue
+                        if (directory / "returned.json").exists():
+                            task["state"] = "running"
+                        else:
+                            task.update(state="failed", retryable=True, error="Confirmed worker loss")
+                except (OSError, ValueError, KeyError):
+                    # A stopped container on a different engine proves nothing.
+                    continue
+        restore(self.store, self.root, job)
+        if job.get("cancel_requested") and job["state"] != "unknown":
+            job["state"] = "cancelled"
+        save(self.journal, self.jobs)
+        return job
+
+    def retry(self, job, body):
+        check(set(body) == {"run_key"}, "Provide a new retry run key")
+        check(job["state"] == "incomplete" and not job.get("cancel_requested"), "Job cannot be retried", 409)
+        units = {t["unit"] for t in job["tasks"].values() if t.get("retryable") and t["state"] == "failed"}
+        check(units and job.get("attempt", 1) < 3, "No confirmed lost units or retry limit reached", 409)
+        previous = next((j for j in self.jobs.values() if j.get("retry_of") == job["run_key"]), None)
+        if previous:
+            check(previous["run_key"] == body["run_key"], "This job already has a retry", 409)
+            return previous
+        check(isinstance(body["run_key"], str) and body["run_key"] not in self.jobs, "Choose a fresh retry key", 409)
+        return self.submit({"plan": job["plan"], "pool": job["pool"], "run_key": body["run_key"],
+                            "priority": min(job["priority"], self.inventory.state["policies"][job["owner"]]["max_priority"])},
+                           job["owner"], parent=job, units=units)
+
+    def submit(self, body, actor, *, parent=None, units=None):
+        check({"plan", "run_key"} <= set(body) <= {"pool", "plan", "run_key", "priority"},
+              "Supply a plan, run_key and optional pool and priority")
+        policy = self.inventory.state["policies"][actor]
         key, plan_id = body["run_key"], body["plan"]
         check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)
               and isinstance(plan_id, str) and SHA256.fullmatch(plan_id), "Invalid run key or plan ID")
-        selection = body["pool"]
         if key in self.jobs:
             job = self.jobs[key]
-            check(all(job[k] == v for k, v in {**body, "owner": actor}.items()), "Run key conflict", 409)
+            check(not job.get("retry_of") and all(job.get(k) == v for k, v in {**body, "owner": actor}.items()), "Run key conflict", 409)
             return job
+        body = {"pool": policy["default_pool"], **body}
+        selection = body["pool"]
         check(isinstance(selection, str) and len(selection.split("/")) <= 2
               and all(name(p) in self.inventory.state["pools"] for p in selection.split("/")), "Unknown pool")
+        priority = body.get("priority", policy["priority"])
+        check(type(priority) is int and 0 <= priority <= policy["max_priority"], "Priority exceeds user policy", 403)
+        check(not policy["pools"] or set(selection.split("/")) <= set(policy["pools"]),
+              "Pool outside user policy", 403)
         check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
         check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
         plan = retained_plan(self.store, plan_id)
         check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == self.worker.image
-              and plan.get("platform") == "linux/arm64"
+              and plan.get("platform") == self.worker.platform
               and all(t.get("driver", "regression") == "regression" for t in plan["tests"]),
               "Choose a pinned native regression plan matching this pool")
         ticket = uuid4().hex
         work = self.root / ticket
-        reply = self.command("OPENGRP", actor, 2, selection, "Linux", "aarch64", "null", 0,
-                             "scheduler.log", "native", "None", ticket, ticket, 1)
+        reply = self.command("OPENGRP", actor, priority, selection, "Linux", ARCH[self.worker.platform], "null", 0,
+                             "scheduler.log", "native", "None", ticket, ticket, worker_for(plan).limits["cpus"])
         group = reply.split("%")[1]
         try:
-            tasks = stage_group(self.store, plan_id, group, work)["tasks"]
+            tasks = stage_group(self.store, plan_id, group, work, selected_units=units)["tasks"]
             for tid, task in tasks.items():
                 ident = f"{group}:{tid}:" + task["unit"]
                 check(self.command("RUN", ticket, tid, task["unit"]) == "ACCEPT%" + ident, "Invalid Java task")
@@ -264,8 +327,11 @@ class Managed:
         except Exception:
             self.command("DROP", ticket)
             raise
-        job = self.jobs[key] = {**body, "owner": actor, "group": group, "generation": self.generation,
+        job = self.jobs[key] = {**body, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
                                 "ticket": ticket, "tasks": tasks, "state": "unknown"}
+        if parent:
+            job.update(retry_of=parent["run_key"], attempt=parent.get("attempt", 1) + 1)
+            parent["retry_key"] = key
         save(self.journal, self.jobs)
         check(self.command("CLSGRP", ticket) == "GRPQUEUED%" + group, "Uncertain group close", 503)
         job["state"] = "queued"
@@ -276,13 +342,14 @@ class Managed:
         if job["state"] not in TERMINAL:
             for tid in job["tasks"]:
                 (self.root / job["ticket"] / "TMmsgs" / ("dtm_cancel." + tid)).touch()
+            job.update(state="cancelling", cancel_requested=True)
+            save(self.journal, self.jobs)
             self.command("KILL", job["ticket"])
             for tid in job["tasks"]:
                 endpoint = self.fleet.active.get((job["ticket"], tid))
                 if endpoint:
                     endpoint.cancel()
-            job["state"] = "cancelling"
-            save(self.journal, self.jobs)
+
         return job
 
     def tick(self):
@@ -313,12 +380,13 @@ class Managed:
                     endpoint = self.fleet.bind((ticket, tid), value, worker)
                 except (ValueError, OSError, subprocess.SubprocessError):
                     task["error"] = "Assigned Docker worker unavailable"
-                    self.fleet.release((ticket, tid))
-                    self.inventory.apply()
-                    self.command("COMPLETE", ticket, ident, -1)
+                    failure = Future()
+                    failure.set_result(-1)
+                    self.executions[ticket, tid] = failure
                     continue
                 task["endpoint"] = {"container": endpoint.id, "worker_pid": endpoint.pid,
-                                    "engine": endpoint.engine, "image": worker.image,
+                                    "engine": endpoint.engine, "image": worker.image, "platform": worker.platform,
+                                    "owner": endpoint.owner, "mailbox": endpoint.mailbox,
                                     "program": endpoint.program, "endpoint_sha256": endpoint.endpoint}
                 save(self.journal, self.jobs)
                 binding = allocation(job, task)
@@ -332,14 +400,24 @@ class Managed:
                         receipt = collect(self.store, work, job, tid)
                         task.update(state=receipt["state"], attempts=receipt["attempts"], run_id=receipt["run_id"],
                                     transfer_sha256=receipt["transfer_sha256"])
+                    elif not job.get("cancel_requested"):
+                        task.update(retryable=True, error="Dispatch failed. Worker stop confirmed.")
                 except (OSError, ValueError, KeyError, TypeError):
                     task["error"] = "Evidence verification failed. Retained the worker store."
                 save(self.journal, self.jobs)
         for (ticket, tid), result in list(self.executions.items()):
-            if result.done():
+            if result.done() and self.cleanup_after.get((ticket, tid), 0) <= time.monotonic():
                 task = active[ticket]["tasks"][tid]
                 code = -1 if result.exception() else result.result()
-                self.fleet.release((ticket, tid))
+                try:
+                    self.fleet.release((ticket, tid))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    # Keep the Java reservation until the original engine confirms cleanup.
+                    task["error"] = "Waiting for worker stop confirmation"
+                    self.cleanup_after[ticket, tid] = time.monotonic() + 5
+                    continue
+                self.cleanup_after.pop((ticket, tid), None)
+                task.pop("error", None)
                 self.inventory.apply()
                 self.command("COMPLETE", ticket, task["identity"], code)
                 del self.executions[ticket, tid]
@@ -395,9 +473,9 @@ class Managed:
         else:
             authorization = header(headers, "Authorization") or ""
             token = authorization[7:] if authorization.startswith("Bearer ") else None
-        role = next((r for r in ("admin", "client") if equal(token, self.config[r]["token"])), None)
-        check(role, "Enter a pool credential", 401)
-        actor = self.config[role]["actor"]
+        actor = next((a for a, (_, secret) in self.users.items() if equal(token, secret)), None)
+        check(actor, "Enter a pool credential", 401)
+        role = self.users[actor][0]
 
         def call(body=None):
             with self.lock:
@@ -428,6 +506,13 @@ class Managed:
             check(job and (job["owner"] == actor or role == "admin"), "Unknown job", 404)
             if body is None and len(parts) == 2:
                 return job
+            if parts[2:] == ["retry"] and body is not None:
+                return self.retry(job, body)
+            if parts[2:] == ["reconcile"] and body == {}:
+                check(role == "admin", "Administrator credential required", 403)
+                self.reconcile(job)
+                self.probe()
+                return job
             check(parts[2:] == ["cancel"] and body == {}, "Invalid cancellation")
             return self.cancel(job)
         busy, referenced, visible = [], set(), []
@@ -443,9 +528,12 @@ class Managed:
         snapshot = self.inventory.snapshot(busy)
         if role != "admin":
             snapshot.pop("recent")
+        policies = {a: self.inventory.state["policies"][a] for a in self.users if a == actor or role == "admin"}
+        if route == "policies":
+            return policies
         if route == "pools":
-            return {**snapshot, "scheduler": self.generation, "role": role,
-                    "jobs": visible, "worker_image": self.worker.image}
+            return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
+                    "jobs": visible, "platform": self.worker.platform, "worker_image": self.worker.image}
         if route == "allocations":
             return visible
         if route.startswith("allocations/"):
