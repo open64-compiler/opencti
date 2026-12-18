@@ -39,6 +39,19 @@ The [caller evidence](callers.json) covers six actual Classic pages, server-side
 
 The Classic failure page is also checked at 8 MiB and one byte above it. A copied cache keeps the same failure visible while the test moves the failure record beyond the viewer limit, alters the digest, substitutes symbolic and hard links, and changes the verdict to a pass. A heading embedded inside a long line must never count as a new failure. The [submission test](../classic-triage/test_actions.py) follows a fresh rerun before and after registration.
 
+## Five P2 report workflows
+
+Use the same checkout, Classic fixture dependencies and browser as the P1 checks. No running Classic site or remote worker is needed.
+
+```sh
+python3 -B validation/classic-web-cutover/workflows.py > /tmp/opencti-workflows.json
+diff -u validation/classic-web-cutover/workflows.json /tmp/opencti-workflows.json
+```
+
+The [workflow check](workflows.json) follows schedule and failure links in both directions. It follows five actual CGI bookmarks into a loopback dashboard, rejects stale edits and imports including an aliased schedule, then unlinks **only the five copied handlers**. Chromium checks report filters, a verified Terminal registration, a real edit, bulk scope, import navigation, text export and a newly published rerun. The [separate write comparison](../classic-annotations/result.json) exercises add, delete and import against Classic.
+
+The refresh test covers an ordinary weekday, an older weekday requiring explicit override, stale revisions, malformed or unauthorized requests and cross-origin rejection. After restart it checks the edit and the saved rerun. Missing, linked and interrupted summaries and simulated storage failure leave the prior private snapshot intact. Operator republication selects the matching view. Original caches, logs, exports and unrelated weekdays are compared byte for byte or as structured entries. [Deployment and rollback](../../doc/guide/scheduling.md#move-a-classic-report-to-react)
+
 ## Installed package
 
 Test the installed launcher on loopback with a private state directory. This check needs only Python, Git history for the build and local files. It verifies the release contents, initializes a schedule, downloads the registered build pair and triage log, expands a local include, loads the site reference and checks that 1,001 matching annotations survive a one-row display limit. It also checks the archive objects and download routes with core capture off and on, the two rerun output conventions, and rejection of linked companions, ambiguous parents and stale summary slots.

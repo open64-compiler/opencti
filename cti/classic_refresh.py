@@ -1,19 +1,23 @@
 """Refresh a registered Classic JSON failure snapshot from live summary logs."""
 
 import argparse
+from contextlib import nullcontext
+import fcntl
 import json
 from hashlib import sha256
+import os
 from pathlib import Path
 import re
+from time import time
 
 from lib.cti_artifacts import MAX_BYTES, read_artifact_bytes, artifact_lines
-from lib.cti_dashboard_metadata import failure_codes
-from .api import unique_keys
+from lib.cti_dashboard_metadata import failure_codes, week
+from .api import APIError, Route, unique_keys
 from .classic_annotations import known_failure, records
 from .classic_details import child_parts, log_header
-from .classic_failures import load_snapshot, validate_snapshot
+from .classic_failures import load_snapshot, read_snapshot, validate_snapshot, valid_digest
 from .classic_files import encode, roots
-from .classic_schedules import DAYS, TOTALS, absolute, load, summary_failures, text as checked_text, validate_schedule
+from .classic_schedules import DAY, DAYS, TOTALS, absolute, load, summary_failures, text as checked_text, validate_schedule
 from .snapshots import read_regular
 from .store import atomic_write
 
@@ -108,14 +112,19 @@ def diagnostic(work, test, result, allowed, *, encoding="utf-8", stream=False):
     return ""
 
 
-def inspect_log(path, allowed):
+def inspect_log(path, allowed, reference=None, *, require_counts=False):
     try:
-        raw, _ = read_artifact_bytes(Path(path), allowed)
+        raw, info = read_artifact_bytes(Path(path), allowed)
     except FileNotFoundError:
         return "", None, [], {}
+    if reference is not None and abs(info.st_mtime - reference) > 3 * DAY:
+        raise APIError(409, "classic_log_outdated",
+                       "A summary is outside the Classic date window. Select Include older logs and apply filters to refresh it.")
     text = raw.decode("utf-8", errors="replace")
     total_match = next((match for line in text.splitlines() if (match := TOTALS.match(line))), None)
     if total_match:
+        if require_counts and not all(total_match.groups()):
+            raise APIError(409, "classic_log_incomplete", "The summary counts are incomplete. Retry after the next update.")
         total, passed, failed = (int(field or 0) for field in total_match.groups())
         status = [3 if not total else 0 if total == passed and not failed else 1, total, passed, failed]
     else:
@@ -162,18 +171,29 @@ def initialize(defined, cache_dir, codes):
     return schedule, snapshot
 
 
-def refresh_snapshot(snapshot, allowed):
+def refresh_snapshot(snapshot, allowed, *, weekday=None, reference=None):
     current, annotations = {}, records(snapshot["annotations"])
     seen = 0
     for bucket in snapshot["buckets"]:
         cells = bucket["cells"]
         active = {cells[day]["log"] for day in bucket["days"]}
         for day in bucket["days"]:
+            if weekday is not None and day != weekday:
+                continue
             cell = cells[day]
             path = cell["log"]
             if path not in current:
-                current[path] = inspect_log(path, allowed)
+                current[path] = inspect_log(path, allowed, reference, require_counts=weekday is not None)
             text, digest, status, failed = current[path]
+            if weekday is not None and not digest:
+                if cell["sha256"] or cell["failures"] or cell["reruns"]:
+                    raise APIError(409, "classic_log_missing", "A previous summary is missing. Restore it before refreshing.")
+                continue
+            if weekday is not None:
+                # A live summary may still be running (counted sections, no totals).
+                # Do not replace a usable day with an empty or partly written report.
+                if (status[0] == 2 and not failed) or status[3] > len(failed):
+                    raise APIError(409, "classic_log_incomplete", "A summary is incomplete. Retry after the next log update.")
             previous = ({item["test"]: item for item in cell["failures"]}
                         if digest and cell["sha256"] == digest else {})
             work = Path(log_header(text).get("TEST_WORK_DIR", ""))
@@ -210,6 +230,102 @@ def save_snapshot(output, snapshot):
     if len(data) > MAX_BYTES:
         raise ValueError("The refreshed Classic failure snapshot exceeds 8 MiB.")
     atomic_write(output, data, mode=0o600)
+
+
+class ClassicRefresh:
+    """Publish private weekday refreshes without changing the operator's export."""
+
+    def __init__(self, failures, names, state):
+        self.failures = failures
+        self.names = set(names)
+        self.root = state / "classic-refresh"
+        if not failures.files or len(self.names) != len(names) or not self.names <= failures.paths.keys():
+            raise ValueError("--classic-refresh requires distinct registered failure names and --classic-artifact-root")
+        self.roots = failures.files.roots
+        for name in self.names:
+            seed = load_snapshot(failures.paths[name], failures.schedules.schedules[name])
+            if "annotations" not in seed:
+                raise ValueError("--classic-refresh requires a v2 failure export")
+            for bucket in seed["buckets"]:
+                if any(not any(root in Path(bucket["cells"][day]["log"]).parents for root in self.roots)
+                       for day in bucket["days"]):
+                    raise ValueError("Register artifact roots for all scheduled summaries before enabling refresh")
+        if self.root.is_symlink():
+            raise ValueError("Use a private Classic refresh directory")
+        failures.refresher = self
+
+    def current(self, name):
+        schedule = self.failures.schedules.schedules[name]
+        source = self.failures.paths[name]
+        seed = read_snapshot(source, schedule)
+        if "annotations" not in seed:
+            raise APIError(409, "classic_refresh_seed", "Restore the v2 failure export.")
+        # A replacement export, schedule or set of approved roots invalidates the
+        # working copy. Neither the browser nor an entry in the export picks a target.
+        key = sha256(encode([name, str(source), schedule, list(map(str, self.roots)), seed])).hexdigest()
+        target = self.root / (key + ".json")
+        if self.root.is_symlink() or target.is_symlink():
+            raise APIError(409, "classic_refresh_link", "Restore the private Classic refresh directory.")
+        data = read_snapshot(target, schedule) if target.exists() else seed
+        return target, data
+
+    @staticmethod
+    def revision(data):
+        return sha256(encode(data)).hexdigest()
+
+    def resolve(self, path, query):
+        match = re.fullmatch(r"/v1/classic-failures/([a-zA-Z0-9_-]{1,64})/refresh", path)
+        if not match or match[1] not in self.names:
+            return None
+        if query:
+            raise APIError(400, "invalid_refresh", "Use the registered refresh action without query parameters.")
+        return Route(write=lambda body: self.write(match[1], body), json_body=True)
+
+    def write(self, name, body):
+        if (set(body) != {"day", "force", "revision"} or body["day"] not in DAYS[:-1]
+                or type(body["force"]) is not bool or not valid_digest(body["revision"])):
+            raise APIError(400, "invalid_refresh", "Choose a weekday and a current failure report.")
+        try:
+            self.root.mkdir(mode=0o700, exist_ok=True)
+            if self.root.is_symlink():
+                raise OSError("Invalid refresh directory")
+            editor = self.failures.editor
+            with editor.lock() if editor else nullcontext():
+                fd = os.open(self.root / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "r+b") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    return self.publish(name, body["day"], body["force"], body["revision"])
+        except APIError:
+            raise
+        except (OSError, ValueError, OverflowError, RecursionError) as exc:
+            raise APIError(503, "classic_refresh_failed",
+                           "Could not refresh the report. Check the registered roots, logs and storage.") from exc
+
+    def publish(self, name, day, force, revision):
+        target, data = self.current(name)
+        if not any(day in bucket["days"] for bucket in data["buckets"]):
+            raise APIError(400, "invalid_refresh_day", "No tests are scheduled for this day.")
+        stale = APIError(409, "stale_refresh", "The report has changed. Reload it before refreshing.")
+        if self.revision(data) != revision:
+            raise stale
+        reference = None
+        if not force:
+            # Match update_cache's elapsed-day headings, including DST transitions.
+            epoch = int(time())
+            for offset, label in enumerate(week(epoch)["headers"][1:]):
+                if label[:3].lower() == day:
+                    reference = epoch - offset * DAY
+                    break
+            if reference is None:
+                raise APIError(409, "classic_refresh_calendar", "No Classic calendar slot matches the selected day.")
+        result = refresh_snapshot(data, self.roots, weekday=day, reference=reference)
+        if not result["logs_with_evidence"]:
+            raise APIError(409, "classic_log_missing", "No summary is available for this day.")
+        current, previous = self.current(name)
+        if current != target or self.revision(previous) != revision:
+            raise stale
+        save_snapshot(target, data)
+        return {"day": day, **result}
 
 
 def main():

@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
 import {BaselinePromotionReview} from "./classic-promotion";
+import {adoptionRequest} from "./adoption-review";
 
 const booleans = {
     known_failures: "Known failures column",
@@ -30,7 +31,8 @@ type Failure = {test: string; type: string; code: string | null; message: string
 type Cell = {status: string; stale: boolean; failures: Failure[]; visible_total: number; unknown_count: number; known_count: number; passed: number;
              total: number; stamp: string; log: string | null; update: string | null; reruns: {label: string; href: string | null}[]};
 type Data = {
-    title: string; columns: {day: string; label: string; version: string; cache: string | null; refresh: string | null}[];
+    title: string; refresh_revision?: string;
+    columns: {day: string; label: string; version: string; cache: string | null; refresh: string | null; can_refresh?: boolean}[];
     rows: {id: number; options: string; tag: string; keywords: string[]; option_href: string | null; color_class: string;
            known: Failure[]; known_total: number; known_update: string | null; cells: (Cell | null)[]}[];
     filters: Filters; filtered: number; suppressed: number; links: Record<string, string | null>; as_of: string;
@@ -114,8 +116,30 @@ function GroupedFailures({endpoint}: {endpoint: string}) {
     </details>;
 }
 
-function Matrix({data, ascii, grouped}: {data: Data; ascii: string; grouped: string}) {
+function Matrix({data, ascii, grouped, endpoint, reload}: {
+    data: Data; ascii: string; grouped: string; endpoint: string; reload: () => void;
+}) {
     const {filters} = data;
+    const [busy, setBusy] = useState("");
+    const [notice, setNotice] = useState("");
+    const [error, setError] = useState("");
+    const requestedDay = initial.get("refresh");
+    const force = Boolean(filters.old_log);
+    async function update(day: string) {
+        setBusy(day);
+        setNotice("");
+        setError("");
+        try {
+            const result = await adoptionRequest<{logs_with_evidence: number; failure_rows: number}>(endpoint + "/refresh",
+                {day, force, revision: data.refresh_revision});
+            setNotice(day.toUpperCase() + " refreshed · " + result.logs_with_evidence + " logs · " + result.failure_rows + " failures");
+            reload();
+        } catch (err) {
+            setError((err as Error).message);
+        } finally {
+            setBusy("");
+        }
+    }
     return <section className="panel" aria-labelledby="classic-failure-title">
         <div className="panel-head"><div>
             <h2 id="classic-failure-title">{data.title}</h2>
@@ -130,6 +154,13 @@ function Matrix({data, ascii, grouped}: {data: Data; ascii: string; grouped: str
             <Action href={data.links.registry}>Failure codes</Action>
             <a href={ascii} download="known-failures.txt">Download known failures</a>
         </nav>
+        {data.refresh_revision && <div className="classic-refresh">
+            {error ? <p role="alert">{error}</p> : <p role="status">{busy ? "Refreshing " + busy.toUpperCase() + "…" :
+                notice || (requestedDay && data.columns.some(c => c.day === requestedDay && c.can_refresh)
+                    ? "Select Refresh for " + requestedDay.toUpperCase() + " to update that day."
+                    : "Refresh reads the scheduled logs for one day into a private copy.")}</p>}
+            {force && <small>Older logs are included. Refresh will ignore the log date.</small>}
+        </div>}
         <GroupedFailures endpoint={grouped}/>
         <div className="table-scroll">
             <table className="schedule-table classic-failure-table">
@@ -142,6 +173,10 @@ function Matrix({data, ascii, grouped}: {data: Data; ascii: string; grouped: str
                         {column.version && <small>{column.version}</small>}
                         <div className="classic-failure-links">
                             <Action href={column.cache}>Cache</Action><Action href={column.refresh}>Refresh Classic cache</Action>
+                            {column.can_refresh && <button type="button" disabled={!!busy}
+                                onClick={() => void update(column.day)}>
+                                {force ? "Refresh including older logs" : "Refresh"} · {column.day.toUpperCase()}
+                            </button>}
                         </div>
                     </th>)}
                 </tr></thead>
@@ -251,13 +286,16 @@ function ClassicFailures() {
         get<{schedules: Entry[]}>("/v1/classic-failures", controller.signal).then(({schedules}) => {
             if (controller.signal.aborted) return;
             setEntries(schedules);
-            setSelected(schedules.find(entry => entry.id === initial.get("schedule"))?.id ?? schedules[0]?.id ?? "");
+            const match = schedules.find(entry => entry.id === initial.get("schedule"));
+            if (initial.has("schedule") && !match) setError("This failure report is not registered. Choose a schedule.");
+            else setSelected(match?.id ?? schedules[0]?.id ?? "");
         }).catch(err => {
             if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Classic failure list unavailable.");
         });
         return () => controller.abort();
     }, []);
     const endpoint = "/v1/classic-failures/" + encodeURIComponent(selected);
+    const [generation, setGeneration] = useState(0);
     useEffect(() => {
         if (!selected) return;
         const controller = new AbortController();
@@ -284,7 +322,7 @@ function ClassicFailures() {
             controller.abort();
             clearTimeout(timer);
         };
-    }, [endpoint, selected, query]);
+    }, [endpoint, selected, query, generation]);
     const value = (key: string) => String(draft[key] ?? data?.filters[key] ?? "");
     const checked = (key: string) => draft[key] === undefined ? Boolean(data?.filters[key]) : draft[key] === "1";
     return <>
@@ -297,6 +335,7 @@ function ClassicFailures() {
                         setDraft({});
                         setData(null);
                     }}>
+                        {!selected && <option value="">Choose a schedule</option>}
                         {entries.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
                     </select>
                 </div>
@@ -325,7 +364,8 @@ function ClassicFailures() {
             <BatchPromotion key={selected} schedule={selected}
                 initialCase={selected === initial.get("schedule") ? initial.get("promotion") ?? "" : ""}
                 initialOpen={promotionLink && selected === initial.get("schedule")}/>}
-        {data && !error ? <Matrix data={data} ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}
+        {data && !error ? <Matrix key={selected} data={data} endpoint={endpoint} reload={() => setGeneration(value => value + 1)}
+            ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}
             grouped={endpoint + "/groups?" + new URLSearchParams(query)}/>
             : !error && <p role="status" className="notice">Loading Classic failures…</p>}
     </>;

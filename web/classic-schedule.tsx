@@ -123,7 +123,8 @@ function ClassicSchedule() {
             if (controller.signal.aborted) return;
             setEntries(schedules);
             const named = schedules.find(entry => entry.id === initial.get("schedule"));
-            setSelected(named?.id ?? schedules[0]?.id ?? "");
+            if (initial.has("schedule") && !named) setError("This schedule is not registered. Choose a schedule.");
+            else setSelected(named?.id ?? schedules[0]?.id ?? "");
         }).catch(err => {
             if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Schedule list unavailable.");
         });
@@ -166,6 +167,7 @@ function ClassicSchedule() {
                     setData(null);
                     setOverrides({});
                 }}>
+                    {!selected && <option value="">Choose a schedule</option>}
                     {entries.map(entry => <option value={entry.id} key={entry.id}>{entry.title}</option>)}
                 </select>
             </div>

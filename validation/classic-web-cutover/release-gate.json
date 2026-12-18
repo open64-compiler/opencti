@@ -1,10 +1,10 @@
 {
-  "archive_sha256": "50c9d1a7f82325ca545963b423c1e6352fac17fcfb2dc5af34a8994ccc68df8f",
+  "archive_sha256": "ef1b14a892a4fac9d45ff28dd5df0fefc8a50ceaad105d79f330de5c890f5144",
   "b02": "separate_verification_computer",
   "controller_and_worker_without_perl": true,
   "installer_pin": "native-v0.1.0-rc.2",
   "local_workflow": {
-    "archive_sha256": "50c9d1a7f82325ca545963b423c1e6352fac17fcfb2dc5af34a8994ccc68df8f",
+    "archive_sha256": "ef1b14a892a4fac9d45ff28dd5df0fefc8a50ceaad105d79f330de5c890f5144",
     "checksum_rejection": true,
     "classic_cgi_routes_absent": 21,
     "classic_php_route_absent": true,

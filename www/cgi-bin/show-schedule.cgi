@@ -76,6 +76,7 @@ sub display_page
 
     $docellcolor = $q->param('cellcolor') if defined $q->param('cellcolor');
 
+    return if CTI_lib::native_report($q, 'matrix', CTI_lib::migrated_schedule(scalar $q->param('sched')));
     my $schedule = CTI_lib::get_schedule($q);
 
     print $q->header();
@@ -275,9 +276,13 @@ sub display_page
     print qq(<table cellspacing="10"><tr><td nowrap><a href="$CTI_lib::CTI_WEBHOME">CTI Home</a></td>\n);
     print qq(<td nowrap><a href="$CTI_lib::DTM_WEBHOME/cgi-bin/dTMState.php">dTM server</a></td>\n);
 
-    print qq(<td nowrap><a href="./show-failures.cgi?sched=$schedule);
-    print qq(&old_log=$show_old_log) if $show_old_log;
-    print qq(">Show failures</a></td>\n);
+    my $report = CTI_lib::reader_href("report", $schedule, '');
+    if ($report) { $report .= '&amp;old_log=1' if $show_old_log; }
+    else {
+        $report = "./show-failures.cgi?sched=$schedule";
+        $report .= "&old_log=$show_old_log" if $show_old_log;
+    }
+    print qq(<td nowrap><a href="$report">Show failures</a></td>\n);
 
     my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "./get-file.cgi?file=$schedule");
     print qq(<td nowrap><a href="$schedule_url">Schedule file</a></td>\n);

@@ -15,7 +15,6 @@ from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
 from .classic_details import case_id, log_header, preview
-from .classic_failures import read_snapshot
 from .classic_links import BUILD_FILES, file_key, file_link
 from .classic_schedules import DAYS, absolute, iter_summary_failures, text as checked_text
 
@@ -155,7 +154,7 @@ class ClassicFiles:
         if item:
             return item
         if name in self.failures.paths:
-            data = read_snapshot(self.failures.paths[name], self.schedules[name])
+            data = self.failures.snapshot(name)
             aliases = set()
             for bucket in data["buckets"]:
                 for cell in bucket["cells"].values():
@@ -183,10 +182,10 @@ class ClassicFiles:
         if item.role == "schedule":
             return encode(schedule), "schedule.json", None
         if item.role in {"daily-cache", "known-cache"}:
-            data = read_snapshot(self.failures.paths[name], schedule)
+            data = self.failures.snapshot(name)
+            if self.failures.editor and name in self.failures.editor.paths:
+                self.failures.editor.overlay(name, data)
             if item.role == "known-cache":
-                if self.failures.editor and name in self.failures.editor.paths:
-                    self.failures.editor.overlay(name, data)
                 known = [{"options": bucket["options"], "view": bucket["view"], "known": bucket["known"]}
                          for bucket in data["buckets"]]
                 return encode(known), "known-failures.json", None
@@ -246,7 +245,7 @@ class ClassicFiles:
         messages = {}
         if name in self.failures.paths:
             try:
-                snapshot = read_snapshot(self.failures.paths[name], self.schedules[name])
+                snapshot = self.failures.snapshot(name)
             except APIError:
                 snapshot = {"buckets": []}  # A broken cache must not hide the registered log.
             for bucket in snapshot["buckets"]:

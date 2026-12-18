@@ -324,6 +324,37 @@ sub reader_href {
     return $url;
 }
 
+# Migrate old report bookmarks before executing the schedule or touching a
+# shared cache. Only the operator's private index can supply a destination.
+sub migrated_schedule {
+    my ($path) = @_;
+    return '' unless $path && $ENV{OPENCTI_NAVIGATION_FILE};
+    return $path if reader_href('cutover', $path, '');
+    # Old forms may have saved a different spelling of the same schedule.
+    my $real = abs_path($path);
+    return $real && $real ne $path && reader_href('cutover', $real, '') ? $real : '';
+}
+
+sub native_report {
+    my ($q, $role, $path) = @_;
+    return unless $path;
+    $role = 'import' if $role eq 'report' && $q->param('import_known_failures');
+    $role = 'ascii' if $role eq 'report' && $q->param('only_known_failures') && $q->param('ascii');
+    my $url = reader_href($role, $path, '') or die "Incomplete native report registration";
+    $url =~ s/&amp;/&/g;
+    my @keys = $role eq 'matrix' ? qw(actions time_taken old_log show_setup show_version cellcolor)
+        : qw(filterin filterout bucketin bucketout bucketsort sortresby limit known_failures
+             only_known_failures old_log show_setup show_version show_rerun cellcolor suppress_no_fails full_known_failures);
+    for my $key (@keys) {
+        my $value = scalar $q->param($key);
+        next unless defined $value;
+        $value = $value ? 1 : 0 unless $key =~ /^(?:filterin|filterout|bucketin|bucketout|bucketsort|sortresby|limit)$/;
+        $url .= '&' . $key . '=' . CGI::escape($value);
+    }
+    print "Status: 303 See Other\r\nLocation: $url\r\nCache-Control: no-store\r\n\r\n";
+    return 1;
+}
+
 sub case_anchor {
     my ($log, $test, $fallback) = @_;
     my $url = reader_href('case', $log, $fallback, $test);

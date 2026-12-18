@@ -13,6 +13,10 @@
 .classic-failure-meta { color: var(--muted); font-size: .8rem; }
 .classic-failure-links { display: flex; flex-wrap: wrap; gap: .12rem .6rem; margin-top: .1rem; font-size: .82rem; }
 .classic-failure-counts { font-variant-numeric: tabular-nums; }
+.classic-refresh { padding: .55rem 1rem; border-top: 1px solid var(--line); }
+.classic-refresh p { margin: 0; }
+.classic-refresh [role="alert"] { color: #8b2f12; }
+.classic-failure-links button { padding: .25rem .45rem; font-size: .82rem; white-space: normal; }
 
 .classic-failure-table .stale-failure-cache {
     color: #8b2f12;

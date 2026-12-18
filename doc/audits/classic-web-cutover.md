@@ -30,15 +30,26 @@ Four P1 routes still have a live compatibility role. Removing them now would bre
 | `get-log-file.cgi` | The recorder, Classic rerun submission, schedule, failure, case and dTM pages can open the React summary. It preserves rerun companions and offers links to Classic action forms for registered Classic schedules when a legacy URL is configured. | Unregistered summaries, inline Classic detail controls and new reruns awaiting refresh still use the live page. Confirm log publication and access to both writer forms. |
 | `chk_test_errors.cgi` | Failure lists, annotations, summary links and action forms open verified captured cases. Live links reject stale summaries. Immutable bookmarks continue to work. | Uncaptured failures, live repositories and single-case remaster submissions remain with the Classic case page. Qualify capture and the site's baseline writer before disabling it. |
 
-## Remaining workflows in migration order
+## P2 campaign cutover
+
+The five P2 workflows can run together without CGI on a registered dashboard. [Switch a single campaign](../guide/scheduling.md#move-a-classic-report-to-react) after qualifying its data and choosing one annotation store. The [isolated check](../../validation/classic-web-cutover/workflows.json) followed actual bookmarks and removed all five handlers from the copied deployment before exercising the native views. The [installed package](../../validation/classic-web-cutover/result.json) rejects all five URLs.
+
+The repository retains each handler for the fallback consumers below. A private navigation index routes registered readers to React. Adding `--cutover-state` selects the native report and editors for an exact schedule. Old write forms cannot replay a pending change against the migrated report. No CGI conversion is needed for new installations.
+
+| Endpoint | Confirmed caller and native destination | Consumer to check before retiring the deployed file |
+| --- | --- | --- |
+| `show-schedule.cgi` | The failure page opens `/classic-schedule` with the schedule and older-log selection. The matrix uses `/v1/classic-schedules`. | Failure pages for schedules with no registered export, executable schedules and site menus. |
+| `show-failures.cgi` | The schedule matrix, editor returns and import bookmarks use `/classic-failures`, `/v1/classic-failures` and the React import review. | Schedules without a matching failure export, shared-cache import forms and read-only alternate cache reports. |
+| `update_cache.cgi` | The failure matrix offers an authenticated weekday refresh through `POST /v1/classic-failures/{name}/refresh`. A link alone cannot refresh. | Sites that publish a shared Classic cache for other readers. The private JSON refresh never publishes to that cache. |
+| `update_known_failures.cgi` | Cell and known-column links open `/classic-known-failures` for the registered bucket and optional day. Preview and apply use `/v1/classic-annotations`. | Classic editors writing the shared cache, including view-specific and diagnostic matches. |
+| `update_all_known_failures.cgi` | The report's schedule-wide edit action opens the same editor without a bucket. Import review uses a registered source. | Sites whose bulk edits and imports still have to be visible to external cache consumers. |
+
+The [annotation comparison](../../validation/classic-annotations/result.json) checks ten write operations against Classic. The [browser check](../../validation/classic-web-cutover/workflows.json) also verifies filter and Terminal identity, weekday scope, normal and forced dates, stale requests, restart and recovery after failed publication. Retire the five files together from a site once its old callers are gone. Keep its cache backup and private state separate for rollback.
+
+## Remaining P3 workflows
 
 | Priority and endpoint | Existing native route | Remaining dependency and acceptance check |
 | --- | --- | --- |
-| P2 `show-schedule.cgi` | [React schedules](../guide/scheduling.md#view-classic-schedules-in-the-react-dashboard), `/v1/classic-schedules` | Convert executable schedules to declarative definitions, replace site menu links and compare dates, counts, versions, actions and permissions. |
-| P2 `show-failures.cgi` | [React failures](../guide/scheduling.md#view-classic-failures-in-react), `/v1/classic-failures` | Switch schedule navigation and post-edit returns together. Verify filters, diagnosis, text exports, import and Terminal handoff on the same schedule. |
-| P2 `update_cache.cgi` | [Python snapshot refresh](../guide/scheduling.md#refresh-a-classic-failure-snapshot-with-python) | Replace the failure-page refresh action with a registered refresh job or site timer. Compare normal and forced refresh, publication and recovery without overwriting the prior snapshot. |
-| P2 `update_known_failures.cgi` | [React editor](../guide/known-failures.md#edit-and-import-classic-annotations-in-react), `/v1/classic-annotations` | Migrate per-case writes from the shared cache to one authoritative store. Verify dates, matching diagnostics, patterns, conflicts and deletion. |
-| P2 `update_all_known_failures.cgi` | React bulk editor and import preview/apply | Reconcile grouped edits and cross-schedule imports, then remove the Classic footer links. Preserve cache backups and reject stale previews. |
 | P3 `start_tests.cgi` | Registered plan review through `/v1/classic-launch` and Submit tests | Replace the schedule link and configurator reference. Verify site roles, launch identity, notifications, submission, cancellation and collection. |
 | P3 `rerun_test.cgi` | [Linked native rerun](../guide/scheduling.md#review-a-linked-native-rerun-from-a-saved-classic-failure) | Register eligible plans for Classic options, including compile-only. Compare selection and flags, preserve prior attempts, and replace the Classic TM and pool handoff. |
 | P3 `remaster-test.cgi` | [Git baseline promotion](../guide/scheduling.md#promote-a-saved-output-baseline-in-react) | Move site-owned masters with approval. Verify output and diagnostic suffixes, alternate paths, multi-case review, history and rollback. Keep captured baselines immutable. |

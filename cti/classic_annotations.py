@@ -321,7 +321,7 @@ class ClassicAnnotations:
         return self.failures.schedules.schedules[name]
 
     def snapshot(self, name):
-        data = read_snapshot(self.failures.paths[name], self.schedule(name))
+        data = self.failures.snapshot(name)
         if "annotations" not in data:
             raise conflict("Restore the editable export for this schedule.")
         return data

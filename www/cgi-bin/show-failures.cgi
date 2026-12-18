@@ -150,6 +150,9 @@ sub display_page
     }
 
   my $th_atr = qq(nowrap bgcolor="$Header_color" align="center");
+  # An alternate cache is an inspection-only snapshot of the original site.
+  my $migrated = CTI_lib::migrated_schedule(scalar $q->param('sched'));
+  return if !$q->param('cache_dir') && CTI_lib::native_report($q, 'report', $migrated);
   my $schedule = CTI_lib::get_schedule($q);
   my $limit = $q->param('limit') || $Default_limit;
 
@@ -203,7 +206,7 @@ sub display_page
   # Refresh and import tools always target the schedule's own cache. An
   # alternate directory is a snapshot, so leave both caches and logs alone.
   my $override = $q->param('cache_dir');
-  my $read_only = 0;
+  my $read_only = $migrated ? 1 : 0;
   if (defined $override) {
     my $configured = abs_path($cache_dir);
     my $requested = length($override) ? abs_path($override) : undef;
@@ -576,9 +579,13 @@ sub display_page
   print qq(<table cellspacing="10"><tr><td><a href="$CTI_lib::CTI_WEBHOME">CTI Home</a></td>);
   print qq(<td><a href="$CTI_lib::DTM_WEBHOME/cgi-bin/dTMState.php">dTM server</a></td>); #)
 
-  print qq(<td><a href="show-schedule.cgi?sched=$schedule&show=numbers);
-  print qq(&old_log=OK) if $show_old_log;
-  print qq(">Show schedule</a></td>);
+  my $matrix = CTI_lib::reader_href("matrix", $schedule, '');
+  if ($matrix) { $matrix .= '&amp;old_log=1' if $show_old_log; }
+  else {
+    $matrix = "show-schedule.cgi?sched=$schedule&show=numbers";
+    $matrix .= "&old_log=OK" if $show_old_log;
+  }
+  print qq(<td><a href="$matrix">Show schedule</a></td>);
 
   my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "get-file.cgi?file=$schedule");
   print qq(<td><a href="$schedule_url">Schedule file</a></td>);
@@ -835,6 +842,12 @@ sub form_customize
 #------------------------------------------
 sub post_form
 { my $q = shift;
+
+  if (CTI_lib::migrated_schedule(scalar $q->param('to_schedule'))) {
+    print $q->header(-status => '409 Conflict', -type => 'text/plain');
+    print "This report has moved. Reopen Import known failures in the dashboard.\n";
+    return;
+  }
 
   # Older import forms can still have an override in the action URL. Import
   # accepts only schedule names and has no way to target a different cache.

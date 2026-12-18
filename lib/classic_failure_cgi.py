@@ -162,6 +162,30 @@ def editor(ctx, scope):
 <form method="post" name="update_known_failures">{hidden}{controls}</form></body></html>"""
 
 
+def native_review(page, scope):
+    """Resolve a migrated bookmark. Never replay a submitted change."""
+    schedule = scope["sched"]
+    day = scope.get("day")
+    filters = {key: scope[key] for key in ("filterin", "filterout") if scope.get(key)}
+    if page == "update_cache":
+        url = destination("refresh", schedule, day)
+        filters = {"old_log": int(perl_truth(scope.get("old_log")))}
+    elif page == "update_all_known_failures":
+        url = destination("bulk", schedule)
+        if day:
+            filters["day"] = day
+    else:
+        key = [scope["opt"], scope.get("view", "")]
+        if day:
+            key.extend([day, scope["log"]])
+        url = destination("edit", schedule, "\0".join(key))
+    if not url:
+        raise StaleForm("The selected scope has changed. Reopen the failure report.")
+    if filters:
+        url += "&" + urlencode(filters)
+    return f"Status: 303 See Other\r\nLocation: {url}\r\nCache-Control: no-store\r\n\r\n"
+
+
 def dispatch(root, page):
     method = os.environ["REQUEST_METHOD"]
     fields = form(method)
@@ -170,6 +194,13 @@ def dispatch(root, page):
     scope = {key: fields[key][0] for key in SCOPE if key in fields}
     if any(scope.get(key) and scope[key] not in DAYS for key in ("day", "prev_day")):
         raise ValueError("Invalid weekday.")
+    schedule = scope["sched"]
+    if os.getenv("OPENCTI_NAVIGATION_FILE") and not destination("cutover", schedule):
+        schedule = os.path.realpath(schedule)
+    if destination("cutover", schedule):
+        if method != "GET":
+            raise StaleForm("This report has moved. Review the change again in the dashboard.")
+        return native_review(page, {**scope, "sched": schedule})
     campaign = Campaign(Path(scope["sched"]), classic_environment(root))
     scope["link_back"] = report_url(scope)
     if page == "update_cache":

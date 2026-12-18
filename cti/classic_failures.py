@@ -219,7 +219,8 @@ def sort_failures(entries, selection):
     return sorted(entries, key=classic_key, reverse=True)
 
 
-def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False, details=None, files=None):
+def page_data(name, schedule, data, filters, classic_url, bindings, now, editable=False, details=None, files=None,
+              *, refreshable=False):
     headers = week(now)["headers"]
     today = headers[0][:3].lower()
     parsed = {}
@@ -230,6 +231,9 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         return parsed[path]
 
     def classic(page, **params):
+        # A private refresh must never send edits to the unrelated shared cache.
+        if refreshable and page in {"show-failures", "update_cache", "update_known_failures", "update_all_known_failures"}:
+            return None
         # A native definition has no executable .sched counterpart.
         if classic_url and (schedule["schema"] == "opencti.classic-schedule/v1" or "sched" not in params):
             return f"{classic_url.rstrip('/')}/cgi-bin/{page}.cgi?{urlencode(params)}"
@@ -250,7 +254,9 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
 
     def editor(**params):
         filters_for_editor = {key: filters[key] for key in ("filterin", "filterout") if filters[key]}
-        return "/classic-known-failures?" + urlencode({"schedule": name, **params, **filters_for_editor})
+        report = urlencode({key: int(value) if isinstance(value, bool) else value
+                            for key, value in filters.items() if key != "ascii" and value != ""})
+        return "/classic-known-failures?" + urlencode({"schedule": name, **params, **filters_for_editor, "report": report})
 
     def failure_cache(day):
         return f"{cache_dir}/errors.{day}.cache"
@@ -355,7 +361,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                      if known else None, "cells": cells})
     return {"title": schedule["title"], "columns": columns, "rows": rows, "filters": filters,
             "filtered": filtered, "suppressed": suppressed,
-            "links": {"schedule": "/classic-schedule?" + urlencode({"schedule": name}),
+            "links": {"schedule": "/classic-schedule?" + urlencode({"schedule": name, "old_log": int(filters["old_log"])}),
                       "classic": classic("show-failures", sched=schedule_path),
                       "known_cache": artifact("known-cache") or classic("get-options-file", day="known_failures", file=failure_cache("known_failures"),
                                              sched=schedule_path),
@@ -372,6 +378,7 @@ class ClassicFailures:
         self.link_origin = link_origin or schedules.classic_url
         self.paths = {}
         self.editor = None
+        self.refresher = None
         self.details = None
         self.files = None
         self.schedules = schedules
@@ -384,6 +391,11 @@ class ClassicFailures:
             load_snapshot(self.paths[name], schedules.schedules[name])
         if self.catalog:
             load_links(self.catalog, self.link_origin)
+
+    def snapshot(self, name):
+        if self.refresher and name in self.refresher.names:
+            return self.refresher.current(name)[1]
+        return read_snapshot(self.paths[name], self.schedules.schedules[name])
 
     def bindings(self):
         try:
@@ -411,7 +423,9 @@ class ClassicFailures:
         schedule = self.schedules.schedules[name]
 
         def read():
-            data = read_snapshot(self.paths[name], schedule)
+            data = self.snapshot(name)
+            refreshable = self.refresher and name in self.refresher.names
+            revision = self.refresher.revision(data) if refreshable else None
             editable = self.editor is not None and name in self.editor.paths
             if editable:
                 self.editor.overlay(name, data)
@@ -423,7 +437,16 @@ class ClassicFailures:
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
             result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,
-                               self.details.href if self.details else None, self.files.href if self.files else None)
+                               self.details.href if self.details else None, self.files.href if self.files else None,
+                               refreshable=refreshable)
+            if refreshable:
+                result["refresh_revision"] = revision
+                active = {day for bucket in data["buckets"] for day in bucket["days"]}
+                for column in result["columns"]:
+                    column["can_refresh"] = column["day"] in active
+            if editable:
+                # Do not send an operator back to a second writer for a migrated report.
+                result["links"]["classic"] = None
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

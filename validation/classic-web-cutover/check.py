@@ -194,6 +194,7 @@ def exercise(root, archive):
     with trace.open("wb") as output:
         server = subprocess.Popen([install / "start-dashboard", "--classic-schedule", f"demo={schedule}",
                                    "--classic-failures", f"demo={failures}", "--classic-artifact-root", logs,
+                                   "--classic-refresh", "demo",
                                    "--classic-details", f"demo={root / 'default'}",
                                    "--classic-build", f"demo=Demo={logs}", "--classic-option-var", f"CTI_GROUPS={logs}",
                                    "--classic-registry-dir", release / "conf", "--classic-link-origin", "https://site.test",
@@ -229,6 +230,9 @@ def exercise(root, archive):
                 assert item["preview"] is None and item["download"] is None and item["sha256"] is None
                 assert request(port, "GET", f"{details}/artifacts/{index}/download")[0] == 404
         props = json.loads(get("/v1/classic-schedules/demo"))["data"]
+        assert props["links"]["failures"].startswith("/classic-failures?schedule=demo")
+        report = json.loads(get("/v1/classic-failures/demo"))["data"]
+        assert report["refresh_revision"] and any(col["can_refresh"] for col in report["columns"])
         pair, = props["builds"]
         for role, expected in (("harness", payload), ("report", b"Build complete")):
             key, = parse_qs(urlsplit(pair[role]).query)["file"]
@@ -246,7 +250,8 @@ def exercise(root, archive):
         assert request(port, "GET", details + "?live=1")[0] == 409
         assert json.loads(get(details))["data"]["current_log"] is False
         assert request(port, "GET", "/cgi-bin/get-build-log.cgi")[0] == 404
-        for handler in ("bucketize", "describe-test-results", "describe-cti-options", "cti-session-identity"):
+        for handler in ("bucketize", "describe-test-results", "describe-cti-options", "cti-session-identity",
+                        "show-schedule", "show-failures", "update_cache", "update_known_failures", "update_all_known_failures"):
             assert request(port, "GET", "/cgi-bin/" + handler + ".cgi")[0] == 404
         assert request(port, "GET", "/cgi-bin/get-triage-log-file.cgi")[0] == 404
     finally:
@@ -259,6 +264,7 @@ def exercise(root, archive):
             "pinned_rerun_header_options_and_both_output_formats": True, "stale_and_ambiguous_links_blocked": True,
             "installed_build_pair_and_nested_options": True, "installed_site_registry": True,
             "installed_navigation_export_and_live_case_guard": True, "retired_p1_routes_absent": True,
+            "installed_weekday_refresh_and_no_p2_cgi": True,
             "native_schedule_refresh": True, "installed_launcher_triage_download": True,
             "grouped_rows_with_matrix_limit_one": 1001, "excluded_code_omitted": True,
             "retired_routes_return_404": True, "original_log_unchanged": True}
