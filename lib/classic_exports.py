@@ -1,5 +1,6 @@
 """Shared Python Classic schedule and cache interoperability."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
 import json
@@ -35,16 +36,16 @@ def cache_directory(schedule, path, environment):
                 Path(environment["CTI_HOME"]) / "data" / (path.name + "..cache_dir"))
 
 
-def failure_snapshot(schedule, path, environment, editable):
+def failure_snapshot(schedule, path, environment, editable, *, days=DAYS):
     cache_dir = cache_directory(schedule, path, environment)
-    caches = {day: read_cache(cache_dir / f"errors.{day}.cache") for day in DAYS}
+    caches = {day: read_cache(cache_dir / f"errors.{day}.cache") for day in days}
     known = read_cache(cache_dir / "errors.known_failures.cache")
     codes = failure_codes(Path(environment["CTI_HOME"]) / "conf/TestResultTypes.conf")
     buckets = []
     for row in schedule.rows:
         active_logs = {log_path(row, day) for day in row["DAYS"]}
         annotated, cells, seen = [], {}, set()
-        for day in DAYS:
+        for day in days:
             log = log_path(row, day)
             annotations = known.get(log, {})
             if log not in seen:
@@ -172,7 +173,7 @@ def log_bucket(log, work, epoch, force):
     return data
 
 
-def publish_cache(path, data):
+def publish_cache(path, data, *, generations=0):
     raw = ("$Cache_data = " + perl_literal(data) + ";\n").encode("latin-1")
     if path.is_file():
         # Preserve the previous content in its own backup before replacing
@@ -181,6 +182,13 @@ def publish_cache(path, data):
                                          delete=False) as output, path.open("rb") as source:
             shutil.copyfileobj(source, output)
             os.fchmod(output.fileno(), stat.S_IMODE(path.stat().st_mode) & 0o777)
+        if generations:
+            # Rotate copies only. Readers never see a missing live cache.
+            for number in range(generations, 1, -1):
+                older = path.with_name(f"{path.name}.bak{number - 1}")
+                if older.is_file():
+                    older.replace(path.with_name(f"{path.name}.bak{number}"))
+            Path(output.name).replace(path.with_name(path.name + ".bak1"))
     mode = stat.S_IMODE(path.stat().st_mode) & 0o777 if path.is_file() and not path.is_symlink() else 0o664
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".cti-cache.", delete=False) as target:
         temporary = Path(target.name)
@@ -212,6 +220,18 @@ def open_cache_lock(path):
         os.umask(previous)
 
 
+@contextmanager
+def locked_cache(cache):
+    with open_cache_lock(cache.with_name(f".{cache.name}.lock")) as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Cache lock must be a regular file with a single link")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cache.is_symlink() or (cache.exists() and (not cache.is_file() or cache.stat().st_nlink != 1)):
+            raise ValueError("Expected an unlinked regular cache file")
+        yield
+
+
 def update_cache(path, root, day=None, selected=None, force=False, epoch=None, replace=False):
     environment = classic_environment(root)
     schedule = read_schedule(path, environment)
@@ -230,11 +250,7 @@ def update_cache(path, root, day=None, selected=None, force=False, epoch=None, r
     timestamp = epoch - offset * 86400
     directory = cache_directory(schedule, path, environment)
     cache = directory / f"errors.{day}.cache"
-    with open_cache_lock(directory / f".{cache.name}.lock") as lock:
-        info = os.fstat(lock.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("Cache lock must be a regular file with a single link")
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked_cache(cache):
         data = {} if replace else read_cache(cache)
         selected_logs = {}
         for row in schedule.rows:

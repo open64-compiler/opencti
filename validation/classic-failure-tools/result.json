@@ -1,0 +1,32 @@
+{
+  "perl_baseline": "7424474981811d29487e07bad733bcf2b81850fe",
+  "matched_edits": [
+    "selected_add",
+    "same_message_add",
+    "same_message_delete",
+    "pattern_add",
+    "same_comment_delete",
+    "missing_diagnostic_add",
+    "selected_delete",
+    "bulk_add",
+    "bulk_delete",
+    "import"
+  ],
+  "matched_refresh": [
+    "outdated",
+    "forced"
+  ],
+  "matched_detail_links": 4,
+  "literal_import_and_backups": true,
+  "report_link_with_literal_plus_and_ampersand": true,
+  "multipart_and_repeated_selections": true,
+  "external_schedules_and_executable_data_rejected": true,
+  "invalid_and_stale_edits_rejected": true,
+  "linked_cache_protected": true,
+  "replay": {
+    "B.c": "CompileErr",
+    "C.c": "ExecErr",
+    "D.c": "DiffPgmOut"
+  },
+  "retained_evidence_unchanged": true
+}

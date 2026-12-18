@@ -12,9 +12,11 @@
     "failures",
     "filtered_failures",
     "failure_import_form",
-    "known_failures",
-    "bulk_known_failures",
     "shared_log_renderer"
+  ],
+  "editor_test_selections": [
+    "known_failures",
+    "bulk_known_failures"
   ],
   "single_and_bulk_known_failure_cache_parity": true,
   "cache_refresh_parity": true,
