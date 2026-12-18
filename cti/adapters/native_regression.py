@@ -108,6 +108,16 @@ def helper(command, test, *, native_only=False):
         if command.endswith('.pl') or not command.startswith(INPUT_ROOT + '/'):
             fail('unsupported_native_helper', f'{test}: capture a non-Perl helper in the native input packet')
         return [command]
+    stock = '/opt/cti/Scripts/utils/'
+    name, extension = posixpath.splitext(command.removeprefix(stock))
+    stock_names = {'diffCompare', 'errDiff', 'outDiff', 'HPT/hptDiffCompare', 'HPT/hptErrDiff', 'HPT/hptOutDiff'}
+    if command.startswith(stock) and name in stock_names and extension in ('.pl', '.py'):
+        python = stock + name + '.py'
+        perl = stock + name + '.pl'
+        # The worker image is pinned. Older images supply the stock Perl
+        # wrappers and current images supply executable Python names.
+        dispatch = 'if [ -x "$1" ]; then helper=$1; shift 2; exec "$helper" "$@"; fi; shift; exec /usr/bin/perl "$@"'
+        return ['/bin/sh', '-ec', dispatch, 'opencti-stock-comparator', python, perl]
     return ['/usr/bin/perl', command] if command.endswith('.pl') else [command]
 
 
@@ -118,7 +128,8 @@ def output_comparison(test, entries, opts, output, stem, timeout, baseline, *, n
     baseline[stem + '.out.master'] = source
     if native_only:
         comparator_name = opts.value('OUTPUT_COMPARE_SCRIPT', 'outDiff.pl') or 'outDiff.pl'
-        if comparator_name not in ('outDiff.pl', '/opt/cti/Scripts/utils/outDiff.pl') or opts.tokens('OUTPUT_FILTERS'):
+        if comparator_name not in ('outDiff.pl', 'outDiff.py', '/opt/cti/Scripts/utils/outDiff.pl',
+                                   '/opt/cti/Scripts/utils/outDiff.py') or opts.tokens('OUTPUT_FILTERS'):
             fail('unsupported_native_compare', f'{test["id"]}: custom comparison or filters require a qualified adapter')
         command = ['/bin/bash', '-c', 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$1.diff"',
                    'opencti-diff', output, stem + '.out.master']

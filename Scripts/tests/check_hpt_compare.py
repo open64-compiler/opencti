@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from check_diff_compare import ENV, PERL, UTILS, invoke
+from check_diff_compare import ENV, PERL, UTILS, invoke, oracle_root
 
 TOOLS = UTILS / "HPT"
 TAG = b"Mismatch\n"
@@ -22,7 +22,7 @@ class HptParity(TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.env = {**ENV, "CTI_TOOLDIR": str(Path(shutil.which("cp")).parent)}
-        self.commands = ([PERL, str(TOOLS / "hptDiffCompare.pl")],
+        self.commands = ([PERL, str(oracle_root() / "Scripts/utils/HPT/hptDiffCompare.pl")],
                          [sys.executable, "-B", str(TOOLS / "hptDiffCompare.py")])
 
     def write(self, name, content):
@@ -94,25 +94,20 @@ class HptParity(TestCase):
         self.write("observed.out", b"")
         self.assertEqual(self.assert_parity(master="/dev/null"), b"")
 
-    def test_both_wrappers_select_python_or_fall_back(self):
+    def test_both_wrappers_match_archived_perl(self):
         self.write("observed.out", b"supplied\n")
         self.write("master.out", b"approved\n")
-        without_python = self.root / "legacy-bin"
-        without_python.mkdir()
-        for name in ("diff", "sh"):
-            (without_python / name).symlink_to(shutil.which(name))
-        python_path = str(Path(sys.executable).resolve().parent) + os.pathsep + self.env["PATH"]
-        for wrapper, tag in (("hptOutDiff.pl", b"DiffPgmOut\n"), ("hptErrDiff.pl", b"DiffCcLdMsg\n")):
+        for wrapper, tag in (("hptOutDiff", b"DiffPgmOut\n"), ("hptErrDiff", b"DiffCcLdMsg\n")):
             with self.subTest(wrapper=wrapper):
                 results = []
-                for env in (
-                    {**self.env, "PATH": python_path, "CTI_PERL": str(self.root / "no-perl")},
-                    {**self.env, "PATH": str(without_python), "CTI_PERL": PERL},
+                for command in (
+                    [PERL, str(oracle_root() / "Scripts/utils/HPT" / (wrapper + ".pl"))],
+                    [str(TOOLS / (wrapper + ".py"))],
                 ):
                     report = self.root / "observed.out.diff"
                     report.unlink(missing_ok=True)
-                    response = invoke([PERL, str(TOOLS / wrapper), "case", "observed.out", "master.out"],
-                                      self.root, env)
+                    response = invoke([*command, "case", "observed.out", "master.out"],
+                                      self.root, self.env)
                     self.assertEqual(response[:2], (0, tag))
                     results.append((response, report.read_bytes()))
                 self.assertEqual(*results)

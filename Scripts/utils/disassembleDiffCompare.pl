@@ -153,9 +153,9 @@ for $line (@srclines) {
 close(NEWF);
 
 #
-# Now invoke errDiff.pl to do the remainder of the compare.
+# Now invoke errDiff.py to do the remainder of the compare.
 #
-my $errdiff = "$FindBin::Bin/errDiff.pl";
+my $errdiff = "$FindBin::Bin/errDiff.py";
 $rc = invokeScript($errdiff, $test, $combined, $master_file);
 exit $rc;
 

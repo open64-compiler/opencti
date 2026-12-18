@@ -9,7 +9,7 @@
 | `lib/CTI_global.env`, `dtm/lib/DTM_global.env` | Assignment files interpreted by Perl loaders; not arbitrary shell programs | `CTI_lib.pm`, `DTM_lib.pm` |
 | `conf/default.conf`, user `.opt` files | Shell code sourced by `/bin/ksh`; values must be exported | `Scripts/saveOpt2Env`, called by `loadOptions` |
 | Group/unit `tmconfig`, `tmconfig.env`, test `.tmconfig` | CTI assignment records, optionally preprocessed; not shell scripts | Driver configuration modules |
-| `.sched` | Executable Perl creating `TestInfo` records, ending with a true value | `bin/tm-schedule.pl`, web reporting code |
+| `.sched` | Executable Perl creating `TestInfo` records, ending with a true value | `bin/tm-schedule.py`, web reporting code |
 
 ## Run-level loading order
 
@@ -89,6 +89,9 @@ The [generated catalog](reference.md) contains the complete declared test-level 
 Whitespace separates baseline qualifier names and master search locations. Repeated delimiters add no search locations. Fortran master names omit the `COMPILER_VERSION` qualifier.
 
 ## Classic comparison and saved replay
+
+New Classic deployments select `errDiff.py` and `outDiff.py` in the default configuration. The historical stock comparator names `errDiff.pl`, `outDiff.pl`, `diffCompare.pl` and the three `HPT/hpt*Diff*.pl` names still resolve to their corresponding Python executables when selected by existing options. The resolver recognizes only the stock installation paths. Custom absolute comparator paths retain their existing meaning. Existing sealed evidence continues using its recorded commands and original image; pinned compatibility images can still provide their original Perl comparators.
+
 
 For a saved regression build, run `./case.sh` in a writable copy of the test directory. Arguments such as `'-DREPLAY_VALUE=two words'` reach the compiler and linker as single arguments. The top-level and phase recipes report a load error if the saved `.env` is unavailable or returns a shell error. The compiler phase does this before opening its diagnostic outputs. Classic publishes new environment snapshots as complete files.
 

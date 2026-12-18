@@ -16,6 +16,8 @@ INCLUDE_PATH=.
 MASTER_FILE_PATH="../Masters"
 #
 # Default error and output compare scripts
+# Historical stock comparator identifiers work with pinned Classic worker images.
+# The current Classic resolver and native adapter select the Python executables.
 ERROR_COMPARE_SCRIPT=errDiff.pl
 OUTPUT_COMPARE_SCRIPT=outDiff.pl
 

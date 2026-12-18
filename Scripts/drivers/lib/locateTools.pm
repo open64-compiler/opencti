@@ -70,6 +70,13 @@ sub locateCompareScript {
   
   my $script_path = File::Spec->file_name_is_absolute($script_name)
                   ? $script_name : "$Utils_Dir/$script_name";
+  # Existing options can name stock comparators from the retired Perl
+  # implementation. Resolve only these exact installed paths; custom paths
+  # still select their literal executables.
+  if ($script_path =~ /^\Q$Utils_Dir\E\/(?:diffCompare|errDiff|outDiff|HPT\/hpt(?:DiffCompare|ErrDiff|OutDiff))\.pl$/) {
+    (my $python = $script_path) =~ s/\.pl$/.py/;
+    return $python if -f $python && -x $python;
+  }
   if (-f $script_path && -x $script_path) {
     return $script_path;
   }

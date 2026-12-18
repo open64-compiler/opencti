@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 UTILS = ROOT / "Scripts" / "utils"
+sys.path.insert(0, str(ROOT))
+from validation.retired_perl import oracle_root
 PERL = shutil.which("perl")
 ENV = {**os.environ, "CTI_HOME": str(ROOT), "LC_ALL": "C"}
 
@@ -19,7 +21,7 @@ def invoke(command, directory, env):
 
 
 def check_leaf(directory):
-    commands = ([PERL, str(UTILS / "diffCompare.pl")], [sys.executable, str(UTILS / "diffCompare.py")])
+    commands = ([PERL, str(oracle_root() / "Scripts/utils/diffCompare.pl")], [sys.executable, str(UTILS / "diffCompare.py")])
     report = directory / "result.out.diff"
     current = directory / "result.out"
     master = directory / "reference.out"
@@ -63,15 +65,17 @@ def check_callers(directory):
     for name in ("diff", "sh", "uname", "hostname"):
         if source := shutil.which(name):
             (without_python / name).symlink_to(source)
-    modes = (
-        ("Python preferred", {**ENV, "PATH": python_path, "CTI_PERL": str(directory / "no-perl")}),
-        ("Perl fallback", {**ENV, "PATH": str(without_python), "CTI_PERL": PERL}),
-    )
-    for label, env in modes:
-        for name, tag in (
-            ("outDiff.pl", "DiffPgmOut"),
-            ("errDiff.pl", "DiffCcLdMsg"),
-            ("codegen/codegenDotzOutDiff.pl", "ScriptTestFailure"),
+    archived = oracle_root() / "Scripts/utils"
+    for name, replacement, tag in (
+        ("outDiff.pl", "outDiff.py", "DiffPgmOut"),
+        ("errDiff.pl", "errDiff.py", "DiffCcLdMsg"),
+        ("codegen/codegenDotzOutDiff.pl", "codegen/codegenDotzOutDiff.pl", "ScriptTestFailure"),
+    ):
+        observations = []
+        for label, command, env in (
+            ("old", [PERL, str(archived / name)], {**ENV, "PATH": str(without_python), "CTI_PERL": PERL}),
+            ("python", ([PERL] if replacement.endswith(".pl") else []) + [str(UTILS / replacement)],
+             {**ENV, "PATH": python_path, "CTI_PERL": str(directory / "no-perl")}),
         ):
             case = directory / (label + "-" + Path(name).stem)
             case.mkdir()
@@ -80,13 +84,12 @@ def check_callers(directory):
             if name.startswith("codegen/"):
                 (case / "Result").mkdir()
                 (case / "Result" / "test.log").write_bytes(b"collected\n")
-            code, stdout, stderr = invoke(
-                [PERL, str(UTILS / name), "case", "observed", "master"], case, env,
-            )
+            code, stdout, stderr = invoke([*command, "case", "observed", "master"], case, env)
             assert (code, stdout) == (0, (tag + "\n").encode()), (name, label, code, stdout, stderr)
             artifact = case / ("observed.Result.diff" if name.startswith("codegen/") else "observed.diff")
-            assert artifact.is_file(), (name, label)
-    print("Runtime, diagnostic and codegen wrappers passed with Python and with the Perl fallback.")
+            observations.append((code, stdout, stderr, artifact.read_bytes()))
+        assert observations[0] == observations[1], (name, observations)
+    print("Runtime, diagnostic and codegen comparison callers matched the archived Perl wrappers.")
 
 
 def main():

@@ -102,9 +102,9 @@ if (! $found) {
 }
 
 #
-# Now invoke outDiff.pl to do the remainder of the compare.
+# Now invoke outDiff.py to do the remainder of the compare.
 #
-my $outdiff = "$FindBin::Bin/outDiff.pl";
+my $outdiff = "$FindBin::Bin/outDiff.py";
 my $rc = invokeScript($outdiff, $test, $new_file, $master_file);
 exit $rc;
 

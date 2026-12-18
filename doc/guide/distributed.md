@@ -4,7 +4,7 @@
 
 ## dTM responsibilities
 
-The Java Distributed Test Manager assigns unit tasks to worker machines, tracks machine load, and manages performance-machine locks. Local `TM.pl -nod` execution bypasses this service. The Perl client and server launcher are [dtm/bin/dtm.pl](../../dtm/bin/dtm.pl); server sources are in `dtm/src`.
+The Java Distributed Test Manager assigns unit tasks to worker machines, tracks machine load, and manages performance-machine locks. Local `TM.pl -nod` execution bypasses this service. The Classic client and server launcher are [dtm/bin/dtm.py](../../dtm/bin/dtm.py); server sources are in `dtm/src`. Invoke the client with `dtm.py classic` followed by the Classic flags.
 
 Configure the installation first. The [XML configuration](../../dtm/conf/dTM_conf.xml) defines the server, machines, pools, and users. Its internal DTD specifies element ordering; preserve that order when editing.
 
@@ -83,7 +83,7 @@ To run the same maintenance manually, use the scheduler account and pass the sam
 python3 -B "$CTI_HOME/dtm/bin/recycle_logs.py" --config "$CTI_HOME/dtm/conf/dTM_conf.xml"
 ```
 
-An optional final positive integer overrides the 500,000,000-byte threshold for both logs. An existing log rotates when it exceeds the threshold. Rotation preserves the live file's inode for open writer descriptors and advances the contiguous backup chain through `.6`. The lock serializes Python recyclers of the same log. The Java writer can continue appending during copy and truncate, as with the Classic recycler. For rollback, the earlier Java classes still use `recycle_logs.pl`. The Perl `dtm.pl -start` path still performs its own startup backups, which can have higher generation numbers. [Isolated log maintenance checks](../../validation/dtm-log-maintenance/README.md)
+An optional final positive integer overrides the 500,000,000-byte threshold for both logs. An existing log rotates when it exceeds the threshold. Rotation preserves the live file's inode for open writer descriptors and advances the contiguous backup chain through `.6`. The lock serializes Python recyclers of the same log. The Java writer can continue appending during copy and truncate, as with the Classic recycler. The older checked-in Java classes invoke the `recycle_logs.pl` compatibility symlink. That executable resolves to the same Python recycler and reads `DTM_CONF` or the configured Classic environment when no XML path is supplied. The Python `dtm.py classic -start` path performs startup backups, which can have higher generation numbers. [Isolated log maintenance checks](../../validation/dtm-log-maintenance/README.md)
 
 ## Check a worker and clean Classic scratch
 
@@ -107,7 +107,20 @@ The cutoff compares completed 24-hour periods. With `-cutoff=7`, entries must be
 
 During scheduler handover, `getlock` retries a failed connection for Classic batch jobs up to five times at three-minute intervals. Once the connection opens, it sends the lock request once.
 
-Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.
+Install Python 3 on the Classic workers before deploying the rebuilt Java classes and load daemon. Deploy the Python scripts alongside the four historical symlink names used by checked-in Java binaries.
+
+| Old executable name used by shipped Java bytecode | Python target |
+| --- | --- |
+| `dtm_runUTM.pl` | `dtm_runUTM.py` |
+| `dtm_killPS.pl` | `dtm_killPS.py` |
+| `cleanup_by_day.pl` | `cleanup_workdirs.py` |
+| `recycle_logs.pl` | `recycle_logs.py` |
+
+These are executable aliases. Invoke the Python targets directly for new deployment commands; scripts that explicitly invoke the Perl interpreter must switch to Python. For protected results stored in the native database, use `cleanup_by_day.py` and its preview/apply workflow. The historical scratch alias accepts the Classic directory arguments.
+
+The old `get_sys_info.pl` remains available for shipped load-monitor binaries and unqualified HP-UX, SunOS and Cygwin paths. The rebuilt load-monitor source selects `get_sys_info.py`. Other retired Classic commands use their Python counterparts. See the [retirement record](../audits/perl-entry-retirement.md) for the complete batch.
+
+The Python worker wrappers call the same Classic driver and use the Java task and lock protocols. System information probing supports Linux and macOS. Check site-specific requirements for historical platforms before switching their configured probe. The existing load daemon binaries need rebuilding to pick up the changed embedded probe path.
 
 Use the [native dTM history commands](dtm-native-provider.md#inspect-or-prune-retained-results) for database-backed results on the MacBook. Those commands operate on committed runs and their artifacts.
 

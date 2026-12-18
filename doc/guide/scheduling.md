@@ -265,7 +265,7 @@ Register both outputs using the same name with `--classic-schedule` and `--class
 
 On a configured web deployment, open `cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched` or `cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched`. The schedule must be readable by the web execution account, as must the relevant logs and cached results.
 
-Report controls include `%SCHED_Menu`, `$SCHED_known_failures`, `$SCHED_old_log`, and `$SCHED_Cache_dir`. They customize reports; a schedule file does not by itself register a periodic operating-system job. Invoke `tm-schedule.pl` from your site's scheduler when recurring execution is required.
+Report controls include `%SCHED_Menu`, `$SCHED_known_failures`, `$SCHED_old_log`, and `$SCHED_Cache_dir`. They customize reports; a schedule file does not by itself register a periodic operating-system job. Invoke `tm-schedule.py` from your site's scheduler when recurring execution is required.
 
 ## Performance templates
 
