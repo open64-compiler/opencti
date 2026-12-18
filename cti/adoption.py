@@ -260,6 +260,20 @@ class Adoption:
     def head(self):
         return git(self.checkout, "rev-parse", "HEAD").decode().strip()
 
+    def regression_units(self):
+        """Suggest tracked units from this checkout, preserving Git's case spelling."""
+        names = git(self.checkout, "ls-tree", "-d", "-r", "-z", "--name-only", self.head(),
+                    "--", "cti_groups/Regression")
+        units = set()
+        for path in names.decode(errors="replace").split("\0"):
+            if not path.endswith("/Src"):
+                continue
+            unit = path.removeprefix("cti_groups/").removesuffix("/Src")
+            if (unit.startswith("Regression/") and len(unit) <= 200 and
+                    all(NAME.fullmatch(part) and not part.startswith(".") for part in unit.split("/"))):
+                units.add(unit)
+        return sorted(units)
+
     def paths(self, plan_id):
         if not isinstance(plan_id, str) or not SHA256.fullmatch(plan_id):
             invalid("Use the full reviewed plan ID")
@@ -305,7 +319,7 @@ class Adoption:
             raise APIError(400, "invalid_adoption", "The private draft is unavailable") from exc
         return self.prepare(draft)
 
-    def prepare(self, draft, *, promotion=None):
+    def prepare(self, draft, *, promotion=None, enrollment=None):
         """Persist the exact review from a private draft or server-derived promotion."""
         with self.locked():
             if not isinstance(draft, dict):
@@ -315,6 +329,8 @@ class Adoption:
             plan = {"schema": SCHEMA, "backend": "git", "family": draft.get("family"), "unit": draft.get("unit"),
                     "base_revision": draft["base_revision"],
                     "changes": reviewed_changes(self.checkout, draft, promotion=promotion)}
+            if enrollment is not None:
+                plan["enrollment"] = enrollment
             if promotion is not None:
                 if any(entry["before"] is None or entry["before"]["mode"] != entry["mode"]
                        for entry in plan["changes"]):
@@ -473,6 +489,14 @@ class Adoption:
     def check_promotion_comparisons(self, plan_id, tests):
         """Keep the reviewed comparison for affected tests selected in a new plan."""
         plan = stored(self.paths(plan_id)[0], plan_id)
+        enrollment = plan.get("enrollment", {})
+        if expected := enrollment.get("diagnostic"):
+            selected = next((row for row in tests if row["id"] == enrollment["test"]), None)
+            if selected:
+                diagnostic = selected.get("regression_extension", {}).get("diagnostic", {})
+                if (diagnostic.get("phase", "compile") != expected["phase"]
+                        or diagnostic.get("baseline") != expected["baseline"]):
+                    conflict("precondition_changed", "Register the reviewed compile diagnostic in regression-suite.json.")
         reviewed = {case["test"]: case for case in promotion_cases(plan)}
         for test in tests:
             name = test["id"]
@@ -490,6 +514,7 @@ class Adoption:
                         or [entry["path"] for entry in test["sources"]] != [source]
                         or test.get("auxiliary")):
                     conflict("precondition_changed", f"The qualified diagnostic comparison differs from the reviewed master for {name}")
+        return enrollment
 
     def rollback(self, plan_id):
         """Withdraw readiness and keep published generation bytes for existing readers."""

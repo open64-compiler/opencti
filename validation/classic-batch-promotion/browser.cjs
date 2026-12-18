@@ -66,6 +66,14 @@ async function check() {
         }
         await page.getByLabel("Reviewer", {exact: true}).fill(metadata.reviewer);
         await page.getByLabel("Reason", {exact: true}).fill(metadata.reason);
+        // Refresh the report while a review is open. The matrix and the review
+        // must keep independent identities, with just one live draft.
+        await Promise.all([
+            page.waitForResponse(res => res.url().startsWith(origin + "/v1/classic-failures/demo?")),
+            page.getByRole("button", {name: "Apply filters", exact: true}).click(),
+        ]);
+        assert.equal(await page.getByRole("region", {name: "Multiple baseline promotion"}).count(), 1);
+        assert.equal(await page.getByLabel("Reviewer", {exact: true}).inputValue(), metadata.reviewer);
         const [response] = await Promise.all([
             page.waitForResponse(res => res.url() === origin + route && res.request().method() === "POST"),
             page.getByRole("button", {name: "Preview promotion", exact: true}).click(),

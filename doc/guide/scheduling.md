@@ -206,6 +206,57 @@ Enter the reviewer and reason once, then select **Preview promotion**. The revie
 
 Resolve a fresh plan with the generation ID and an input packet containing all the reviewed sources, original masters and any tracked output filter helpers. A resolved plan pins its own baseline bytes and still runs after the generation is withdrawn. The original attempts keep their evidence and baselines. [Isolated multi-case qualification](../../validation/classic-batch-promotion/README.md)
 
+## Start tests from a schedule
+
+Use **Start tests** on the dashboard to work with a schedule. **Submit tests** remains available for choosing individual tests and execution providers. **Add tests** [enrolls new cases](adding-tests.md#classic-and-react-add-tests). Opening any of these pages leaves the queue unchanged.
+
+To compare the pages with a simulated worker, run `python3 -B validation/classic-web-cutover/start_browser.py --demo` in the checkout and open the printed URL. The [demo](../../validation/classic-web-cutover/README.md#site-actions-and-registration) uses disposable data. Press Ctrl+C to close it.
+
+1. Choose **Start tests** from Results, Run matrix or Submit tests. The direct address is `/classic-start`. Choose a schedule and check its file path. **Schedule help** explains the launch rules.
+2. Keep **The whole list** selected, or clear it and choose one or more rows. Each row pairs the full options path with a view. Two views of the same file can run independently.
+3. Choose an action, launch machine, account and optional email from the approved lists. **Remember user and email** keeps the selection for this schedule in the current browser tab after preview.
+4. Choose **Preview schedule** to see the exact command locally. Use **Edit selection** to go back. Only the confirmation button contacts the site.
+5. Keep the receipt URL. Reloading it checks the same request. Review command output and the exit code, then check **dTM status** or the schedule report for test verdicts. **New request** returns to the selection form.
+
+| Action | What confirmation does |
+| --- | --- |
+| Site dry run | Sends `-run -dryrun` to print expanded TM commands at the site. The scheduler skips test launches and email. Start here when reviewing a new configuration. |
+| Validate schedule | Runs the site checks on the selected rows. Validation can start a configured ClearCase view. |
+| Run | Launches the chosen rows with the site's schedule and TM. Manual starts ignore the usual day and current view restrictions through `-ignore_days` and `-no_match`. An approved email address requests the start notification. |
+
+Use **Review native plan** if the operator has also registered a native campaign. It opens **Submit tests** with that plan's own selection. The site selections, account and mail settings stay in Start tests. **Open Classic start form** and **dTM status** appear when the operator supplies the Classic site URL.
+
+### Register a site for Start tests
+
+A dashboard with the launcher enabled displays **Start tests** even before any schedules are registered. A schedule export on its own is read-only. To allow site requests, deploy the matching [Python schedule launcher](../../bin/tm-schedule.py) and its Classic dependencies on the launch machine. The site owns the trusted schedule, its options and its TM installation. Classic runs still invoke the site's TM.pl. The local dashboard and native package require no Perl.
+
+On the site, export a trusted schedule with `./tools/export-classic-schedule /srv/cti/conf/nightly.sched` and record the SHA-256 of that same schedule file. Copy the JSON export privately to the dashboard host. Use an absolute path on the site and the same schedule name throughout. Create a private file outside the checkout, owned by the dashboard user with mode 0600. Replace the example digest with 64 lowercase hex digits.
+
+```json
+{
+  "schema": "opencti.classic-start/v1",
+  "schedules": {
+    "nightly": {
+      "tool": "/opt/cti/bin/tm-schedule.py",
+      "schedule": "/srv/cti/conf/nightly.sched",
+      "sha256": "REPLACE_WITH_SITE_SCHEDULE_SHA256",
+      "machines": {"worker": {"alice": ["alice@example.org"], "bob": []}}
+    }
+  }
+}
+```
+
+```sh
+./start-dashboard \
+  --classic-schedule nightly=/private/cti/nightly.json \
+  --classic-start-config /private/cti/start.json \
+  --legacy-dashboard-url https://classic.example.org/cti
+```
+
+For a source checkout, use `python3 -m cti.serve --state-dir /absolute/path/to/results --enable-launcher` with the same options. Configure noninteractive SSH and verify the host key for each approved alias in advance. Give this private dashboard only accounts its operator may use. The browser cannot add hosts, commands, accounts or recipients. An empty recipient list allows only **No email**. An export must use `opencti.classic-schedule/v1` with distinct absolute options paths and view pairs. Options paths containing commas are ambiguous. Refresh the export and approval together after a schedule change, then restart the dashboard.
+
+The authenticated Python API uses POST for the catalog at `/v1/classic-start`, review at `/{name}/preview` under that route, confirmation at `/{name}/{id}/confirm` and receipt lookup at `/{name}/{id}`. Confirmation rechecks the approval. The worker verifies the schedule digest and exact options and view pairs. Requests and the last 64 KiB of output stay in the private results directory under `classic-start`. A second confirmation of the same request cannot launch it again. If the connection is lost, the 24-hour timeout expires or the dashboard exits during a launch, check the site for running jobs before creating another request. Removing the approval disables site launches after restart. Keep the journal for reconciliation.
+
 ## Start a native campaign from a Classic schedule
 
 Bind the schedule name to a retained local Docker plan when starting the live dashboard. Use a resolved plan ID from the primary results store. The binding points to one full campaign plan, including its pinned compiler image, inputs, and test selection.
@@ -216,7 +267,7 @@ Bind the schedule name to a retained local Docker plan when starting the live da
   --classic-launch local=PLAN_ID
 ```
 
-Use the live launcher started with `--enable-launcher`. Choose **Start tests** on the React schedule page, review the approved plan and selected tests in **Submit tests**, then select **Submit run**. The first click opens the review and leaves the queue untouched. Large selections can be submitted in batches. Use the regular Submit tests controls to narrow the selection. If the registered campaign is unavailable, the review shows its current availability.
+Use the live launcher started with `--enable-launcher`. If only the native binding is configured, choose **Start tests** on the React schedule page, review the approved plan and selected tests in **Submit tests**, then select **Submit run**. The first click opens the review and leaves the queue untouched. Large selections can be submitted in batches. Use the regular Submit tests controls to narrow the selection. If the registered campaign is unavailable, the review shows its current availability.
 
 The schedule link uses the native submission provider and its durable run receipt. Existing schedules without a native binding can keep their Classic start link during cutover. Scheduled launch, Classic launch-user and mail controls, and other site administration still belong to the configured deployment. [Isolated campaign and grouping check](../../validation/classic-native-actions/README.md)
 
@@ -273,6 +324,12 @@ Give only the appropriate site services read access to the published file. Set `
 - For new summary headers, Classic rerun submissions and build reports, configure `OPENCTI_NATIVE_URL` and `OPENCTI_SCHEDULE` in the producer environment. To keep access to the existing rerun and remaster forms for a Classic schedule export, set `--legacy-dashboard-url` on the dashboard. Existing authorization checks still apply.
 - After submitting a Classic rerun, choose **Open live rerun log** as soon as the worker starts writing the file. This link works without a dashboard registration. A configured producer also offers **Open in dashboard after refresh**. Use that link once the failure export includes the rerun. If the dashboard reports an unregistered file, use the live link while waiting for the next refresh. You do not need to resubmit the test.
 - [Register Terminal access](debugging-sessions.md#enable-the-existing-cti-dashboard) separately. The navigation index contains no Terminal registrations.
+
+To move individual action links, add the following switches to the navigation export only after their dashboard destinations are available. Regenerate the index without those switches to restore the Classic links.
+
+- `--start-tests` sends the Classic schedule button to the separate [Start tests page](#start-tests-from-a-schedule) with the schedule selected. `--git-enrollment` offers [Git enrollment](adding-tests.md#configure-git-enrollment) on the Classic Add tests form.
+- `--action-state /absolute/path/to/results --classic-rerun local=CASE_ID=ATTEMPT_ID` offers native rerun review for an eligible single-case summary. Use the same binding on the dashboard. The exporter can use `--cutover-state` as its results store when switching the whole report.
+- Add `--enable-classic-promotion` on both sides to offer Git remaster review for verified candidates. Configure the dashboard with `--adoption-config` too. The links open a review. They never queue a rerun or update a baseline on navigation. Refresh the export after a log slot or binding changes. Keep the Classic forms available for unregistered actions and multi-case site submissions.
 
 For an unregistered file, uncaptured case or Classic action, keep the access-controlled Classic deployment and its narrowly scoped artifact roots. Unset `OPENCTI_NAVIGATION_FILE` to roll back registered file and case links. The two reference pages and the identity CGI have retired. Remove stale public catalogs and CGI copies when deploying a clean tree. Sites that need the previously deployed endpoints can keep the PR #110 tree during cutover.
 

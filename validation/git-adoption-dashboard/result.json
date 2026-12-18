@@ -2,6 +2,7 @@
   "applied_ready_generation": true,
   "authorization_required": true,
   "base_checkout_unchanged": true,
+  "catalog_requires_intent": true,
   "enabled_only_for_configured_checkout": true,
   "existing_baseline_unchanged": true,
   "four_diff_roles": true,
@@ -10,6 +11,8 @@
   "private_review_requires_intent": true,
   "results_head_unchanged": true,
   "reviewed_id_survived_reload": true,
+  "searchable_options": true,
+  "staging_alone_does_not_register": true,
   "stale_before_image_blocked_staging": true,
   "withdrawal_confirmed_and_survived_reload": true,
   "withdrawal_preserved_staged_files": true

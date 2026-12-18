@@ -44,6 +44,10 @@
       "bin/CTItmpclean.sh",
       "dtm/bin/rsh.sh"
     ],
+    "retired_web_gateway_absent": [
+      "www/cgi-bin/webserver_run.cgi",
+      "bin/www/webserver_run.pl"
+    ],
     "journal_unchanged": true,
     "production_retirement": "awaiting site inventory and owner approval"
   }

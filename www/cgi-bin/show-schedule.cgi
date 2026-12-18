@@ -286,7 +286,8 @@ sub display_page
 
     my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "./get-file.cgi?file=$schedule");
     print qq(<td nowrap><a href="$schedule_url">Schedule file</a></td>\n);
-    print qq(<td nowrap><a href="./start_tests.cgi?sched=$schedule">Start tests</a></td>\n);
+    my $start = CTI_lib::reader_href("start", $schedule, "./start_tests.cgi?sched=$schedule");
+    print qq(<td nowrap><a href="$start">Start tests</a></td>\n);
 
     my %hide_show     = (
         0 => 'Hide time taken',

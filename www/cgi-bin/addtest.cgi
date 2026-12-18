@@ -144,6 +144,8 @@ sub get_form
 
   my $url = $q->url();
 
+  my $git = CTI_lib::reader_href("enroll", "git", '');
+  print qq(<p><a href="$git">Add tests to the Git suite</a></p>) if $git;
   print $q->start_multipart_form(-name=>'add_test');
 
   print qq[<a href="javascript:loadXMLDoc(\'$url?customize=1\');"><img id="usage_button" border="0"

@@ -2,10 +2,11 @@
   "name": "opencti-local-dashboard",
   "private": true,
   "scripts": {
-    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule && npm run build:failures && npm run build:classic-annotations && npm run build:classic-details && npm run build:classic-file && npm run build:dtm-pools && npm run build:dtm-pilot && npm run build:test-adoption && npm run build:registries",
+    "build": "tsc --project tsconfig.json && npm run build:progress && npm run build:schedule && npm run build:classic-start && npm run build:failures && npm run build:classic-annotations && npm run build:classic-details && npm run build:classic-file && npm run build:dtm-pools && npm run build:dtm-pilot && npm run build:test-adoption && npm run build:registries",
     "build:registries": "tsc --project tsconfig.react.json && node build-react.mjs registries",
     "build:progress": "tsc --project tsconfig.react.json && node build-react.mjs run-progress",
     "build:schedule": "tsc --project tsconfig.react.json && node build-react.mjs classic-schedule",
+    "build:classic-start": "tsc --project tsconfig.react.json && node build-react.mjs classic-start",
     "build:failures": "tsc --project tsconfig.react.json && node build-react.mjs classic-failures",
     "build:classic-annotations": "tsc --project tsconfig.react.json && node build-react.mjs classic-known-failures",
     "build:classic-details": "tsc --project tsconfig.react.json && node build-react.mjs classic-failure-details",
