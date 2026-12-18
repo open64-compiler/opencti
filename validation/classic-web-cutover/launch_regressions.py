@@ -38,6 +38,46 @@ class ScheduleLaunch(unittest.TestCase):
             "image_id": "sha256:" + "1" * 64, "tests": [{"id": "Regression/Case/a.c", "unit": "Regression/Case"}]})
         self.dispatch = ClassicLaunch(["nightly=" + self.plan["id"]], self.schedules.schedules, self.store)
 
+    def test_stale_git_selection_is_rejected_before_mixed_batch_publication(self):
+        with patch("cti.test_launcher.repository_tests", return_value={}), patch("cti.test_launcher.Thread"):
+            launcher = TestLauncher(ROOT, self.store, [self.store], {})
+        self.addCleanup(launcher.close)
+        image = self.plan["image_id"]
+        ordinary = self.plan["tests"][0]["id"]
+        cases = ["Perf/One", "Perf/Two"]
+        active = {}
+        launcher.git_sources = type("Sources", (), {"active": lambda self: active})()
+
+        def switch(test, revision):
+            review = sha256(revision.encode()).hexdigest()
+            packet = revision.encode()
+            active[test] = {"unit": test, "review": review, "revision": revision}
+            return pin_plan(self.store, packet, {
+                "schema": PLAN, "inputs_sha256": sha256(packet).hexdigest(), "options_reader": NATIVE_OPTIONS,
+                "image_id": image, "git_source": {"review": review}, "tests": [{"id": test, "unit": test}]})
+
+        def selected(request):
+            return launcher.selected_plans(launcher.launch_selection(request), launcher.available()[2])[0]
+
+        def selection():
+            tokens = sorted(row["choices"][0]["binding"] for row in launcher.catalog()["tests"] if row["id"] in cases)
+            self.assertEqual(len(tokens), 2)
+            return {"tests": [ordinary, *cases], "compiler": image,
+                    "git_bindings": sha256("".join(tokens).encode()).hexdigest()}
+
+        first, second = [switch(test, test) for test in cases]
+        old = selection()
+        self.assertEqual(set(selected(old)), {self.plan["id"], first["id"], second["id"]})
+        newer = switch(cases[1], "updated second case")
+        snapshot = self.store.records()
+        for request in (old, {"compiler": image, "tests": [ordinary, *cases]}):
+            with self.assertRaises(APIError) as error:
+                launcher.submit({"request_id": "a" * 32, **request})
+            self.assertEqual(error.exception.code, "enrollment_changed")
+        self.assertEqual(snapshot, self.store.records())
+        self.assertEqual(set(selected(selection())), {self.plan["id"], first["id"], newer["id"]})
+        self.assertEqual(set(selected({"compiler": image, "tests": [ordinary]})), {self.plan["id"]})
+
     def test_only_bound_schedule_links_to_submit_tests(self):
         def start(name):
             route = self.schedules.resolve("/v1/classic-schedules/" + name, "", start=self.dispatch.href)

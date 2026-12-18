@@ -2,9 +2,10 @@ import {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
 import {adoptionRequest as request, ChangeDiff, labels, plans, PromotionProvenance} from "./adoption-review";
 import type {Review, State} from "./adoption-review";
+import {GitSources} from "./git-sources";
 import {EnrollmentForm} from "./enrollment-form";
 
-type Registration = {tests: string[]; catalog_only: boolean; partial: boolean};
+type Registration = {tests: string[]; bindings: Record<string, string>; catalog_only: boolean; partial: boolean};
 
 function EnrollmentCatalog({id}: {id: string}) {
     const [registration, setRegistration] = useState<Registration>();
@@ -40,7 +41,9 @@ function EnrollmentCatalog({id}: {id: string}) {
                 <ul>{registration.tests.map(test => <li key={test}>
                     <code>{test}</code>{" "}
                     <a href={"/all-tests?q=" + encodeURIComponent(test)}>All tests</a>{" · "}
-                    <a href={"/launch?test=" + encodeURIComponent(test)}>Submit tests</a>
+                    {registration.bindings[test]
+                        ? <a href={"/launch?" + new URLSearchParams({test, binding: registration.bindings[test]})}>Submit tests</a>
+                        : <span>Submission currently unavailable</span>}
                 </li>)}</ul>
             </>}
         </>}
@@ -110,6 +113,7 @@ function Adoption() {
     }
 
     return <>
+        <GitSources/>
         <EnrollmentForm busy={busy} onPreview={preview} onEdit={clearReview}/>
         <div><a href="/registries#options" target="_blank" rel="noopener">Browse test options</a></div>
         <details className="panel adoption-draft">
@@ -123,7 +127,7 @@ function Adoption() {
                 <button type="submit" disabled={busy}>Review draft</button>
             </form>
             <p id="adoption-draft-help">Enter the name of a configured Git draft without its .json extension.
-                Use this option for an operator-prepared regression, application or script suite.</p>
+                Use this option for an prepared regression, application, benchmark or script suite.</p>
         </details>
         {busy && <p className="notice" role="status">Working…</p>}
         {error && <p className="notice" role="alert">{error}</p>}

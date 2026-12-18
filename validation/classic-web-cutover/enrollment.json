@@ -4,6 +4,7 @@
   "matching_test_without_generation_rejected": true,
   "direct_form_source_settings_and_master_staged": true,
   "all_tests_and_submit_tests": true,
+  "named_preset_selected_and_stale_link_blocked": true,
   "preview_invalidated_after_edit": true,
   "authenticated_upload_above_4_kib": true,
   "no_submission_on_navigation": true,

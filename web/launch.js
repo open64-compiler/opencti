@@ -13,6 +13,11 @@ const searchExpansion = new Map();
 const groupLimit = 15;
 const visibleByDefault = 16;
 const selectionLimit = 40;
+const query = new URLSearchParams(location.search);
+const requested = query.get("test");
+const binding = query.get("binding");
+const sourceReview = query.get("source_review");
+const linked = binding !== null || sourceReview !== null;
 let catalog, offset = 0, busy = false, pending = null;
 let testsById = new Map();
 const baselines = find("compiler-baselines");
@@ -56,9 +61,15 @@ function optionList(control, items, empty) {
     if (items.some(item => item.id === previous)) control.value = previous;
 }
 
+function reviewedChoice(choice) {
+    return (binding === null || choice.binding === binding)
+        && (sourceReview === null || choice.source_review === sourceReview);
+}
+
 function matches(test) {
     return test.choices.find(choice => choice.machine === machine.value
-        && choice.compiler === compiler.value && choice.preset === preset.value);
+        && choice.compiler === compiler.value && choice.preset === preset.value
+        && (test.id !== requested || reviewedChoice(choice)));
 }
 
 function error(message) {
@@ -76,6 +87,9 @@ function targetLabel(id) {
 
 function caseStatus(test, choice) {
     if (catalog.catalog_only) return test.availability;
+    if (test.id === requested && linked && !choice && (test.choices.length || test.git_source?.review !== sourceReview)) {
+        return "The reviewed Add tests plan is unavailable with this selection. Recheck the enrollment catalog.";
+    }
     const checks = test.checks || [];
     const current = checks.filter(check => check.machine === machine.value);
     const status = current.find(check => check.compiler === compiler.value && check.preset === preset.value)
@@ -106,7 +120,16 @@ function launchSelection() {
         flags: flags.disabled && !busy ? "" : flags.value, tests: [...selected].sort()};
     const names = baselines.hidden ? [] : baselineControls.filter(item => item.checked).map(item => item.value);
     if (names.length) selection.comparison_baselines = names;
+    if (binding !== null && selected.has(requested)) selection.binding = binding;
+    const git = selection.tests.map(id => matches(testsById.get(id))).filter(choice => choice?.source_review);
+    if (git.length) selection.git_bindings = git.map(choice => choice.binding).sort().join("");
     return selection;
+}
+
+async function boundSelection(selection) {
+    if (!selection.git_bindings) return selection;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(selection.git_bindings));
+    return {...selection, git_bindings: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")};
 }
 
 function baselineControlsState() {
@@ -127,7 +150,7 @@ async function checkBaselines() {
     coverageSignature = signature;
     find("baseline-status").textContent = "Checking baseline coverage…";
     try {
-        const result = await api("/v1/test-launch/baseline-preview", selection);
+        const result = await api("/v1/test-launch/baseline-preview", await boundSelection(selection));
         if (coverageSignature !== signature) return;
         const notes = [];
         for (const alias of selection.comparison_baselines) {
@@ -240,7 +263,7 @@ function groupCard(group, rows, position, filtering, saved = null) {
             const message = caseStatus(test, choice);
             if (message) caption.append(element("small", message, "launch-case-status"));
             const build = !busy && choice?.scope !== "compile-only"
-                && test.choices.find(option => option.scope === "compile-only");
+                && test.choices.find(option => option.scope === "compile-only" && (test.id !== requested || reviewedChoice(option)));
             if (build) {
                 const button = element("button", "Use compile only");
                 button.type = "button";
@@ -399,17 +422,16 @@ async function submit(event) {
     if (!pending || pending.signature !== signature) {
         pending = {signature, id: crypto.randomUUID().replaceAll("-", "")};
     }
-    const body = {request_id: pending.id, ...request};
-    if (new TextEncoder().encode(JSON.stringify(body)).length > 4096) {
-        error("This selection is too large. Choose fewer tests.");
-        return;
-    }
     busy = true;
     error("");
     find("receipt").hidden = true;
     find("submit").textContent = "Submitting…";
     render();
     try {
+        const body = {request_id: pending.id, ...await boundSelection(request)};
+        if (new TextEncoder().encode(JSON.stringify(body)).length > 4096) {
+            throw new Error("This selection is too large. Choose fewer tests.");
+        }
         const data = await api(currentTarget()?.submission_url || "/v1/test-launch/submissions", body);
         pending = null;
         receipt(data.id);
@@ -468,7 +490,7 @@ for (const field of [optimization, flags, ...baselineControls]) {
     field.addEventListener("input", baselineControlsState);
 }
 
-const classicSchedule = new URLSearchParams(location.search).get("classic");
+const classicSchedule = query.get("classic");
 const classicReview = classicSchedule
     ? api("/v1/classic-launch/" + encodeURIComponent(classicSchedule)).catch(failure => ({error: failure.message}))
     : Promise.resolve(null);
@@ -479,7 +501,6 @@ Promise.all([api("/v1/test-launch/catalog"), classicReview]).then(([data, review
         find("launch-intro").textContent = "Demo builds produce simulated results. Retained tests and configured workers are also listed.";
     }
     testsById = new Map(data.tests.map(test => [test.id, test]));
-    const requested = new URLSearchParams(location.search).get("test");
     if (requested && testsById.has(requested)) {
         find("search").value = requested;
         searchExpansion.set(testsById.get(requested).group, true);
@@ -488,7 +509,22 @@ Promise.all([api("/v1/test-launch/catalog"), classicReview]).then(([data, review
     if (data.default_machine && data.machines.some(item => item.id === data.default_machine)) {
         machine.value = data.default_machine;
     }
-    if (review && !review.error) {
+    if (linked) {
+        const test = testsById.get(requested);
+        const option = test?.choices.find(reviewedChoice);
+        if (option) {
+            machine.value = option.machine;
+            updateFilters();
+            compiler.value = option.compiler;
+            updateFilters();
+            preset.value = option.preset;
+            find("launch-intro").textContent = "The reviewed Add tests plan is selected. Check the test before submitting.";
+        } else if (sourceReview !== null && test?.git_source?.review === sourceReview && !test.choices.length) {
+            find("launch-intro").textContent = test.availability;
+        } else {
+            error("The linked Add tests plan is unavailable. Recheck the enrollment catalog.");
+        }
+    } else if (review && !review.error) {
         machine.value = review.machine;
         updateFilters();
         compiler.value = review.compiler;
@@ -532,8 +568,16 @@ find("check-worker").addEventListener("click", async () => {
     find("check-worker").disabled = true;
     try {
         await api(endpoint, compiler.value ? {compiler: compiler.value} : {});
-        catalog = await api("/v1/test-launch/catalog");
+        const refreshed = await api("/v1/test-launch/catalog");
+        const previous = new Map([...selected].map(id => [id, matches(testsById.get(id))?.binding]));
+        catalog = refreshed;
         testsById = new Map(catalog.tests.map(test => [test.id, test]));
+        for (const [id, digest] of previous) {
+            if (!testsById.has(id) || matches(testsById.get(id))?.binding !== digest) {
+                selected.delete(id);
+                error("A selected plan changed. Review the refreshed catalog and select the test again.");
+            }
+        }
         updateFilters();
     } catch (failure) { error(failure.message); }
     finally {find("check-worker").disabled = false;}

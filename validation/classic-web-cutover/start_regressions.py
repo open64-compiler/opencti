@@ -33,14 +33,10 @@ new TestInfo OPTIONS=>"/site/beta/main.opt", VIEW=>"green", WRKROOT=>"blue", DAY
     ACTIONS=>"clean run", WORKDIR=>"/site/beta/work.DAY", LOGNAME=>"/site/beta/log.DAY";
 1;
 """)
-        export = subprocess.check_output([sys.executable, "-B", ROOT / "tools/export-classic-schedule",
-                                          self.schedule], env=dict(os.environ, CTI_PERL="/nonexistent"))
-        self.schedules = {"nightly": json.loads(export)}
-        self.site = {"schedule": str(self.schedule), "sha256": sha256(self.schedule.read_bytes()),
+        self.site = {"schedule": str(self.schedule),
                      "tool": "/opt/Classic Tools/bin/tm-schedule.py",
                      "machines": {"primary": {"alice": ["report@example.test"]}, "secondary": {"bob": []}}}
         self.config = self.root / "config.json"
-        self.configure()
         self.ssh = self.root / "mock-ssh"
         self.calls = self.root / "argv.jsonl"
         self.ssh.write_text("""#!/usr/bin/env python3
@@ -58,10 +54,28 @@ sys.exit(int(Path(__file__).with_name('exit').read_text()))
         mocked = patch("cti.classic_start.SSH", str(self.ssh))
         mocked.start()
         self.addCleanup(mocked.stop)
-        self.start = self.open()
-        self.rows = self.start.catalog()["schedules"][0]["rows"]
+        self.approve()
         self.body = {"mode": "run", "user": "alice", "machine": "primary",
                      "email": "report@example.test", "row_ids": [self.rows[0]["id"]]}
+
+    def approve(self, **env):
+        self.env = dict(os.environ, CTI_PERL="/nonexistent", **env)
+        export = subprocess.check_output([sys.executable, "-B", ROOT / "tools/export-classic-schedule",
+                                          self.schedule], env=self.env)
+        self.schedules = {"nightly": json.loads(export)}
+        approval = subprocess.check_output([sys.executable, "-B", ROOT / "bin/tm-schedule.py", "-s",
+                                            self.schedule, "--approval"], env=self.env)
+        self.site.update(json.loads(approval))
+        self.assertEqual(self.site["sha256"], sha256(self.schedule.read_bytes()))
+        self.configure()
+        self.start = self.open()
+        self.rows = self.start.catalog()["schedules"][0]["rows"]
+
+    def worker(self, mode="run", rows=None):
+        ids = [row["id"] for row in (rows if rows is not None else self.rows)]
+        request = {**self.body, "mode": mode, "email": "", "row_ids": ids}
+        command = shlex.split(self.start.preview("nightly", request)["command"])[-1]
+        return [sys.executable, "-B", str(ROOT / "bin/tm-schedule.py"), *shlex.split(command)[1:]]
 
     def configure(self):
         atomic_write(self.config, canonical({"schema": "opencti.classic-start/v1",
@@ -100,7 +114,8 @@ sys.exit(int(Path(__file__).with_name('exit').read_text()))
         self.assertIn("-oStrictHostKeyChecking=yes", argv)
         self.assertEqual(shlex.split(argv[-1]), [
             self.site["tool"], "-s", str(self.schedule), "-run", "-no_match", "-ignore_days",
-            "--exact-view", "--schedule-sha256", self.site["sha256"], "-m", self.body["email"],
+            "--exact-view", "--schedule-sha256", self.site["sha256"], "--launch-sha256", self.site["launch_sha256"],
+            "-m", self.body["email"],
             "--", "/site/alpha/main.opt,blue"])
         for path in (self.root / "classic-start" / key).iterdir():
             self.assertFalse(path.stat().st_mode & 0o077)
@@ -204,6 +219,82 @@ sys.exit(int(Path(__file__).with_name('exit').read_text()))
         self.assertIn("distinct", check([*worker, worker[-1]], 1))
         self.schedule.write_text(self.schedule.read_text() + "# changed\n")
         self.assertIn("revision changed", check(worker, 1))
+
+    def test_approval_binds_expanded_settings_before_any_dispatch(self):
+        self.schedule.write_text("""
+new TestInfo OPTIONS=>"/site/checked.opt", VIEW=>"", DAYS=>[qw(mon)],
+    ACTIONS=>$ENV{SITE_ACTION}, WORKDIR=>$ENV{SITE_WORK}, LOGNAME=>$ENV{SITE_LOG};
+1;
+""")
+        self.approve(SITE_ACTION="clean run", SITE_WORK=str(self.root / "work"), SITE_LOG=str(self.root / "log"))
+        command = self.worker("dryrun")
+        valid = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        for setting in ("SITE_ACTION", "SITE_WORK", "SITE_LOG", "CTI_GROUPS", "CTI_HOME"):
+            with self.subTest(setting=setting):
+                changed = subprocess.run(command, env={**self.env, setting: "/changed"}, capture_output=True, text=True)
+                self.assertNotEqual(changed.returncode, 0)
+                self.assertIn("expanded launch settings changed", changed.stderr)
+                self.assertNotIn("TM.pl", changed.stdout)
+        del self.site["launch_sha256"]
+        self.configure()
+        with self.assertRaisesRegex(ValueError, "approval"):
+            self.open()
+
+    def test_linked_output_blocks_launch_and_reused_regular_output_is_archived(self):
+        driver = self.root / "bin/TM.pl"
+        driver.parent.mkdir()
+        driver.write_text("#!/bin/sh\necho mock-stdout\necho mock-stderr >&2\n")
+        driver.chmod(0o700)
+        log = self.root / "daily.log"
+        stream = self.root / "daily.log.tmout"
+        original = self.root / "retained.log"
+        original.write_text("previous failure")
+        self.schedule.write_text(f"""
+new TestInfo OPTIONS=>"/site/smoke.opt", DAYS=>[qw(mon)], ACTIONS=>"run",
+    WORKDIR=>"{self.root}/private", LOGNAME=>"{log}";
+1;
+""")
+        self.approve(CTI_HOME=str(self.root))
+        command = self.worker()
+        for link in (os.symlink, os.link):
+            with self.subTest(link=link):
+                link(original, stream)
+                blocked = subprocess.run(command, env=self.env, text=True, capture_output=True)
+                self.assertEqual(blocked.returncode, 1)
+                self.assertIn("Refusing a linked", blocked.stderr)
+                self.assertNotIn("PID(", blocked.stdout)
+                self.assertEqual(original.read_text(), "previous failure")
+                self.assertTrue(stream.samefile(original))
+                stream.unlink()
+        stream.write_text("older TM output")
+        result = subprocess.run(command, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stream.read_text(), "mock-stdout\nmock-stderr\n")
+        previous, = self.root.glob("daily.log.tmout.previous-*")
+        self.assertIn(str(previous), result.stdout)
+        self.assertEqual(previous.read_text(), "older TM output")
+        self.assertEqual(original.read_text(), "previous failure")
+
+    def test_large_selection_reconstructs_only_the_reviewed_rows(self):
+        path = "/site/" + "long-options-directory/" * 4
+        self.schedule.write_text("".join(
+            f'new TestInfo OPTIONS=>"{path}{i}.opt", VIEW=>"blue", DAYS=>[qw(sun)], '
+            f'ACTIONS=>"clean run", WORKDIR=>"/work/{i}", LOGNAME=>"/log/{i}";\n' for i in range(1100)) + "1;\n")
+        self.approve()
+        for rows in (self.rows, self.rows[1:]):
+            command = self.worker("dryrun", rows)
+            self.assertIn("--row-indices", command)
+            self.assertIn("--selection-sha256", command)
+            result = subprocess.run(command, env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("TM.pl "), len(rows))
+            self.assertEqual(f"{path}0.opt" in result.stdout, rows == self.rows)
+        command[command.index("--selection-sha256") + 1] = "0" * 64
+        changed = subprocess.run(command, env=self.env, text=True, capture_output=True)
+        self.assertEqual(changed.returncode, 1)
+        self.assertIn("selected schedule rows changed", changed.stderr)
+        self.assertNotIn("TM.pl", changed.stdout)
 
 
 if __name__ == "__main__":

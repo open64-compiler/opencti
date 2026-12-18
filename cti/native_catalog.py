@@ -153,7 +153,7 @@ def reject_perl_inputs(entries):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
-                 regression_only=False, resource_policy=None):
+                 regression_only=False, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
     if resource_policy is None:
         _, resource_policy = load_config()
     if compile_profile is not None:
@@ -169,6 +169,25 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if sum(map(bool, (native_only, trusted_legacy_options, stock_defaults))) > 1:
         fail("mixed_options_readers", "Choose one options reader")
     entries = archive_entries(raw, allow_links=True)
+    approved = None
+    if source_review:
+        if generation or git_source or trusted_legacy_options or stock_defaults:
+            fail("mixed_git_sources", "Resolve one reviewed Git source using the native reader.")
+        service, identifier = source_review
+        raw, git_source, approved = service.repositories.materialize(identifier, entries, source_unit, source_case)
+        entries = archive_entries(raw, allow_links=True)
+
+    def retain(packet, plan):
+        if git_source:
+            if approved is not None:
+                for test in plan["tests"]:
+                    unit = test["unit"]
+                    script = unit.startswith("ScriptSuites/") and unit in approved
+                    if not script and approved.get(test["id"]) != unit:
+                        fail("unreviewed_selection", "Select only cases enrolled from this Git review.")
+            plan["git_source"] = git_source
+        return pin_plan(store, packet, plan)
+
     if native_dsl.MANIFEST in entries:
         if regression_only:
             fail("unsupported_driver", "TM.py runs local regression packets. Use the DSL entry point for a DSL packet.")
@@ -193,7 +212,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 **catalog}
         if profile is not None:
             plan["resources"] = profile
-        return pin_plan(store, packet, plan)
+        return retain(packet, plan)
     native_only = not (trusted_legacy_options or stock_defaults)
     if not native_only and any(entry.link for entry in entries.values()):
         fail("native_link_profile", "Resolve packets containing declared links using native-only options")
@@ -257,6 +276,13 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     enrollment = service.check_promotion_comparisons(plan_id, catalog["tests"]) if generation is not None else {}
     if enrollment and not native_only:
         fail("enrollment_options", "Resolve direct Add tests generations with native options.")
+    if enrollment:
+        selected = [test for test in catalog["tests"] if test["id"] == enrollment["test"]]
+        if len(selected) != 1 or selected[0].get("driver", "regression") != "regression":
+            fail("enrollment_missing", "Select exactly one occurrence of the reviewed regression in this plan.")
+        if not enrollment.get("contract"):
+            fail("enrollment_unverified", "Review the direct upload again to pin its source and execution settings.")
+        selected[0]["enrollment_contract"] = enrollment["contract"]
     if worker_profile is not None:
         for test in catalog["tests"]:
             test["phase_timeout_seconds"] = worker_profile["phase_timeout_seconds"]
@@ -274,14 +300,6 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         for test in catalog["tests"]:
             recipe = build_recipe(test, entries, native_only=True)
             tools.update(recipe.get("tools", []))
-            if enrollment.get("outputs") and test["id"] == enrollment["test"]:
-                # A later option override can bypass comparison or select a different
-                # master even though the reviewed files are present in the packet.
-                expected = {f"groups/{test['unit']}/Masters/{name}" for name in enrollment["outputs"]}
-                actual = recipe.get("baseline", {}).get(recipe["stem"] + ".out.master")
-                run = next((phase for phase in recipe["phases"] if phase["name"] == "run"), {})
-                if actual not in expected or run.get("pad") != enrollment["output_padding"]:
-                    fail("enrollment_comparison_changed", "Restore the reviewed runtime master and output padding.")
         if compile_profile is not None:
             build_preflight(worker, compile_profile, uuid.uuid4().hex)
         elif qualification is not None:
@@ -307,7 +325,10 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         plan["resources"] = worker_profile
     if generation is not None:
         plan["adoption_generation"] = generation[1]
-    return pin_plan(store, packet, plan)
+        review = service.review(generation[1])
+        plan["git_source"] = {"repository": "default", "revision": review["base_revision"],
+                              "path": "cti_groups/" + review["unit"], "generation": generation[1]}
+    return retain(packet, plan)
 
 
 def pin_plan(store, packet, plan, *, records=()):
@@ -405,6 +426,9 @@ def main(argv=None):
     reader.add_argument("--stock-defaults", action="store_true",
                         help="read historical stock defaults with Perl, keeping packet options literal")
     resolve.add_argument("--adoption-config", type=Path)
+    resolve.add_argument("--source-review", help="Git source review enrolled in Add tests")
+    resolve.add_argument("--source-case", help="Select a standalone regression from a large source directory")
+    resolve.add_argument("--source-unit", help="Limit the saved Git subtree to one CTI unit")
     resolve.add_argument("--generation", help="explicitly selected ready Git adoption plan ID")
     for name in ("show", "prepare"):
         action = actions.add_parser(name)
@@ -416,18 +440,26 @@ def main(argv=None):
     store = Store(args.state_dir)
     try:
         if args.action == "resolve":
-            if bool(args.adoption_config) != bool(args.generation):
-                fail("invalid_generation", "Provide both an adoption configuration and a ready generation ID")
-            generation = (load_adoption_config(args.adoption_config)[0], args.generation) if args.generation else None
+            if (bool(args.adoption_config) != bool(args.generation or args.source_review)
+                    or (args.generation and args.source_review) or ((args.source_unit or args.source_case) and not args.source_review)):
+                fail("invalid_generation", "Pair an adoption configuration with one generation or source review.")
+            adoption = load_adoption_config(args.adoption_config, offline=bool(args.source_review))[0] if args.adoption_config else None
+            generation = (adoption, args.generation) if args.generation else None
+            source_review = (adoption, args.source_review) if args.source_review else None
+            git_source = None
             raw = read_regular(args.archive)
             if args.git_input_root or args.git_revision or args.git_input:
                 if not (args.git_input_root and args.git_revision and args.git_input):
                     fail("invalid_git_inputs", "Supply the Git input root, exact revision and tracked input paths")
+                git_source = {"repository": sha256(str(args.git_input_root.resolve()).encode()),
+                              "revision": args.git_revision, "paths": args.git_input}
                 raw = pack(capture_git_inputs(args.git_input_root, args.git_revision, args.git_input,
                                               archive_entries(raw, allow_links=True)))
             _, policy = load_config(args.config)
             result = resolve_plan(store, raw, args.image, args.early, args.late, resource_policy=policy,
                                   trusted_legacy_options=args.trusted_legacy_options, generation=generation,
+                                  git_source=git_source, source_review=source_review, source_unit=args.source_unit,
+                                  source_case=args.source_case,
                                   native_only=args.native_only, stock_defaults=args.stock_defaults,
                                   compile_profile=load_profile(args.compile_profile, "compile") if args.compile_profile else None,
                                   resource_profile=load_profile(args.resource_profile, "resources") if args.resource_profile else None)

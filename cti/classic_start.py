@@ -49,12 +49,13 @@ def validate_site(config, schedules):
     for name, target in config["schedules"].items():
         schedule = schedules.get(name)
         if (not schedule or schedule["schema"] != "opencti.classic-schedule/v1"
-                or not isinstance(target, dict) or set(target) != {"tool", "schedule", "sha256", "machines"}
+                or not isinstance(target, dict) or set(target) != {"tool", "schedule", "sha256", "launch_sha256", "machines"}
                 or not absolute(target["tool"]).endswith("/tm-schedule.py")
                 or absolute(target["schedule"]) != schedule["schedule"]
                 or not isinstance(target["sha256"], str) or not SHA256.fullmatch(target["sha256"])
+                or not isinstance(target["launch_sha256"], str) or not SHA256.fullmatch(target["launch_sha256"])
                 or not isinstance(target["machines"], dict) or not target["machines"]):
-            raise ValueError("Register a matching Classic export, site tool, schedule digest and launch machines")
+            raise ValueError("Register the matching Classic export, tool, both tm-schedule.py --approval digests and launch machines")
         pairs = set()
         for row in schedule["rows"]:
             key = absolute(row["options"]), row["view"]
@@ -152,7 +153,7 @@ class ClassicStart:
             raise APIError(409, "classic_selection_changed", "Refresh the options and views before reviewing.")
         action = "-validate" if body["mode"] == "validate" else "-run"
         remote = [site["tool"], "-s", site["schedule"], action, "-no_match", "-ignore_days",
-                  "--exact-view", "--schedule-sha256", site["sha256"]]
+                  "--exact-view", "--schedule-sha256", site["sha256"], "--launch-sha256", site["launch_sha256"]]
         if email:
             remote.extend(["-m", email])
         if body["mode"] == "dryrun":
@@ -160,6 +161,11 @@ class ClassicStart:
         # OpenSSH transports one shell command. Only the chosen configuration
         # and exported rows can supply arguments. Never interpolate request text.
         command = shlex.join([*remote, "--", *subset])
+        if len(command.encode()) > COMMAND_LIMIT:
+            # Avoid SSH's single-argument limit. The launcher verifies the original
+            # ordered pairs before using the indices, even on a stale site export.
+            indices = ",".join(str(i) for i, row in enumerate(self.rows[name]) if row["id"] in selected)
+            command = shlex.join([*remote, "--row-indices", indices, "--selection-sha256", sha256(canonical(subset))])
         if len(command.encode()) > COMMAND_LIMIT:
             raise APIError(400, "classic_start_too_large", "Choose a smaller subset of this schedule.")
         return [SSH, "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=10",
@@ -188,7 +194,7 @@ class ClassicStart:
         directory = self.journal / identifier
         safe_directory(self.journal)
         safe_directory(directory)
-        request = private_json(directory / "request.json", 256 * 1024)
+        request = private_json(directory / "request.json", 2 * 1024 * 1024 + 1024)
         if request["schedule"] != name:
             raise APIError(404, "unknown_classic_start", "Choose an existing schedule request.")
         return directory, request

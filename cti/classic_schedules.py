@@ -118,6 +118,37 @@ def iter_summary_failures(lines, *, include_passes=False):
             yield line, kind
 
 
+def single_failure_summary(lines):
+    """Return the only failed case when it accounts for a finished campaign."""
+    # TM normally omits passes. It can also finish the last test before the
+    # unit's post-run hooks complete, so check both the counters and footer.
+    totals = finished = False
+    failure = None
+    try:
+        for line, kind in summary_rows(lines, require_complete=True):
+            if not line.strip():
+                continue
+            if finished or line.startswith("# At "):
+                return None
+            if line.startswith("# TOTAL TESTS"):
+                if totals or not re.fullmatch(r"# TOTAL TESTS=1,\s*PASS=0,\s*FAIL=1,\s*RUNNING=0\s*", line):
+                    return None
+                totals = True
+            elif line.startswith("# End Time was "):
+                finished = bool(line.removeprefix("# End Time was ").strip())
+                if not finished:
+                    return None
+            elif kind:
+                if not totals or failure or kind.lower() == "passes":
+                    return None
+                failure = (line, kind)
+            elif totals and not line.lstrip().startswith("#"):
+                return None  # Unexpected uncounted row.
+    except ValueError:
+        return None
+    return failure if finished else None
+
+
 def summary_failures(content):
     return dict(iter_summary_failures(content.splitlines()))
 

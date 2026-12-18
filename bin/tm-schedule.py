@@ -6,11 +6,14 @@
 import argparse
 from datetime import datetime
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
+from secrets import token_hex
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 from time import ctime, sleep
@@ -88,6 +91,30 @@ def check_revision(schedule, digest):
         raise ValueError("The approved schedule revision changed. Refresh the export and site approval.")
 
 
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def launch_digest(data):
+    """Pin the evaluated schedule, including a site's environment-derived settings."""
+    environment = {key: os.environ.get(key) for key in ("CTI_GROUPS", "WRKROOT", "CLEARCASE_ROOT", "CTI_CLEARTOOL")}
+    local = [row["MACHINE"] in ("", os.uname().nodename) for row in data["rows"]]
+    return digest([data, environment, local])
+
+
+def compact_selection(rows, indices, expected):
+    """Reconstruct long selections only if they match the reviewed options and views."""
+    if not indices or not all(re.fullmatch(r"[0-9]{1,8}", part) for part in indices.split(",")):
+        raise ValueError("Expected comma-separated row indices")
+    selected = [int(part) for part in indices.split(",")]
+    if selected != sorted(set(selected)) or selected[-1] >= len(rows):
+        raise ValueError("Schedule row indices must be distinct, ordered and in range")
+    pairs = [rows[i]["OPTIONS"] + "," + rows[i]["VIEW"] for i in selected]
+    if digest(pairs) != expected:
+        raise ValueError("The selected schedule rows changed. Refresh the export and site approval.")
+    return pairs
+
+
 def matches(row, tag, args):
     if tag not in (row["VIEW"], row["WRKROOT"]):
         reason = f"tag mismatch: {tag} vs. {row['VIEW']} or {row['WRKROOT']}"
@@ -125,7 +152,27 @@ def invocation(row, data, args, work, log):
         launch = shlex.join([str(home / "bin/inview.sh"), row["VIEW"]]) + " " + launch
     if not distributed and row["MACHINE"] not in ("", os.uname().nodename):
         launch = shlex.join(shlex.split(data["shell"] or "ssh") + [row["MACHINE"], launch])
-    return f"{launch} > {shlex.quote(log + '.tmout')} 2>&1"
+    return launch
+
+
+def new_output(path):
+    """Never follow or truncate a pre-existing output. Preserve the previous run."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags, 0o640)
+    except FileExistsError:
+        prior = path.lstat()
+        if not stat.S_ISREG(prior.st_mode) or prior.st_nlink != 1:
+            raise ValueError(f"Refusing a linked or non-regular TM output: {path}")
+        archive = path.with_name(path.name + ".previous-" + token_hex(12))
+        # link() exclusively reserves the archive name, never replacing an older log.
+        os.link(path, archive, follow_symlinks=False)
+        if not os.path.samestat(prior, archive.lstat()) or not os.path.samestat(prior, path.lstat()):
+            raise ValueError(f"TM output changed during rotation: {path}")
+        path.unlink()
+        print(f"Previous TM output retained at {archive}", flush=True)
+        fd = os.open(path, flags, 0o640)
+    return os.fdopen(fd, "wb")
 
 
 def description(row, work, log):
@@ -154,13 +201,16 @@ def run(rows, data, args, tag, schedule):
                 for key, value in sorted(row.items()):
                     display = "(" + "".join(f"{entry} " for entry in value) + ")" if isinstance(value, list) else f"'{value}'"
                     print(f"  {key}: {display}")
+            output = Path(log + ".tmout")
+            display = f"{command} > {shlex.quote(str(output))} 2>&1"
             if args.debug or args.dryrun:
-                print(command)
+                print(display)
             else:
                 Path(log).parent.mkdir(exist_ok=True)
-                child = subprocess.Popen(["/bin/sh", "-c", command])
+                with new_output(output) as stream:
+                    child = subprocess.Popen(["/bin/sh", "-c", command], stdout=stream, stderr=subprocess.STDOUT)
                 children.append(child)
-                print(f"PID({child.pid}): {command}", flush=True)
+                print(f"PID({child.pid}): {display}", flush=True)
                 sleep(5)
         if args.m and descriptions:
             name = Path(sys.argv[0]).name
@@ -195,15 +245,23 @@ def main():
     parser.add_argument("-m", help="send launch summary to these addresses")
     parser.add_argument("--exact-view", action="store_true", help="require exact absolute OPTIONS,VIEW pairs")
     parser.add_argument("--schedule-sha256", help="required approved schedule digest for exact selection")
+    parser.add_argument("--launch-sha256", help="approved expanded launch settings for exact selection")
+    parser.add_argument("--row-indices", help="compact zero-based indices for an oversized exact selection")
+    parser.add_argument("--selection-sha256", help="digest of exact options and view pairs for compact selection")
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--approval", action="store_true", help="print the site approval digests without launching TM")
     mode.add_argument("-run", "--run", action="store_true")
     mode.add_argument("-validate", "--validate", action="store_true")
     for name in ("no_match", "ignore_days", "debug", "dryrun", "trace"):
         parser.add_argument("-" + name, "--" + name, action="store_true")
     parser.add_argument("subset", nargs="*", metavar="OPTIONS,TAG")
     args = parser.parse_args()
-    if args.exact_view != (args.schedule_sha256 is not None):
-        parser.error("Use --exact-view and --schedule-sha256 together.")
+    if (args.exact_view != (args.schedule_sha256 is not None)
+            or args.exact_view != (args.launch_sha256 is not None) or args.exact_view and args.approval):
+        parser.error("Use --exact-view with both --schedule-sha256 and --launch-sha256 for run or validate.")
+    if args.row_indices is not None or args.selection_sha256 is not None:
+        if not (args.exact_view and args.row_indices and args.selection_sha256 and not args.subset):
+            parser.error("Use both compact selection flags with --exact-view and no trailing selectors.")
     os.umask(0o002)
     for sig in (signal.SIGHUP, signal.SIGQUIT, signal.SIGTERM):
         signal.signal(sig, signal.SIG_IGN)
@@ -217,11 +275,21 @@ def main():
         if not schedule.is_file():
             parser.exit(1, f"Schedule file: {schedule} not found.\n")
         schedule = schedule.absolute()
-        if args.exact_view:
+        if args.approval:
+            args.schedule_sha256 = sha256(schedule.read_bytes()).hexdigest()
+        elif args.exact_view:
             check_revision(schedule, args.schedule_sha256)
         data = read_input("--operator-schedule", schedule)
-        if args.exact_view:
+        if args.exact_view or args.approval:
             check_revision(schedule, args.schedule_sha256)
+            resolved = launch_digest(data)
+            if args.approval:
+                print(json.dumps({"sha256": args.schedule_sha256, "launch_sha256": resolved}))
+                return
+            if resolved != args.launch_sha256:
+                raise ValueError("The expanded launch settings changed. Refresh the export and site approval.")
+            if args.row_indices:
+                args.subset = compact_selection(data["rows"], args.row_indices, args.selection_sha256)
             data["rows"] = exact_rows(data["rows"], args.subset)
         view, cleartool = args.v, data["cleartool"]
         if not view and cleartool and Path(cleartool).is_file():

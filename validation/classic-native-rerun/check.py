@@ -64,7 +64,8 @@ def classic_fixture(root, packet, actual=None, *, filtered_control=False):
         log = base / "fri" / "summary.log"
         log.parent.mkdir()
         log.write_text(f"# TEST_WORK_DIR --> {work}\n# OPTIONS_FILE --> {options}\n# END OF HEADER\n"
-                       f"# Total Number of OUTPUT DIFFERENCE FAILURES = 1\n{TEST}\n")
+                       "# TOTAL TESTS=1,  PASS=0,  FAIL=1,  RUNNING=0\n"
+                       f"# Total Number of OUTPUT DIFFERENCE FAILURES = 1\n{TEST}\n# End Time was Friday\n")
         rows.append({"options": str(options), "view": name, "log": str(log_template), "days": ["fri"]})
         ids.append(case_id(str(log), sha256(log.read_bytes()), TEST))
     definition = root / "definition.json"

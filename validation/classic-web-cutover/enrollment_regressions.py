@@ -24,6 +24,7 @@ from cti.phase_worker import decide
 from cti.registries import registry
 from cti.snapshots import Entry, pack
 from cti.store import Store
+from cti.test_launcher import TestLauncher, selected_native_plan
 
 DEMO = runpy.run_path(str(ROOT / "tools/add-test-demo"))
 REGISTRY = registry("options")
@@ -118,6 +119,82 @@ class DirectEnrollment(unittest.TestCase):
             docker.return_value.preflight.assert_not_called()
             self.assertEqual(store.records(), [])
             self.assertEqual(resolve()["adoption_generation"], ident)
+
+    def resolve(self, store, ident, *late, extra=None):
+        packet = pack({**self.base, **(extra or {}),
+                       "run.opt": Entry(0o644, b"export SELECTIONS=Regression/New\nexport CC=/usr/bin/cc\n")})
+        with patch("cti.native_catalog.DockerWorker") as docker:
+            docker.return_value.platform = "linux/arm64"
+            return resolve_plan(store, packet, "sha256:" + "1" * 64, late=late,
+                                resource_policy=ResourcePolicy({}), generation=(self.service, ident))
+
+    def test_logical_alias_cannot_pass_a_rejected_upload(self):
+        checkout = self.service.checkout
+        path = "cti_groups/Regression/Existing/tmconfig.list"
+        (checkout / path).write_text("main.c: existing.c\n")
+        git(checkout, "add", "--", path)
+        git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-qm", "Existing logical test")
+        self.before = self.service.head()
+        with self.assertRaises(APIError) as error:
+            self.draft(unit="Regression/Existing", sources=[upload("main.c", b"#error deliberate rejection\n")])
+        self.assertEqual(error.exception.code, "existing_test")
+
+    def test_packet_alias_cannot_replace_reorder_or_hide_reviewed_sources(self):
+        ident, _, _ = self.stage(sources=[upload("main.c"), upload("other.c", b"")])
+        store = Store.create(self.root / "results")
+        for alias in ("main.list: other.c main.c", "main.list: other.c"):
+            with self.subTest(alias=alias), self.assertRaises(ResolutionError) as error:
+                self.resolve(store, ident, extra={"groups/Regression/New/tmconfig.list": Entry(0o644, alias.encode())})
+            self.assertEqual(error.exception.code, "enrollment_sources_changed")
+        self.assertEqual(store.records(), [])
+        plan = self.resolve(store, ident)
+        test, = plan["tests"]
+        self.assertEqual([Path(source["path"]).name for source in test["sources"]], ["main.c", "other.c"])
+        test["sources"][0]["sha256"] = "0" * 64
+        with self.assertRaises(ResolutionError) as error:
+            selected_native_plan(store, plan, {test["id"]}, "cc", "Preset", "", [])
+        self.assertEqual(error.exception.code, "enrollment_sources_changed")
+
+    def test_inherited_and_late_settings_cannot_change_reviewed_phases_or_exits(self):
+        store = Store.create(self.root / "results")
+        for mode, flags in (("compile", ["Regression_New_main_LINK_TESTS=true", "Regression_New_main_RUN_TESTS=true"]),
+                            ("diagnostic", ["Regression_New_main_CT_NEG=false"]),
+                            ("run", ["RUN_TESTS_NEG=true"]), ("run", ["LT_NEG=true"]),
+                            ("run", ["Regression_New_main_RUN_TESTS_CHECK_EXIT=false"])):
+            ident, _, _ = self.stage(mode=mode, author=flags[0])
+            with self.subTest(mode=mode, flags=flags), self.assertRaises(ResolutionError) as error:
+                self.resolve(store, ident, *flags)
+            self.assertEqual(error.exception.code, "enrollment_mode_changed")
+        self.assertEqual(store.records(), [])
+        ident, _, _ = self.stage(options={"RUN_TESTS_NEG": "true"})
+        self.resolve(store, ident)
+
+    def test_enrollment_binding_and_master_are_verified_again_before_submit(self):
+        store = Store.create(self.root / "results")
+        ident, _, _ = self.stage(options={"OPT_LEVEL": "2", "RUNTIME_OUTPUT_QUALIFIERS": "OPT_LEVEL"},
+                                 outputs=[upload("main.2.out", b"reviewed\n")])
+        plan = self.resolve(store, ident, extra={"groups/Regression/New/Masters/main.3.out": Entry(0o644, b"other\n")})
+        stale, _, _ = self.stage()
+        self.resolve(store, stale)
+        with patch("cti.test_launcher.repository_tests", return_value={}), patch("cti.test_launcher.Thread"):
+            launcher = TestLauncher(ROOT, store, [store], {}, {plan["id"]: {"Reviewed"}})
+        self.addCleanup(launcher.close)
+        case = "Regression/New/main.c"
+        link = launcher.enrollment(self.service.review(ident))["bindings"][case]
+        choices = next(row for row in launcher.catalog()["tests"] if row["id"] == case)["choices"]
+        self.assertEqual([row["preset"] for row in choices if row["binding"] == link], ["Reviewed"])
+        request = {"request_id": "f" * 32, "tests": [case], "compiler": plan["image_id"], "binding": link}
+        snapshot = store.records()
+        with self.assertRaises(APIError) as error:
+            launcher.submit(request)
+        self.assertEqual(error.exception.code, "enrollment_changed")
+        for level in ("0", "3"):
+            with self.subTest(level=level), self.assertRaises(APIError) as error:
+                launcher.submit({**request, "preset": "Reviewed", "optimization": level})
+            self.assertEqual(error.exception.code, "invalid_launch")
+        self.assertEqual(store.records(), snapshot)
+        selected_native_plan(store, plan, {case}, "cc", "Reviewed", "2", [])
 
     def test_run_compile_and_negative_without_masters(self):
         for mode, expected in (("compile", ["checked"]), ("diagnostic", ["negative"]),

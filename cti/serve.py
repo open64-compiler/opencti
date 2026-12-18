@@ -331,7 +331,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         raise ValueError("Keep the private Classic start configuration outside the checkout.")
     starts = ClassicStart(classic_start_config, schedules.schedules, root)
     site = legacy_url.rstrip("/") + "/" if legacy_url else None
-    enrollment_href = "/test-adoption" if adoption else (site + "cgi-bin/addtest.cgi" if site else None)
+    enrollment_href = "/test-adoption" if adoption else (site + "cgi-bin/addtest.cgi" if site else "/add-tests")
+    if not adoption and not site:
+        static["/add-tests"] = Route(read=lambda: html_page(
+            '<!doctype html><title>Add tests</title><link rel="stylesheet" href="/dashboard.css">'
+            '<main class="shell"><a href="/">OpenCTI</a><h1>Add tests</h1>'
+            '<p>Ask the administrator to register the test repository and start the dashboard with '
+            '<code>--adoption-config</code>. See “Adding regression and application tests” in the user guide.</p>'
+            '<a href="/all-tests">All tests</a></main>'))
     add_tests = (f'<a class="nav-link" href="{escape(enrollment_href, quote=True)}">Add tests</a>'
                  if enrollment_href else "")
 
@@ -367,7 +374,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if confirm:
                     return None
                 return protect_write(Route(write=lambda body: starts.preview(name, body), json_body=True,
-                                           json_limit=128 * 1024), primary.store)
+                                           json_limit=2 * 1024 * 1024), primary.store)
             if confirm:
                 return protect_write(Route(write=lambda: starts.confirm(name, identifier)), primary.store)
             return Route(write=lambda: starts.status(name, identifier))
@@ -406,6 +413,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
+            template = template.replace("<!-- test-adoption -->", add_tests)
+
             def all_tests():
                 listing, inventory = launcher.browse()
                 return html_page(render_overview(template, sources, options, inventory, listing["tests"]))
@@ -477,6 +486,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             # Use the same private, intent-checked POST as the review itself.
             return protect_write(Route(write=lambda: launcher.enrollment(adoption.review(enrollment[1]))),
                                  primary.store)
+        if adoption and path.startswith("/v1/repositories/") and not query:
+            route = adoption.repositories.resolve(path)
+            return protect_write(route, primary.store) if route else None
         for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
@@ -596,6 +608,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             else:
                 launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers,
                                         catalog_only=catalog_only, inventory_sources=sources, dtm=dtm_queue)
+            if adoption and not launcher.demo:
+                launcher.git_sources = adoption.repositories
             execution = ProviderRoutes([
                 WebQueueProvider("local-docker", "local", launcher),
                 SshProvider(providers[0], catalog_only),
@@ -617,7 +631,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                                                             [("<!-- test-adoption -->", add_tests),
                                                              ("<!-- classic-start -->", START_LINK)])),
                 "/classic-start": Route(read=lambda: browser_page("classic-start.html", server.intent_policy,
-                    [("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK if schedules.schedules else "")])),
+                    [("<!-- test-adoption -->", add_tests),
+                     ("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK if schedules.schedules else "")])),
                 "/v1/classic-start": Route(write=start_catalog),
                 "/classic-start.js": Route(read=lambda: Payload((ROOT / "web/classic-start.js").read_bytes(), "text/javascript")),
                 "/classic-start.css": Route(read=lambda: Payload((ROOT / "web/classic-start.css").read_bytes(), "text/css")),

@@ -10,15 +10,18 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cti.classic_details import action_link, artifact_bytes
-from cti.classic_navigation import SCHEMA, action_file_key, link_key
+from cti.classic_details import action_link, artifact_bytes, case_id
+from cti.classic_files import ClassicFiles, File
+from cti.classic_navigation import SCHEMA, action_file_key, action_links, link_key
 from cti.serve import make_server
 from cti.store import Store, atomic_write, canonical, sha256
 from lib.cti_dashboard_metadata import links_digest
@@ -100,6 +103,61 @@ class ActionRouting(unittest.TestCase):
         for endpoint in [CASE, *ACTIONS.values()]:
             response = cgi(endpoint, alternate, self.index, post=self.old)
             self.assertTrue(response.startswith("Status: 409"), response)
+
+
+class SummaryEligibility(unittest.TestCase):
+    totals = "# TOTAL TESTS=1,  PASS=0,  FAIL=1,  RUNNING=0\n"
+    case = "Regression/Sample/fail.c"
+    section = f"# Total Number of OUTPUT DIFFERENCE FAILURES = 1\n{case}\n"
+    end = "# End Time was Friday\n"
+
+    def check_routes(self, summary, eligible=False):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            log = root / "summary.log"
+            log.write_text("# END OF HEADER\n" + summary)
+            digest = sha256(log.read_bytes())
+            identifier = case_id(str(log), digest, self.case)
+            schedule = SimpleNamespace(classic_url="https://site.example",
+                                       schedules={"demo": {"schema": "opencti.classic-schedule/v1", "rows": []}})
+            details = Mock()
+            details.href.return_value = "/classic-failure-details?schedule=demo&case=" + identifier
+            details.paths = {"demo": root}
+            details.captured_case.return_value = {"log": str(log), "log_sha256": digest,
+                                                  "test": self.case, "type": "OUTPUT DIFFERENCE FAILURES"}
+            details.reruns.attempts = {("demo", identifier): "a" * 64}
+            details.reruns.view.return_value = {"attempt": "a" * 64}
+            failures = SimpleNamespace(paths={}, bindings=dict, schedules=schedule, details=details)
+            files = ClassicFiles([str(root)], schedule, failures)
+            links, cases, _ = files.log_links("demo", File("log", str(log)), log.read_bytes(), 0)
+            self.assertEqual(set(links) & set(ACTIONS), set() if eligible else set(ACTIONS))
+            self.assertTrue({"rerun_review", "promotion_review"} <= cases[0].keys())
+            if eligible:
+                self.assertEqual(len(list(action_links("demo", files, details, False))), 2)
+            else:
+                with self.assertRaisesRegex(ValueError, "finished single-case"):
+                    list(action_links("demo", files, details, False))
+            self.assertEqual(sha256(log.read_bytes()), digest)
+
+    def test_complete_single_failure(self):
+        self.check_routes(self.totals + self.section + self.end, eligible=True)
+
+    def test_unprinted_pass_or_running_test_keeps_campaign_controls(self):
+        self.check_routes("# TOTAL TESTS=2, PASS=1, FAIL=1, RUNNING=0\n" + self.section + self.end)
+        self.check_routes("# TOTAL TESTS=2, PASS=0, FAIL=1, RUNNING=1\n" + self.section +
+                          "# At noon, there is 1 unit running\n")
+
+    def test_partial_and_inconsistent_reports_keep_campaign_controls(self):
+        for summary in (
+            self.section + self.end, self.totals + self.section,
+            self.totals * 2 + self.section + self.end,
+            self.totals + self.section.replace("= 1", "= 2") + self.end,
+            self.totals + self.section + self.case + "\n" + self.end,
+            self.totals + self.section + "# At noon, there is 1 unit running\n" + self.end,
+            self.totals + self.section + "# Total Number of PASSES = 1\npass.c\n" + self.end,
+        ):
+            with self.subTest(summary=summary):
+                self.check_routes(summary)
 
 
 def docker_check(root):

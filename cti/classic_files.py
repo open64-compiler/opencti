@@ -16,7 +16,7 @@ from tools.cti_session.dashboard import link as terminal_link
 from .api import APIError, Payload, Route
 from .classic_details import action_link, case_id, log_header, preview
 from .classic_links import BUILD_FILES, file_key, file_link
-from .classic_schedules import DAYS, absolute, iter_summary_failures, text as checked_text
+from .classic_schedules import DAYS, absolute, iter_summary_failures, single_failure_summary, text as checked_text
 
 VIRTUAL = {"schedule", "daily-cache", "known-cache"}
 PAGE_SIZE = 100
@@ -282,6 +282,7 @@ class ClassicFiles:
                 if start <= count < start + PAGE_SIZE:
                     cases.append((test, result))
                 count += 1
+        single = count == 1 and bool(cases) and single_failure_summary(lines) == cases[0]
         for test, result in cases:
             if result.lower() == "passes":
                 tests.append({"test": test, "result": result, "passed": True})
@@ -290,7 +291,7 @@ class ClassicFiles:
             detail = details.href(name, item.path, digest, test) if details else None
             identifier = case_id(item.path, digest, test)
             saved = f"/v1/classic-details/{name}/{identifier}" if detail else None
-            reviews = self.review_links(name, identifier, detail, count == 1)
+            reviews = self.review_links(name, identifier, detail, single)
             if not detail and base:
                 detail = base.rstrip("/") + "/cgi-bin/chk_test_errors.cgi?" + urlencode(
                     {"log": item.path, "arg": test, "details": 1000})
@@ -303,7 +304,7 @@ class ClassicFiles:
         if base and item.role == "log" and self.schedules[name]["schema"] == "opencti.classic-schedule/v1":
             for action, handler, review in (("rerun", "rerun_test.cgi", "rerun_review"),
                                             ("remaster", "remaster-test.cgi", "promotion_review")):
-                if count != 1 or not tests or review not in tests[0]:
+                if not single or review not in tests[0]:
                     links[action] = base.rstrip("/") + "/cgi-bin/" + handler + "?" + urlencode({"log": item.path})
         return links, tests, count
 

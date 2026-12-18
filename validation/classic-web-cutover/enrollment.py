@@ -64,8 +64,15 @@ def check(root):
         packet = archive_entries(store.read_object(plan["inputs_sha256"]))
         assert b'OPT_LEVEL="0"' in packet["groups/Regression/Hello/Src/hello.tmconfig"].data
         assert packet["groups/Regression/Hello/Masters/hello.out"].data == b"Hello, OpenCTI!\n"
+        presets = []
+        if linked:
+            # An older unlinked plan with the same test and compiler wins the
+            # default preset. The review must select its own named preset.
+            resolve_plan(store, pack(service.overlay(identifier, entries)), image,
+                         native_only=True, resource_policy=ResourcePolicy({}))
+            presets.append("Reviewed=" + plan["id"])
         snapshot = store.records()
-        with make_server(0, store.root, adoption_config=config, enable_launcher=True) as server:
+        with make_server(0, store.root, adoption_config=config, enable_launcher=True, launch_presets=presets) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -81,6 +88,7 @@ def check(root):
     assert not (service.checkout / "cti_groups/Regression/Hello").exists()
     return {"enrolled": test, "resolved_native_arm64": True, "matching_test_without_generation_rejected": True,
             "direct_form_source_settings_and_master_staged": True, "all_tests_and_submit_tests": True,
+            "named_preset_selected_and_stale_link_blocked": True,
             "preview_invalidated_after_edit": True, "authenticated_upload_above_4_kib": True,
             "no_submission_on_navigation": True, "original_checkout_and_results_unchanged": True}
 

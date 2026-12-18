@@ -14,7 +14,7 @@ from .classic_files import ClassicFiles, File
 from .classic_links import file_link, producer_urls
 from .classic_promotion import ClassicPromotion
 from .classic_refresh import ClassicRefresh
-from .classic_schedules import ClassicSchedules, read_log, summary_rows
+from .classic_schedules import ClassicSchedules, read_log, single_failure_summary
 from .store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,10 +40,9 @@ def action_links(name, files, details, promote):
         record = details.captured_case(name, identifier)
         log, digest, test = record["log"], record["log_sha256"], record["test"]
         raw, _, info = files.read(name, File("log", log))
-        rows = summary_rows(raw.decode("utf-8", errors="replace").splitlines(), require_complete=True)
-        if (sha256(raw).hexdigest() != digest
-                or [(line, kind) for line, kind in rows if kind] != [(test, record["type"])]):
-            raise ValueError("Action cutover requires a current single-case summary matching the saved failure")
+        failure = single_failure_summary(raw.decode("utf-8", errors="replace").splitlines())
+        if sha256(raw).hexdigest() != digest or failure != (test, record["type"]):
+            raise ValueError("Action cutover requires a finished single-case summary matching the saved failure")
         detail = details.href(name, log, digest, test)
         rerun = details.reruns.view(name, identifier, details.paths[name], record)
         if not detail or not rerun or rerun.get("attempt") != expected:

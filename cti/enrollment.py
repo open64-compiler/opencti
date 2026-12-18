@@ -6,6 +6,7 @@ import re
 from .adoption import MAX_FILE, checked_path, conflict, git, git_file, invalid
 from .adapters.regression_catalog import config_value, source_mapping, stem_of
 from .native_catalog import OPEN64_DEFAULTS
+from .store import sha256
 
 FRONTENDS = source_mapping({"EXT_TO_FE": {"value": OPEN64_DEFAULTS["EXT_TO_FE"]}})
 BOOLEANS = {"LINK_TESTS", "LINK_TESTS_EXE", "RUN_TESTS", "CT_NEG", "CT_DIFF", "CT_CHECK_EXIT", "OUTPUT_COMPARE",
@@ -130,7 +131,7 @@ def source_files(files):
                                              ".out.diff", ".env", ".compile.sh", ".link.sh", ".run.sh")}
     if reserved.intersection(files):
         invalid("An input filename conflicts with a generated runtime or compiler file.")
-    return case, auxiliary
+    return case, members if lists else sources, auxiliary
 
 
 def change(role, path, data, before=None):
@@ -153,6 +154,19 @@ def check_unit(checkout, revision, unit, case, changes):
     if any(path.parent == unit / "Src" and stem_of(path.name).casefold() == stem_of(case).casefold()
            and (path.suffix[1:] in FRONTENDS or path.suffix == ".list") for path in paths):
         conflict("existing_test", "That test name already exists with another source extension.")
+    # The resolver applies tmconfig.list after discovering source files. An
+    # alias can replace the uploaded definition or consume it as a component.
+    aliases = unit / "tmconfig.list"
+    if aliases in paths:
+        _, raw = git_file(checkout, revision, str(aliases))
+        inputs = {path.name.casefold() for path in targets if path.parent == unit / "Src"}
+        for line in text(raw, aliases).splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            name, _, members = line.partition(":")
+            if (stem_of(name.strip()).casefold() == stem_of(case).casefold()
+                    or name.strip().casefold() in inputs or inputs.intersection(members.casefold().split())):
+                conflict("existing_test", "An existing tmconfig.list test conflicts with the uploaded sources.")
     if unit / "Src" in parents:
         return
     if unit in parents or any(ancestor / "Src" in parents for ancestor in unit.parents):
@@ -199,7 +213,7 @@ def preview(service, body, registry):
     sources = uploads(body.get("sources"))
     outputs = uploads(body.get("outputs", []))
     diagnostics = uploads(body.get("diagnostics", []))
-    case, auxiliary = source_files(sources)
+    case, ordered_sources, auxiliary = source_files(sources)
     stem = stem_of(case)
     metadata["test"] = f"{unit}/{case}"
     options = settings(body, registry)
@@ -256,6 +270,16 @@ def preview(service, body, registry):
             invalid("TEST_AUXFILES must name the uploaded companion files exactly once.")
     elif auxiliary:
         options["TEST_AUXFILES"] = " ".join(auxiliary)
+    # Keep the reviewed expectations with the plan, independent of the
+    # checkout, UI and inherited options used at submission or replay.
+    metadata["contract"] = {
+        "mode": mode, "negative_run": options.get("RUN_TESTS_NEG") == "true",
+        "sources": [{"path": f"groups/{unit}/Src/{name}", "sha256": sha256(sources[name])}
+                    for name in ordered_sources],
+        "masters": {f"groups/{unit}/Masters/{name}": sha256(data)
+                    for name, data in {**outputs, **diagnostics}.items()},
+        "padding": metadata.get("output_padding"),
+    }
     sources[stem + ".tmconfig"] = "".join(f'{key}="{value}"\n' for key, value in sorted(options.items())).encode()
     base = PurePosixPath("cti_groups") / unit
     changes = [change("source", base / "Src" / name, data) for name, data in sources.items()]

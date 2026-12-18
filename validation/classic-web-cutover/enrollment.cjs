@@ -65,6 +65,13 @@ const [origin, id, test, linked] = process.argv.slice(2);
         assert.equal(await page.locator("#search").inputValue(), test);
         assert.equal(await selection.isChecked(), false);
         assert.equal(await selection.isEnabled(), true);
+        assert.equal(await page.locator("#preset").inputValue(), "Reviewed");
+        const stale = new URL(page.url());
+        assert.match(stale.searchParams.get("binding"), /^[0-9a-f]{64}$/);
+        stale.searchParams.set("binding", "0".repeat(64));
+        await page.goto(stale.toString());
+        await page.locator("#error").filter({hasText: /linked Add tests plan is unavailable/}).waitFor();
+        assert.equal(await selection.isEnabled(), false);
     } finally {
         await browser.close();
     }
