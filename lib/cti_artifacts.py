@@ -22,7 +22,7 @@ def opened(stack, name, flags, parent=None):
 
 
 @contextmanager
-def artifact_fd(path, roots, *, resolve_links=False):
+def artifact_fd(path, roots, *, resolve_links=False, workspace=None):
     if not path.is_absolute() or ".." in path.parts:
         raise PermissionError
     for configured in roots:
@@ -36,6 +36,10 @@ def artifact_fd(path, roots, *, resolve_links=False):
             # Open its in-workspace target through the same no-follow walk.
             try:
                 requested = path.resolve(strict=True).relative_to(root)
+                # An administrator can register a parent of several runs. A
+                # saved diagnostic must stay in its own run, even in that case.
+                if workspace is not None:
+                    (configured / requested).relative_to(workspace)
             except (RuntimeError, ValueError) as error:
                 raise PermissionError("Invalid or out-of-workspace diagnostic link") from error
         else:
@@ -71,9 +75,9 @@ def read_artifact_bytes(path, roots, *, limit=MAX_BYTES):
 
 
 @contextmanager
-def artifact_lines(path, roots, encoding):
+def artifact_lines(path, roots, encoding, *, workspace=None):
     """Stream a trusted local diagnostic without increasing the web view limit."""
-    with artifact_fd(path, roots, resolve_links=True) as (fd, _):
+    with artifact_fd(path, roots, resolve_links=True, workspace=workspace) as (fd, _):
         with os.fdopen(os.dup(fd), "r", encoding=encoding, errors="replace", newline="") as stream:
             yield stream
 

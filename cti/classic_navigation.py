@@ -6,15 +6,16 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
+from lib.cti_dashboard_metadata import NAVIGATION_SCHEMA as SCHEMA, links_digest
+
 from .classic_details import ClassicDetails
-from .classic_failures import ClassicFailures
+from .classic_failures import ClassicFailures, bucket_id
 from .classic_files import ClassicFiles, File
 from .classic_links import file_link, producer_urls
 from .classic_refresh import ClassicRefresh
 from .classic_schedules import ClassicSchedules, read_log
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "opencti.classic-navigation/v1"
 
 
 def link_key(role, path, test=""):
@@ -69,9 +70,9 @@ def export(base, name, files, details, aliases=()):
             add("ascii", identity, "/v1/classic-failures/" + name + "?ascii=1")
             add("bulk", identity, editor)
             add("import", identity, editor + "&mode=import")
-            for i, bucket in enumerate(snapshot["buckets"]):
+            for row, bucket in zip(schedule["rows"], snapshot["buckets"]):
                 scope = bucket["options"] + "\0" + bucket["view"]
-                route = editor + "&bucket=" + str(i)
+                route = editor + "&bucket=" + bucket_id(schedule, row)
                 add("edit", identity, route, scope)
                 for day in bucket["days"]:
                     add("edit", identity, route + "&day=" + day, scope + "\0" + day + "\0" + bucket["cells"][day]["log"])
@@ -106,7 +107,7 @@ def export(base, name, files, details, aliases=()):
 
     if blocked:
         raise ValueError("Conflicting native links. Choose a single parent for each registration.")
-    return {"schema": SCHEMA, "links": links}
+    return {"schema": SCHEMA, "links": links, "links_sha256": links_digest(links)}
 
 
 def main():

@@ -1,0 +1,19 @@
+{
+  "index_failures": [
+    "missing",
+    "malformed",
+    "wrong schema",
+    "invalid links",
+    "missing cutover entry",
+    "invalid URL",
+    "unreadable"
+  ],
+  "blocked_requests": 49,
+  "unchanged_site_files": true,
+  "verified_rollback": [
+    "edit",
+    "bulk",
+    "refresh",
+    "import"
+  ]
+}

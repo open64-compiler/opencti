@@ -52,6 +52,21 @@ The [workflow check](workflows.json) follows schedule and failure links in both 
 
 The refresh test covers an ordinary weekday, an older weekday requiring explicit override, stale revisions, malformed or unauthorized requests and cross-origin rejection. After restart it checks the edit and the saved rerun. Missing, linked and interrupted summaries and simulated storage failure leave the prior private snapshot intact. Operator republication selects the matching view. Original caches, logs, exports and unrelated weekdays are compared byte for byte or as structured entries. [Deployment and rollback](../../doc/guide/scheduling.md#move-a-classic-report-to-react)
 
+### Regression checks for report cutover
+
+Run these checks from the repository root. Use the same local CGI prerequisites as the workflow check. The fixtures own their schedule files, workspaces, cache copies, registrations and dashboard stores.
+
+```sh
+python3 -B validation/classic-web-cutover/write_barrier.py > /tmp/opencti-write-barrier.json
+diff -u validation/classic-web-cutover/write-barrier.json /tmp/opencti-write-barrier.json
+python3 -B -m unittest discover -s validation/classic-web-cutover -p '*_regressions.py' -v
+```
+
+- [Write protection](write_barrier.py) starts with valid pre-cutover forms. The [recorded checks](write-barrier.json) cover seven request paths against seven index failures, including a removed cutover key. They compare site files and modification times after every refusal and exercise explicit rollback.
+- [Refresh](refresh_regressions.py) checks late, linked and large diagnostics, hidden known failures, partial sections and count mismatches, and recovery from invalid rerun filenames.
+- [Terminal access](terminal_regressions.py) follows a real CGI redirect into the report and editor. It tests failures before and beyond the 8 MiB boundary, links, replacement during verification, changed verdicts and the unchanged viewer limit.
+- [Editor scope](scope_regressions.py) follows a saved bookmark and an old index after reordering. It verifies load, preview and apply, including rejection of stale scopes and a fresh edit of the intended bucket.
+
 ## Installed package
 
 Test the installed launcher on loopback with a private state directory. This check needs only Python, Git history for the build and local files. It verifies the release contents, initializes a schedule, downloads the registered build pair and triage log, expands a local include, loads the site reference and checks that 1,001 matching annotations survive a one-row display limit. It also checks the archive objects and download routes with core capture off and on, the two rerun output conventions, and rejection of linked companions, ambiguous parents and stale summary slots.

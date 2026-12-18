@@ -8,7 +8,9 @@ from pathlib import Path
 import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from cti.classic_navigation import link_key
 from lib.classic_navigation import destination
+from lib.cti_dashboard_metadata import NavigationUnavailable, navigation_links
 from lib.classic_data import DAYS, classic_environment, perl_truth
 from lib.classic_exports import update_cache
 from lib.classic_known_failures import Campaign, StaleForm, form_revision
@@ -162,23 +164,23 @@ def editor(ctx, scope):
 <form method="post" name="update_known_failures">{hidden}{controls}</form></body></html>"""
 
 
-def native_review(page, scope):
+def native_review(page, scope, links):
     """Resolve a migrated bookmark. Never replay a submitted change."""
     schedule = scope["sched"]
     day = scope.get("day")
     filters = {key: scope[key] for key in ("filterin", "filterout") if scope.get(key)}
     if page == "update_cache":
-        url = destination("refresh", schedule, day)
+        url = links.get(link_key("refresh", schedule, day))
         filters = {"old_log": int(perl_truth(scope.get("old_log")))}
     elif page == "update_all_known_failures":
-        url = destination("bulk", schedule)
+        url = links.get(link_key("bulk", schedule))
         if day:
             filters["day"] = day
     else:
         key = [scope["opt"], scope.get("view", "")]
         if day:
             key.extend([day, scope["log"]])
-        url = destination("edit", schedule, "\0".join(key))
+        url = links.get(link_key("edit", schedule, "\0".join(key)))
     if not url:
         raise StaleForm("The selected scope has changed. Reopen the failure report.")
     if filters:
@@ -195,12 +197,16 @@ def dispatch(root, page):
     if any(scope.get(key) and scope[key] not in DAYS for key in ("day", "prev_day")):
         raise ValueError("Invalid weekday.")
     schedule = scope["sched"]
-    if os.getenv("OPENCTI_NAVIGATION_FILE") and not destination("cutover", schedule):
+    # Decide ownership and destination from a single fresh read. A broken
+    # index must never authorize a write or a GET-triggered cache update.
+    filename = os.getenv("OPENCTI_NAVIGATION_FILE")
+    links = navigation_links(filename) if filename else {}
+    if links and link_key("cutover", schedule) not in links:
         schedule = os.path.realpath(schedule)
-    if destination("cutover", schedule):
+    if link_key("cutover", schedule) in links:
         if method != "GET":
             raise StaleForm("This report has moved. Review the change again in the dashboard.")
-        return native_review(page, {**scope, "sched": schedule})
+        return native_review(page, {**scope, "sched": schedule}, links)
     campaign = Campaign(Path(scope["sched"]), classic_environment(root))
     scope["link_back"] = report_url(scope)
     if page == "update_cache":
@@ -224,6 +230,8 @@ def dispatch(root, page):
 def main(root, page):
     try:
         response = dispatch(root, page)
+    except NavigationUnavailable as exc:
+        response = f"Status: 503 Service Unavailable\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{exc}\n"
     except StaleForm as exc:
         response = f"Status: 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{exc}\n"
     except (KeyError, OSError, ValueError) as exc:

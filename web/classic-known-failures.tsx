@@ -3,8 +3,8 @@ import {createRoot} from "react-dom/client";
 
 type Case = {id: string; test: string; bucket: string; slot: string; type: string; code: string | null; message: string; comment: string; date: string;
              known?: boolean; verified?: boolean; detail?: string; terminal?: string};
-type View = {title: string; revision: number; day: string | null; bucket: number | null; back: string;
-             daily: Case[]; known: Case[]; buckets: {id: number; options: string; tag: string}[];
+type View = {title: string; revision: number; day: string | null; bucket: string | null; back: string;
+             daily: Case[]; known: Case[]; buckets: {id: string; options: string; tag: string}[];
              sources: {id: string; title: string}[]};
 type Operation =
     {operation: "add"; mode: string; comments: Record<string, string>; pattern: string} |
@@ -170,7 +170,8 @@ function Editor() {
     }
 
     if (!schedule) return <p className="notice">Open an editor link from the Classic failures page for a registered schedule.</p>;
-    if (!data) return <p className="notice" role="status">{error || "Loading Classic annotations…"}</p>;
+    if (!data) return <p className="notice" role="status">{error || "Loading Classic annotations…"}
+        {error && <> <a href={"/classic-failures?" + back}>Back to failures</a></>}</p>;
     const selectedDay = bulk
         ? Object.fromEntries(Object.keys(daySelected).filter(id => daySelected[id]).map(id => [id, shared]))
         : Object.fromEntries(Object.entries(comments).filter(([, comment]) => comment.trim()));

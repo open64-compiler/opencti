@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode
 from lib.cti_dashboard_metadata import week
 
 from .api import APIError, Route
-from .classic_failures import accepted_code, read_snapshot, valid_digest, validate_annotations
+from .classic_failures import accepted_code, bucket_id, read_snapshot, valid_digest, validate_annotations
 from .classic_schedules import DAYS, NAME, read_log
 from .snapshots import read_regular
 from .store import atomic_write
@@ -93,7 +93,7 @@ def same_diagnostic(first, second):
 
 def known_failure(entry, annotations, logs):
     return any(
-        same_diagnostic(mark["message"], entry["message"])
+        (entry["has_message"] and entry["message"] not in ("", "0") and same_diagnostic(mark["message"], entry["message"]))
         if mark["has_message"] and mark["message"] not in ("", "0") else mark["type"] == entry["type"]
         for log in logs if (mark := annotations.get((log, entry["test"]))) is not None
     )
@@ -122,20 +122,22 @@ def match_pattern(pattern, entries):
 
 def parse_scope(query):
     try:
-        params = parse_qs(query, max_num_fields=4, strict_parsing=True) if query else {}
+        params = parse_qs(query, max_num_fields=4, strict_parsing=True, keep_blank_values=True) if query else {}
         if any(key not in {"bucket", "day", "filterin", "filterout"} or len(values) != 1 or len(values[0]) > 1024
                for key, values in params.items()):
             raise ValueError
         values = {key: values[0] for key, values in params.items()}
         bucket = values.get("bucket")
         day = values.get("day")
-        if (bucket is not None and not re.fullmatch(r"[0-9]{1,6}", bucket)) or (day is not None and day not in WEEKDAYS):
+        if day is not None and day not in WEEKDAYS:
             raise ValueError
-        return (int(bucket) if bucket is not None else None, day,
-                set(values.get("filterin", "").split(",")) - {""},
-                set(values.get("filterout", "").split(",")) - {""})
     except ValueError as exc:
         raise bad("Choose a registered bucket, weekday and failure-code filters.") from exc
+    if bucket is not None and not valid_digest(bucket):
+        raise conflict("This bucket link is outdated. Reopen the editor from the current failure report.")
+    return (bucket, day,
+            set(values.get("filterin", "").split(",")) - {""},
+            set(values.get("filterout", "").split(",")) - {""})
 
 
 def normalize_operation(body):
@@ -368,15 +370,27 @@ class ClassicAnnotations:
                 for entry in cell["failures"]:
                     entry["known"] = known_failure(entry, annotations, active)
 
+    @staticmethod
+    def context(schedule, data, annotations, scope):
+        """Resolve the saved browser scope anew on read, preview and locked apply."""
+        bucket, day, include, exclude = scope
+        index = None
+        if bucket is not None:
+            matches = [i for i, row in enumerate(schedule["rows"]) if bucket_id(schedule, row) == bucket]
+            if len(matches) != 1:
+                raise conflict("This bucket changed or is ambiguous. Reopen the editor from the current failure report.")
+            index = matches[0]
+        return Context(schedule, data, annotations, (index, day, include, exclude))
+
     def view(self, name, scope):
         data = self.snapshot(name)
         revision, current = self.saved(name, data)
         schedule = self.schedule(name)
-        ctx = Context(schedule, data, current, scope)
+        ctx = self.context(schedule, data, current, scope)
         return {
-            "title": schedule["title"], "revision": revision, "day": ctx.day, "bucket": ctx.index,
-            "buckets": [{"id": index, "options": Path(row["options"]).name, "tag": row["tag"]}
-                        for index, row in enumerate(schedule["rows"])],
+            "title": schedule["title"], "revision": revision, "day": ctx.day, "bucket": scope[0],
+            "buckets": [{"id": bucket_id(schedule, row), "options": Path(row["options"]).name, "tag": row["tag"]}
+                        for row in schedule["rows"]],
             "daily": self.reference_rows(name, ctx),
             "known": [self.label(entry, schedule) for entry in sorted(ctx.known.values(), key=entry_key)],
             "sources": [{"id": source, "title": self.schedule(source)["title"]} for source in self.paths if source != name],
@@ -421,7 +435,7 @@ class ClassicAnnotations:
         data = self.snapshot(name)
         revision, current = self.saved(name, data)
         result, skipped = dict(current), 0
-        ctx = Context(schedule, data, current, scope)
+        ctx = self.context(schedule, data, current, scope)
         kind = action["operation"]
         inputs = []
         dates = week(int(time()))
@@ -443,7 +457,7 @@ class ClassicAnnotations:
         changed = [{"before": self.label(current[key], schedule) if key in current else None,
                     "after": self.label(result[key], schedule) if key in result else None}
                    for key in sorted(current.keys() | result.keys()) if current.get(key) != result.get(key)]
-        review = digest([self.binding(name), revision, ctx.index, ctx.day, ordered(current), ordered(result), action, inputs, skipped])
+        review = digest([self.binding(name), revision, scope[0], ctx.day, ordered(current), ordered(result), action, inputs, skipped])
         return {"review": review, "changes": changed, "skipped": skipped}, current, result, revision
 
     def write(self, name, scope, body, apply):

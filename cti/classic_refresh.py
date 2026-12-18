@@ -17,7 +17,8 @@ from .classic_annotations import known_failure, records
 from .classic_details import child_parts, log_header
 from .classic_failures import load_snapshot, read_snapshot, validate_snapshot, valid_digest
 from .classic_files import encode, roots
-from .classic_schedules import DAY, DAYS, TOTALS, absolute, load, summary_failures, text as checked_text, validate_schedule
+from .classic_schedules import (DAY, DAYS, TOTALS, absolute, load, summary_failures, summary_rows,
+                                text as checked_text, validate_schedule)
 from .snapshots import read_regular
 from .store import atomic_write
 
@@ -79,6 +80,18 @@ def diagnostic_lines(lines, suffix):
     return ""
 
 
+def bounded_lines(stream):
+    """Read large logs without treating fragments of an oversized line as new messages."""
+    limit = 64 * 1024
+    while line := stream.readline(limit + 1):
+        if len(line) <= limit:
+            yield line
+            continue
+        while line and not line.endswith(("\n", "\r")):
+            line = stream.readline(limit)
+        yield ""  # Preserve line numbering in two-line diff reports.
+
+
 def diagnostic(work, test, result, allowed, *, encoding="utf-8", stream=False):
     try:
         parts = child_parts(test)
@@ -100,8 +113,8 @@ def diagnostic(work, test, result, allowed, *, encoding="utf-8", stream=False):
             continue
         try:
             if stream:
-                with artifact_lines(path, allowed, encoding) as lines:
-                    message = diagnostic_lines(lines, suffix)
+                with artifact_lines(path, allowed, encoding, workspace=work) as lines:
+                    message = diagnostic_lines(bounded_lines(lines), suffix)
             else:
                 raw, _ = read_artifact_bytes(path, allowed)
                 message = diagnostic_lines(raw.decode(encoding, errors="replace").splitlines(keepends=True), suffix)
@@ -110,6 +123,40 @@ def diagnostic(work, test, result, allowed, *, encoding="utf-8", stream=False):
         if message:
             return message
     return ""
+
+
+def checked_summary(text):
+    """Check each counted section before replacing a usable weekday snapshot."""
+    totals, passed, failures, passes_listed = None, 0, {}, False
+    try:
+        for line, kind in summary_rows(text.splitlines(), require_complete=True):
+            if line.startswith("# TOTAL TESTS"):
+                counts = re.fullmatch(r"# TOTAL TESTS=(\d+),\s*PASS=(\d+),\s*FAIL=(\d+)(?:,\s*RUNNING=(\d+))?\s*", line)
+                if not counts or totals is not None:
+                    raise ValueError("Invalid summary counts")
+                totals = tuple(int(value) if value is not None else None for value in counts.groups())
+            elif line.lower().startswith("# total number of passes ="):
+                passes_listed = True
+            elif kind:
+                if kind.lower() == "passes":
+                    passed += 1
+                elif line in failures:
+                    raise ValueError("Duplicate failure")
+                else:
+                    failures[line] = kind
+        if totals is None:
+            if not failures and not passed:
+                raise ValueError("Empty running summary")
+            return [2, 0, 0, 0], failures
+        total, successes, failed, running = totals
+        # CTI_REPORT_PASSES permits complete logs without a PASSES section.
+        if (failed != len(failures) or (passes_listed and successes != passed)
+                or successes + failed > total
+                or (running is not None and total != successes + failed + running)):
+            raise ValueError("Inconsistent summary counts")
+        return [3 if not total else 0 if total == successes else 1, total, successes, failed], failures
+    except ValueError as exc:
+        raise APIError(409, "classic_log_incomplete", "A summary is incomplete. Retry after the next log update.") from exc
 
 
 def inspect_log(path, allowed, reference=None, *, require_counts=False):
@@ -121,10 +168,11 @@ def inspect_log(path, allowed, reference=None, *, require_counts=False):
         raise APIError(409, "classic_log_outdated",
                        "A summary is outside the Classic date window. Select Include older logs and apply filters to refresh it.")
     text = raw.decode("utf-8", errors="replace")
+    if require_counts:
+        status, failed = checked_summary(text)
+        return text, sha256(raw).hexdigest(), status, failed
     total_match = next((match for line in text.splitlines() if (match := TOTALS.match(line))), None)
     if total_match:
-        if require_counts and not all(total_match.groups()):
-            raise APIError(409, "classic_log_incomplete", "The summary counts are incomplete. Retry after the next update.")
         total, passed, failed = (int(field or 0) for field in total_match.groups())
         status = [3 if not total else 0 if total == passed and not failed else 1, total, passed, failed]
     else:
@@ -189,21 +237,20 @@ def refresh_snapshot(snapshot, allowed, *, weekday=None, reference=None):
                 if cell["sha256"] or cell["failures"] or cell["reruns"]:
                     raise APIError(409, "classic_log_missing", "A previous summary is missing. Restore it before refreshing.")
                 continue
-            if weekday is not None:
-                # A live summary may still be running (counted sections, no totals).
-                # Do not replace a usable day with an empty or partly written report.
-                if (status[0] == 2 and not failed) or status[3] > len(failed):
-                    raise APIError(409, "classic_log_incomplete", "A summary is incomplete. Retry after the next log update.")
             previous = ({item["test"]: item for item in cell["failures"]}
                         if digest and cell["sha256"] == digest else {})
             work = Path(log_header(text).get("TEST_WORK_DIR", ""))
             entries = []
             for test, result in sorted(failed.items()):
                 item = previous.get(test)
+                # Diagnostics may appear or change after the summary. Retain a
+                # saved message only for the same summary and verdict.
+                message = diagnostic(work, test, result, allowed, stream=True)
                 if item is None or item["type"] != result:
-                    message = diagnostic(work, test, result, allowed)
                     item = {"test": test, "type": result, "code": snapshot["codes"].get(result),
                             "message": message, "has_message": bool(message), "comment": "", "date": ""}
+                elif message:
+                    item = {**item, "message": message, "has_message": True}
                 entries.append({**item, "known": known_failure(item, annotations, active)})
             reruns = [str(file) for file in directory_files(work, allowed)
                       if re.fullmatch(r"rerun\..*\.log", file.name) and not file.is_symlink() and file.is_file()]
@@ -221,11 +268,13 @@ def refresh(schedule_file, seed, output, allowed):
     if output.resolve() == schedule_file.resolve():
         raise ValueError("The failure snapshot must have a separate output path.")
     result = refresh_snapshot(snapshot, allowed)
-    save_snapshot(output, snapshot)
+    save_snapshot(output, snapshot, schedule)
     return result
 
 
-def save_snapshot(output, snapshot):
+def save_snapshot(output, snapshot, schedule=None):
+    if schedule is not None:
+        validate_snapshot(snapshot, schedule)
     data = encode(snapshot)
     if len(data) > MAX_BYTES:
         raise ValueError("The refreshed Classic failure snapshot exceeds 8 MiB.")
@@ -266,7 +315,20 @@ class ClassicRefresh:
         target = self.root / (key + ".json")
         if self.root.is_symlink() or target.is_symlink():
             raise APIError(409, "classic_refresh_link", "Restore the private Classic refresh directory.")
-        data = read_snapshot(target, schedule) if target.exists() else seed
+        try:
+            raw = read_regular(target)
+        except FileNotFoundError:
+            return target, seed
+        except (OSError, ValueError) as exc:
+            raise APIError(503, "classic_refresh_unavailable", "Check the private Classic refresh file.") from exc
+        try:
+            data = validate_snapshot(json.loads(raw), schedule)
+            if "annotations" not in data:
+                raise ValueError("Private refreshes require editable failure metadata")
+        except (ValueError, RecursionError):
+            # Older builds could publish an invalid companion path. Serve
+            # the verified export until a successful, explicit refresh.
+            data = seed
         return target, data
 
     @staticmethod
@@ -324,7 +386,11 @@ class ClassicRefresh:
         current, previous = self.current(name)
         if current != target or self.revision(previous) != revision:
             raise stale
-        save_snapshot(target, data)
+        try:
+            save_snapshot(target, data, self.failures.schedules.schedules[name])
+        except ValueError as exc:
+            raise APIError(409, "classic_refresh_invalid",
+                           "The refreshed report is invalid. Check the summary and rerun filenames.") from exc
         return {"day": day, **result}
 
 
@@ -350,7 +416,7 @@ def main():
             schedule_bytes = encode(schedule)
             if len(schedule_bytes) > 1024 * 1024:
                 raise ValueError("The registered Classic schedule exceeds 1 MiB.")
-            save_snapshot(args.output, snapshot)
+            save_snapshot(args.output, snapshot, schedule)
             atomic_write(args.schedule, schedule_bytes, mode=0o600)
         else:
             result = refresh(args.schedule, args.seed, args.output, allowed)

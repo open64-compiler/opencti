@@ -140,7 +140,8 @@ def exercise(root):
 
         view = report()
         assert "rerun.p2.log" in json.dumps(view)
-        editor = restored.resolver("/v1/classic-annotations/demo", "bucket=0&day=fri", None).read()
+        bucket, = parse_qs(urlsplit(bookmarks["edit"]).query)["bucket"]
+        editor = restored.resolver("/v1/classic-annotations/demo", urlencode({"bucket": bucket, "day": day}), None).read()
         assert any(item["comment"] == "Review after refresh" for item in editor["known"])
         action = restored.resolver(REPORT + "/refresh", "", None)
         body = {"day": day, "force": True, "revision": view["refresh_revision"]}

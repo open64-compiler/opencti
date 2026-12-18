@@ -13,7 +13,7 @@ from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
 from .classic_schedules import DAY, DAYS, NAME, absolute, read_log
-from .records import SHA256
+from .records import SHA256, identity
 from .snapshots import read_regular
 
 BOOLEANS = {"known_failures", "only_known_failures", "old_log", "show_setup", "show_version",
@@ -155,6 +155,11 @@ def load_links(path, classic_url):
                 raise ValueError("Ambiguous Classic debugging link")
             entries[key] = item["log_sha256"], item["id"]
     return entries
+
+
+def bucket_id(schedule, row):
+    """Bind an editor link to the registered bucket, independent of row order."""
+    return identity("classic-annotation-bucket", [schedule["schedule"], row["options"], row["view"], row["logs"]])
 
 
 def accepted_code(entry, include, exclude):
@@ -343,7 +348,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                           "stamp": observed.stamp if filters["old_log"] else "",
                           "log": (artifact("log", path) or classic("get-log-file", log=path))
                           if status != "setup" or filters["show_setup"] else None,
-                          "update": (editor(bucket=index, day=day) if editable else
+                          "update": (editor(bucket=bucket_id(schedule, row), day=day) if editable else
                                      classic("update_known_failures", **opts, **previous_params, day=day, log=path))
                           if exact_log and not stale and observed.counts[0] else None,
                           "reruns": [{"label": Path(rerun).name, "href": artifact("rerun", rerun, path, observed.digest) or classic("get-log-file", log=rerun)}
@@ -357,7 +362,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
         rows.append({"id": index, "options": Path(row["options"]).name, "tag": row["tag"], "keywords": bucket["keywords"],
                      "option_href": artifact("options", row["options"]) or classic("get-options-file", **params), "color_class": f"classic-{name}-{index}",
                      "known": known[:filters["limit"]], "known_total": len(known),
-                     "known_update": (editor(bucket=index) if editable else classic("update_known_failures", **opts))
+                     "known_update": (editor(bucket=bucket_id(schedule, row)) if editable else classic("update_known_failures", **opts))
                      if known else None, "cells": cells})
     return {"title": schedule["title"], "columns": columns, "rows": rows, "filters": filters,
             "filtered": filtered, "suppressed": suppressed,

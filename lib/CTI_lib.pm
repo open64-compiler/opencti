@@ -296,7 +296,7 @@ sub load_definitions
 #------------------------------------------------------------------------
 # Resolve only destinations exported by the native dashboard. Classic CGI runs
 # once per request; share one index and one live identity check across all rows.
-my ($native_links, $native_terminals);
+my ($native_links, $native_terminals, $navigation_unavailable);
 sub reader_key {
     my @parts = @_;
     utf8::encode($_) for grep { utf8::is_utf8($_) } @parts;
@@ -307,14 +307,10 @@ sub reader_href {
     my ($role, $path, $fallback, $test) = @_;
     if (!defined $native_links) {
         $native_links = {};
-        if (my $file = $ENV{OPENCTI_NAVIGATION_FILE}) {
-            if (open(my $in, '<:raw', $file)) {
-                local $/;
-                my $data = eval { decode_json(<$in>) };
-                close($in);
-                $native_links = $data->{links} if ref($data) eq 'HASH'
-                  && ($data->{schema} || '') eq 'opencti.classic-navigation/v1' && ref($data->{links}) eq 'HASH';
-            }
+        if (length $ENV{OPENCTI_NAVIGATION_FILE}) {
+            my $links = eval { read_dashboard_metadata('navigation') };
+            $navigation_unavailable = ref($links) ne 'HASH';
+            $native_links = $links unless $navigation_unavailable;
         }
     }
     my $key = reader_key($role, $path, defined($test) ? $test : '');
@@ -328,8 +324,15 @@ sub reader_href {
 # shared cache. Only the operator's private index can supply a destination.
 sub migrated_schedule {
     my ($path) = @_;
-    return '' unless $path && $ENV{OPENCTI_NAVIGATION_FILE};
-    return $path if reader_href('cutover', $path, '');
+    return '' unless $path && length $ENV{OPENCTI_NAVIGATION_FILE};
+    my $target = reader_href('cutover', $path, '');
+    if ($navigation_unavailable) {
+        # Both report GETs and import POSTs can change the shared caches.
+        print "Status: 503 Service Unavailable\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\n\r\n";
+        print "Report routing is unavailable. No Classic changes were made.\n";
+        exit 0;
+    }
+    return $path if $target;
     # Old forms may have saved a different spelling of the same schedule.
     my $real = abs_path($path);
     return $real && $real ne $path && reader_href('cutover', $real, '') ? $real : '';

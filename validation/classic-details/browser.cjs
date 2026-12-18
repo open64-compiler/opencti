@@ -30,6 +30,7 @@ function classicFiles(html) {
         const testDetails = letter => alpha.locator("li").filter({hasText: "Regression/Reference/" + letter + ".c"})
             .getByRole("link", {name: "Details", exact: true});
         await testDetails("B").waitFor();
+        const editorHref = await alpha.getByRole("link", {name: "Edit known", exact: true}).getAttribute("href");
         assert.equal(await testDetails("B").getAttribute("href"), web(primary).slice(origin.length));
         assert((await testDetails("C").getAttribute("href")).startsWith(classic + "/cgi-bin/chk_test_errors.cgi"));
         await testDetails("B").click();
@@ -95,7 +96,7 @@ function classicFiles(html) {
         await parity(application, "D.c", path.join(work, "Regression/Reference/D.c"), "fixture-application-worker", "nested/core");
         assert.equal(await reopen().count(), 0);
 
-        await page.goto(origin + "/classic-known-failures?schedule=demo&bucket=0&day=fri");
+        await page.goto(origin + editorHref);
         const editorRow = page.getByRole("row").filter({hasText: "Regression/Reference/B.c"}).filter({
             has: page.getByRole("link", {name: "Details", exact: true}),
         });

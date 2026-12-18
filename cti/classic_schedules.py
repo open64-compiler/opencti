@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 import json
+import os
 import re
 from pathlib import Path
 from time import time
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
+from lib.cti_artifacts import MAX_BYTES, artifact_fd
 from lib.cti_dashboard_metadata import week
 
 from .api import APIError, Payload, Route
@@ -87,10 +89,63 @@ class Log:
     failures: dict[str, str] | None = None
 
 
+def summary_rows(lines, *, require_complete=False):
+    """Pair each live line with its result section, counting PASSES too."""
+    kind, remaining = "", 0
+    for line in lines:
+        result = None
+        if line.startswith("# Total Number of"):
+            section = re.match(r"# Total Number of (.+) =\s*(\d+)", line)
+            if require_complete and (remaining or not section or line[section.end():].strip()):
+                raise ValueError("Incomplete or malformed Classic result section")
+            if section:
+                kind, count = section.groups()
+                remaining = int(count)
+        elif require_complete and remaining and line.startswith("# End Time was "):
+            raise ValueError("Incomplete Classic result section")
+        elif remaining and line.strip() and not line.lstrip().startswith("#"):
+            result = kind
+            remaining -= 1
+        yield line, result
+    if require_complete and remaining:
+        raise ValueError("Incomplete Classic result section")
+
+
+def iter_summary_failures(lines, *, include_passes=False):
+    """Read counted summary sections, skipping passes for the failure matrix."""
+    for line, kind in summary_rows(lines):
+        if kind and (include_passes or kind.lower() != "passes"):
+            yield line, kind
+
+
+def summary_failures(content):
+    return dict(iter_summary_failures(content.splitlines()))
+
+
 def parse_log(content, modified, digest=None):
+    """Keep the existing in-memory interface for callers with a decoded log."""
+    parsed = parse_log_lines(content.splitlines(), modified, identify=bool(digest))
+    return replace(parsed, digest=digest)
+
+
+def parse_log_lines(lines, modified, *, identify, candidates=None):
     status, counts, no_master, passed = "running", (0, 0), False, 0
     header, version, timing = True, "", None
-    for line in content.splitlines():
+    stamp = ""
+    failures = {} if identify else None
+    # The failure export itself is bounded. Never accumulate arbitrary summary
+    # contents in memory just to verify that export.
+    budget = MAX_BYTES
+    for number, (line, kind) in enumerate(summary_rows(lines)):
+        if number == 0 and (match := START.search(line)):
+            stamp = match[1]
+        if (identify and kind and kind.lower() != "passes"
+                and (candidates is None or line in candidates)):
+            if line not in failures:
+                budget -= len(line) + len(kind) + 1
+                if budget < 0:
+                    raise ValueError("Failure list exceeds the Classic export limit")
+            failures[line] = kind
         if found := TOTALS.match(line):
             total, passed, failed = (int(field or 0) for field in found.groups())
             counts = failed, total
@@ -113,38 +168,50 @@ def parse_log(content, modified, digest=None):
         elif found := TIMING.search(line):
             hours, minutes, seconds, end, start = map(int, found.groups()[1:])
             timing = (hours * 3600 + minutes * 60 + seconds, start, end, ":".join(found.groups()[1:4]))
-    match = START.search(content.partition("\n")[0])
-    failures = summary_failures(content) if digest else None
-    return Log(modified, status, counts, version, match[1] if match else "", timing, passed, digest, failures)
+    return Log(modified, status, counts, version, stamp, timing, passed, failures=failures)
 
 
-def iter_summary_failures(lines, *, include_passes=False):
-    """Read counted summary sections, skipping passes for the failure matrix."""
-    kind, remaining = "", 0
-    for line in lines:
-        if section := re.match(r"# Total Number of (.+) =\s*(\d+)", line):
-            kind, count = section.groups()
-            remaining = 0 if not include_passes and kind.lower() == "passes" else int(count)
-        elif remaining and line.strip() and not line.lstrip().startswith("#"):
-            yield line, kind
-            remaining -= 1
+def hashed_lines(stream, size, digest):
+    """Hash the original bytes and feed complete summary records to the parser."""
+    continuation = False
+    while size:
+        part = stream.readline(min(size, 64 * 1024))
+        if not part:
+            raise OSError("Truncated Classic summary")
+        size -= len(part)
+        if digest is not None:
+            digest.update(part)
+        more = size > 0 and not part.endswith(b"\n")
+        if not continuation:
+            if more:
+                # Never interpret fragments of a huge diagnostic as a section
+                # or a case. Count a non-comment as a single unmatchable row.
+                yield "#" if part.lstrip().startswith(b"#") else "\0"
+            else:
+                yield part.rstrip(b"\r\n").decode("utf-8", errors="replace")
+        continuation = more
 
 
-def summary_failures(content):
-    return dict(iter_summary_failures(content.splitlines()))
-
-
-def read_log(name, *, identify=False):
+def read_log(name, *, identify=False, candidates=None):
+    """Read metadata and verify failures without exposing oversized log contents."""
     path = Path(name)
     try:
-        modified = path.stat().st_mtime
+        original = path.lstat()
     except (OSError, ValueError):
         return Log()
     try:
-        raw = read_regular(path)
-        return parse_log(raw.decode("utf-8", errors="replace"), modified, sha256(raw).hexdigest() if identify else None)
-    except (OSError, ValueError):
-        return Log(modified, "unavailable")
+        digest = sha256() if identify else None
+        with artifact_fd(path, (path.parent,)) as (fd, info):
+            if not os.path.samestat(original, info):
+                raise OSError("Replaced Classic summary")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                lines = hashed_lines(stream, info.st_size, digest)
+                parsed = parse_log_lines(lines, info.st_mtime, identify=identify, candidates=candidates)
+            if not os.path.samestat(info, path.lstat()):
+                raise OSError("Replaced Classic summary")
+        return replace(parsed, digest=digest.hexdigest()) if identify else parsed
+    except (OSError, ValueError, RuntimeError):
+        return Log(original.st_mtime, "unavailable")
 
 
 def read_options(query, defaults):
