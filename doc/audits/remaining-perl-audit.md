@@ -131,6 +131,13 @@ leaves **11 of 19** Classic web administration paths in Perl. The site worker
 and repository helper retain their separate execution responsibilities.
 [Deployment and operator permissions](../guide/installation.md#classic-failure-triage-and-operator-actions)
 
+The [web cutover](classic-web-cutover.md) retired `bucketize.cgi` with both
+of its shell helpers, leaving 102 original production Perl implementations
+and 10 of the original 19 web administration paths. The current inventory
+counts 19 CGI endpoints across both languages. These totals measure different
+things. Implement missing web features in React and Python APIs. Reserve any
+new CGI port for a demonstrated active deployment requirement.
+
 The audit also found interpreter dependencies outside the Perl inventory.
 `configure.py` checks Classic Perl modules and configures shebang paths.
 The native catalog has a legacy-options admission path, and the

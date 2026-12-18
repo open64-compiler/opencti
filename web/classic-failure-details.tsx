@@ -2,12 +2,12 @@ import {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
 import {BaselinePromotionReview} from "./classic-promotion";
 
-type Artifact = {name: string; role: string; status: string; size: number; preview: string | null; download: string | null};
+type Artifact = {name: string; role: string; status: string; size: number; sha256: string | null; preview: string | null; download: string | null};
 type CaseDetails = {test: string; type: string; diagnostic: string; log: string; log_sha256: string;
                     view: string; work_dir: string; options: string; host: string; cores: string[];
                     core_limit: boolean; notice: string; artifacts: Artifact[]; classic: string | null; terminal: string | null;
                     current_log: boolean; classic_log: string | null; native_log: string | null; back: string;
-                    rerun: {href: string | null; error: string | null} | null; baseline_promotion: boolean; batch_promotion: boolean};
+                    rerun: {attempt?: string; href: string | null; error: string | null} | null; baseline_promotion: boolean; batch_promotion: boolean};
 type Preview = {binary: boolean; truncated: boolean; head: string; tail: string};
 const query = new URLSearchParams(location.search);
 const schedule = query.get("schedule") ?? "";
@@ -17,8 +17,10 @@ const groups = [
     ["Run records", ["summary", "options"]],
     ["Working files", ["working"]],
     ["Source and master files", ["source"]],
+    ["Saved core files", ["core"]],
 ] as const;
 const unavailable: Record<string, string> = {
+    core_excluded: "Core data excluded from this artifact. Only explicitly captured case cores can be downloaded.",
     missing: "Missing at capture",
     outside_roots: "Outside the configured capture roots",
     unreadable: "Unreadable at capture",
@@ -58,6 +60,7 @@ function ArtifactPanel({item, id, open, toggle}: {item: Artifact; id: string; op
     return <section className="panel classic-file" id={id} aria-label={item.name}>
         <div className="panel-head"><div>
             <h3>{item.name}</h3>
+            {item.sha256 && <div><code>SHA-256 {item.sha256}</code></div>}
             {item.status === "saved" ? <span>{item.size.toLocaleString()} bytes</span> : <span>{unavailable[item.status]}</span>}
         </div>
             {item.download && <div className="classic-detail-links">
@@ -90,6 +93,22 @@ function BaselinePromotion() {
     </section>;
 }
 
+function Session({attempt, terminal}: {attempt?: string; terminal: string | null}) {
+    const [ready, setReady] = useState<boolean | null>(null);
+    const base = "/v1/attempts/" + attempt;
+    useEffect(() => {
+        if (!attempt) return;
+        const controller = new AbortController();
+        void request<{portable_bundle?: boolean}>(base + "/preservation", controller.signal)
+            .then(result => setReady(!!result.portable_bundle))
+            .catch(() => {if (!controller.signal.aborted) setReady(false);});
+        return () => controller.abort();
+    }, [attempt, base]);
+    if (attempt && ready === null) return <span>Checking saved replay inputs…</span>;
+    if (attempt && ready) return <a href={base + "/session-bundle"} download>Download private replay bundle</a>;
+    return <span>{terminal ? "Registered capture · check readiness in Terminal" : "Inspection only · no verified replay bundle"}</span>;
+}
+
 function Details({data}: {data: CaseDetails}) {
     const seen = new Set<string>();
     const files = data.artifacts.map((item, index) => {
@@ -118,6 +137,7 @@ function Details({data}: {data: CaseDetails}) {
             <nav className="classic-detail-links" aria-label="Failure actions">
                 <a href={data.back}>Back to failures</a>
                 {data.terminal && <a href={data.terminal}>Open in Terminal</a>}
+                <Session attempt={data.rerun?.attempt} terminal={data.terminal}/>
                 {data.rerun?.href && <a href={data.rerun.href}>Review linked native rerun</a>}
                 {data.batch_promotion && <a href={`/classic-failures?${new URLSearchParams({schedule, promotion: identifier})}#baseline-promotions`}>
                     Review multiple baselines
@@ -130,6 +150,7 @@ function Details({data}: {data: CaseDetails}) {
             {data.rerun?.error && <p className="notice">Rerun unavailable. {data.rerun.error}</p>}
             {data.notice && <p className="notice">{data.notice}</p>}
             <dl className="classic-metadata">
+                <dt>Summary SHA-256</dt><dd><code>{data.log_sha256}</code></dd>
                 <dt>Log file</dt><dd>{data.log}</dd>
                 <dt>Work directory</dt><dd>{data.work_dir || "Unavailable"}</dd>
                 <dt>Options file</dt><dd>{data.options || "Unavailable"}</dd>
@@ -143,6 +164,7 @@ function Details({data}: {data: CaseDetails}) {
             <nav className="classic-files" aria-label="Saved files">
                 {groups.map(([label, roles]) => {
                     const found = files.filter(({item}) => (roles as readonly string[]).includes(item.role));
+                    if (label === "Saved core files" && !found.length) return null;
                     return <div key={label}><h3>{label}</h3>
                         {found.length ? <ul>{found.map(({item, anchor}) => <li key={anchor}>
                             <a href={"#" + encodeURIComponent(anchor)} onClick={() =>

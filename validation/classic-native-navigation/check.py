@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from cti.classic_details import export_cases
+from cti.classic_details import case_id, export_cases
+import producers
 from cti.classic_refresh import refresh
 from cti.classic_schedules import read_options, snapshot as schedule_view
 from cti.registries import registry
@@ -55,16 +56,20 @@ def main():
         schedule, seed, log, work, source, unit = DETAILS["fixture"](root, env, epoch)
         cases = root / "cases"
         options = cases / "reference.opt"
-        options.write_text('export PART=additional.opt\n. "$PART"\n')
-        (cases / "additional.opt").write_text('export OPT_LEVEL=3\n')
-        log.write_text(log.read_text().replace(str(source / "reference.opt"), str(options)) + "# New copied run\n")
+        options.write_text('export PART=additional.opt\n. "$CTI_GROUPS/$PART"\n')
+        (cases / "additional.opt").write_text('export OPT_LEVEL=3\nsource nested.opt\n')
+        (cases / "nested.opt").write_text('export NESTED=1\n. reference.opt\n. "$(whoami)"\n. ../not-approved.txt\n')
+        log.write_text(log.read_text().replace(str(source / "reference.opt"), str(options)) + "# New copied run\n"
+                       + "# Total Number of PASSES = 103\n" + "".join(f"Regression/passed{i}.c\n" for i in range(103)))
         os.utime(log, (epoch, epoch))
         (unit / "B.compile.err").write_text("B.c:1:2: error: fresh compiler diagnostic\n")
         (unit / "D.out.diff").write_text("< actual\n> reference\n")
         tmout = log.with_suffix(".log.tmout")
-        tmout.write_text("launcher output\n")
+        tmout.write_text("launcher output\nAdding 19: queued\nLaunching 19: abc\nCompleted 19: done\nNew group 21: next\n")
         rerun = work / "rerun.native.log"
-        rerun.write_text("rerun output\n")
+        build, urls = producers.check(root, log, rerun)
+        rerun.with_suffix(".opt").write_text("export RERUN_ONLY=1\n")
+        rerun.with_suffix(".out").write_text("TM output from rerun.native.out\n")
         (work / "rerun.escape.log").symlink_to(root / "not-approved.txt")
         # The stock comparator operates only on this disposable work tree.
         script = """
@@ -107,8 +112,29 @@ def main():
         new_cell = json.loads(native_failures.read_bytes())["buckets"][0]["cells"]["fri"]
         assert new_cell["failures"] == [{**item, "known": False} for item in cell["failures"]]
 
+        (unit / "B.linked.file").symlink_to("B.core")
+        (unit / "B.c.file").write_text("0:B.c:SrcFilechange\n")
+        (unit / "core").write_text("unknown owner")
+        (unit / "core.B").symlink_to(unit / "B.c")
+        for case in ("B", "Other"):
+            cores = unit / f".{case}.run.12abcd/cores"
+            cores.mkdir(parents=True)
+            (cores / "core.234").write_bytes(b"\0owned " + case.encode())
         archive = root / "details"
-        export_cases(schedule, snapshots, archive, (work,), (source,), ("fri",), (PREFIX + "B.c",))
+        export_cases(schedule, snapshots, archive, (work,), (source,), ("fri",), (PREFIX + "B.c",), include_cores=True)
+        key = case_id(str(log), sha256(log.read_bytes()).hexdigest(), PREFIX + "B.c")
+        case = json.loads((archive / "cases" / (key + ".json")).read_bytes())
+        saved = {item["name"]: item["object"] for item in case["artifacts"] if item["role"] == "core" and item["object"]}
+        assert set(saved) == {"B.core", ".B.run.12abcd/cores/core.234"}, saved
+        for name, digest in saved.items():
+            assert (archive / "objects" / digest).read_bytes() == (unit / name).read_bytes()
+            (unit / name).unlink()
+        conf = root / "reference"
+        conf.mkdir()
+        (conf / "TestLevelCustomizableOptions.conf").write_text("TEST_OPT@site <tag>\n")
+        (conf / "TestResultTypes.conf").write_text("SomeError@MY ERROR@local@@message\nOldResult@OR@old style\n")
+        (conf / "SavedOptions.conf").write_text("ZZZ\nAAA\n")
+        (conf / "UnsavedOptions.conf").write_text("PRIVATE_VAR\n")
         links = root / "links.json"
         links.write_text(json.dumps({"schema": "cti-dashboard-links/v1", "failures": [
             {"id": CAPTURE, "log": str(log), "test": PREFIX + "B.c", "dashboard_url": SITE,
@@ -118,19 +144,50 @@ def main():
         args = {"legacy_url": SITE, "classic_schedules": (f"demo={schedule}",),
                 "classic_failures": (f"demo={snapshots}",), "classic_failure_links": links,
                 "classic_details": (f"demo={archive}",)}
-        server = make_server(0, store.root, classic_artifact_roots=(str(cases),), **args)
+        triage = cases / "triage + review.log"
+        triage.write_text("First line\n<script>literal & safe</script>\n")
+        raw = triage.read_bytes()
+        second = cases / "second.log"
+        second.write_text("Separate registration\n")
+        registered = f"demo={triage}"
+        for allowed, logs in [
+            ((), [registered]), ((str(cases),), [f"unknown={triage}"]),
+            ((str(cases),), [f"demo={root}/private"]), ((str(cases),), [registered, registered]),
+            ((str(cases),), [f"demo={cases}/../private"]),
+        ]:
+            try:
+                with make_server(0, store.root, classic_artifact_roots=allowed, classic_triage_logs=logs, **args):
+                    raise AssertionError("invalid triage registration accepted")
+            except ValueError as error:
+                assert "triage" in str(error) or "absolute paths" in str(error), error
+        staged = cases / "dtm.log"
+        staged.write_text("staged scheduler output\n")
+        server = make_server(0, store.root, classic_artifact_roots=(str(cases),), classic_files=[f"demo={staged}"],
+                             classic_triage_logs=[registered, f"demo={second}"], classic_builds=[build],
+                             classic_link_origin=SITE, classic_registry_dir=conf, classic_option_vars=[f"CTI_GROUPS={cases}"],
+                             **{**args, "legacy_url": None})
+        # Site definitions are a startup snapshot. Web requests cannot replace those files.
+        (conf / "SavedOptions.conf").unlink()
+        (conf / "SavedOptions.conf").symlink_to(root / "not-approved.txt")
+        try:
+            registry("options", conf=conf)
+            raise AssertionError("symlinked site registry was accepted")
+        except ValueError:
+            pass
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
             with patch("cti.classic_failures.time", return_value=epoch), patch("cti.classic_schedules.time", return_value=epoch):
                 output = subprocess.run(["node", str(HERE / "browser.cjs"),
                                          f"http://127.0.0.1:{server.server_address[1]}", str(log),
-                                         str(options), CAPTURE], cwd=ROOT, env=env, capture_output=True, text=True, timeout=75)
+                                         str(options), CAPTURE, str(triage), str(second), *urls, str(links)],
+                                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=150)
             assert output.returncode == 0, output.stdout + output.stderr
         finally:
             server.shutdown()
             thread.join()
             server.server_close()
+        assert triage.read_bytes() == raw
         with make_server(0, store.root, **args) as legacy:
             assert "/classic-file" not in legacy.routes
             with patch("cti.classic_failures.time", return_value=epoch):

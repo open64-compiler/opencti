@@ -1,0 +1,17 @@
+{
+  "archive_sha256": "4b6c9286e01e4c92925c76199544603e87bc5f10eaa49e1325493a46f69a1cc1",
+  "classic_web_files": 0,
+  "release_handler_rejection": true,
+  "core_aliases_and_renamed_dumps_excluded": true,
+  "explicit_case_core_only": true,
+  "pinned_rerun_header_options_and_both_output_formats": true,
+  "stale_and_ambiguous_links_blocked": true,
+  "installed_build_pair_and_nested_options": true,
+  "installed_site_registry": true,
+  "native_schedule_refresh": true,
+  "installed_launcher_triage_download": true,
+  "grouped_rows_with_matrix_limit_one": 1001,
+  "excluded_code_omitted": true,
+  "retired_routes_return_404": true,
+  "original_log_unchanged": true
+}

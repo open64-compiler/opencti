@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from lib.cti_artifact_cgi import MAX_BYTES, read_artifact_bytes, artifact_lines
+from lib.cti_artifacts import MAX_BYTES, read_artifact_bytes, artifact_lines
 from lib.cti_dashboard_metadata import failure_codes
 from .api import unique_keys
 from .classic_annotations import known_failure, records

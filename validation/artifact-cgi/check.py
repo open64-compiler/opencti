@@ -7,10 +7,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from cti.classic_files import ClassicFiles, File
+
 BASE = "2b9071863eaa4c92ec01fd582dbd4c95cc0cb69d"
 PAGES = {"get-build-log.cgi": "file", "get-file.cgi": "file", "get-triage-log-file.cgi": "log"}
 
@@ -75,6 +80,18 @@ def main():
         for page, key in PAGES.items():
             query = f"{key}={log}"
             _, before = request(old / "www/cgi-bin" / page, env, query, stock=True)
+            if page in ("get-triage-log-file.cgi", "get-build-log.cgi"):
+                schedules = SimpleNamespace(schedules={"demo": {"rows": []}})
+                (admitted / "docVarGdbTest.err").write_bytes(log.read_bytes())
+                files = ClassicFiles([str(admitted)], schedules, SimpleNamespace(paths={}), [f"demo={log}"],
+                                     [f"demo=unit={admitted}"])
+                item = File("triage", str(log)) if page.startswith("get-triage") else File("harness", "", unit="unit")
+                route = "/v1/classic-files/demo/" + item.key
+                after = files.resolve(route, "lines=all").read()
+                assert after["preview"]["head"].strip() == content(page, before) == payload.strip()
+                assert after["metadata"]["size"] == log.stat().st_size
+                assert files.resolve(route + "/download", "").read().data == log.read_bytes()
+                continue
             headers, after = request(ROOT / "www/cgi-bin" / page, env, query)
             assert "Status:" not in headers and "Cache-Control: no-store" in headers
             assert content(page, before) == content(page, after) == payload.strip(), (page, before, after)
@@ -127,7 +144,8 @@ def main():
         assert "501 Not Implemented" in headers and "local copy" in remote
 
 
-    print(json.dumps({"perl_baseline": BASE, "matching_views": list(PAGES), "filter_tail_and_event_links": True,
+    print(json.dumps({"perl_baseline": BASE, "matching_views": list(PAGES), "native_triage_parity": True, "native_build_parity": True,
+                      "filter_tail_and_event_links": True,
                       "encoded_names_and_legacy_plus_links": True, "artifacts_escaped_and_noncacheable": True,
                       "outside_root_and_special_file_reads_refused": True, "size_limit": True,
                       "nested_local_options_parity": True, "cycles_and_dynamic_includes_handled": True,

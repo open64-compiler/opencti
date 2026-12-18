@@ -1,4 +1,7 @@
 {
+  "grouped_download_matches_both_archived_reports": true,
+  "native_result_registry": true,
+  "no_classic_web_requests": true,
   "grouping_by_options_and_bucket_filter": true,
   "approved_selection_reviewed": true,
   "get_did_not_submit": true,

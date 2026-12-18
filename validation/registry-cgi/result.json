@@ -6,6 +6,7 @@
     "unsaved": 43
   },
   "result_rows": 48,
+  "native_registry_parity_and_historical_keys": true,
   "legacy_trailing_at_labels_corrected": 38,
   "historical_three_column_results": true,
   "configured_cti_home_and_environment_override": true,

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -22,6 +23,8 @@ from cti.native_harness import execute
 from cti.serve import make_server
 from cti.snapshots import archive_entries
 from cti.store import Store, sha256
+from tools.cti_session.dashboard import Registry, parse_link
+from tools.cti_session.portable import unpack_bundle
 
 PROGRESS = runpy.run_path(str(ROOT / "validation/run-progress/check.py"))
 UNIT = PROGRESS["UNIT"]
@@ -98,25 +101,56 @@ def main():
         first_manifest = before.manifests[original["id"]]
         schedule, failures, archive, (matching, different), master = classic_fixture(root, archive_entries(inputs))
         saved = {file: file.read_bytes() for file in archive.rglob("*") if file.is_file()}
+        record = json.loads((archive / "cases" / (matching + ".json")).read_bytes())
+        site = "https://classic.example.test/CTI"
+        registry = Registry(root / "registry")
+        _, raw = before.replay.bundle(original["id"], before.portable[original["id"]])
+        with unpack_bundle(raw) as spec:
+            shutil.copytree(spec.parent, root / "registered")
+        registration = registry.register(SimpleNamespace(
+            capture=None, spec=root / "registered/session.json", session_state=root / "sessions", label=None,
+            log=record["log"], log_sha256=record["log_sha256"], test=TEST, dashboard_url=site,
+            inspection_only=False, image_archive=None))
+        catalog = root / "links.json"
+        catalog.write_text(json.dumps(registry.public()))
         registers = {
+            "classic_link_origin": site, "classic_failure_links": catalog,
             "classic_schedules": (f"demo={schedule}",),
             "classic_failures": (f"demo={failures}",),
             "classic_details": (f"demo={archive}",),
             "classic_rerun": (f"demo={matching}={original['id']}", f"demo={different}={original['id']}"),
         }
+        bundle = root / "private.zip"
         server = make_server(0, store.root, enable_launcher=True, **registers)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             output = json.loads(subprocess.check_output(
-                ["node", str(HERE / "browser.cjs"), origin, matching, different, original["id"], sha256(master)],
+                ["node", str(HERE / "browser.cjs"), origin, matching, different, original["id"], sha256(master), str(bundle)],
                 cwd=ROOT, env=env, text=True, timeout=115,
             ))
         finally:
             server.shutdown()
             thread.join()
             server.server_close()
+        link = parse_link(output.pop("terminal"))
+        assert link == registration["id"]
+        bound = registry.validate(registry.get(link))
+        with unpack_bundle(bundle) as spec:
+            assert bound["attempt_id"] == json.loads(spec.read_bytes())["attempt_id"] == original["id"]
+        output["react_terminal_registration_verified"] = True
+        cli = [ROOT / "tools/cti-session", "--state-dir", root / "sessions"]
+        session = json.loads(subprocess.check_output([*cli, "open", "--bundle", bundle, "--json", "--no-attach"],
+                                                     cwd=ROOT, env=env, timeout=90))
+        sid = session["session_id"]
+        try:
+            assert session["readiness"]["replay_ready"]
+            phases = {phase: subprocess.run([*cli, "phase", sid, phase], cwd=ROOT, env=env, timeout=60,
+                                             capture_output=True).returncode for phase in ("compile", "run", "compare")}
+            assert phases == {"compile": 0, "run": 0, "compare": 1}, phases
+        finally:
+            subprocess.run([*cli, "remove", sid], cwd=ROOT, env=env, check=True, capture_output=True)
         after = Catalog(store)
         child, = [value for value in after.items["attempt"].values()
                   if value.get("rerun_of_attempt") == original["id"]]
@@ -125,7 +159,8 @@ def main():
         assert child["baseline_id"] == "native-master:" + sha256(master)
         assert after.manifests[original["id"]] == first_manifest
         assert all(file.read_bytes() == raw for file, raw in saved.items())
-        print(json.dumps({**output, "platform": platform, "compared_against_original_output": True,
+        print(json.dumps({**output, "react_private_bundle_replay": phases, "platform": platform,
+                          "compared_against_original_output": True,
                           "new_attempt_links_to_native_parent": True, "original_evidence_unchanged": True}, indent=2))
 
 

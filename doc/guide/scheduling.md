@@ -110,6 +110,8 @@ Use the same registration name for the schedule and its failure export. Run the 
 
 Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. **Group known failures** counts matching failure codes and comments across all visible options files or for a selected options file. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
 
+To replace a `bucketize.cgi` bookmark, select **Group known failures** and choose **Download all groups by options file**. The text report contains the overall counts followed by a section for each matching options filename. It uses the applied bucket and code filters and all matching annotated rows, regardless of the matrix display limit. The options selector narrows the table on screen only. The separate **Download known failures** action exports individual entries. Without a Classic site URL, **Failure codes** opens the local Results registry.
+
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
 The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. Re-export after Classic cache refresh or a known-failure edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. Automate that export on the Classic host if you want regular updates. [Isolated parity check](../../validation/classic-failures/README.md)
@@ -130,7 +132,13 @@ python3 -m cti.classic_details \
 
 The exporter checks the summary log digest and the failure type before copying files. Rerun it after a cache refresh to add new failures. Repeat captures keep the original archive entry for the same log digest and test. Keep the archive outside the original evidence roots. It may contain private test scripts, environment values, diagnostics, and baseline files, so keep it with your private dashboard data. The archive is for viewing and downloading artifacts. For runnable evidence, follow [the debugging-session guide](debugging-sessions.md).
 
-Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each and lists core filenames without copying the core contents. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
+Add `--classic-details local=/absolute/path/private/local-details` to the launcher, using the same registration name as `--classic-schedule` and `--classic-failures`. **Details** in the failure matrix and in the React known-failure editor opens the saved page for captured cases. The page shows the summary log, work directory, options and view, worker host, core filenames, working files, and linked source and masters. Select a filename to jump to its preview or download the complete saved artifact. Files with missing links or targets outside the declared roots are listed with their status. The exporter saves files up to 16 MiB each. By default, only core names are listed. Windows shortcut files can be downloaded as captured. Source lookups that require a Classic repository service stay in Classic.
+
+Core capture is off by default. The collector checks the requested name, the resolved path and the file header. Links to cores, secondary options pointing at cores and renamed ELF or Mach-O core dumps receive no preview, download or stored object through ordinary artifact capture.
+
+For **new** captures, pass `--include-cores` to `python3 -m cti.classic_details` only when the private archive and everyone with dashboard access may receive process memory. Only the dedicated core collector can save these files, up to 16 per case and 16 MiB each. Shared units require a case-named core or that case's runtime archive. Application directories can also contain a bare core. The collector skips linked and oversized cores. Use a fresh archive to change this choice. Earlier archives remain unchanged. Review access to any archive made with a draft collector before sharing it.
+
+The saved page shows SHA-256 digests for the summary and captured files. It includes change markers and secondary options when available. **Inspection only** means saved files can be reviewed without a verified replay bundle. When a [linked native attempt](#review-a-linked-native-rerun-from-a-saved-classic-failure) passes source, original master and portable evidence checks, choose **Download private replay bundle**. Open it on a compatible Docker host with `tools/cti-session open --bundle /private/path/opencti-session.zip`. Keep the download private.
 
 A bookmarked details page retains its original artifacts after the work directory disappears or a weekday slot is reused. **Open in Terminal** is available when the registered native capture matches the saved summary log and test. **Open Classic details** is available while the original log still matches. [Isolated per-test parity check](../../validation/classic-details/README.md)
 
@@ -214,7 +222,50 @@ The schedule link uses the native submission provider and its durable run receip
 
 ## Browse Classic logs and options in React
 
-Pass `--classic-artifact-root /absolute/path/results` and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides literal line filtering, a tail preview, refresh, literal options includes, and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.
+Pass `--classic-artifact-root /absolute/path/results` and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides line filtering, a tail preview, refresh, literal options includes and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.
+
+Refresh the Classic failure snapshot after a rerun. Open the rerun summary from the failure listing or its generated log header. For `rerun.123.log`, the viewer looks for `rerun.123.opt` and `rerun.123.log.tmout`, with `rerun.123.out` as the Classic output fallback. A header can also refer to options already registered in the schedule. If several parent summaries claim the same rerun, choose the link in the original failure listing. Reusing the parent log slot invalidates its rerun and companion links.
+
+**Find lines** ignores case by default. Select **Basic regular expression** for case-sensitive grep syntax. Enter a matching-line count or `all`, then choose **Refresh preview**. Click an event number in TM output to isolate its group. **Clear filter** restores all lines. **Refresh every** starts disabled. It refreshes the submitted search on this page only. Large previews keep a bounded head and tail. **Download original** always returns the unfiltered registered file.
+
+The case list is independent of the text filter. It shows failures first and includes recorded passes, 100 cases per page. For matching failure snapshots it shows the diagnostic. Expand **Saved files and changes** for the captured side files, or use **Details** for evidence, replay, rerun review and eligible baseline actions. The dashboard hides stale live actions after a log slot changes.
+
+### Register build output and site files
+
+Use the same schedule name on the producer and dashboard. For a Classic producer, set `OPENCTI_NATIVE_URL` to the dashboard base URL reachable by readers and `OPENCTI_SCHEDULE` to the schedule ID, here `local`. Make the source checkout's `cti/classic_links.py` and Python 3 available to the producer. The document-variation hook emits two links identified by schedule and unit. Stage regular copies of `docVarGdbTest.err` and `report` together. Their directory can move without changing these links. Summary header links use the exact registered absolute log path. A producer without native settings uses the general Classic file reader for builds and the Classic summary reader for logs.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-artifact-root /absolute/path/results \
+  --classic-build local=Regression/Example=/absolute/path/results/build \
+  --classic-file local=/absolute/path/results/dtm.log \
+  --classic-option-var CTI_GROUPS=/absolute/path/results/groups \
+  --classic-registry-dir /absolute/path/private/conf
+```
+
+Open **Classic schedules** and choose **Harness output**, **Build report** or the staged **File** link. Repeat `--classic-file` for more files with distinct names. Register another `--classic-build` for each unit. Register the file copies on the dashboard host before sharing the links. No SSH connection is needed.
+
+For **Expand literal includes**, the optional `--classic-option-var` settings supply only `CTI_HOME` and `CTI_GROUPS`. Files can also define simple local variables. Stage site or remote-view files below approved roots. Includes are bounded to 12 levels, 64 references and 8 MiB. Cycles, unavailable paths and expressions requiring a shell produce notices.
+
+**Reference** searches options and result tags. To use site definitions, stage `TestLevelCustomizableOptions.conf`, `SavedOptions.conf`, `UnsavedOptions.conf` and `TestResultTypes.conf` as regular files in one directory. Restart the dashboard after replacing them. This setting changes the reference page and its APIs only. It leaves plan generation and captured verdicts unchanged. Omit it to use bundled definitions.
+
+To enable **Open in Terminal** without a Classic web service, pass `--classic-link-origin https://site.example/CTI` with `--classic-failure-links /private/path/session-links.json`. Match the URL used at registration. This origin selects registrations locally and does not enable Classic fallback links. See [debugging sessions](debugging-sessions.md) for the handler and catalog. A saved bookmark can refer to its original digest after live log reuse.
+
+## Register triage logs in React
+
+To replace `get-triage-log-file.cgi` links, register each log with its schedule on the dashboard host. For example, from an installation built with this feature, run
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-artifact-root /absolute/path/results \
+  --classic-triage-log local=/absolute/path/results/compiler-triage.log
+```
+
+Open **Classic schedules**, select **local**, then choose **Triage log · compiler-triage.log**. Check the file size and modification time, filter lines or refresh the preview. **Download original** retrieves the complete current file. Bookmark the React link. Old CGI URLs do not redirect.
+
+Repeat `--classic-triage-log NAME=PATH` for more files. Use a different filename for each log on the same schedule. Only registered files below an approved root are available. The browser receives an opaque identifier. Use regular, single-link files up to 8 MiB. For original failure evidence, keep a separate immutable capture. This viewer reads the current file, so a reused path can display a later log.
 
 ## Refresh a Classic failure snapshot with Python
 

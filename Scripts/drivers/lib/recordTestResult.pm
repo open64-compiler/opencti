@@ -673,7 +673,17 @@ sub generateLogHeader
      print HDR "\n";
   }
   my $cgi = $ENV{'CTI_WEB_CGI'} || '';
-  print HDR "# $cgi/cgi-bin/get-log-file.cgi?log=$ENV{'LOG'}\n";
+  my $url = "$cgi/cgi-bin/get-log-file.cgi?log=$ENV{'LOG'}";
+  if ($ENV{OPENCTI_NATIVE_URL} && $ENV{OPENCTI_SCHEDULE}) {
+    if (open(my $links, '-|', 'python3', '-I', "$ENV{CTI_HOME}/cti/classic_links.py", 'log', $ENV{LOG})) {
+      my $native = <$links>;
+      if (close($links) && defined($native)) {
+        chomp $native;
+        $url = $native;
+      }
+    }
+  }
+  print HDR "# $url\n";
   print HDR "# END OF HEADER\n\n";
   close HDR;
 }

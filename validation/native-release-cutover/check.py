@@ -179,6 +179,14 @@ def packaged(root, inputs, archive, image, *, state=None):
             raise AssertionError(log.read_text())
         status, html = request(port, "GET", "/launch")
         assert status == 200
+        # Include retired URLs as well as current Classic entry points.
+        frozen = json.loads((ROOT / "validation/classic-cutover-closeout/inventory.json").read_text())
+        paths = set(frozen["cgi_static_references"])
+        for folder in ("www/cgi-bin", "dtm/www/cgi-bin"):
+            paths.update(p.relative_to(ROOT).as_posix() for p in (ROOT / folder).glob("*.cgi"))
+        for path in sorted(paths | {"dtm/www/cgi-bin/dTMState.php"}):
+            url = "/" + path.removeprefix("www/")
+            assert request(port, "GET", url)[0] == 404, url
         headers = {key.decode(): value.decode() for key, value in
                    re.findall(rb'<meta name="cti-browser-(token|intent)" content="([^"]+)">', html)}
         auth = {"Authorization": "Bearer " + headers["token"], "X-CTI-Intent": headers["intent"],
@@ -222,6 +230,7 @@ def packaged(root, inputs, archive, image, *, state=None):
     finally:
         call([*cli, "remove", sid], package, env)
     return {"archive_sha256": digest, "checksum_rejection": True, "python_launcher": True,
+            "classic_cgi_routes_absent": len(paths), "classic_php_route_absent": True,
             "dashboard_submitted": test, "collected_verdict": "DiffPgmOut",
             "private_session_replayed": {"compile": 0, "run": 0, "compare": 1},
             "controller_perl_on_path": False, "original_master_preserved": True}

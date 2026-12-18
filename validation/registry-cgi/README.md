@@ -4,7 +4,7 @@ The legacy Add test and Show failures pages link to `www/cgi-bin/describe-cti-op
 
 The registry now declares `APP_LANG` under the name used by the application drivers. The result page treats an empty properties column as `n/a` and omits the extra `@` previously appended to those log labels. The parser also accepts historical three-column result entries. Page values are rendered as text.
 
-Run the comparison from the repository root with Python and Perl available. Both versions run from temporary deployment copies with their own configuration files.
+Run the comparison from the repository root with Python and Perl available. Both versions run from temporary deployment copies. The check compares the original identifiers, then supplies the same current descriptions to both renderers and compares all rows with the native registry. This keeps intentional documentation changes separate from parser changes.
 
 ```sh
 python3 validation/registry-cgi/check.py

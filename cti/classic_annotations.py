@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode
 from lib.cti_dashboard_metadata import week
 
 from .api import APIError, Route
-from .classic_failures import accepted_code, load_links, read_snapshot, valid_digest, validate_annotations
+from .classic_failures import accepted_code, read_snapshot, valid_digest, validate_annotations
 from .classic_schedules import DAYS, NAME, read_log
 from .snapshots import read_regular
 from .store import atomic_write
@@ -385,10 +385,7 @@ class ClassicAnnotations:
 
     def reference_rows(self, name, ctx):
         classic_url = self.failures.schedules.classic_url
-        try:
-            bindings = load_links(self.failures.catalog, classic_url) if self.failures.catalog else {}
-        except (OSError, ValueError):
-            bindings = {}
+        bindings = self.failures.bindings()
         observed = {log: read_log(log, identify=True) for log in {entry["log"] for entry in ctx.daily.values()}}
         rows = []
         for entry in sorted(ctx.daily.values(), key=entry_key):

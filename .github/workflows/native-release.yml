@@ -28,6 +28,11 @@ jobs:
           python3 -B validation/perl-free/build_release.py \
             --output "$RUNNER_TEMP/opencti-release/opencti-native.tar.gz" --checksum
           cp tools/setup-opencti "$RUNNER_TEMP/opencti-release/setup-opencti"
+      - name: Check native web routes without Classic servers
+        run: |
+          python3 -B validation/classic-web-cutover/check.py \
+            --archive "$RUNNER_TEMP/opencti-release/opencti-native.tar.gz" \
+            > "$RUNNER_TEMP/opencti-release/web-cutover.json"
       - name: Prepare the ARM64 worker and controller
         run: |
           docker build --platform linux/arm64 -t opencti:rc-gcc-base \

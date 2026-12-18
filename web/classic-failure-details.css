@@ -21,3 +21,5 @@
 .classic-promotion input { font: inherit; border: 1px solid #9eb1c0; border-radius: .33rem; padding: .35rem .55rem; }
 .classic-promotion summary { cursor: pointer; overflow-wrap: anywhere; padding: .5rem 0; }
 .classic-promotion .classic-detail-links { margin-left: 0; }
+.classic-file-body li, .classic-file code { overflow-wrap: anywhere; }
+.classic-file .event-filter { font: inherit; padding: 0; background: transparent; color: #125884; text-decoration: underline; border: 0; white-space: pre; cursor: pointer; }
