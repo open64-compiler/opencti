@@ -183,7 +183,9 @@ async function loadAttempts() {
             label.textContent = "Regression";
             classification.append(" · ", label);
         }
-        cell(line, item.raw_tag);
+        const result = cell(line, item.raw_tag);
+        if (item.status === "failed")
+            result.append(" · ", link("Triage", "/triage?attempt=" + item.id));
     }
     nextOffset = page.next_offset;
     next.disabled = nextOffset === null;
@@ -411,6 +413,9 @@ async function loadDetail(id) {
         return;
     get("detail").hidden = false;
     get("detail-heading").textContent = attempt.label;
+    const triage = get("triage");
+    triage.hidden = attempt.status !== "failed";
+    triage.href = sourcePrefix + "/triage?attempt=" + id;
     const fields = get("detail-fields");
     fields.replaceChildren();
     addField(fields, "Campaign", owner?.label || attempt.campaign_id);

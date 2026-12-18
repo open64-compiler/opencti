@@ -6,6 +6,24 @@ The session CLI implements the first user-facing part of the modernized triage w
 
 The CLI attaches in the terminal where you run it. The opt-in dashboard adapter below also opens a new macOS Terminal window when you click a registered failed case.
 
+## Triage a failure in the local dashboard
+
+From **All tests**, choose **Triage** next to a failed verdict. From **Run progress** or **Attempt details**, choose **Triage failure**. Bookmark the page to return to the same attempt and results store. Opening it reads the saved evidence without starting Docker. The page shows the failing step, command, compiler label and Git revision when recorded. **Copy** next to the revision copies the full identifier. **Attempt details** retains the manifest, original baseline, bundle downloads and provider-specific actions.
+
+- For a comparison failure, check **Expected** and **Actual**. The first differing line and character are numbered from one. In the isolated `Perf/ex1` example, `SPECIN=test` produces `98` and `SPECOUT=train` selects `97`. Line 1, column 2 highlights the mismatch. Expand **Comparison log** to see the saved diff.
+- For a compiler failure, check **Compiler diagnostic**, then **Failing command**. For example, `compiler_error.c:1:2` identifies line 1, column 2 in the source. Use **Full logs and files** for the complete stderr.
+- A preview shows up to 32 KiB per text file. Binary data or a file larger than 8 MiB may have only a full artifact link. If a difference falls beyond the preview, open both files. The saved verdict remains authoritative.
+
+### Reproduce or investigate
+
+**Replay in a fresh workspace** runs the saved native scripts through the original failing step. It restores the staged sources, environment, dependencies and original baseline in a new local Docker session. Generated files from the failed workspace stay out of this replay. Expand each replay result to check the step names, exit codes and up to 16 KiB of output per step. A matching diagnostic means the captured diagnostic bytes matched. A changed exit or matching diagnostic alone does not establish a root cause. The workspace is removed after execution. Replay summaries last until you leave the page. Replays do not publish new verdicts or change the original attempt.
+
+**Open in Terminal** creates a separate private session for inspection, including retained outputs. It enters the saved test directory with the saved environment. If Terminal does not open automatically, copy the displayed attach command into a local terminal. Edits stay in that session. Keep it open while trying fresh replays. Closing the shell leaves the private session available for reconnection.
+
+The local server needs `--enable-replay` for automatic replay. Add `--open-replay-in-terminal` on macOS for automatic Terminal attachment. The original worker image must be available locally. Restore its exact digest and retry if Docker reports it missing. Only replay captures from trusted sources.
+
+**Inspection only** explains when an incomplete capture, unavailable object or server configuration blocks debugging. Restore missing files from a verified copy of the same evidence. **Manual debugging available** means a session can open but replay cannot safely interpret the original steps, for example a partially executed script or a test that expects a nonzero exit. For remote jobs, check provider-specific replay in **Attempt details**.
+
 ## Click a failure to open Terminal
 
 `tools/cti-dashboard` connects the existing dashboard to the session CLI. The failed-case name opens a fresh private Docker session; an adjacent **[details]** link retains the original artifact page. The case-details page also gains **Open preserved failure in Terminal**. The [FT18 browser check](phase0-ft18-results.md) also finds that the current adapter rewrites in-page working/source-file anchors into Terminal links. Expanded file sections and their adjacent **[details]** links remain available; file-list scrolling parity needs a future adapter correction. Unregistered cases and unavailable or stale bindings keep their existing details links.

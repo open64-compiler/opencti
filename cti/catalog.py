@@ -23,7 +23,7 @@ from .replay import Replay, portable_sources
 from .store import ArtifactTooLarge
 
 COLLECTIONS = {"campaigns": "campaign", "runs": "run", "attempts": "attempt"}
-ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session|session-bundle|annotation))?")
+ATTEMPT_ROUTE = re.compile(r"/v1/attempts/([0-9a-f]{64})(?:/(phases|artifacts|preservation|baseline|bundle|session|session-bundle|annotation|triage|triage-replay))?")
 PUBLIC_FIELDS = {
     "campaign": ("label", "group", "provenance"),
     "run": ("label", "slot", "order", "state", "totals", "raw_counts", "normalization",
@@ -448,7 +448,7 @@ class Catalog:
             raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "This attempt has no qualified Terminal binding")
         return self.sessions.launch(identifier, expected)
 
-    def resolve(self, path, query, headers):
+    def resolve(self, path, query, headers, *, enable_replay=False):
         if path == "/v1/reference-comparison":
             return Route(read=self.reference_comparison)
         key = path.removeprefix("/v1/")
@@ -469,6 +469,9 @@ class Catalog:
         match = ATTEMPT_ROUTE.fullmatch(path)
         if match:
             identifier, detail = match.groups()
+            if detail in ("triage", "triage-replay"):
+                from .triage_routes import triage_route
+                return triage_route(self, identifier, detail, query, enable_replay)
             if detail == "session":
                 return Route(write=lambda: self.launch(identifier))
             if detail == "annotation" and self.enable_annotations:

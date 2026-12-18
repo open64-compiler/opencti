@@ -96,6 +96,7 @@ function AttemptRow({attempt}: {attempt: Attempt}) {
         </td>
         <td>
             <div className="progress-actions">
+                {status === "failed" && <a href={source + "/triage?attempt=" + attempt.id}>Triage failure</a>}
                 <a href={`${source}/?run=${runId}#attempt-${attempt.id}`}>Attempt details</a>
                 {attempt.session_available && token && intent && <button
                     type="button" disabled={opening} onClick={() => void openSession()}>
