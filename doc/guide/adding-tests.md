@@ -2,7 +2,7 @@
 
 [Documentation home](index.md)
 
-To add one regression from your computer, [open Add tests in the dashboard](#review-git-enrollment-in-the-dashboard). If you used the Classic form, [compare the two workflows](#classic-and-react-add-tests).
+To enroll an existing case, suite or benchmark, [add tests from Git](#add-tests-from-git). To add one regression from your computer, [open Add tests in the dashboard](#review-git-enrollment-in-the-dashboard). If you used the Classic form, [compare the two workflows](#classic-and-react-add-tests).
 
 ## Try the add-test demo on your laptop
 
@@ -117,9 +117,71 @@ Import a clean source tree, not a previously built directory. Retain upstream no
 
 The bundled application units are `Applications/gsl-1.14` and `Applications/hmmer-2.3.2`; `Perf/ex1` is a performance example. Dependencies come from each unit's wrapper and upstream source, not from a package dependency installer. Application runs also require the hardcoded Linux GNU make path described in [installation](installation.md).
 
+## Add tests from Git
+
+Use **Add tests → From Git** to register existing sources. OpenCTI keeps a private snapshot of the selected revision. The operation works without a worker. To create a new regression or propose file changes, use the [upload and draft forms](#review-git-enrollment-in-the-dashboard).
+
+1. Select a registered repository. Choose a branch or tag from **Branch, tag or commit**, or paste the full commit ID. Choose **Browse revision** and check the displayed commit. **Fetch origin** appears only on repositories that allow an explicit refresh. It updates remote tracking branches. Select `refs/remotes/origin/main` to use a newly fetched main branch. `HEAD` still represents the local checkout.
+2. Open a directory, select a file or type a tracked path. Leave **External destination** blank for existing CTI trees and native DSL packets. Use the examples below for external sources.
+3. Choose **Discover tests**. Check the revision, paths, file count and size. All matches start selected. To enroll a subset, use **Clear selection**, filter by name and choose **Select matching**. Filtering alone does not change the selection.
+4. Choose **Enroll selected tests**. Save the source review ID. **Registered sources** lists those IDs after a restart. The same IDs appear in **All tests** and **Submit tests**. Without a matching worker plan, the test stays visible with an explanation.
+5. Have the operator [register a plan](#register-a-git-source-plan). Review the compiler, execution target and baseline in **Submit tests** before submitting. Reopen the catalog after changing a selection's source revision. An older plan with the same test name cannot stand in for the new one.
+
+| Git source path | External destination | Result |
+| --- | --- | --- |
+| `cti_groups/Regression` | Leave blank | Existing regression units and source lists |
+| `cti_groups/Regression/Hello/Src/hello.c` | Leave blank | One case with the unit settings, companion files and masters |
+| `cti_groups/Applications` | Leave blank | Application units using their existing build wrappers |
+| `cti_groups/Perf/ex1` | Leave blank | A benchmark with shared utilities and dataset files |
+| `cti_groups/ScriptSuites` | Leave blank | Script units. A qualified worker runs the collector when resolving a plan |
+| Directory with `dsl.json` and its packet inputs | Leave blank | Open64 DSL cases from the manifest |
+| `gcc/testsuite/gcc.target/riscv` | `Regression/RISCV` | Files in one external source directory mapped to a regression unit |
+| Directory containing a site benchmark wrapper | `Perf/CPU2017/505.mcf_r` | One benchmark using the application driver |
+
+For example, a site can keep its CPU2017 wrapper and validation settings in private Git and supply licensed inputs and tools separately on an approved worker. Use the [application wrapper contract](#application-wrapper-contract). The external directory becomes the unit's `Src` tree. OpenCTI recognizes `Makefile.CTI` or `Makefile.perf`. Use an existing CTI tree if you need custom hooks or inherited group settings. Enrollment does not generate a SPEC runner, qualify a performance measurement, translate DejaGNU directives or execute code from the repository.
+
+### Register repositories
+
+First [configure Git enrollment](#configure-git-enrollment). The primary checkout appears as `default`. Give each extra repository a stable name and a dedicated, trusted local Git checkout. Run the following operator command once for each additional checkout, then restart the dashboard.
+
+```sh
+python3 -B -m cti.repositories --adoption-config /private/cti/adoption.json \
+  --register benchmarks --checkout /srv/cti/benchmarks --allow-fetch
+```
+
+Omit `--allow-fetch` for read-only local access. The command updates the private configuration's `repositories` map. For example, `"repositories": {"benchmarks": {"checkout": "/srv/cti/benchmarks", "fetch": true}}`. For private repositories use a preconfigured noninteractive Git identity on the operator's host. Keep credentials out of URLs. Only allow fetch on checkouts with a trusted `origin` and Git configuration. The browser cannot submit a remote URL or a checkout location. Remove an extra registration from this map and restart to stop browsing it. Keep its name reserved for the same upstream. Each test belongs to one repository. Enrolling again from that repository advances the active selection and preserves earlier run evidence.
+
+The authenticated API uses POST requests under `/v1/repositories/`. The operations are `list`, `refs`, `fetch`, `browse`, `preview` and `enroll`. Preview saves Git objects under private enrollment state. Enrollment changes the catalog without modifying a checkout or publishing to a remote. Only committed files are read. The reviewed snapshot preserves path spelling, executable bits and tracked dependencies. Shared CTI directory links are expanded from the same commit and the original link targets recorded. Missing dependencies, escaping links, ambiguous source aliases and unresolved submodules require correction before enrollment.
+
+### Register a Git source plan
+
+Supply a worker input archive containing the normal `run.opt` and any required qualification manifest or dependencies. Omit `groups/` because the reviewed Git snapshot supplies it. Select only enrolled tests in the options. For example, set `export SELECTIONS=Perf/Sum` for a benchmark unit. Use a pinned Docker image qualified for that application. For a complete DSL packet supply an empty tar as the worker archive and omit regression options.
+
+```sh
+python3 -B -m cti.native_catalog --state-dir "$state" resolve \
+  --archive "$worker_inputs" --image "$image" \
+  --adoption-config /private/cti/adoption.json --source-review "$review" \
+  --source-unit Perf/Sum
+```
+
+Use `--source-unit` to prepare one unit within a suite. Use `--source-case Regression/RISCV/example.c` for a standalone regression in a large flat directory. This keeps headers and other supporting files but excludes sibling source files. Use complete units for multi-source tests. Adjust `SELECTIONS` and `TESTS` to match. The enrollment limit is 25,000 files and 128 MiB per snapshot. The native execution packet retains its separate limit of 256 entries and 2 MiB of expanded inputs. Large application trees such as the bundled GSL and HMMER units can be enrolled. They require a smaller qualified packet or a separately provisioned application harness to run.
+
+The native plan records the registered repository, requested ref, commit, source path, reviewed file digest and review ID. Each execution keeps the plan and actual input packet. Debugging and reruns use that evidence even after the Git branch moves. Preserve the enrollment directory for new plan resolutions. Existing saved attempts are independent of it.
+
+### Publish reviewed file changes
+
+For an upload, prepared draft or baseline promotion in the primary Git checkout, stage the review and preview publication locally.
+
+```sh
+python3 -B -m cti.git_publish --adoption-config /private/cti/adoption.json --generation "$review"
+```
+
+Verify the origin, base revision, files, modes and hashes. To publish, repeat the command with `--approve "$approval"` using the returned approval digest. The reviewed base must be a current branch tip at the single configured origin. The publisher creates only a new `opencti/review-<generation>` branch. Open a pull request for that branch under the site's normal review policy. A competing publication, changed origin or changed source stops the operation. Previously committed sources enrolled through **From Git** need no publication.
+
+
 ## Review Git enrollment in the dashboard
 
-Choose **Add tests** on the dashboard or in **Submit tests**. For a Git suite, the form accepts files directly from your computer. If you only see the Classic site or the link is missing, check the [dashboard configuration](#configure-git-enrollment).
+Choose **Add tests** on the dashboard or in **Submit tests**. For a Git suite, the form accepts files directly from your computer. If you see the Classic site or setup guidance, check the [dashboard configuration](#configure-git-enrollment).
 
 1. **Choose a unit.** Select an existing unit or type a new path such as `Regression/Hello`. A new unit needs a parent group with one literal `CHILDREN` list. Check the proposed addition to that list in the preview.
 2. **Choose source files.** For a first test, save `int main(void) { return 0; }` as `hello.c` and select it. For a larger case, select all sources, headers and data together. **Primary source** determines the test name. Multiple sources generate a `.list`. To control the name and order, include one `.list` naming each program source exactly once.
@@ -137,7 +199,7 @@ For example, if the compiler should return 1, the entry for `hello.c` under `cas
 
 The form accepts up to 128 KiB per file and 32 changed files per review, including generated files. The encoded request and saved review each have a 2 MiB limit. Use distinct filenames, including when case is ignored. The form rejects overwrites. To change an existing baseline, use [baseline promotion](scheduling.md#promote-a-saved-output-baseline-in-react).
 
-For an operator-prepared regression, application or script suite, expand **Open an enrollment draft**, enter its name without `.json` and select **Review draft**. The [laptop demo](#try-the-add-test-demo-on-your-laptop) creates an example named `hello.json`.
+For an operator-prepared regression, application, benchmark or script suite, expand **Open an enrollment draft**, enter its name without `.json` and select **Review draft**. The [laptop demo](#try-the-add-test-demo-on-your-laptop) creates an example named `hello.json`.
 
 ### Classic and React Add tests
 

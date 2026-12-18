@@ -230,7 +230,7 @@ Use **Review native plan** if the operator has also registered a native campaign
 
 A dashboard with the launcher enabled displays **Start tests** even before any schedules are registered. A schedule export on its own is read-only. To allow site requests, deploy the matching [Python schedule launcher](../../bin/tm-schedule.py) and its Classic dependencies on the launch machine. The site owns the trusted schedule, its options and its TM installation. Classic runs still invoke the site's TM.pl. The local dashboard and native package require no Perl.
 
-On the site, export a trusted schedule with `./tools/export-classic-schedule /srv/cti/conf/nightly.sched` and record the SHA-256 of that same schedule file. Copy the JSON export privately to the dashboard host. Use an absolute path on the site and the same schedule name throughout. Create a private file outside the checkout, owned by the dashboard user with mode 0600. Replace the example digest with 64 lowercase hex digits.
+On the site, export a trusted schedule with `./tools/export-classic-schedule /srv/cti/conf/nightly.sched` and run `python3 bin/tm-schedule.py -s /srv/cti/conf/nightly.sched --approval` in the launch account and environment. The command prints two digests without starting a test. Copy the JSON export privately to the dashboard host. Use an absolute path on the site and the same schedule name throughout. Create a private file outside the checkout, owned by the dashboard user with mode 0600. Copy both 64-digit lowercase hex values from the approval output. Existing site configurations need the second digest before the upgraded launcher will accept a request.
 
 ```json
 {
@@ -240,6 +240,7 @@ On the site, export a trusted schedule with `./tools/export-classic-schedule /sr
       "tool": "/opt/cti/bin/tm-schedule.py",
       "schedule": "/srv/cti/conf/nightly.sched",
       "sha256": "REPLACE_WITH_SITE_SCHEDULE_SHA256",
+      "launch_sha256": "REPLACE_WITH_EXPANDED_LAUNCH_SHA256",
       "machines": {"worker": {"alice": ["alice@example.org"], "bob": []}}
     }
   }
@@ -255,7 +256,7 @@ On the site, export a trusted schedule with `./tools/export-classic-schedule /sr
 
 For a source checkout, use `python3 -m cti.serve --state-dir /absolute/path/to/results --enable-launcher` with the same options. Configure noninteractive SSH and verify the host key for each approved alias in advance. Give this private dashboard only accounts its operator may use. The browser cannot add hosts, commands, accounts or recipients. An empty recipient list allows only **No email**. An export must use `opencti.classic-schedule/v1` with distinct absolute options paths and view pairs. Options paths containing commas are ambiguous. Refresh the export and approval together after a schedule change, then restart the dashboard.
 
-The authenticated Python API uses POST for the catalog at `/v1/classic-start`, review at `/{name}/preview` under that route, confirmation at `/{name}/{id}/confirm` and receipt lookup at `/{name}/{id}`. Confirmation rechecks the approval. The worker verifies the schedule digest and exact options and view pairs. Requests and the last 64 KiB of output stay in the private results directory under `classic-start`. A second confirmation of the same request cannot launch it again. If the connection is lost, the 24-hour timeout expires or the dashboard exits during a launch, check the site for running jobs before creating another request. Removing the approval disables site launches after restart. Keep the journal for reconciliation.
+The authenticated Python API uses POST for the catalog at `/v1/classic-start`, review at `/{name}/preview` under that route, confirmation at `/{name}/{id}/confirm` and receipt lookup at `/{name}/{id}`. Confirmation rechecks the approval. The worker checks the schedule file, the expanded launch settings and the exact options and view pairs. Reapprove when site variables, work roots or the machine environment change. Use separate schedule registrations if the resolved environments differ. Large selections use compact indices with a digest of the selected pairs. TM refuses linked or special output destinations. It retains an existing regular log under `.tmout.previous-<random>` and opens a fresh file exclusively. Requests and the last 64 KiB of output stay in the private results directory under `classic-start`. A second confirmation of the same request cannot launch it again. If the connection is lost, the 24-hour timeout expires or the dashboard exits during a launch, check the site for running jobs before creating another request. Removing the approval disables site launches after restart. Keep the journal for reconciliation.
 
 ## Start a native campaign from a Classic schedule
 

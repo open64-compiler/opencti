@@ -215,7 +215,8 @@ class DirectEnrollment(unittest.TestCase):
         with self.assertRaises(APIError):
             check(ident, [test])
         for spec in ({"baseline": "wrong.err"}, {"phase": "link"}, {}):
-            manifest = {"unit": "Regression/New", "worker": {"compiler": CC, "platform": "linux/arm64"},
+            manifest = {"schema": "opencti.regression-suite/v1", "unit": "Regression/New",
+                        "worker": {"compiler": CC, "platform": "linux/arm64"},
                         "cases": {"main.c": {"diagnostic": {"baseline": "main.err", "exit_code": result.returncode, **spec}}}}
             regression_suite.attach({"tests": [test]}, manifest)
             if spec:

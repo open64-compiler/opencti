@@ -93,6 +93,22 @@ diff -u validation/classic-web-cutover/action_reviews.json /tmp/opencti-actions.
 - [Rerun and remaster](action_reviews.json) follow approved links from a copied summary into native reviews. The index rejects mismatched evidence. Changes to the source attempt or summary invalidate the review. [Multi-case promotion](../classic-batch-promotion/browser.cjs) also refreshes the failure report while editing and checks that one live draft remains.
 - The [inventory](inventory.py) verifies that the web command gateway had one shipped client and no remaining callers. [B13](../cutover-b11-b13/result.json) checks the absence of both paths. The installed package refuses GET and POST for every historical CGI route.
 
+### Git sources and replay
+
+Use the [Git enrollment guide](../../doc/guide/adding-tests.md#add-tests-from-git) for operator setup. The checks below use only temporary repositories and stores. The browser checks need the local web dependencies, Chromium and a loopback listener. Set `CTI_CHROME_PATH` if necessary. The Docker checks use local Linux ARM64 images. Set `CTI_CLASSIC_RERUN_IMAGE` for the GCC regression worker and `CTI_BENCHMARK_IMAGE` for the Python and GNU make worker.
+
+```sh
+python3 -B validation/classic-web-cutover/repository_regressions.py --browser
+python3 -B validation/classic-web-cutover/source_launch.py
+python3 -B validation/classic-web-cutover/source_replay.py
+```
+
+- [Source discovery](repository_regressions.py) checks the full tracked catalog, shared benchmark utilities, ambiguous aliases, a DSL manifest, external Git branch refresh, one case from a 280-file directory and object integrity. [Publication](publish_regressions.py) uses private bare origins to check approval, competing writes, withdrawal, master promotion and executable modes. Both are part of regression discovery.
+- [Browser enrollment](git_sources.cjs) follows a tagged benchmark into both views without a worker and checks stale selections. [Local submission](source_launch.py) advances the Git master after enrollment. The reviewed source still fails as expected in Run progress.
+- [Offline replay](source_replay.py) removes the original checkout, opens the service again, resolves a plan and removes the staging cache before execution. It checks the saved source, timing output, comparison, original evidence and independent reruns for both a C regression and a small make-based benchmark. The benchmark fixture needs no proprietary inputs.
+- [Compact results](git-verification.json) include the integrated [Java dTM acceptance](../dtm-python-worker/README.md#managed-pool-acceptance). The isolated package runs cover local CPU machines only.
+
+
 ## Installed package
 
 Test the installed launcher on loopback with a private state directory. This check needs only Python, Git history for the build and local files. It verifies the release contents, initializes a schedule, downloads the registered build pair and triage log, expands a local include, loads the site reference and checks that 1,001 matching annotations survive a one-row display limit. It also checks the archive objects and download routes with core capture off and on, the two rerun output conventions, and rejection of linked companions, ambiguous parents and stale summary slots.
