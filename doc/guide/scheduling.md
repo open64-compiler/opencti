@@ -83,7 +83,7 @@ Start the dashboard with the exported file. Repeat `--classic-schedule NAME=PATH
 
 Open **Classic schedules** from the Run matrix or campaign dashboard. Choose a schedule and use **Display** to show older logs, setup gaps, compiler versions, run durations, the Actions column, or Classic row colors. You can bookmark the selected schedule and display settings. The matrix refreshes from the registered log files, which must be readable on the dashboard host. Run the export again and restart the dashboard when the schedule definition changes.
 
-The Python exporter reads supported declarative schedules without Perl. Unsupported executable site schedules use the retained trusted Perl compatibility exporter. The React view uses the resulting JSON and registered logs. When a Classic base URL is configured, options, summary logs, TM output, failure reports, and Start tests link to the existing Classic pages. [Isolated parity check](../../validation/classic-schedule/README.md)
+The Python exporter reads supported declarative schedules without Perl. Unsupported executable site schedules use the retained trusted Perl compatibility exporter. The React view uses the resulting JSON and registered logs. **Show failures** opens the React report when the schedule has a matching failure registration. A configured Classic base URL provides fallback links for unregistered reports, files and actions. [Isolated parity check](../../validation/classic-schedule/README.md)
 
 ## View Classic failures in React
 
@@ -114,7 +114,7 @@ To replace a `bucketize.cgi` bookmark, select **Group known failures** and choos
 
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
-The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. Re-export after Classic cache refresh or a known-failure edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. Automate that export on the Classic host if you want regular updates. [Isolated parity check](../../validation/classic-failures/README.md)
+The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. If Classic owns the cache, re-export after a refresh or edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. To let the dashboard manage updates, [move the report to React](#move-a-classic-report-to-react). [Isolated parity check](../../validation/classic-failures/README.md)
 
 ## View saved Classic failure details in React
 
@@ -312,6 +312,50 @@ To replace `get-triage-log-file.cgi` links, register each log with its schedule 
 Open **Classic schedules**, select **local**, then choose **Triage log · compiler-triage.log**. Check the file size and modification time, filter lines or refresh the preview. **Download original** retrieves the complete current file. Bookmark the React link. Old CGI URLs do not redirect.
 
 Repeat `--classic-triage-log NAME=PATH` for more files. Use a different filename for each log on the same schedule. Only registered files below an approved root are available. The browser receives an opaque identifier. Use regular, single-link files up to 8 MiB. For original failure evidence, keep a separate immutable capture. This viewer reads the current file, so a reused path can display a later log.
+
+## Move a Classic report to React
+
+Use this procedure to move one schedule, its failure list, weekday refresh and both known-failure editors together. Choose a campaign whose operator can stop writes to its shared Classic cache. If other schedules or tools still update that cache, keep Classic in charge until they can move together.
+
+1. Back up the schedule, shared cache and dashboard state. Create a [schedule export](#view-classic-schedules-in-the-react-dashboard) and a matching [editable failure export](known-failures.md#edit-and-import-classic-annotations-in-react). A [native JSON definition](#define-a-new-schedule-as-json) also produces a compatible pair. Keep exports outside the checkout and web root.
+2. Use the installed launcher with the same results directory as before. Register each directory needed for scheduled summaries, work files and reruns. Repeat `--classic-refresh NAME` for each schedule that may refresh its own report. The annotation switch enables editing on **all** registered editable exports in this dashboard. Register a second editable schedule if you need to import from it.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/private/cti/schedule.json \
+  --classic-failures local=/private/cti/failures.json \
+  --classic-artifact-root /private/cti/results \
+  --classic-artifact-root /private/cti/work \
+  --classic-refresh local \
+  --enable-classic-annotations
+```
+
+3. Open **Classic schedules → Show failures**. Select **Refresh · FRI** to reread Friday across all scheduled buckets, including rows hidden by filters. The dashboard checks the Classic three-day date window. For an intentionally older run, select **Include older logs**, choose **Apply filters**, then choose **Refresh including older logs · FRI**. A bookmark only selects the view. Refresh requires a deliberate click.
+4. Check the diagnosis, reruns, **Open in Terminal** for a registered capture and **Download known failures**. Try **Edit known** on one cell and **Edit known failures** for bulk changes. **Back to failures** restores the applied report filters. Use [preview and apply](known-failures.md#edit-and-import-classic-annotations-in-react) for edits and imports. With refresh alone the report hides links to shared Classic writers.
+
+### Where updates are saved
+
+Refresh reads only registered log paths. The dashboard posts the weekday, the older-log choice and the current report revision to `/v1/classic-failures/NAME/refresh`. It saves a private copy under `classic-refresh/` in the dashboard state directory. Other weekdays, the input export, shared caches and captured evidence stay unchanged. The saved annotations in `classic-annotations/` still apply after a refresh or restart. A changed export, schedule or list of roots selects a different copy. Restoring the same inputs selects the earlier copy again.
+
+If the report changed, reload before trying again. A running summary can omit totals, but each counted section must contain all its rows. If a section is incomplete or its counts disagree with the totals, wait for the writer to finish and refresh again. A failed refresh keeps the previous report. An empty slot without a prior summary can remain empty.
+
+The viewer, direct weekday refresh and published snapshot each retain their 8 MiB limit. The report and editor can still verify a larger registered summary by streaming it. **Open in Terminal** requires the registered test, verdict and digest to match. A linked or replaced summary cannot authorize a session. Stage a regular copy and verify its identity before using it.
+
+Refresh checks for newly arrived diagnostics even when the summary is unchanged. Diagnostic files can exceed 8 MiB. The reader skips individual lines longer than 64 KiB and accepts a diagnostic link only within its own work directory and the approved artifact roots. A message-specific annotation needs a matching diagnostic. If a previously captured diagnostic disappears, the same summary and verdict retain the saved message.
+
+If a rerun filename contains invalid characters, correct the name in the staged directory and retry. The dashboard validates the entire candidate before publication. If an older version saved an invalid private snapshot, opening the page uses the registered export and leaves the private file untouched. Preserve a copy for investigation before an explicit refresh replaces it.
+
+### Switch old bookmarks and roll back
+
+Point menus directly to `/classic-schedule?schedule=local` and `/classic-failures?schedule=local`. To honor old bookmarks during the transition, generate the [private navigation index](#connect-classic-pages-to-registered-react-views) with these same registrations and roots. Add `--cutover-state /private/cti/state` to the **index command**, substituting the actual `--state-dir` used by the dashboard. Publish the index only after verifying refresh and both editors. Regenerate it after publishing new reruns. Without that option the index supplies reader links only.
+
+The five registered CGI bookmarks open the corresponding native views. An old refresh link opens the report with a weekday hint. Previously opened edit and import forms receive a conflict response. Reopen the report and review the change again. Alternate cache snapshots remain available for inspection on the Classic site. Keep the shared cache protected against writes by old clients and scheduled jobs during the transition.
+
+New bucket links identify the schedule, options, view and log mapping. Reordering the schedule preserves the selection. If the mapping changes, becomes ambiguous or an old bookmark contains a numeric row, choose **Back to failures** and reopen **Edit known** from the intended row. Review the preview again before applying the change.
+
+**If Classic returns HTTP 503 for report routing**, check that the web service can read `OPENCTI_NAVIGATION_FILE` and regenerate the index with the correct registrations. New indexes include a checksum over the links. A missing, unreadable or damaged configured index blocks shared cache maintenance, edits, imports and explicit refresh. Keep the setting in place during repairs. Only unset it during an intentional rollback. A healthy index still permits Classic operation for schedules outside the cutover.
+
+Once every consumer uses native URLs and no alternate snapshot or unregistered schedule needs the old handlers, remove [all five](../audits/classic-web-cutover.md#p2-campaign-cutover) from that deployment. This also ends its bookmark redirects. For rollback, pause edits, preserve the private state and reconcile any annotations saved since the move. Restore the old web root and navigation index, restart without the refresh and annotation options, then resume the original cache writer. Native edits are never copied back automatically.
 
 ## Refresh a Classic failure snapshot with Python
 

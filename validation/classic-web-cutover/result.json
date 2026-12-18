@@ -1,5 +1,5 @@
 {
-  "archive_sha256": "50c9d1a7f82325ca545963b423c1e6352fac17fcfb2dc5af34a8994ccc68df8f",
+  "archive_sha256": "4be5c8448cfe4fe2a79e237a6362761a91fca3d22044123db499bc34c79612cd",
   "classic_web_files": 0,
   "release_handler_rejection": true,
   "core_aliases_and_renamed_dumps_excluded": true,
@@ -10,6 +10,7 @@
   "installed_site_registry": true,
   "installed_navigation_export_and_live_case_guard": true,
   "retired_p1_routes_absent": true,
+  "installed_weekday_refresh_and_no_p2_cgi": true,
   "native_schedule_refresh": true,
   "installed_launcher_triage_download": true,
   "grouped_rows_with_matrix_limit_one": 1001,

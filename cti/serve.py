@@ -20,6 +20,7 @@ from .classic_failures import ClassicFailures
 from .classic_files import ClassicFiles
 from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
 from .classic_promotion import ClassicPromotion
+from .classic_refresh import ClassicRefresh
 from .classic_schedules import ClassicSchedules
 from .compiler_baselines import CompilerBaselines, Credential, render_report, report, safe_action
 from .config import load_config, valid_port
@@ -169,7 +170,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
                 dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None,
                 classic_triage_logs=(), classic_builds=(), classic_option_vars=(), classic_link_origin=None,
-                classic_registry_dir=None, classic_files=()):
+                classic_registry_dir=None, classic_files=(), classic_refresh=()):
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -190,6 +191,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     files = ClassicFiles(classic_artifact_roots, schedules, failures, classic_triage_logs,
                          classic_builds, classic_option_vars, classic_files) if classic_artifact_roots else None
     failures.files = files
+    if classic_refresh and not state_dir:
+        raise ValueError("Classic refresh requires --state-dir")
     launch_enabled = enable_launcher or demo_launch_state is not None
     if dtm_provider_root is not None and (not enable_launcher or state_dir is None):
         raise ValueError("The Java dTM provider requires --enable-launcher and --state-dir")
@@ -318,6 +321,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
 
     classic_dispatch = ClassicLaunch(classic_launch, schedules.schedules, Store(root))
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
+    refresher = ClassicRefresh(failures, classic_refresh, root) if classic_refresh else None
 
     def resolve(path, query, headers):
         if dtm:
@@ -340,6 +344,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             route = classic_editor.resolve(path, query)
             if route:
                 return route
+        if refresher:
+            route = refresher.resolve(path, query)
+            if route:
+                return protect_write(route, primary.store)
         if failures.paths:
             route = failures.resolve(path, query)
             if route:
@@ -462,7 +470,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     if failures.paths:
         static.update({
             "/classic-failures": Route(read=lambda: browser_page("classic-failures.html", server.intent_policy
-                                                                  if details and details.promotion else None)),
+                                                                  if refresher or (details and details.promotion) else None)),
             "/classic-failures.js": Route(read=lambda: Payload((ROOT / "web/classic-failures.js").read_bytes(), "text/javascript")),
             "/classic-failures.css": Route(read=lambda: Payload((ROOT / "web/classic-failures.css").read_bytes(), "text/css")),
         })
@@ -605,6 +613,8 @@ def main():
     parser.add_argument("--legacy-dashboard-url", help="optional site-owned legacy dashboard base URL for the primary store")
     parser.add_argument("--overview-source", action="append", default=[], metavar="LABEL=PATH",
                         help="additional retained store for All tests, repeatable")
+    parser.add_argument("--classic-refresh", action="append", default=[], metavar="NAME",
+                        help="enable private weekday refresh for a registered v2 failure export (repeatable)")
     parser.add_argument("--enable-classic-annotations", action="store_true",
                         help="enable local Classic annotations and imports for editable failure exports")
     parser.add_argument("--enable-annotations", action="store_true", help="allow local known-failure edits for --state-dir")
@@ -632,6 +642,7 @@ def main():
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
+                             classic_refresh=args.classic_refresh,
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
                              classic_triage_logs=args.classic_triage_log, classic_builds=args.classic_build,
                              classic_option_vars=args.classic_option_var, classic_link_origin=args.classic_link_origin,

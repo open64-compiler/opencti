@@ -3,8 +3,8 @@ import {createRoot} from "react-dom/client";
 
 type Case = {id: string; test: string; bucket: string; slot: string; type: string; code: string | null; message: string; comment: string; date: string;
              known?: boolean; verified?: boolean; detail?: string; terminal?: string};
-type View = {title: string; revision: number; day: string | null; bucket: number | null; back: string;
-             daily: Case[]; known: Case[]; buckets: {id: number; options: string; tag: string}[];
+type View = {title: string; revision: number; day: string | null; bucket: string | null; back: string;
+             daily: Case[]; known: Case[]; buckets: {id: string; options: string; tag: string}[];
              sources: {id: string; title: string}[]};
 type Operation =
     {operation: "add"; mode: string; comments: Record<string, string>; pattern: string} |
@@ -15,6 +15,16 @@ const weekdays = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], [
     ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]];
 const params = new URLSearchParams(location.search);
 const schedule = params.get("schedule") ?? "";
+// Carry display settings, never a supplied redirect URL or another schedule.
+const report = new URLSearchParams(params.get("report") ?? "");
+report.delete("schedule");
+report.delete("ascii");
+for (const field of ["filterin", "filterout"]) {
+    if (!report.has(field) && params.has(field)) report.set(field, params.get(field)!);
+}
+const back = new URLSearchParams(report);
+back.set("schedule", schedule);
+back.set("known_failures", "1");
 const initialScope = Object.fromEntries(["bucket", "day", "filterin", "filterout"]
     .filter(key => params.has(key)).map(key => [key, params.get(key)!]));
 const api = "/v1/classic-annotations/" + encodeURIComponent(schedule);
@@ -111,7 +121,8 @@ function Editor() {
         return () => controller.abort();
     }, [query, reload]);
     useEffect(() => {
-        if (schedule) history.replaceState(null, "", "?" + new URLSearchParams({schedule, ...scope, mode: tab}));
+        if (schedule) history.replaceState(null, "", "?" + new URLSearchParams({schedule, ...scope, mode: tab,
+            ...(report.size ? {report: report.toString()} : {})}));
     }, [scope, tab]);
 
     function reset() {
@@ -159,7 +170,8 @@ function Editor() {
     }
 
     if (!schedule) return <p className="notice">Open an editor link from the Classic failures page for a registered schedule.</p>;
-    if (!data) return <p className="notice" role="status">{error || "Loading Classic annotations…"}</p>;
+    if (!data) return <p className="notice" role="status">{error || "Loading Classic annotations…"}
+        {error && <> <a href={"/classic-failures?" + back}>Back to failures</a></>}</p>;
     const selectedDay = bulk
         ? Object.fromEntries(Object.keys(daySelected).filter(id => daySelected[id]).map(id => [id, shared]))
         : Object.fromEntries(Object.entries(comments).filter(([, comment]) => comment.trim()));
@@ -169,7 +181,7 @@ function Editor() {
     return <>
         <div className="panel">
             <div className="panel-head"><div><h2>{data.title}</h2><span>Annotation revision {data.revision}</span></div>
-                <a href={data.back}>Back to failures</a></div>
+                <a href={report.size ? "/classic-failures?" + back : data.back}>Back to failures</a></div>
             <div className="annotation-actions">
                 <button type="button" aria-pressed={tab === "edit"} disabled={busy} onClick={() => {setTab("edit"); setReview(null);}}>Edit annotations</button>
                 <button type="button" aria-pressed={tab === "import"} disabled={busy} onClick={() => {setTab("import"); setReview(null);}}>Import from schedule</button>

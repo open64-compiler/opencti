@@ -6,7 +6,6 @@ const [origin, root, cases, registration] = process.argv.slice(2);
 const expected = JSON.parse(fs.readFileSync(path.join(root, "expected.json")));
 const saved = path.join(root, "state", "classic-annotations", "target.json");
 const endpoint = origin + "/v1/classic-annotations/target";
-const scope = "?bucket=0&day=fri";
 const evidence = [];
 
 function check(name) {
@@ -29,6 +28,9 @@ function check(name) {
         const cell = page.locator("tbody tr").filter({hasText: "alpha"}).locator('[data-day="fri"]');
         await cell.getByRole("link", {name: "Edit known", exact: true}).click();
         await page.waitForURL("**/classic-known-failures?**");
+        const bucket = new URL(page.url()).searchParams.get("bucket");
+        assert.match(bucket, /^[a-f0-9]{64}$/);
+        const scope = "?bucket=" + bucket + "&day=fri";
         const details = page.getByRole("link", {name: "Details", exact: true});
         await details.first().waitFor();
         assert.equal(await details.count(), 3);

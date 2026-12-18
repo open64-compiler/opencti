@@ -59,7 +59,7 @@ Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guid
 
 The classic OpenCTI setup includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `python3 configure.py` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
 
-The native package needs no Classic web service. The [web cutover inventory](doc/audits/classic-web-cutover.md) tracks all eight priority readers and six retired endpoints. [Connect existing site pages to React](doc/guide/scheduling.md#connect-classic-pages-to-registered-react-views) to browse registered summaries, files and saved failures. Keep the [Terminal catalog](doc/guide/debugging-sessions.md#enable-the-existing-cti-dashboard) private.
+The native package needs no Classic web service. [Connect site pages to React](doc/guide/scheduling.md#connect-classic-pages-to-registered-react-views) to browse registered summaries, files and saved failures. [Move an entire report to React](doc/guide/scheduling.md#move-a-classic-report-to-react) to refresh a weekday, edit known failures and import annotations without CGI. The [cutover inventory](doc/audits/classic-web-cutover.md) identifies the remaining Classic consumers. Keep the [Terminal catalog](doc/guide/debugging-sessions.md#enable-the-existing-cti-dashboard) private.
 
 The [Classic shell audit closeout](doc/audits/classic-shell-audit.md#closeout-after-pr-97) lists retirement candidates and the hooks and launchers to verify in each deployment.
 

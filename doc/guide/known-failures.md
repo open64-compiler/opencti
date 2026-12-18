@@ -13,7 +13,7 @@ Follow [Classic schedule registration](scheduling.md#view-classic-failures-in-re
   > /absolute/path/private/local-failures.json
 ```
 
-Start the dashboard with its schedule and failure registrations and add `--enable-classic-annotations`. This option enables a local editor for the editable exports. Regular failure exports keep their Classic links.
+Start the dashboard with its schedule and failure registrations and add `--enable-classic-annotations`. This option enables a local editor for the editable exports. Regular failure exports keep their Classic links. To also refresh the report from registered logs and switch the old bookmarks, [move the report to React](scheduling.md#move-a-classic-report-to-react). **Back to failures** keeps the schedule and applied report filters.
 
 From **Classic failures**, use **Edit known** in a day cell to annotate that bucket. Enter comments for individual failures or choose **Same diagnostic** to extend them to the day's matching failures. **Diagnostic pattern** takes one commented example and searches that day's diagnostics across buckets. It accepts Python regular expressions. The literal `no core dump` also matches failures without recorded diagnostics and uses that literal as their comment. Use **Preview add** to review the affected tests before applying. The editor checks the summary log and failure type before adding an annotation and provides debugging links for verified failures.
 

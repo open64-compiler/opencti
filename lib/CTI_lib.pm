@@ -296,7 +296,7 @@ sub load_definitions
 #------------------------------------------------------------------------
 # Resolve only destinations exported by the native dashboard. Classic CGI runs
 # once per request; share one index and one live identity check across all rows.
-my ($native_links, $native_terminals);
+my ($native_links, $native_terminals, $navigation_unavailable);
 sub reader_key {
     my @parts = @_;
     utf8::encode($_) for grep { utf8::is_utf8($_) } @parts;
@@ -307,14 +307,10 @@ sub reader_href {
     my ($role, $path, $fallback, $test) = @_;
     if (!defined $native_links) {
         $native_links = {};
-        if (my $file = $ENV{OPENCTI_NAVIGATION_FILE}) {
-            if (open(my $in, '<:raw', $file)) {
-                local $/;
-                my $data = eval { decode_json(<$in>) };
-                close($in);
-                $native_links = $data->{links} if ref($data) eq 'HASH'
-                  && ($data->{schema} || '') eq 'opencti.classic-navigation/v1' && ref($data->{links}) eq 'HASH';
-            }
+        if (length $ENV{OPENCTI_NAVIGATION_FILE}) {
+            my $links = eval { read_dashboard_metadata('navigation') };
+            $navigation_unavailable = ref($links) ne 'HASH';
+            $native_links = $links unless $navigation_unavailable;
         }
     }
     my $key = reader_key($role, $path, defined($test) ? $test : '');
@@ -322,6 +318,44 @@ sub reader_href {
     return $fallback unless defined($url) && !ref($url) && $url =~ m{^https?://[^\s<>"'\\]+\z};
     $url =~ s/&/&amp;/g;
     return $url;
+}
+
+# Migrate old report bookmarks before executing the schedule or touching a
+# shared cache. Only the operator's private index can supply a destination.
+sub migrated_schedule {
+    my ($path) = @_;
+    return '' unless $path && length $ENV{OPENCTI_NAVIGATION_FILE};
+    my $target = reader_href('cutover', $path, '');
+    if ($navigation_unavailable) {
+        # Both report GETs and import POSTs can change the shared caches.
+        print "Status: 503 Service Unavailable\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\n\r\n";
+        print "Report routing is unavailable. No Classic changes were made.\n";
+        exit 0;
+    }
+    return $path if $target;
+    # Old forms may have saved a different spelling of the same schedule.
+    my $real = abs_path($path);
+    return $real && $real ne $path && reader_href('cutover', $real, '') ? $real : '';
+}
+
+sub native_report {
+    my ($q, $role, $path) = @_;
+    return unless $path;
+    $role = 'import' if $role eq 'report' && $q->param('import_known_failures');
+    $role = 'ascii' if $role eq 'report' && $q->param('only_known_failures') && $q->param('ascii');
+    my $url = reader_href($role, $path, '') or die "Incomplete native report registration";
+    $url =~ s/&amp;/&/g;
+    my @keys = $role eq 'matrix' ? qw(actions time_taken old_log show_setup show_version cellcolor)
+        : qw(filterin filterout bucketin bucketout bucketsort sortresby limit known_failures
+             only_known_failures old_log show_setup show_version show_rerun cellcolor suppress_no_fails full_known_failures);
+    for my $key (@keys) {
+        my $value = scalar $q->param($key);
+        next unless defined $value;
+        $value = $value ? 1 : 0 unless $key =~ /^(?:filterin|filterout|bucketin|bucketout|bucketsort|sortresby|limit)$/;
+        $url .= '&' . $key . '=' . CGI::escape($value);
+    }
+    print "Status: 303 See Other\r\nLocation: $url\r\nCache-Control: no-store\r\n\r\n";
+    return 1;
 }
 
 sub case_anchor {

@@ -1,0 +1,21 @@
+{
+  "bookmarks": [
+    "show-schedule",
+    "show-failures",
+    "update_cache",
+    "update_known_failures",
+    "update_all_known_failures"
+  ],
+  "five_handlers_absent_during_browser_test": true,
+  "cross_page_filters_and_terminal": true,
+  "editor_bulk_import_and_ascii": true,
+  "stale_forms_blocked": true,
+  "refresh_post_auth_scope_revision": true,
+  "weekday_age_guard_and_force": true,
+  "restart_and_operator_republication": true,
+  "edits_survive_refresh_and_restart": true,
+  "daily_cache_matches_report": true,
+  "private_refresh_disables_shared_writes": true,
+  "missing_linked_incomplete_and_storage_failure_preserve_snapshot": true,
+  "seed_cache_summary_and_other_weekdays_unchanged": true
+}
