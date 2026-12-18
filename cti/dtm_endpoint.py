@@ -1,6 +1,7 @@
 """Single-unit endpoint executed in the compiler container. Standard library only."""
 import hashlib
 import json
+import io
 import os
 from pathlib import Path
 import platform
@@ -14,39 +15,66 @@ import time
 ROOT = Path("/tmp/opencti")
 INPUT = ROOT / "input"
 CANCEL = Path("/tmp/dtm-cancel")
+CHANNEL = Path("/tmp/dtm-channel") if sys.argv[2:] == ["mailbox"] else None
+sequence = offset = 0
 
 
 def emit(kind, data=b"", **fields):
     header = dict(kind=kind, size=len(data), digest=hashlib.sha256(data).hexdigest(), **fields)
-    sys.stdout.buffer.write(json.dumps(header).encode() + b"\n" + data)
-    sys.stdout.buffer.flush()
+    global offset
+    frame = json.dumps(header).encode() + b"\n" + data
+    if CHANNEL:
+        temp = CHANNEL / "sending"
+        temp.write_bytes(frame)
+        temp.replace(CHANNEL / f"{sequence}.{offset}.out")
+        offset += 1
+    else:
+        sys.stdout.buffer.write(frame)
+        sys.stdout.buffer.flush()
 
 
 def receive():
-    header = json.loads(sys.stdin.buffer.readline(65536))
+    global sequence, offset
+    stream = sys.stdin.buffer
+    if CHANNEL:
+        # A subsequent request acknowledges all frames of the previous one.
+        signal.alarm(300)
+        request = CHANNEL / f"{sequence+1}.in"
+        while not request.exists():
+            time.sleep(.025)
+        signal.alarm(0)
+        for old in CHANNEL.glob(f"{sequence}.*"):
+            old.unlink()
+        sequence, offset = sequence + 1, 0
+        stream = io.BytesIO(request.read_bytes())
+    header = json.loads(stream.readline(65536))
     size = header["size"]
     if not 0 <= size <= 8 * 1024 * 1024:
         raise ValueError("Invalid transfer size")
-    data = sys.stdin.buffer.read(size)
+    data = stream.read(size)
     if len(data) != size or hashlib.sha256(data).hexdigest() != header["digest"]:
         raise ValueError("Corrupt input")
     return header, data
 
 
-def serve():
+def serve(phase=None, host=None, **identity):
     # The controller supplies its installed phase implementation as a fixed
     # interpreter argument. No job-supplied Python module is imported.
-    import importlib.util
-    path = Path("/tmp/phase_worker.py")
-    path.write_text(sys.argv[1])
-    spec = importlib.util.spec_from_file_location("phase_worker", path)
-    phase = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(phase)
+    if phase is None:
+        import importlib.util
+        path = Path("/tmp/phase_worker.py")
+        path.write_text(sys.argv[1])
+        spec = importlib.util.spec_from_file_location("phase_worker", path)
+        phase = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(phase)
     phase.IN, phase.OUT = ROOT / "recipe", ROOT / "return"
-    host = socket.gethostname()
-    if platform.machine() != "aarch64" or not all(shutil.which(tool) for tool in ("tar", "cmp", "diff", "bash")):
+    phase.INPUT, phase.WORK = INPUT, ROOT / "output/work"
+    host = host or socket.gethostname()
+    if platform.machine() not in {"aarch64", "x86_64", "riscv64"} or not all(shutil.which(tool) for tool in ("tar", "cmp", "diff", "bash")):
         raise ValueError("Missing native worker prerequisites")
-    emit("ready", host=host, pid=os.getpid(), arch=platform.machine())
+    if CHANNEL:
+        CHANNEL.mkdir(mode=0o700)
+    emit("ready", host=host, pid=os.getpid(), arch=platform.machine(), **identity)
     init, packet = receive()
     if init["kind"] != "unit" or init["host"] != host:
         raise ValueError("Wrong worker")
@@ -56,6 +84,19 @@ def serve():
     # Re-materialize the pinned input for every case. No mutable case
     # workspace is reused by the next case or by a subsequent assignment.
     original = phase.publish_progress
+    execute = phase.run_command
+
+    def native_command(step, stage, work, *args, **kwargs):
+        # Catch wrappers and late compiler options even on hosts with binfmt emulation.
+        if stage in ("run", "pgo-train") and step[0].startswith("./"):
+            with (work / step[0]).open("rb") as stream:
+                header = stream.read(20)
+            machine = {"x86_64": 62, "aarch64": 183, "riscv64": 243}[platform.machine()]
+            if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != machine:
+                raise ValueError("Refusing to execute a foreign binary")
+        return execute(step, stage, work, *args, **kwargs)
+
+    phase.run_command = native_command
 
     def progress(digest, events, name, state):
         original(digest, events, name, state)
@@ -69,6 +110,9 @@ def serve():
             raise ValueError("Wrong allocation")
         if message["kind"] == "end":
             emit("finished", binding=binding)
+            if CHANNEL:
+                # The controller removes this exact container after publication.
+                time.sleep(60)
             return
         recipe = json.loads(data)
         case = message["case"]

@@ -71,7 +71,7 @@ def enumeration(tests):
     return "".join(f"{test['id']}\n" for test in tests).encode()
 
 
-def stage_group(store, plan_id, group, work):
+def stage_group(store, plan_id, group, work, *, selected_units=None):
     """Export private per-unit stores, without giving workers the dashboard database."""
     if not work.is_absolute() or not re.fullmatch(r"[1-9][0-9]*", group):
         raise ValueError("Use a positive group and a new absolute dTM work directory")
@@ -95,7 +95,7 @@ def stage_group(store, plan_id, group, work):
     (work / "units").mkdir(mode=0o700)
     tasks = {}
     for unit, tests in units.items():
-        if not tests:
+        if not tests or (selected_units is not None and unit not in selected_units):
             continue
         task = str(len(tasks) + 1)
         directory = work / "units" / task
@@ -109,6 +109,8 @@ def stage_group(store, plan_id, group, work):
         binding = {"group": group, "task": task, "parent_plan_id": plan_id, **tasks[task]}
         state.commit(ASSIGNMENT, [row("annotation", [ASSIGNMENT], binding)])
         atomic_write(messages / f"enumfile.{task}", enumeration(tests), mode=0o600)
+    if selected_units is not None and {t["unit"] for t in tasks.values()} != selected_units:
+        raise ValueError("Retry selection differs from the original group")
     manifest = {"schema": GROUP, "group": group, "parent_plan_id": plan_id, "tasks": tasks}
     atomic_write(work / "TMUnits", unit_list(tasks), mode=0o600)
     # Publish last. An interrupted stage cannot become a dispatchable group.

@@ -112,6 +112,8 @@ def observation(root, recipe, recipe_digest, stopped_reason, *, capture_limit=BI
 class NativeHarness:
     def __init__(self, store, plan):
         require_runnable(plan)
+        if "linux_toolchain" in plan and not getattr(self, "managed_transfer", False):
+            raise ValueError("Use a trusted managed dTM pool for direct Linux plans")
         self.store = store
         self.plan = plan
         self.dsl = plan["schema"] == native_dsl.PLAN
@@ -227,13 +229,19 @@ class NativeHarness:
                                             "failure_returncode": step["returncode"],
                                             **({"elapsed_ms": observation["elapsed_ms"]} if "elapsed_ms" in observation else {})})
             batch.add("event", [*key, f"phase.{name}"], {"sequence": index, **observation})
+        if "linux_toolchain" in self.plan:
+            # Direct workers have no immutable Docker image for a portable session.
+            details.pop("native_replay", None)
+            details["linux_toolchain"] = self.plan["linux_toolchain"]
         batch.records.append(update(attempt, {**details, "status": state, "category": state, "raw_tag": report["tag"],
                                                "preservation": "inspection_only", "native_result": report,
                                                "harness": harness,
                                                "expected_rejection": any(p["disposition"] == "expected_rejection"
                                                                          for p in report["phases"])}))
         batch.artifact(key, files, missing=() if acknowledge else ("verified-worker-return",),
-                       requirements=({"name": "Pinned native Docker image", "image_id": self.worker.image},))
+                       requirements=({"name": "Direct Linux toolchain " + self.worker.toolchain}
+                                     if "linux_toolchain" in self.plan else
+                                     {"name": "Pinned native Docker image", "image_id": self.worker.image},))
         batch.add("pin", ["native-retention:" + identifier], {"sha256": plan_id, "roles": roles}, roles.values())
         batch.add("collection", key, {"state": "acknowledged" if acknowledge else "incomplete", "manifest_version": 1})
         self.store.commit("native-collect:" + identifier, batch.records, batch.objects)

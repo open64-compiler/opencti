@@ -1,0 +1,190 @@
+{
+  "scope": "One local ARM64 Docker engine. SSH used loopback. Separate physical engines await operator qualification.",
+  "scheduler": "sha256:7e830de73835d237c2ede53a983ca36a4dac48483de17f35b552366ffa568d46",
+  "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+  "scale": {
+    "engine_cores": 18,
+    "limit": 14,
+    "browser_workers": 6,
+    "overlap_ms": 7459,
+    "reduced_while_busy": true,
+    "cases_passed": 6
+  },
+  "loopback": {
+    "machines": {
+      "a": "5c48c75edf198bd7872af5f79a8347612e569cdf457f09c3d6139a410665bca7",
+      "b": "8090c225b18ceed7690edc4a08d0cd42845e6ce893923d7e152789604292cffe"
+    },
+    "runtime": "checkout",
+    "browser_checked": true,
+    "distinct_engines": 1,
+    "resumable": true,
+    "loopback_ssh": true,
+    "load_counters": [
+      "idle",
+      "memory_mib",
+      "disk_mib",
+      "swap_used",
+      "cpus",
+      "cores"
+    ],
+    "policies": {
+      "actor_isolation": true,
+      "priority_ceiling": true,
+      "fallback_restricted": true
+    },
+    "isolation": {
+      "pids": [
+        18526,
+        18718
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "cancellation": {
+      "running": "632637281f7c22527d37590fcc8b3fd5b4e28e50ea8d2ca50e5e60a491abcf33",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    },
+    "cases": [
+      {
+        "host": "a",
+        "started_ns": 1797626737922073336,
+        "ended_ns": 1797626744965471631,
+        "attempt": "7321c27b77f79394940cde9061c345d2a0f2d5e396cf87e3a6baee321452d459",
+        "evidence": {
+          "sha256": "b6a44c133ed75162de2284239939c1d5768a55a1c49179261501341bab1e23af",
+          "size": 102400
+        },
+        "unit": "Regression/First",
+        "verdict": "SuccessExec"
+      },
+      {
+        "host": "b",
+        "started_ns": 1797626737303494127,
+        "ended_ns": 1797626739342440295,
+        "attempt": "578030ee266936030dd95f1c4e3acd56e631c0e198e78c6b628a68a7df55a6a4",
+        "evidence": {
+          "sha256": "65ab73966569320ecba529edc9da21589655b52d2e3babb67b769c1733254f32",
+          "size": 102400
+        },
+        "unit": "Regression/Second",
+        "verdict": "DiffPgmOut"
+      }
+    ],
+    "overlap_ms": 1420,
+    "interrupted_transfer_recovered": 1,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    },
+    "lost_worker": {
+      "unit": "Regression/First",
+      "attempt": 2,
+      "retried_cases": 1,
+      "sibling_preserved": true,
+      "duplicate_retry_rejected": true
+    },
+    "queue_restart": "reconciled without execution"
+  },
+  "package": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "details": [
+      {
+        "packet": "lno-inputs.tar",
+        "plan": "80e765f54c0eb6695c1c64b38d43aaa7bf06e8f41b29a660a25d86461d81a708",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "4427be14e0e093fecd3cbaea35da2b5479390e2a45b56daa0bbd4e70d1cc9009",
+            "cases": 2,
+            "transfer": "a1c03e165c9fb8bda3c81fd6da0f843a8ea273d895a7a522d10c24be456e416b"
+          }
+        ]
+      },
+      {
+        "packet": "regression-fe-c-compile-gcc-inputs.tar",
+        "plan": "0914d749e1eb1abbcddb4c5fbb40ddaf87881365d01620871f302a04b6333d28",
+        "assignments": [
+          {
+            "machine": "b",
+            "container": "38b59d27b279a55e32ff3ceac329392f002d4e17723608a1f27ef84a2c405f7d",
+            "cases": 2,
+            "transfer": "28fe34c14b37245a92dca469ad372fad0560ab2f15b9b69fbd992a6f9011540b"
+          }
+        ]
+      },
+      {
+        "packet": "regression-lno-case1-gcc-inputs.tar",
+        "plan": "e055c510812869d84f0a9244fa9d3d611c60e88d07be4e64b9fd8ea1b5691b5d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "3630b5be084c55abdee4061638e06955048dddef97d46fd8fccd85d7f6f88d0d",
+            "cases": 1,
+            "transfer": "b2b831a51bf14e5ff3a126716695c9769370a1f9653de521ecf7459d15331e25"
+          }
+        ]
+      },
+      {
+        "packet": "regression-sync-remaining-gcc-inputs.tar",
+        "plan": "3240ec31d21827d5b7dd6526b97b84c56c7ea9410ac55c329f12add609b8b3c2",
+        "assignments": [
+          {
+            "machine": "b",
+            "container": "01357aeb28c8e0476299131e2a4d00fecd604b33d9a2f61de8883b9dd82697c0",
+            "cases": 71,
+            "transfer": "081b9e1d99cdf6e246cc8ddc73a5d8dd3dce6f7cee281038968f580be2f8dfaa"
+          }
+        ]
+      },
+      {
+        "packet": "regression-wopt-compile-gcc-inputs.tar",
+        "plan": "1d25e54a18b8b6dd2fd306010228f036e29f727b48a2124850740e97e226473d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "8e350788e5a44c028ede29e2f251690ec2c398dace992f78b6e852d1c8802a12",
+            "cases": 1,
+            "transfer": "bbe84a5613943568cb891e7254e96cb3b2f0eb2ab8a412c1066ceaf2803785c1"
+          }
+        ]
+      },
+      {
+        "packet": "sync-add-fetch-inputs.tar",
+        "plan": "02128e565759d407aaf62ead4cbc723fec6413d4c8497212309e1466e65c7c8d",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "8ce0fcb326040b620b0db52eb2d771d18f4d1d6b1fb0042546c26994e5b9975a",
+            "cases": 5,
+            "transfer": "fc9dea4294bfdb5946456eee69d02446f0ceb856f67480a004144804b9be5bd9"
+          }
+        ]
+      },
+      {
+        "packet": "sync-fetch-add-inputs.tar",
+        "plan": "1e2dfd81ef545139a768b171b06a594121f25e0446a621180db3e83161786113",
+        "assignments": [
+          {
+            "machine": "a",
+            "container": "69835df311ea6439fe5c57fd2b054ba910fa11d96aeaa62207712fb23a4b008a",
+            "cases": 5,
+            "transfer": "55b505ff1cc5d2c6f96d3e28474fb6caa4b4a2ed35b2f2c36a203ff2a5371785"
+          }
+        ]
+      }
+    ]
+  }
+}

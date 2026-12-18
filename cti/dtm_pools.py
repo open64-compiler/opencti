@@ -21,31 +21,57 @@ def name(value):
     return value
 
 
-def bootstrap(xml):
-    """Import only explicit local Docker profiles. Ignore all site command and transport fields."""
+MAX_SLOTS = 1024
+
+
+def worker_limit(cores, percent):
+    # Each slot runs one unit. Preserve a usable single-core machine.
+    return min(MAX_SLOTS, max(1, cores * percent // 100))
+
+
+def worker_limits(state, samples, percent):
+    """Reserve each grant once, even when several profiles use one engine."""
+    now = time.time()
+    limits = {}
+    for host in state["machines"]:
+        sample = samples.get(host)
+        if not sample or sample["at"] + 30 <= now:
+            limits[host] = 0
+            continue
+        cores = min(sample["cores"], sample.get("host_cores", sample["cores"]))
+        reserved = sum(g["slots"] for h, g in state["grants"].items()
+                       if h != host and (not g["expires"] or g["expires"] > now)
+                       and samples.get(h, {}).get("engine") == sample["engine"])
+        limits[host] = max(0, worker_limit(cores, percent) - reserved)
+    return limits
+
+
+def bootstrap(xml, arch="aarch64"):
+    """Import explicit Docker profiles. Ignore all site command and transport fields."""
     try:
         tree = ElementTree.fromstring(xml)
     except ElementTree.ParseError as exc:
         raise ValueError("Invalid managed site XML") from exc
     check(tree.tag == "dTM", "Expected a dTM site inventory")
-    profiles, pools = {}, {}
+    profiles, pools, architectures = {}, {}, {}
+    allowed = {arch} if isinstance(arch, str) else set(arch)
     for machine in tree.findall("machine"):
         host = name(machine.findtext("host"))
         cpus = int(machine.findtext("cpus", "0"))
-        check(host not in profiles and 1 <= cpus <= 64 and machine.findtext("os") == "Linux"
-              and machine.findtext("arch") == "aarch64" and "native" in [item.text for item in machine.findall("service")],
-              "Require unique Linux aarch64 workers with native service and 1–64 CPUs")
+        check(host not in profiles and 1 <= cpus <= 1024 and machine.findtext("os") == "Linux"
+              and machine.findtext("arch") in allowed and "native" in [item.text for item in machine.findall("service")],
+              f"Require unique Linux {arch} workers with native service and 1–1024 CPUs")
         profiles[host] = cpus
+        architectures[host] = machine.findtext("arch")
     for pool in tree.findall("pool"):
         key = name(pool.findtext("name"))
         hosts = [name(item.text) for item in pool.findall("host")]
         check(key not in pools and len(hosts) == len(set(hosts)) and set(hosts) <= profiles.keys(),
               "Invalid pool or membership")
         pools[key] = hosts
-    check(sum(profiles.values()) <= 64, "Local managed workers support up to 64 total slots")
     protected = sorted({"Default", *(user.findtext("mpool", "Default") for user in tree.findall("user"))})
     check(profiles and set(protected) <= pools.keys(), "Declare all default pools")
-    return {"site": sha256(xml).hexdigest(), "revision": 0, "profiles": profiles, "pools": pools,
+    return {"site": sha256(xml).hexdigest(), "revision": 0, "profiles": profiles, "architectures": architectures, "pools": pools,
             "protected": protected, "machines": {host: "disabled" for host in profiles},
             "grants": {}, "audit": {}}
 
@@ -54,14 +80,57 @@ def save(path, value):
     atomic_write(path, canonical(value), mode=0o600)
 
 
+def credentials(config):
+    extra = config.get("clients", [])
+    check(isinstance(extra, list), "Invalid client list")
+    users = {}
+    for role, account in [("admin", config.get("admin")), ("client", config.get("client")),
+                          *(("client", a) for a in extra)]:
+        check(isinstance(account, dict) and set(account) == {"actor", "token"}, "Invalid account")
+        actor, token = name(account["actor"]), account["token"]
+        check(isinstance(token, str) and re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", token)
+              and actor not in users and token not in [u[1] for u in users.values()],
+              "Use distinct actors and credentials")
+        users[actor] = (role, token)
+    return users
+
+
+def policy(data, pools):
+    check(set(data) == {"priority", "max_priority", "slots", "pools", "default_pool"}, "Incomplete user policy")
+    check(all(type(data[k]) is int for k in ("priority", "max_priority", "slots"))
+          and 0 <= data["priority"] <= data["max_priority"] <= 9999 and 1 <= data["slots"] <= MAX_SLOTS,
+          "Invalid user priority, ceiling or slot limit")
+    allowed = data["pools"]
+    check(isinstance(allowed, list) and all(name(p) in pools for p in allowed)
+          and len(set(allowed)) == len(allowed) and data["default_pool"] in pools
+          and (not allowed or data["default_pool"] in allowed), "Invalid permitted or default pool")
+    return data
+
+
 class Inventory:
-    def __init__(self, root, command, fleet=None):
+    def __init__(self, root, command, fleet=None, actors=(), arch="aarch64", capacity_percent=80):
+        check(type(capacity_percent) is int and 1 <= capacity_percent <= 100, "Invalid capacity_percent")
+        self.percent = capacity_percent
+        self.arch = arch
         self.fleet = fleet
         self.command = command
         self.path = root / "inventory.json"
-        initial = bootstrap((root / "site.xml").read_bytes())
+        xml = (root / "site.xml").read_bytes()
+        initial = bootstrap(xml, arch)
         self.state = json.loads(self.path.read_bytes()) if self.path.exists() else initial
         check(self.state["site"] == initial["site"], "Site XML changed. Reconcile the inventory before restart.", 409)
+        self.state["architectures"] = initial["architectures"]
+        self.actors = set(actors)
+        users = {user.findtext("name"): user for user in ElementTree.fromstring(xml).findall("user")}
+        policies = self.state.setdefault("policies", {})
+        for actor in actors:
+            user = users.get(actor)
+            priority = int(user.findtext("priority", "2")) if user is not None else 2
+            default = user.findtext("mpool", "Default") if user is not None else "Default"
+            policy(policies.setdefault(actor, {"priority": priority, "max_priority": priority, "slots": MAX_SLOTS,
+                                               "pools": [], "default_pool": default}), self.state["pools"])
+        if fleet:
+            fleet.hosts.probe(self.state)
         self.applied = -1
         self.healthy_until = self.sample = 0
         self.apply()
@@ -69,15 +138,27 @@ class Inventory:
     def apply(self):
         state = self.state
         if self.fleet:
-            self.fleet.reconcile(state)
+            self.limits = worker_limits(state, self.fleet.hosts.samples, self.percent)
+            self.fleet.reconcile(state, self.limits)
+        else:
+            self.limits = {h: worker_limit(n, self.percent) for h, n in state["profiles"].items()}
         fields = []
         for host, mode in state["machines"].items():
             pools = ",".join(key for key, members in state["pools"].items() if host in members)
             grant = state["grants"].get(host, {})
-            slots = grant.get("slots", 0) if mode == "enabled" else 0
-            if self.fleet and host in self.fleet.faults:
-                slots = 0
-            fields.append(f"{host}:{state['profiles'][host]}:{slots}:{grant.get('expires', 0)}:{pools}:{grant.get('generation', 0)}")
+            slots = min(grant.get("slots", 0), self.limits[host]) if mode == "enabled" else 0
+            cores = state["profiles"][host]
+            sample = ""
+            if self.fleet:
+                hosts = self.fleet.hosts
+                if host in self.fleet.faults or hosts.blocked(host):
+                    slots = 0
+                metrics = hosts.samples.get(host, {})
+                cores = metrics.get("cores", 1)
+                sample = f":{metrics.get('idle', 0)}:{metrics.get('at', 0) + 30}:{state['architectures'][host]}"
+            fields.append(f"{host}:{cores}:{slots}:{grant.get('expires', 0)}:{pools}:{grant.get('generation', 0)}{sample}")
+        for actor in sorted(self.actors):
+            check(self.command("LIMIT", actor, state["policies"][actor]["slots"]) == "OK", "User limit rejected")
         rev = state["revision"]
         check(self.command("APPLY", rev, ",".join(state["pools"]), *fields) == f"APPLIED%{rev}",
               "Java did not acknowledge the inventory", 503)
@@ -109,7 +190,11 @@ class Inventory:
             check(field in data, "Missing " + field)
             return data.pop(field)
 
-        if route == "pools":
+        if parts[0] == "policies" and len(parts) == 2:
+            check(target in self.actors, "Unknown pool actor")
+            updated["policies"][target] = policy(data.copy(), pools)
+            data.clear()
+        elif route == "pools":
             target = name(take("pool"))
             check(target not in pools, "Pool already exists", 409)
             pools[target] = []
@@ -117,6 +202,8 @@ class Inventory:
             if parts[2:] == ["delete"]:
                 check(not pools[target] and target not in updated["protected"] and target not in referenced,
                       "Pool is nonempty or referenced", 409)
+                check(not any(target == p["default_pool"] or target in p["pools"]
+                              for p in updated["policies"].values()), "Pool referenced by user policy", 409)
                 del pools[target]
             else:
                 host = name(take("machine"))
@@ -154,8 +241,15 @@ class Inventory:
             if parts[2:] == ["revoke"]:
                 del grants[host]
             else:
-                slots, expires = take("slots"), take("expires")
-                check(type(slots) is int and 1 <= slots <= updated["profiles"][host], "Invalid slot count")
+                check(self.limits[host] and (not self.fleet or self.fleet.hosts.blocked(host) != "stale health"),
+                      "No worker slots available. Check the core sample and other grants", 409)
+                slots = data.pop("slots", self.limits[host]) if route == "capacity-grants" else take("slots")
+                expires = take("expires")
+                check(type(slots) is int and 1 <= slots <= self.limits[host],
+                      f"Choose 1 to {self.limits[host]} worker slots ({self.percent}% core policy)")
+                total = sum(g["slots"] for h, g in grants.items()
+                            if h != host and (not g["expires"] or g["expires"] > now))
+                check(total + slots <= MAX_SLOTS, f"At most {MAX_SLOTS} slots across active grants")
                 check(type(expires) is int and (expires == 0 or now < expires <= 253402300799),
                       "Use a future Unix timestamp or zero for permanent capacity")
                 grants[host] = {"slots": slots, "expires": expires, "generation": state["revision"] + 1}
@@ -179,19 +273,25 @@ class Inventory:
         for host, mode in state["machines"].items():
             grant = state["grants"].get(host, {})
             active = busy.count(host)
-            slots = grant.get("slots", 0)
+            slots = min(grant.get("slots", 0), self.limits[host])
             reason = (mode if mode != "enabled" else "stale health" if self.healthy_until <= now
                       else "no grant" if not grant else "expired" if 0 < grant["expires"] <= now
-                      else "busy" if active >= slots else "ready")
+                      else "no core capacity" if not slots else "busy" if active >= slots else "ready")
             if not any(host in members for members in state["pools"].values()):
                 reason = "no membership"
+            if self.fleet and reason in ("ready", "busy"):
+                reason = self.fleet.hosts.blocked(host) or reason
             if self.fleet and host in self.fleet.faults:
                 reason = "worker unavailable"
-            machines[host] = {"mode": mode, "status": reason, "active": active,
+            machines[host] = {"arch": state["architectures"][host], "mode": mode, "status": reason, "active": active,
                               "available": slots - active if reason == "ready" else 0}
             if self.fleet:
+                machines[host]["load"] = self.fleet.hosts.samples.get(host)
+                machines[host]["processes"] = [e.pid for e in self.fleet.active.values()
+                                               if e.machine == host and hasattr(e, "host")]
                 machines[host]["containers"] = [e.id for e in self.fleet.idle[host]] + [
-                    e.id for e in self.fleet.active.values() if e.machine == host]
+                    e.id for e in self.fleet.active.values() if e.machine == host and not hasattr(e, "host")]
         return {**{key: state[key] for key in ("revision", "profiles", "pools", "grants")},
+                "capacity_percent": self.percent, "worker_limits": self.limits,
                 "machines": machines, "applied": self.applied, "sample": self.sample,
                 "recent": sorted(state["audit"].values(), key=lambda r: -r["revision"])[:10]}

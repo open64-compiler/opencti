@@ -131,7 +131,7 @@ public class TaskGroup
       // primary pool list is in pools[0]
       thePrimaryPool = new Vector();
       checkPools(pools[0], thePrimaryPool, null);
-      if (initial && thePrimaryPool.isEmpty()) {
+      if (initial && !ManagedPool.enabled && thePrimaryPool.isEmpty()) {
          throw new Exception("Primary pool is empty in " + theDTM_POOL);
       }
 
@@ -150,6 +150,8 @@ public class TaskGroup
          theSecondaryPool = null;
          theThreshold = null;
       }
+      if (initial && ManagedPool.enabled && thePrimaryPool.isEmpty() && theSecondaryPool == null)
+         throw new Exception("No compatible worker in " + theDTM_POOL);
 
    }
 
@@ -357,6 +359,7 @@ public class TaskGroup
    }
 
    private TaskAssignment assign(boolean secondary) {
+      if (ManagedPool.enabled && !ManagedPool.canRun(user())) return null;
       Vector candMachines = thePrimaryPool;
       if (secondary) {
          if (theSecondaryPool == null)

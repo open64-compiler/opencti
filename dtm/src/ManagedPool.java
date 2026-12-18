@@ -16,14 +16,32 @@ public final class ManagedPool {
    private static final Map<String,CompletableFuture<Integer>> running = new ConcurrentHashMap<>();
    private static final Queue<String> events = new ConcurrentLinkedQueue<>();
    private static long applied = -1;
+   private static final Map<String,Integer> limits = new HashMap<>();
+   private static final Map<String,Integer> used = new HashMap<>();
+
+   // Reservations and admission run under Pool.class in TaskGroup.assign.
+   static boolean canRun(User user) {
+      return used.getOrDefault(user.name(), 0) < limits.getOrDefault(user.name(), 1024);
+   }
+
+   static void reserve(User user) {
+      used.merge(user.name(), 1, Integer::sum);
+   }
+
+   static void release(User user) {
+      synchronized (Pool.class) {
+         used.compute(user.name(), (key, n) -> n == 1 ? null : n - 1);
+      }
+   }
 
    private static class Grant {
-      final String host;
-      final int cpus, slots;
-      final long until, generation;
+      final String host, arch;
+      final int cpus, slots, idle;
+      final long until, generation, freshUntil;
       final Set<String> membership;
       Grant(String spec, Set<String> names) {
          String[] f = spec.split(":", -1);
+         PoolAdmin.require(f.length == 6 || f.length == 8 || f.length == 9, "Invalid machine sample");
          host = PoolAdmin.name(f[0]);
          cpus = Integer.parseInt(f[1]);
          slots = Integer.parseInt(f[2]);
@@ -31,17 +49,23 @@ public final class ManagedPool {
          generation = Long.parseLong(f[5]);
          membership = new HashSet<>(Arrays.asList(f[4].split(",")));
          membership.remove("");
+         arch = f.length == 9 ? f[8] : "aarch64";
+         PoolAdmin.require(arch.equals("aarch64") || arch.equals("x86_64") || arch.equals("riscv64"), "Invalid architecture");
+         idle = f.length >= 8 ? Integer.parseInt(f[6]) : 100;
+         freshUntil = f.length >= 8 ? Long.parseLong(f[7]) : Long.MAX_VALUE;
+         PoolAdmin.require(idle >= 0 && idle <= 100 && freshUntil >= 0, "Invalid machine sample");
          TestMachine old = TestMachine.get(host);
-         PoolAdmin.require(cpus > 0 && slots >= 0 && slots <= cpus && names.containsAll(membership)
-            && (old == null || old.numberCpus() == cpus), "Invalid worker profile");
+         PoolAdmin.require(old == null || arch.equals(old.arch()), "Worker architecture changed");
+         PoolAdmin.require(cpus > 0 && slots >= 0 && slots <= cpus && names.containsAll(membership), "Invalid worker profile");
       }
    }
 
    // Called while holding Pool.class, through TaskGroup.taskAssignment.
-   static boolean admits(TestMachine machine, int busy) {
+   static boolean admits(TestMachine machine, int busy, int threshold) {
       Grant grant = grants.get(machine.name());
       long now = System.currentTimeMillis()/1000;
       return grant != null && busy < grant.slots && now < healthUntil
+         && now < grant.freshUntil && grant.idle >= threshold
          && (grant.until == 0 || now < grant.until);
    }
 
@@ -80,16 +104,23 @@ public final class ManagedPool {
          for (Grant grant : next.values()) {
             TestMachine machine = TestMachine.get(grant.host);
             if (machine == null)
-               machine = new TestMachine(grant.host, "Linux", "aarch64", "", 0, grant.cpus,
+               machine = new TestMachine(grant.host, "Linux", grant.arch, "", 0, grant.cpus,
                                          "/tmp", new Vector<String>(Arrays.asList("native")));
             for (String name : grant.membership) pools.get(name).addMachine(machine);
-            machine.idlePercentage(100);
+            machine.idlePercentage(grant.idle);
          }
          grants.clear();
          grants.putAll(next);
          Pool.revision++;
          applied = revision;
          return "APPLIED%" + applied;
+      }
+   }
+
+   static int cores(String host, int initial) {
+      synchronized (Pool.class) {
+         Grant grant = grants.get(host);
+         return grant == null ? initial : grant.cpus;
       }
    }
 
@@ -112,6 +143,12 @@ public final class ManagedPool {
 
    private static String command(String[] f) throws Exception {
       switch (f[0]) {
+      case "VERSION": return "MANAGED%2";
+      case "LIMIT":
+         int limit = Integer.parseInt(f[2]);
+         PoolAdmin.require(limit >= 1 && limit <= 1024, "Invalid user limit");
+         synchronized (Pool.class) { limits.put(PoolAdmin.name(f[1]), limit); }
+         return "OK";
       case "APPLY": return apply(f);
       case "HEALTH":
          synchronized (Pool.class) { healthUntil = Long.parseLong(f[1]); }
@@ -122,8 +159,10 @@ public final class ManagedPool {
          return "EVENTS%" + batch;
       case "OPENGRP":
          PoolAdmin.require(f.length == 14 && !jobs.containsKey(f[12]), "Invalid group");
+         int priority = Integer.parseInt(f[2]);
+         PoolAdmin.require(priority >= 0 && priority <= 9999, "Invalid priority");
          User user = User.get(f[1]);
-         if (user == null) user = new User(f[1], 2, Pool.get("Default"));
+         if (user == null) user = new User(f[1], priority, Pool.get("Default"));
          Connection stream = new Connection(Writer.nullWriter());
          TaskGroup group = new TaskGroup(stream, new Vector<String>(Arrays.asList(f).subList(1,14)), user);
          jobs.put(f[12], group);

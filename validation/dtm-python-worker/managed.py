@@ -1,4 +1,4 @@
-"""Disposable two-unit Linux ARM64 Docker and Java managed-pool acceptance."""
+"""Disposable managed Linux Docker and Java managed-pool acceptance."""
 from http.client import HTTPConnection
 import hashlib
 import json
@@ -15,6 +15,7 @@ ROOT = Path(os.getenv("DTM_TEST_RUNTIME", Path(__file__).resolve().parents[2])).
 sys.path.insert(0, str(ROOT))
 from cti.catalog import Catalog
 from cti.dtm_pools import save
+from cti.dtm_hosts import ARCH, Engine
 from cti.serve import make_server
 from cti.snapshots import Entry, pack
 from cti.store import Store
@@ -22,45 +23,64 @@ from cti.store import Store
 UNITS = ["Regression/First", "Regression/Second"]
 
 
-def packet():
+def packet(platform="linux/arm64", physical=False, units=UNITS):
     entries = {}
     manifest = {"schema": "opencti.regression-suite/v2",
-                "worker": {"platform": "linux/arm64", "compiler": "/usr/bin/gcc"},
-                "cases": {unit + "/check.c": {"allow_overrides": False} for unit in UNITS}}
+                "worker": {"platform": platform, "compiler": "/usr/bin/gcc"},
+                "cases": {unit + "/check.c": {"allow_overrides": False} for unit in units}}
     entries["regression-suite.json"] = Entry(0o644, json.dumps(manifest).encode())
-    entries["run.opt"] = Entry(0o644, b'export SELECTIONS="Regression/First Regression/Second"\n'
+    entries["run.opt"] = Entry(0o644, ('export SELECTIONS="' + " ".join(units) + '"\n').encode() +
                                b'export TESTS=check.c\nexport DATA_MODE=\nexport DATA_MODE_CHECK=false\n'
                                b'export MASTER_FILE_PATH="../Masters"\n')
-    for i, unit in enumerate(UNITS):
+    for i, unit in enumerate(units):
         base = "groups/" + unit
         entries[base + "/tmconfig"] = Entry(0o644, b"UNIT_DRIVER=regression.pl\n"
                                            b"RUN_TESTS_CHECK_EXIT=true\nRUN_TESTS_PAD_OUTPUT=false\n")
         delay = b"sleep(2);" if i else b"sleep(7);"
+        if len(units) > 2:
+            delay = b"sleep(8);"
+        if physical:
+            delay = b"sleep(10);" if i else b"sleep(25);"
         entries[base + "/Src/check.c"] = Entry(0o644, b"#include <stdio.h>\n#include <unistd.h>\n"
                                                  b"int main(void) {" + delay + b'puts("ok");return 0;}\n')
-        entries[base + "/Masters/check.out"] = Entry(0o644, b"wrong\n" if i else b"ok\n")
+        entries[base + "/Masters/check.out"] = Entry(0o644, b"wrong\n" if i and len(units) == 2 else b"ok\n")
     return pack(entries)
 
 
-def check(root, scheduler, worker):
+def check(root, scheduler, worker, *, loopback=None, deployment=None):
+    platform = (deployment or {}).get("platform", "linux/arm64")
+    targets = deployment["ssh_hosts"] if deployment else ({"a": loopback} if loopback else {})
+    engines = {host: Engine(worker, targets.get(host), platform=platform) for host in ("a", "b")}
     store = Store.create(root / "submitter")
     spool = root / "pool"
     spool.mkdir(mode=0o700)
     admin, client = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    extra = secrets.token_urlsafe(32)
+    resumable = bool(os.getenv("DTM_TEST_RESUMABLE") or deployment or loopback)
+    faults = not deployment and bool(os.getenv("DTM_TEST_FAULTS"))
+    if faults:
+        assert resumable
+        from transport import interrupt_first_archive
+        interrupt_first_archive(root)
     save(spool / "config.json", {"scheduler_image": scheduler, "worker_image": worker,
+         "platform": platform, "ssh_hosts": targets, "local_hosts": sorted({"a", "b"} - targets.keys()),
+         "clients": [{"actor": "second", "token": extra}], "resumable": resumable,
          "admin": {"actor": "operator", "token": admin}, "client": {"actor": "tester", "token": client}})
-    hosts = "".join(f"<machine><host>{host}</host><os>Linux</os><arch>aarch64</arch>"
+    scale = bool(os.getenv("DTM_TEST_SCALE")) and not deployment
+    if scale:
+        assert os.getenv("DTM_TEST_BROWSER")
+    hosts = "".join(f"<machine><host>{host}</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
                     "<cpus>1</cpus><service>native</service></machine>" for host in ("a", "b"))
     (spool / "site.xml").write_text(f"<dTM>{hosts}<pool><name>Default</name><host>a</host><host>b</host></pool></dTM>")
     archive = root / "input.tar"
-    archive.write_bytes(packet())
+    archive.write_bytes(packet(platform, bool(deployment)))
     config = root / "local.json"
     save(config, {})
     tm = [sys.executable, "-B", ROOT / "bin/TM.py", "--state-dir", store.root, "--config", config]
     plan = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--image", worker]))["plan_id"]
 
     def request(route="pools", body=None, token=admin, status=200):
-        connection = HTTPConnection("127.0.0.1", port, timeout=20)
+        connection = HTTPConnection("127.0.0.1", port, timeout=90 if deployment else 30)
         connection.request("GET" if body is None else "POST", "/v1/dtm/" + route,
                            None if body is None else json.dumps(body),
                            {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
@@ -77,13 +97,13 @@ def check(root, scheduler, worker):
         return fields
 
     def wait_for(route, predicate):
-        deadline = time.monotonic() + (650 if route.startswith("jobs/reference-") else 60)
+        deadline = time.monotonic() + (650 if route.startswith("jobs/reference-") else 180 if deployment else 60)
         while time.monotonic() < deadline:
             if route.startswith("jobs/") and not any(j["run_key"] == route[5:] for j in request()["jobs"]):
                 time.sleep(.15)
                 continue
             job = request(route)
-            if route.startswith("jobs/") and job["state"] in ("failed", "incomplete", "unknown"):
+            if route.startswith("jobs/") and route != "jobs/loss" and job["state"] in ("failed", "incomplete", "unknown"):
                 raise AssertionError(job)
             if predicate(job):
                 return job
@@ -98,6 +118,12 @@ def check(root, scheduler, worker):
                 if iteration:
                     assert request()["revision"] == revision and request()["scheduler"] != generation
                     assert request("jobs/test") == final
+                    assert request("policies", token=extra)["second"]["slots"] == 1
+                    if faults:
+                        assert request("jobs/retry")["totals"] == [1, 1, 0]
+                        pending = request("jobs/unstarted")
+                        assert pending["state"] == "incomplete" and all(t["retryable"] for t in pending["tasks"].values())
+                        report["queue_restart"] = "reconciled without execution"
                     break
                 request(token="wrong", status=401)
                 request("pools", {}, client, 403)
@@ -110,37 +136,93 @@ def check(root, scheduler, worker):
                     change("machines/" + host + "/enable")
                     grant = change("capacity-grants", machine=host, slots=1, expires=0)
                     request("capacity-grants", dict(grant, operation="duplicate", revision=request()["revision"]), status=409)
+                change("policies/second", priority=5, max_priority=12, slots=1, pools=["Build"], default_pool="Build")
+                assert set(request("policies", token=extra)) == {"second"}
+                assert request("policies", token=extra)["second"]["priority"] == 5
+                request("jobs", {"plan": plan, "run_key": "blocked", "pool": "Build/Default"}, extra, 403)
+                request("jobs", {"plan": plan, "run_key": "blocked", "priority": 9000}, extra, 403)
                 machines = request()["machines"]
+                for machine, m in machines.items():
+                    assert m["load"]["transport"] == ("ssh" if machine in targets else "local")
+                    assert m["load"]["memory_mib"] > 0
+                    assert m["load"]["disk_mib"] > 0 and 0 <= m["load"]["idle"] <= 100
                 ready = {host: machine["containers"][0] for host, machine in machines.items()}
                 assert len(set(ready.values())) == 2
+                load = machines["a"]["load"]
+                budget = max(1, min(load["cores"], load.get("host_cores", load["cores"])) * 80 // 100)
+                if scale:
+                    assert budget >= 6, "Six-worker check requires at least eight visible cores"
                 if os.getenv("DTM_TEST_BROWSER"):
                     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), str(port), *ready.values()],
-                                   input=admin, text=True, check=True, timeout=60)
+                                   input=admin, text=True, check=True, timeout=60,
+                                   env={**os.environ, "DTM_TEST_BUDGET": str(budget)})
                 report = {"scheduler": scheduler, "worker": worker, "machines": ready,
                           "runtime": "package" if os.getenv("DTM_TEST_RUNTIME") else "checkout",
                           "browser_checked": bool(os.getenv("DTM_TEST_BROWSER"))}
+                if scale:
+                    assert request()["capacity_percent"] == 80 and request()["worker_limits"] == {"a": budget-3, "b": budget-3}
+                    request("capacity-grants/a/renew", {"revision": request()["revision"], "reason": "over cap",
+                            "operation": "too-many", "slots": budget-1, "expires": 0}, status=400)
+                    active_machines = request()["machines"]
+                    expected = {c for m in active_machines.values() for c in m["containers"]}
+                    assert len(expected) == 4
+                    scale_input = root / "scale.tar"
+                    scale_input.write_bytes(packet(platform, units=[*UNITS, "Regression/Third", "Regression/Fourth",
+                                                                         "Regression/Fifth", "Regression/Sixth"]))
+                    scaled = json.loads(subprocess.check_output([*tm, "plan", "--archive", scale_input,
+                                                                "--image", worker]))["plan_id"]
+                    request("jobs", {"run_key": "scale", "pool": "Build", "plan": scaled}, client)
+                    busy = wait_for("jobs/scale", lambda j: all(t["state"] == "running" for t in j["tasks"].values()))
+                    workers = {t["endpoint"]["container"] for t in busy["tasks"].values()}
+                    assert expected < workers and len(workers) == 6
+                    for host in ("a", "b"):
+                        change("capacity-grants/" + host + "/renew", slots=1, expires=0)
+                        assert request("machines/" + host)["available"] == 0
+                    done = wait_for("jobs/scale", lambda j: j["state"] == "completed")
+                    assert done["totals"] == [6, 6, 0]
+                    transfers = [json.loads((spool / done["ticket"] / "units" / tid / "transfer.json").read_bytes())
+                                 ["cases"][0] for tid in done["tasks"]]
+                    common = min(t["ended_ns"] for t in transfers) - max(t["started_ns"] for t in transfers)
+                    assert common > 0
+                    ready = {h: m["containers"][0] for h, m in request()["machines"].items()}
+                    report.update(machines=ready, scale={"engine_cores": load["cores"], "limit": budget, "browser_workers": 6, "overlap_ms": common//1000000,
+                                  "reduced_while_busy": True, "cases_passed": 6})
                 command = [*tm, "run", "--provider", "java-dtm", "--dtm-port", str(port),
                            "--plan", plan, "--pool", "Build", "--run-key", "test"]
                 result = subprocess.Popen(command, stdout=subprocess.PIPE, env={**os.environ, "OPENCTI_DTM_TOKEN": client})
                 both = wait_for("jobs/test", lambda j: all(t["state"] == "running" for t in j["tasks"].values()))
                 assert {t["machine"] for t in both["tasks"].values()} == {"a", "b"}
+                request("jobs/test", token=extra, status=404)
+                request("jobs/test/cancel", {}, extra, 404)
                 for task in both["tasks"].values():
+                    assert task["endpoint"]["mailbox"] == resumable
                     assert task["endpoint"]["container"] == ready[task["machine"]]
-                inspected = json.loads(subprocess.check_output(["docker", "inspect", *ready.values()]))
+                inspected = [json.loads(engines[h].cli("inspect", identifier).stdout)[0]
+                             for h, identifier in ready.items()]
                 for info in inspected:
                     assert info["State"]["Running"] and info["Image"] == worker
                     assert info["Id"] == ready[info["Config"]["Hostname"]]
                     assert info["HostConfig"]["NetworkMode"] == "none" and info["HostConfig"]["ReadonlyRootfs"]
                     assert not any(m["Type"] in {"bind", "volume"} for m in info["Mounts"])
-                assert len({i["State"]["Pid"] for i in inspected}) == 2
+                bound = {t["endpoint"]["engine"] for t in both["tasks"].values()}
+                if deployment:
+                    assert len(bound) == 2, "Use independent Docker engines"
+                else:
+                    assert len({i["State"]["Pid"] for i in inspected}) == 2
+                report["distinct_engines"] = len(bound)
+                report["resumable"] = resumable
+                report["loopback_ssh"] = bool(loopback)
+                report["load_counters"] = ["idle", "memory_mib", "disk_mib", "swap_used", "cpus", "cores"]
+                report["policies"] = {"actor_isolation": True, "priority_ceiling": True, "fallback_restricted": True}
                 report["isolation"] = {"pids": [i["State"]["Pid"] for i in inspected],
                                        "network": "none", "readonly_root": True, "host_mounts": 0}
                 change("machines/a/drain")
                 assert request("machines/a")["available"] == 0
                 change("machines/b/drain")
                 queued = {"plan": plan, "pool": "Build", "run_key": "next"}
-                request("jobs", {**queued, "run_key": "queued-cancel"}, client)
-                request("jobs/queued-cancel/cancel", {}, client)
+                default = request("jobs", {"plan": plan, "run_key": "queued-cancel"}, extra)
+                assert default["priority"] == 5 and default["pool"] == "Build"
+                request("jobs/queued-cancel/cancel", {}, extra)
                 no_start = wait_for("jobs/queued-cancel", lambda j: j["state"] == "cancelled")
                 assert all("endpoint" not in task for task in no_start["tasks"].values())
                 request("jobs", queued, client)
@@ -165,21 +247,22 @@ def check(root, scheduler, worker):
                 assert request("machines/a")["active"] == 0
                 report["cancellation"] = {"running": cancelled_id, "phase": "run", "dispatch": stopped["dispatch"],
                                           "retained": stopped["attempts"][0]["tag"], "queued_never_started": True}
-                for identifier in [*ready.values(), cancelled_id]:
-                    gone = subprocess.run(["docker", "container", "inspect", identifier], capture_output=True)
-                    assert gone.returncode and b"No such" in gone.stderr, gone
-                output, _ = result.communicate(timeout=60)
+                output, _ = result.communicate(timeout=120 if deployment else 60)
+                for host, identifier in [*ready.items(), ("a", cancelled_id)]:
+                    assert engines[host].cli("container", "inspect", identifier, missing=True) is None
                 final = json.loads(output)
                 assert result.returncode == 1 and final["totals"] == [2, 1, 1], final
                 first, second = final["tasks"].values()
                 assert first["finished"] > second["started"] and second["finished"] > first["started"]
                 assert second["attempts"][0]["tag"] == "DiffPgmOut"
                 cases = []
+                reconnects = 0
                 for tid, task in final["tasks"].items():
                     directory = spool / final["ticket"] / "units" / tid
                     transfer = (directory / "transfer.json").read_bytes()
                     assert hashlib.sha256(transfer).hexdigest() == task["transfer_sha256"]
                     assert (directory / "ack.json").is_file()
+                    reconnects += json.loads(transfer).get("reconnects", 0)
                     row, = json.loads(transfer)["cases"]
                     assert row["host"] == task["machine"] and row["attempt"] == task["attempts"][0]["id"]
                     assert row["files"]["evidence.tar"]["size"] > 0
@@ -189,6 +272,9 @@ def check(root, scheduler, worker):
                 overlap = min(row["ended_ns"] for row in cases) - max(row["started_ns"] for row in cases)
                 assert overlap > 0, cases
                 report.update(cases=cases, overlap_ms=overlap // 1000000)
+                if faults:
+                    assert (root / "interrupted").exists() and reconnects == 1, reconnects
+                    report["interrupted_transfer_recovered"] = reconnects
                 # Neither original container nor its controller-side workspace is available to replay.
                 parked = (spool / final["ticket"]).rename(root / "offline")
                 catalog = Catalog(store)
@@ -232,10 +318,35 @@ def check(root, scheduler, worker):
                 evidence.write_bytes(source)
                 report["integrity"] = {"corrupt_receipt_rejected": True, "corrupt_archive_rejected": True,
                                        "duplicate_import_unchanged": True}
+                if faults:
+                    change("machines/b/enable")
+                    request("jobs", dict(queued, run_key="loss"), client)
+                    interrupted = wait_for("jobs/loss", running_executable)
+                    victim = interrupted["tasks"]["1"]["endpoint"]
+                    info, = json.loads(subprocess.check_output(["docker", "inspect", victim["container"]]))
+                    assert info["Name"] == "/opencti-dtm-unit-" + victim["owner"]
+                    assert info["Config"]["Labels"]["org.opencti.local-store"] == interrupted["generation"]
+                    subprocess.run(["docker", "kill", victim["container"]], check=True, capture_output=True)
+                    lost = wait_for("jobs/loss", lambda j: j["state"] == "incomplete")
+                    assert lost["tasks"]["1"]["retryable"] and lost["tasks"]["2"]["state"] == "completed"
+                    request("jobs/test/retry", {"run_key": "unneeded"}, client, 409)
+                    request("jobs/loss/retry", {"run_key": "foreign"}, extra, 404)
+                    retry = request("jobs/loss/retry", {"run_key": "retry"}, client)
+                    assert retry["attempt"] == 2 and retry["retry_of"] == "loss"
+                    assert list(retry["tasks"]) == ["1"] and retry["tasks"]["1"]["unit"] == UNITS[0]
+                    assert retry["tasks"]["1"]["run_key"] != lost["tasks"]["1"]["run_key"]
+                    assert request("jobs/loss/retry", {"run_key": "retry"}, client)["ticket"] == retry["ticket"]
+                    request("jobs/loss/retry", {"run_key": "another"}, client, 409)
+                    recovered = wait_for("jobs/retry", lambda j: j["state"] == "completed")
+                    assert recovered["totals"] == [1, 1, 0]
+                    assert request("jobs/loss")["tasks"]["2"] == lost["tasks"]["2"]
+                    report["lost_worker"] = {"unit": UNITS[0], "attempt": 2, "retried_cases": 1,
+                                             "sibling_preserved": True, "duplicate_retry_rejected": True}
+                    change("machines/b/drain")
                 change("capacity-grants/a/renew", slots=1, expires=int(time.time()) + 2)
                 wait_for("machines/a", lambda m: m["status"] == "expired" and not m["containers"])
                 change("capacity-grants/a/revoke")
-                if os.getenv("DTM_TEST_PACKAGE"):
+                if not deployment and os.getenv("DTM_TEST_PACKAGE"):
                     from cti.native_catalog import resolve_plan
                     from cti.config import ResourcePolicy
                     change("capacity-grants", machine="a", slots=1, expires=0)
@@ -268,6 +379,9 @@ def check(root, scheduler, worker):
                     assert hosts_used == {"a", "b"} and len(results) == 87 and set(results.values()) == {"SuccessExec"}
                     report["campaigns"] = {"plans": len(keys), "SuccessExec": len(results), "details": campaigns}
                     print("Seven managed plans passed all 87 cases across both machines", flush=True)
+                if faults:
+                    request("jobs", dict(queued, run_key="unstarted"), client)
+                    assert request("jobs/unstarted")["state"] == "queued"
                 revision = request()["revision"]
             finally:
                 server.shutdown()

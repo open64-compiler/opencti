@@ -8,6 +8,8 @@ import time
 from uuid import uuid4
 
 from .backends.docker import DockerWorker, STORE_LABEL, WorkerError
+from .dtm_hosts import ARCH, Hosts
+from .dtm_mailbox import Mailbox
 from .dtm_pools import check
 from .native_harness import WORKER_SOURCE
 from .store import sha256
@@ -16,9 +18,9 @@ SOURCE = Path(__file__).with_name("dtm_endpoint.py")
 
 
 class Endpoint:
-    """A live, inspected container. Its only job transport is a pair of pipes."""
+    """Single-use, inspected container with direct pipes or a resumable mailbox."""
 
-    def __init__(self, worker, machine, generation):
+    def __init__(self, worker, machine, generation, mailbox=False):
         self.machine = machine
         self.worker = worker
         self.generation = generation
@@ -28,16 +30,23 @@ class Endpoint:
         self.program = sha256(WORKER_SOURCE.read_bytes())
         self.endpoint = sha256(SOURCE.read_bytes())
         args = worker.options(self.name, self.owner, capture_core=bool(worker.limits.get("core_mib")))
-        self.process = subprocess.Popen([
-            "docker", "run", "--rm", "-i", "--init", "--hostname", machine, *args,
-            "--label", f"{STORE_LABEL}={generation}", "--log-driver", "none",
-            "--entrypoint", "/usr/bin/python3", worker.image, "-I", "-B", "-u", "-c",
-            SOURCE.read_text(), WORKER_SOURCE.read_text()],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.mailbox = mailbox or worker.target is not None
+        self.process = None
+        command = ["run", "--rm", "-d" if self.mailbox else "-i", "--init", "--hostname", machine, *args,
+                   "--label", f"{STORE_LABEL}={generation}", "--log-driver", "none",
+                   "--entrypoint", "/usr/bin/python3", worker.image, "-I", "-B", "-u", "-c",
+                   SOURCE.read_text(), WORKER_SOURCE.read_text()]
         try:
-            check(select.select([self.process.stdout], [], [], 12)[0], "Worker startup timed out", 503)
-            hello = json.loads(self.process.stdout.readline(4096))
-            check(hello["kind"] == "ready" and hello["host"] == machine and hello["arch"] == "aarch64",
+            if self.mailbox:
+                self.id = worker.cli(*command, "mailbox", timeout=15).stdout.decode().strip()
+                check(len(self.id) == 64 and self.running(), "Missing detached worker", 503)
+                hello, _ = Mailbox(worker, self.id).receive(4096)
+            else:
+                self.process = subprocess.Popen([*worker.prefix, *command], stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+                check(select.select([self.process.stdout], [], [], 12)[0], "Worker startup timed out", 503)
+                hello = json.loads(self.process.stdout.readline(4096))
+            check(hello["kind"] == "ready" and hello["host"] == machine and hello["arch"] == ARCH[worker.platform],
                   "Incompatible Docker worker", 503)
             self.pid = hello["pid"]
             found = worker.inspect(self.name, self.owner, generation)
@@ -48,7 +57,7 @@ class Endpoint:
             raise
 
     def running(self):
-        if self.process.poll() is not None:
+        if self.process and self.process.poll() is not None:
             return False
         container = self.worker.inspect(self.name, self.owner, self.generation, self.id)
         return container is not None and container.state == "running"
@@ -63,6 +72,16 @@ class Endpoint:
                     raise
 
     def close(self):
+        if self.mailbox:
+            check(self.worker.engine_id() == self.engine, "Engine changed during cleanup", 503)
+            found = self.worker.inspect(self.name, self.owner, self.generation, getattr(self, "id", None))
+            if found:
+                self.worker.cli("rm", "--force", found.id, missing=True)
+                check(self.worker.inspect(self.name, self.owner, self.generation, found.id) is None,
+                      "Unconfirmed worker removal", 503)
+            return
+        if not self.process:
+            return
         self.process.stdin.close()
         try:
             self.process.wait(timeout=2)
@@ -79,24 +98,25 @@ class Endpoint:
 
 
 class Fleet:
-    """Pre-provision granted slots. Java selects the machine, never the controller."""
+    """Keep a bounded warm reserve. Java selects the machine and admits each task."""
 
-    def __init__(self, worker, generation):
+    def __init__(self, worker, generation, config):
+        self.hosts = Hosts(worker, config)
         self.worker, self.generation = worker, generation
         self.idle = defaultdict(list)
         self.active = {}
         self.faults = set()
 
-    @staticmethod
-    def capacity(state, host):
+    def capacity(self, state, host):
         if state["machines"].get(host) != "enabled":
             return 0
         grant = state["grants"].get(host)
         if not grant or 0 < grant["expires"] <= time.time():
             return 0
-        return grant["slots"]
+        return min(2, grant["slots"], self.limits[host])
 
-    def reconcile(self, state):
+    def reconcile(self, state, limits):
+        self.limits = limits
         for host in set(self.idle) | set(state["machines"]):
             size = self.capacity(state, host)
             count = sum(e.machine == host for e in self.active.values())
@@ -108,8 +128,9 @@ class Fleet:
                         waiting.remove(endpoint)
                 # Retain already prepared endpoints during a drain until all
                 # START events issued under the previous revision are read.
-                while len(waiting) + count < size:
-                    waiting.append(Endpoint(self.worker, host, self.generation))
+                if not self.hosts.blocked(host):
+                    while len(waiting) + count < size:
+                        waiting.append(Endpoint(self.hosts.engine(host), host, self.generation, self.hosts.mailbox))
                 self.faults.discard(host)
             except (OSError, ValueError, subprocess.SubprocessError):
                 self.faults.add(host)
@@ -118,15 +139,20 @@ class Fleet:
         for host, waiting in self.idle.items():
             target = self.capacity(state, host)
             while len(waiting) > target:
-                waiting.pop().close()
+                try:
+                    waiting[-1].close()
+                    waiting.pop()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    self.faults.add(host)
+                    break
 
     def bind(self, key, host, worker):
         waiting = self.idle[host]
-        check(waiting, "No live container on assigned machine", 503)
-        endpoint = waiting.pop(0)
+        endpoint = waiting.pop(0) if waiting else Endpoint(
+            self.hosts.engine(host, worker.limits), host, self.generation, self.hosts.mailbox)
         if worker.limits != endpoint.worker.limits:
             endpoint.close()
-            endpoint = Endpoint(worker, host, self.generation)
+            endpoint = Endpoint(self.hosts.engine(host, worker.limits), host, self.generation, self.hosts.mailbox)
         self.active[key] = endpoint
         check(endpoint.running(), "Worker disappeared before dispatch", 503)
         return endpoint

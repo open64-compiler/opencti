@@ -21,15 +21,38 @@ try {
     }
     await page.getByRole("combobox",{name:"Action"}).selectOption("Create pool");
     await page.getByLabel("New pool").fill("Lab");
-    await page.getByLabel("Reason").fill("isolated browser fixture");
+    await page.getByLabel("Reason",{exact:true}).fill("isolated browser fixture");
     await page.getByRole("button",{name:"Apply change"}).click();
     await page.getByText(/Lab \(0\)/).waitFor();
+    await page.getByText(/CPU idle/).first().waitFor();
+    const policy = page.locator("details").filter({has:page.locator("summary",{hasText:"second ·"})});
+    await policy.locator("summary").click();
+    await policy.getByLabel("Maximum priority").fill("11");
+    await policy.getByLabel("Policy reason").fill("isolated policy check");
+    await policy.getByRole("button",{name:"Save policy"}).click();
+    await page.getByText(/isolated policy check/).waitFor({state:"attached"});
+    if (process.env.DTM_TEST_SCALE) {
+        const action=page.getByRole("combobox",{name:"Action"});
+        await action.selectOption("Grant slots");
+        const budget=Number(process.env.DTM_TEST_BUDGET);
+        assert.equal(await page.getByLabel(/Worker slots/).inputValue(),String(budget-1));
+        await action.selectOption("Change grant");
+        for (const host of ["a","b"]) {
+            await page.locator("select[name=machine]").selectOption(host);
+            const slots=page.getByLabel(/Worker slots/);
+            assert.equal(await slots.getAttribute("max"),String(budget-(host==="a"?1:3)));
+            await slots.fill("3");
+            await page.getByLabel("Reason",{exact:true}).fill("Scale worker count on "+host);
+            await page.getByRole("button",{name:"Apply change"}).click();
+            await page.getByText("Scale worker count on "+host,{exact:false}).waitFor({state:"attached"});
+        }
+    }
     await page.setViewportSize({width:390,height:820});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     await page.getByRole("button",{name:"Sign out"}).click();
     assert.equal(await page.getByLabel("Pool credential").inputValue(),"");
     assert.deepEqual(errors,[]);
-    console.log("Browser sign-in, inventory read, pool creation, mobile layout and sign-out passed");
+    console.log("Browser sign-in, inventory read, load samples, pool and policy edits, mobile layout and sign-out passed");
 } finally {
     await browser.close();
 }

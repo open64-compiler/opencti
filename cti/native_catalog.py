@@ -153,7 +153,7 @@ def reject_perl_inputs(entries):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
-                 regression_only=False, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
+                 regression_only=False, linux_toolchain=None, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
     if resource_policy is None:
         _, resource_policy = load_config()
     if compile_profile is not None:
@@ -237,6 +237,12 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     platform = (compile_profile or (qualification or {}).get("worker") or {}).get("platform")
     worker_profile = resource_policy.effective(platform=platform, explicit=resource_profile)
     worker_plan = {"image_id": image}
+    if linux_toolchain is not None:
+        if (image is not None or not native_only or not regression_only or not qualification
+                or compile_profile or qualification["worker"]["compiler"] != "/usr/bin/gcc"
+                or qualification["worker"].get("core_mib")):
+            fail("linux_profile", "Direct Linux workers require a registered native GCC regression suite")
+        worker_plan["linux_toolchain"] = linux_toolchain
     if worker_profile is not None:
         worker_plan["resources"] = worker_profile
     if compile_profile is not None:
@@ -300,7 +306,11 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         for test in catalog["tests"]:
             recipe = build_recipe(test, entries, native_only=True)
             tools.update(recipe.get("tools", []))
-        if compile_profile is not None:
+        if linux_toolchain is not None:
+            # A host fingerprint replaces Docker image preflight. Check tools on placement.
+            if any(test.get("driver", "regression") != "regression" for test in catalog["tests"]):
+                fail("linux_profile", "Only regression units can use direct Linux workers")
+        elif compile_profile is not None:
             build_preflight(worker, compile_profile, uuid.uuid4().hex)
         elif qualification is not None:
             regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
@@ -317,6 +327,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     plan = {"schema": schema, "image_id": image, "platform": worker.platform, "options_reader": reader_mode,
             "inputs_sha256": sha256(packet), "selection": {key: effective[key] for key in (
                 "SELECTIONS", "TESTS", "SKIP_SELECTIONS") if key in effective}, **catalog}
+    if linux_toolchain is not None:
+        plan["linux_toolchain"] = linux_toolchain
+        plan["linux_tools"] = sorted(tools)
     if qualification is not None:
         plan.update(regression_worker=qualification["worker"], platform=qualification["worker"]["platform"])
     if compile_profile is not None:

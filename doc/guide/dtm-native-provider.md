@@ -50,17 +50,17 @@ The [fixed-fixture dTM pilot](dtm-native-pilot.md) remains available for testing
 
 ## Administer a managed local pool
 
-Use this opt-in deployment for per-unit Java placement on one local Linux ARM64 Docker engine. Each enabled, granted slot gets a running Python worker in its own container. A separate Docker container runs the Java scheduler. The controller checks the hostname and inspects the container ID before dispatch. Each worker runs one unit, including all of its cases, then exits. The controller provisions a replacement while the grant is active. Resource limits that differ from the prepared worker's limits require a fresh container before launch.
+Managed pools support direct Linux workers and Docker workers. See [automatic worker selection](#automatic-worker-selection-and-target-matching) and [direct Linux setup](#run-directly-on-linux). The following example uses Docker. The controller keeps up to two idle workers per granted machine ready and starts additional containers on demand. Java chooses the machine for each unit. The controller checks the worker identity and runs all cases from that unit in a single-use container.
 
 ```text
-React pool page or TM.py → authenticated Python API on the Mac
+React pool page or TM.py → authenticated Python API on the controller
                                 ↕ inventory, grants, groups and cancellation
                       Docker scheduler running Java
                    TaskScheduler → TaskAssignment → UnitTask
                                 ↓ machine per unit
                    Python controller and dtm_runUTM.py
                         ↙ packet and recipes ↘
-             Docker worker A              Docker worker B
+             Local Docker worker A        SSH Docker worker B
               Python + GCC                 Python + GCC
             compile, run, compare        compile, run, compare
                         ↘ phase evidence ↙
@@ -69,9 +69,9 @@ React pool page or TM.py → authenticated Python API on the Mac
                            Fresh private Docker replay
 ```
 
-The scheduler and workers have networking disabled. Each worker has a read-only root and private temporary storage. The controller sends a pinned input packet and case recipes over private pipes. Workers return progress, streams, traces and archives through those pipes. They have no bind mounts, store access, pool credentials or Docker socket. The local engine is shared. Physical host load balancing, SSH, performance locks and remote GPUs remain outside this mode. The existing local provider and Classic server retain their own configurations.
+The scheduler and worker containers have networking disabled. The controller uses private pipes for local workers and Docker over SSH for remote workers. Workers use a read-only root and private temporary storage. They receive no bind mounts, store access, credentials or Docker socket. SSH runs on the controller outside the containers. The example below starts locally. See the two-machine procedure below for SSH deployment.
 
-Build the scheduler image above from updated sources. Prepare a fresh directory outside the checkout and the results store. The following example defines two one-slot workers, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
+Build the scheduler image above from updated sources. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
 
 ```sh
 umask 077
@@ -97,10 +97,10 @@ PY
 python3 -B -m cti.serve --state-dir "$CTI_STATE" --port 0 --dtm-pool-root "$POOL_ROOT"
 ```
 
-Retain the pool directory across restarts. Use a private local filesystem, mode 0700 for the directory and 0600 for the credential file. Bind it to one store and worker image. Run one controller per spool. The scheduler container has networking disabled and communicates over private standard streams. Each controller probes its local Docker runtime and pinned image every ten seconds. Java blocks new placements when the probe is unavailable or older than thirty seconds.
+Retain the pool directory across restarts. Use a private local filesystem, mode 0700 for the directory and 0600 for the credential file. Bind it to one store and worker image. Run one controller per spool. The scheduler container has networking disabled and communicates over private standard streams. The controller probes each configured engine and pinned image.
 
 1. Follow **Run matrix → dTM pools** at the printed loopback address. Use the separate administrator token from the private file. Keep credentials out of URLs and command arguments. Browser writes also require the dashboard origin and intent.
-2. Choose **Grant slots** for each host, enter one slot and a reason, then **Enable** each machine. A blank expiry gives permanent capacity. Check that the applied revision matches the requested revision and each machine shows a distinct Docker ID. Add a pool and select **Add member** to share a host. The same grant covers all memberships. An extra registration requires an approved, previously removed XML profile.
+2. Choose **Grant slots** for each host, enter one slot for this small demonstration and a reason, then **Enable** each machine. A blank expiry gives permanent capacity. Check that the applied revision matches the requested revision and each machine shows a distinct Docker ID. Add a pool and select **Add member** to share a host. The same grant covers all memberships. An extra registration requires an approved, previously removed XML profile.
 3. Sign out and use the client token. Under **Submit tests** enter a retained regression plan ID, a pool and a stable run key. One compatible group contains one Java task per nonempty unit. A v1 regression-suite packet covers one unit. For several units, use `opencti.regression-suite/v2` with a common worker, omit the top-level unit and key each case by its full ID such as `Regression/First/check.c`. The selection and source tree must match. See the [two-unit fixture](../../validation/dtm-python-worker/managed.py).
 4. Follow per-unit assignments, Docker IDs, tags and result links. The recorded ID stays with each task after its worker exits. **Evidence verified** means the controller checked the transfer manifest and published the child run. Check the verdict separately. The controller records the scheduler and grant generations, task mapping, dispatch log and per-unit receipt. It checks the returned file sizes and SHA-256 hashes in `units/N/transfer.json`, the child journal, objects, pinned plan, recipes and test identities before committing the child run to the dashboard store. Each child can be collected once. The parent job tracks totals. A failed comparison is a completed dispatch.
 5. Use **Drain** to stop placements while preserving active work. Expiry, grant reduction and revocation also leave running work intact. Detach changes one membership and refreshes queued selection. For global removal, disable, wait for active work to finish and revoke the grant. Keep Default and all configured user defaults.
@@ -112,6 +112,127 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --plan "$PLAN_ID" \
   --provider java-dtm --pool Default --dtm-port "$PORT" --run-key nightly-001
 ```
 
+### Automatic worker selection and target matching
+
+With `backend` omitted or set to `auto`, local macOS uses Docker. A Linux controller with provisioned `linux_hosts` uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use `"backend":"docker"` to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.
+
+Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
+
+| Plan platform | XML architecture | ELF machine |
+| --- | --- | --- |
+| `linux/amd64` | `x86_64` | 62 |
+| `linux/arm64` | `aarch64` | 183 |
+| `linux/riscv64` | `riscv64` | 243, direct Linux only |
+
+The controller checks the pinned platform, target options and eligible machines. Each host probe compiles a small C object with `/usr/bin/gcc` and checks its ELF machine type. The worker checks the linked binary before running it. Managed execution requires native little-endian 64-bit targets. Cross-compilation, emulation and CPU instruction-set extension matching are outside this path. Use the separate compile-only provider for cross-builds. Local execution was verified on ARM64. The Java tests use simulated x86-64 and RISC-V inventory.
+
+### Run directly on Linux
+
+Use dedicated, unprivileged accounts on trusted Linux hosts. Tests run with the worker account's filesystem and network access. Use only reviewed source, hooks and compiler options. Prefer an SSH worker account separate from the controller and restrict access to its credentials and store. Local direct workers share the controller's account. File size, address space and time limits apply per process. Use site controls for stronger resource and network isolation.
+
+Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
+
+```sh
+/usr/bin/python3 -I -B -u cti/dtm_process.py probe
+ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes builder-b \
+  /usr/bin/python3 -I -B -u /opt/opencti/cti/dtm_process.py probe
+```
+
+The probe prints `host_id`, `platform`, `toolchain`, `compiler_arch`, worker version and load. Compare the output to the intended machine. A minimal Linux installation without a stable machine ID uses the boot ID, which requires requalification after reboot. Keep one toolchain fingerprint per architecture. All hosts of that architecture must match it.
+
+From a source checkout, run `python3 -B validation/dtm-python-worker/direct.py` for a disposable local test with at least three visible cores. For two physical machines use a separate `targets.json` like the following, replacing all probe values. This acceptance exercises two machines of the same architecture and toolchain. The first is local and the second uses SSH. Use synchronized clocks.
+
+```json
+{
+  "platform": "linux/amd64",
+  "linux_toolchain": "<toolchain from the probe>",
+  "linux_hosts": {
+    "a": {"host_id": "<local host_id>"},
+    "b": {"host_id": "<remote host_id>", "ssh": "builder-b", "script": "/opt/opencti/cti/dtm_process.py"}
+  }
+}
+```
+
+```sh
+python3 -B validation/dtm-python-worker/direct.py --targets targets.json
+```
+
+The fixture requires two different host IDs and verifies concurrent units, evidence, cancellation, a deliberate comparison failure, a fresh run of the pinned plan and restart. It uses a temporary pool and results store. The acceptance command executes tests on the listed hosts.
+
+For ongoing use, first pin a reviewed native GCC regression packet whose `regression-suite.json` declares the worker platform and `/usr/bin/gcc`. Use the probe's fingerprint.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive "$PACKET" --linux-toolchain "$FINGERPRINT"
+```
+
+Create a new private pool root. Reuse the `site.xml` structure from the Docker example with host names `a` and `b` and their actual XML architectures. Start from the targets JSON above and add the following controller fields to `config.json`. Generate distinct tokens locally with `secrets.token_urlsafe(32)`. Use mode 0700 for the directory and 0600 for the file. Only list reviewed plan IDs. Restart the controller after changing the approval list.
+
+```json
+{
+  "admin": {"actor": "operator", "token": "<random admin secret>"},
+  "client": {"actor": "tester", "token": "<random client secret>"},
+  "approved_plans": ["<plan_id from TM.py>"]
+}
+```
+
+For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its profile. Pin a separate plan per target. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
+
+Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
+
+### Size grants from physical cores
+
+In **dTM pools → Manage capacity**, select **Grant slots** for a new grant or **Change grant** to adjust an existing one. Enter a reason and apply. New grants default to **80% of available cores**, rounded down with a one-worker minimum. For example, 18 cores give 14 workers and 128 cores give 102. Existing smaller grants stay in place. Each slot runs one unit. Increasing capacity helps when multiple units are ready.
+
+The probe groups Linux hardware threads by their core sibling sets and uses the cores available to the worker. The Classic XML `<cpus>` value does not cap managed worker grants. On a local Mac the controller also reads `hw.physicalcpu` and uses the smaller of the host and Docker VM counts. A remote VM can report only the topology exposed by its hypervisor. Check that count against the hardware before granting capacity. Missing or stale topology blocks new placements.
+
+Profiles on one Linux host or Docker engine share the budget. The form subtracts other unexpired grants, including reserved capacity on a disabled profile. Revoke unused grants. For example, after granting four workers on an 18-core engine, another profile on that engine can use ten. A separate 18-core machine has its own fourteen. Set `capacity_percent` in the private `config.json` to override 80 with an integer from 1 through 100. Restart after a configuration change. The controller limits total grants to 1,024 workers. This is an admission limit. Size grants for the memory, temporary files and CPU demand of the actual tests. A lower limit stops new placements until running work drains.
+
+The controller probes each host or engine about every ten seconds. The page reports core count, CPU idle percentage, available memory, free disk space and swap usage. Docker Desktop reports VM counters. The default `load` settings in `config.json` are `{"min_idle":0,"min_memory_mib":128,"min_disk_mib":64,"max_swap_used":100}`. Adjust them for the workload. Java favors idle machines and stops assignment when a probe fails, crosses a threshold or reaches 30 seconds old.
+
+### Validate two physical machines
+
+This procedure covers Docker. For direct workers use the [Linux procedure](#run-directly-on-linux). Use the source checkout on a trusted controller and two authorized Docker engines. One can be local. Use synchronized clocks for the overlap test. The managed controller, scheduler, plans and worker images must agree on `linux/arm64` (XML `aarch64`) or `linux/amd64` (XML `x86_64`). Local verification covered ARM64. The earlier local dashboard pilot still requires ARM64.
+
+1. Use existing SSH aliases with verified host keys, strict host checking, batch authentication and permission to use Docker. Access to a Docker engine is privileged. Use dedicated, trusted accounts. Keep credentials with the operator. No browser-supplied connection strings or remote Docker TCP listener are required.
+2. Rebuild the scheduler from this checkout because the managed protocol changed. Have the **same qualified GCC image ID** on the controller and both workers. The controller needs it for plan resolution and independent replay. Use a trusted registry or transfer a saved image with `docker image save` and `docker image load`. The worker needs Python 3, GCC, Bash, tar, cmp and diff. Use the full image IDs.
+3. In this example the controller is machine `a`. Machine `b` runs a different Docker engine. Replace `builder-b` and `approved-gcc` with your SSH alias and image tag.
+
+```sh
+umask 077
+PLATFORM=linux/arm64
+docker build --platform "$PLATFORM" -f tools/dtm-provider.Dockerfile -t opencti:dtm-scheduler .
+SCHEDULER_IMAGE=$(docker image inspect --format '{{.Id}}' opencti:dtm-scheduler)
+QUALIFIED_GCC_IMAGE=$(docker image inspect --format '{{.Id}}' approved-gcc)
+REMOTE_ID=$(docker --host ssh://builder-b info --format '{{.ID}}')
+docker --host ssh://builder-b image inspect --format '{{.Id}}' "$QUALIFIED_GCC_IMAGE"
+CHECK_DIR=$(mktemp -d)
+cat > "$CHECK_DIR/targets.json" <<JSON
+{
+  "platform": "$PLATFORM",
+  "local_hosts": ["a"],
+  "ssh_hosts": {"b": {"ssh": "builder-b", "engine": "$REMOTE_ID"}}
+}
+JSON
+python3 -B validation/dtm-python-worker/site.py --targets "$CHECK_DIR/targets.json" \
+  --scheduler "$SCHEDULER_IMAGE" --worker "$QUALIFIED_GCC_IMAGE"
+```
+
+Preflight runs disposable load probes and checks engine identity, platform, image and health. It rejects a single engine reached by two names. For two remote workers use `"local_hosts":[]` and provide separate SSH entries for `a` and `b`. Once preflight succeeds, run the acceptance fixture on the authorized hosts.
+
+```sh
+python3 -B validation/dtm-python-worker/site.py --targets "$CHECK_DIR/targets.json" \
+  --scheduler "$SCHEDULER_IMAGE" --worker "$QUALIFIED_GCC_IMAGE" \
+  --execute --report "$CHECK_DIR/acceptance.json"
+```
+
+The fixture uses a temporary pool, store and replay workspace, one slot per machine and no worker-loss injection. Expect `distinct_engines` equal to 2, positive `overlap_ms`, one `SuccessExec` and one deliberate `DiffPgmOut`. It verifies evidence, queued and running cancellation, restart and replay with the original containers gone. Replay should compile and run successfully and return 1 at comparison. The report must be a new file. Verify separately that the engine IDs belong to different physical hosts.
+
+For a persistent managed pool, add the three target fields to the private controller `config.json` before first startup. Match the map keys to your XML profiles, listing every machine exactly once. Store the SSH aliases and engine IDs only in this file. Reuse the same mapping on restart. Each SSH worker has a private temporary directory for numbered requests and responses. The controller can retrieve a dropped response again without repeating the case. Set `"resumable":true` to use this protocol for local workers too.
+
+### Set user scheduling policy
+
+In `config.json` the `admin` and `client` entries are required. Add named clients in `clients`, an array of `{"actor":"name","token":"<unique secret>"}` records. Use distinct random credentials. Initial priority and default pool come from the matching XML user, otherwise priority 2 and pool `Default`. Administrators can edit **Scheduling policies** on the pool page. Limit concurrent units across all of an owner's groups, set the default and maximum priority from 0 through 9999 and restrict allowed pools. An empty list allows every ordinary pool. Both primary and fallback must be allowed. Priorities starting at 9000 precede ordinary submissions. For ordinary work Java rotates owners and prefers higher-priority work within an owner. Use `--priority` and `--pool` with `TM.py` or omit either to use the account default.
+
 ### Managed API and recovery
 
 Non-browser clients send a bearer credential. All paths below are relative to `/v1/dtm/`. Mutations use JSON. Every administrative change includes the current integer `revision`, a unique `operation` string and a nonempty `reason`. For example, send `{"operation":"grant-a","revision":0,"reason":"nightly","machine":"builder-a","slots":1,"expires":0}` to `capacity-grants`. Repeating the identical request returns its recorded receipt. Reuse with different parameters or a stale revision returns 409. For an uncertain acknowledgement, retry the identical operation.
@@ -121,10 +242,15 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 | GET `pools`, `pools/NAME`, `machines/HOST`, `capacity-grants/HOST`, `allocations` | Inspect inventory, grant and visible jobs. The client sees its own jobs. |
 | POST `pools`, `pools/NAME/delete`, `pools/NAME/members`, `pools/NAME/members/remove` | Create with `pool`, delete an unused pool or change one `machine` membership. |
 | POST `machines`, `machines/HOST/enable`, `machines/HOST/drain`, `machines/HOST/disable`, `machines/HOST/remove` | Register an approved `machine` or change admission. |
-| POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Address one grant by host. Use integer slots and Unix expiry seconds on create or renew. |
-| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `pool`, `run_key`, inspect or cancel with an empty JSON object. |
+| POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Use Unix expiry seconds. Omit `slots` on creation to use the current core budget. Supply it on renewal. |
+| GET `policies`, POST `policies/ACTOR` | Clients can read their own policy. Admins can set `priority`, `max_priority`, `default_pool`, `pools` and `slots` with the standard revision, operation and reason. |
+| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool` and `priority`. Inspect or cancel with an empty JSON object. |
+| POST `jobs/KEY/reconcile` | Admins can recheck interrupted jobs using an empty JSON object. |
+| POST `jobs/KEY/retry` | The owner or admin supplies a fresh `run_key` to retry only confirmed lost units. Repeating that key returns the same retry. |
 
-Drain or cancel before stopping the controller. Reopening an unchanged spool restores the approved inventory and completed jobs. A changed site XML blocks startup until reconciled. The Java queue is volatile. An interrupted group is marked unknown and blocks fresh admission to prevent duplicate execution. Preserve the spool, inspect the saved allocations and Docker containers, and reconcile outstanding work before starting a new spool. Never resubmit a job solely because its HTTP connection was lost. A lost worker, missing return marker or conflicting evidence cannot establish a passing result. Automated remote transfer, active handover and recovery of unknown allocations are outside this local deployment.
+Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
+
+**Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison. Active scheduler handover and offline collection after loss of worker storage remain outside this deployment.
 
 ## Inspect or prune retained results
 

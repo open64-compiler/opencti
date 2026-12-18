@@ -4,6 +4,7 @@
 """Run one Classic dTM unit using the saved TMEnv and Java worker protocol."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -100,6 +101,7 @@ def main():
     parser.add_argument("-id", required=True)
     parser.add_argument("-w", type=Path, required=True)
     parser.add_argument("--unit-pipes", type=int, nargs=2, help=argparse.SUPPRESS)
+    parser.add_argument("--unit-mailbox", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     print(f"PID {os.getpid()}", flush=True)
     stop = Event()
@@ -118,7 +120,18 @@ def main():
         else:
             worker = site_worker
         with open_log(args.w, task) as log:
-            if args.unit_pipes:
+            if args.unit_mailbox:
+                if not native or args.unit_pipes:
+                    raise ValueError("A mailbox requires a single staged native assignment")
+                from cti.dtm_hosts import Engine
+                from cti.dtm_mailbox import Mailbox
+                from cti.snapshots import read_regular
+                allocation = json.loads(read_regular(args.w / "units" / task / "allocation.json"))
+                engine = Engine(allocation["image"], json.loads(sys.stdin.buffer.readline(2048)),
+                                platform=allocation["platform"])
+                channel = Mailbox(engine, allocation["container"])
+                code = worker(args.w, group, task, unit, stop, log, pipes=channel)
+            elif args.unit_pipes:
                 if not native or min(args.unit_pipes) < 3:
                     raise ValueError("Private worker pipes require a staged native assignment")
                 code = worker(args.w, group, task, unit, stop, log, pipes=args.unit_pipes)

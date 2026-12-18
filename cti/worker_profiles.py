@@ -1,4 +1,5 @@
 """Bounded, pinned profiles for native build workers and application resources."""
+from dataclasses import dataclass
 import json
 from pathlib import PurePosixPath
 import re
@@ -6,6 +7,7 @@ import re
 from .backends.docker import DockerWorker, LIMITS, PLATFORM
 
 PLATFORMS = {PLATFORM, "linux/arm64"}
+LINUX_ARCH = {"linux/amd64": "x86_64", "linux/arm64": "aarch64", "linux/riscv64": "riscv64"}
 MAX_CAPTURE_MIB = 256
 MAX_FILE_MIB = 512
 RISCV_ABIS = {"lp64", "lp64f", "lp64d"}
@@ -105,6 +107,20 @@ def regression_preflight(worker, profile, owner, tools=()):
             raise ValueError("Required registered regression tool is unavailable" + (f": {missing}" if missing else ""))
 
 
+@dataclass(frozen=True)
+class LinuxProfile:
+    toolchain: str
+    platform: str
+    limits: dict
+    tools: tuple = ()
+    image = None
+
+    def __post_init__(self):
+        if (self.platform not in LINUX_ARCH or not isinstance(self.toolchain, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", self.toolchain)):
+            raise ValueError("Use the Linux worker probe's platform and toolchain fingerprint")
+
+
 def worker_for(plan, factory=DockerWorker):
     options = {}
     if "resources" in plan:
@@ -117,4 +133,9 @@ def worker_for(plan, factory=DockerWorker):
         options["platform"] = profile["platform"]
         if profile.get("core_mib"):
             options["limits"] = {**options.get("limits", LIMITS), "core_mib": profile["core_mib"]}
+    if "linux_toolchain" in plan:
+        if plan["image_id"] is not None or "compile_profile" in plan:
+            raise ValueError("Incompatible direct Linux profile")
+        return LinuxProfile(plan["linux_toolchain"], options["platform"], options.get("limits", LIMITS),
+                            tuple(plan.get("linux_tools", ())))
     return factory(plan["image_id"], **options)
