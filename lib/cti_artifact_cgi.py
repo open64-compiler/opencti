@@ -20,7 +20,6 @@ else:
 EVENT = re.compile(r"(?:Adding|Launching|Completed|New group)( [0-9]+:)")
 VIEWS = {
     "file": ("show files", "file"),
-    "build": ("Build log", "file"),
     "options": ("Display option file", "file"),
 }
 

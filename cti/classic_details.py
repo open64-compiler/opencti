@@ -11,14 +11,15 @@ from tarfile import TarError
 import re
 from urllib.parse import quote, urlencode
 
+from lib.cti_artifacts import artifact_fd
 from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
-from .classic_failures import load_links, load_snapshot, valid_digest
+from .classic_failures import load_snapshot, valid_digest
 from .classic_schedules import DAYS, NAME, absolute, load, read_log, summary_failures
 from .ingest import BINARY_LIMIT
 from .native_catalog import NATIVE_OPTIONS, require_runnable, retained_plan
-from .records import identity
+from .records import StoreError, identity
 from .snapshots import archive_entries, file_bytes, read_regular
 from .store import atomic_write
 
@@ -114,7 +115,7 @@ def working_file(file, stem, err, out):
     if file in SPECIAL_FILES or file == stem + ".remote_run":
         return True
     return file.startswith(stem + ".") and file.endswith(
-        (err, out, ".sh", "result", "env", err + ".pbo", "diff", "out", "log")
+        (err, out, ".sh", "result", "env", err + ".pbo", "diff", "out", "log", ".file")
     )
 
 
@@ -200,15 +201,39 @@ def content(pack, path, role, state, data):
     return item
 
 
-def capture_case(pack, schedule, path, digest, raw, case, work_roots, source_roots):
+def core_artifacts(pack, directory, stem, cores, application):
+    """Never infer ownership of a bare core in a shared unit directory."""
+    for name in cores:
+        if (not application and name not in {stem + ".core", "core." + stem}
+                and not re.fullmatch(rf"\.{re.escape(stem)}\.run\.[A-Za-z0-9]{{6}}/cores/core(?:\.[0-9]+)?", name)):
+            continue
+        path = directory / name
+        state, raw = "unreadable", None
+        try:
+            with artifact_fd(path, (directory,)) as (fd, info):
+                if info.st_size > ARTIFACT_LIMIT:
+                    state = "too_large"
+                else:
+                    with os.fdopen(os.dup(fd), "rb") as stream:
+                        raw = stream.read(ARTIFACT_LIMIT + 1)
+                    if len(raw) != info.st_size:
+                        raise OSError
+                    state = "saved"
+        except OSError:
+            state, raw = "unreadable", None
+        yield {**content(pack, path, "core", state, raw), "name": name}
+
+
+def capture_case(pack, schedule, path, digest, raw, case, work_roots, source_roots, include_cores=False):
     test = case["test"]
     header = log_header(raw.decode("utf-8", errors="replace"))
     artifacts = [content(pack, Path(path), "summary", "saved", raw)]
     all_roots = work_roots + source_roots
     options = header.get("OPTIONS_FILE", "")
-    if options:
-        option_path = Path(options)
-        artifacts.append(content(pack, option_path, "options", *read_rooted(option_path, all_roots)))
+    for value in dict.fromkeys((options, header.get("OPTIONSFILE2"))):
+        if value:
+            option_path = Path(value)
+            artifacts.append(content(pack, option_path, "options", *read_rooted(option_path, all_roots)))
     work = Path(header.get("TEST_WORK_DIR", ""))
     directory = work
     host, cores, core_limit, notice = "", [], False, ""
@@ -246,13 +271,20 @@ def capture_case(pack, schedule, path, digest, raw, case, work_roots, source_roo
                 match = re.search(rb"# hostinfo: (\S+)", data)
                 if match and (not host or artifact.name == stem + ".compile.sh"):
                     host = match[1].decode("utf-8", errors="replace")
+    if include_cores and cores:
+        application = directory == work.joinpath(*child_parts(test)).resolve()
+        for count, item in enumerate(core_artifacts(pack, directory, stem, cores, application), 1):
+            artifacts.append(item)
+            if count == 16:
+                core_limit = True
+                break
     return {"schema": SCHEMA, "schedule": schedule["schedule"], "log": path, "log_sha256": digest,
             "test": test, "type": case["type"], "diagnostic": case["message"], "view": header.get("VIEW", ""),
             "options": options, "work_dir": str(directory), "host": host, "cores": cores, "core_limit": core_limit,
             "notice": notice, "artifacts": artifacts}
 
 
-def export_cases(schedule_path, failure_path, output, work_roots, source_roots, days=(), tests=()):
+def export_cases(schedule_path, failure_path, output, work_roots, source_roots, days=(), tests=(), *, include_cores=False):
     schedule = load(schedule_path)
     snapshot = load_snapshot(failure_path, schedule)
     work_roots = tuple(Path(root).resolve(strict=True) for root in work_roots)
@@ -298,7 +330,7 @@ def export_cases(schedule_path, failure_path, output, work_roots, source_roots, 
                     if target.exists():
                         counts["already_captured"] += 1
                         continue
-                    captured = capture_case(output, schedule, path, digest, raw, case, work_roots, source_roots)
+                    captured = capture_case(output, schedule, path, digest, raw, case, work_roots, source_roots, include_cores)
                     try:
                         unchanged = raw == read_regular(path, ARTIFACT_LIMIT)
                     except (OSError, ValueError):
@@ -329,8 +361,9 @@ def manifest_for(pack, identifier, schedule):
         raise ValueError("Classic case log is outside the registered schedule")
     for item in record["artifacts"]:
         if (not isinstance(item, dict) or set(item) != {"name", "role", "status", "object", "size"}
-                or not isinstance(item["name"], str) or len(child_parts(item["name"])) != 1
-                or item["role"] not in ("summary", "options", "working", "source")
+                or not isinstance(item["name"], str) or not child_parts(item["name"])
+                or item["role"] not in ("summary", "options", "working", "source", "core")
+                or (item["name"] not in record["cores"] if item["role"] == "core" else "/" in item["name"])
                 or not isinstance(item["status"], str) or item["status"] not in STATUSES or type(item["size"]) is not int
                 or not 0 <= item["size"] <= ARTIFACT_LIMIT
                 or (not valid_digest(item["object"]) if item["status"] == "saved" else item["object"] is not None)):
@@ -429,8 +462,8 @@ class ClassicReruns:
         try:
             row, _, _, _ = self.verify(pack, record, attempt)
             href = "/?" + urlencode({"run": identity("run", row["key"][:2])}) + "#attempt-" + attempt
-            return {"href": href, "error": None}
-        except (ValueError, OSError, RecursionError, TarError):
+            return {"href": href, "error": None, "attempt": attempt}
+        except (ValueError, OSError, RecursionError, TarError, StoreError):
             return {"href": None, "error": "The linked native attempt or matching saved source and master could not be verified."}
 
 
@@ -526,13 +559,17 @@ class ClassicDetails:
 
     def view(self, name, identifier, pack, record):
         legacy_url = self.failures.schedules.classic_url
-        try:
-            bindings = load_links(self.failures.catalog, legacy_url) if self.failures.catalog else {}
-        except (OSError, ValueError):
-            bindings = {}
+        bindings = self.failures.bindings()
         expected = record["log_sha256"]
         log, test = record["log"], record["test"]
         saved = bindings.get((log, test))
+        if saved and saved[0] == expected:
+            try:
+                summary = artifact_bytes(pack, record["artifacts"][0]).decode("utf-8", errors="replace")
+                if summary_failures(summary).get(test) != record["type"]:
+                    saved = None
+            except (ValueError, OSError):
+                saved = None
         current = read_log(log, identify=True).digest == expected
         classic = classic_log = None
         if current and legacy_url:
@@ -540,13 +577,26 @@ class ClassicDetails:
             classic = base + "chk_test_errors.cgi?" + urlencode({"log": log, "arg": test, "details": 1000})
             classic_log = base + "get-log-file.cgi?" + urlencode({"log": log})
         rerun = self.reruns.view(name, identifier, pack, record) if self.reruns else None
+        changes = []
+        for item in record["artifacts"]:
+            if (item["role"] != "working" or not item["name"].endswith(".file") or item["status"] != "saved"
+                    or item["size"] > 8192):
+                continue
+            try:
+                note = artifact_bytes(pack, item).decode("utf-8", "replace").strip()
+            except (OSError, ValueError):
+                continue
+            marker = re.fullmatch(r"([0-9]{1,6}):([^:\r\n]{1,4096})(?::[^\r\n]*)?", note)
+            if marker:
+                changes.append({"file": marker[2], "days": int(marker[1])})
         prefix = f"/v1/classic-details/{name}/{identifier}/artifacts/"
         record["artifacts"] = [{
             "name": item["name"], "role": item["role"], "status": item["status"], "size": item["size"],
+            "sha256": item["object"],
             "preview": prefix + str(index) if item["status"] == "saved" else None,
             "download": prefix + str(index) + "/download" if item["status"] == "saved" else None,
         } for index, item in enumerate(record["artifacts"])]
-        return {**record, "current_log": current, "classic": classic, "classic_log": classic_log,
+        return {**record, "changes": changes, "current_log": current, "classic": classic, "classic_log": classic_log,
                 "native_log": self.failures.files.href(name, "log", log) if current and self.failures.files else None,
                 "terminal": terminal_link(saved[1]) if saved and saved[0] == expected else None,
                 "rerun": rerun, "baseline_promotion": bool(self.promotion and rerun and rerun["href"]),
@@ -563,9 +613,12 @@ def main():
     parser.add_argument("--source-root", action="append", default=[], help="additional trusted source or options root, repeatable")
     parser.add_argument("--day", action="append", default=[], choices=DAYS[:-1], help="capture only this weekday, repeatable")
     parser.add_argument("--test", action="append", default=[], help="capture only this exact test name, repeatable")
+    parser.add_argument("--include-cores", action="store_true",
+                        help="save bounded, case-specific core files in the private archive (may contain secrets)")
     args = parser.parse_args()
     try:
-        counts = export_cases(args.schedule, args.failures, args.output, args.work_root, args.source_root, args.day, args.test)
+        counts = export_cases(args.schedule, args.failures, args.output, args.work_root, args.source_root, args.day, args.test,
+                              include_cores=args.include_cores)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(counts))

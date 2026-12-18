@@ -80,10 +80,13 @@ def main():
         for page, key in PAGES.items():
             query = f"{key}={log}"
             _, before = request(old / "www/cgi-bin" / page, env, query, stock=True)
-            if page == "get-triage-log-file.cgi":
+            if page in ("get-triage-log-file.cgi", "get-build-log.cgi"):
                 schedules = SimpleNamespace(schedules={"demo": {"rows": []}})
-                files = ClassicFiles([str(admitted)], schedules, SimpleNamespace(paths={}), [f"demo={log}"])
-                route = "/v1/classic-files/demo/" + File("triage", str(log)).key
+                (admitted / "docVarGdbTest.err").write_bytes(log.read_bytes())
+                files = ClassicFiles([str(admitted)], schedules, SimpleNamespace(paths={}), [f"demo={log}"],
+                                     [f"demo=unit={admitted}"])
+                item = File("triage", str(log)) if page.startswith("get-triage") else File("harness", "", unit="unit")
+                route = "/v1/classic-files/demo/" + item.key
                 after = files.resolve(route, "lines=all").read()
                 assert after["preview"]["head"].strip() == content(page, before) == payload.strip()
                 assert after["metadata"]["size"] == log.stat().st_size
@@ -141,7 +144,7 @@ def main():
         assert "501 Not Implemented" in headers and "local copy" in remote
 
 
-    print(json.dumps({"perl_baseline": BASE, "matching_views": list(PAGES), "native_triage_parity": True,
+    print(json.dumps({"perl_baseline": BASE, "matching_views": list(PAGES), "native_triage_parity": True, "native_build_parity": True,
                       "filter_tail_and_event_links": True,
                       "encoded_names_and_legacy_plus_links": True, "artifacts_escaped_and_noncacheable": True,
                       "outside_root_and_special_file_reads_refused": True, "size_limit": True,

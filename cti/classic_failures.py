@@ -141,11 +141,14 @@ def load_links(path, classic_url):
     data = json.loads(read_regular(path))
     if not isinstance(data, dict) or data.get("schema") != "cti-dashboard-links/v1" or not isinstance(data.get("failures"), list):
         raise ValueError("Expected an exported dashboard link catalog")
-    entries = {}
+    entries, ids = {}, set()
     for item in data["failures"]:
         if (not isinstance(item, dict) or not valid_digest(item.get("id")) or not valid_digest(item.get("log_sha256"))
                 or any(not isinstance(item.get(key), str) for key in ("log", "test", "dashboard_url"))):
             raise ValueError("Invalid registered Classic debugging link")
+        if item["id"] in ids:
+            raise ValueError("Duplicate Classic debugging registration")
+        ids.add(item["id"])
         if classic_url and item["dashboard_url"].rstrip("/") == classic_url.rstrip("/"):
             key = (absolute(item["log"]), item["test"])
             if key in entries:
@@ -365,7 +368,9 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
 
 
 class ClassicFailures:
-    def __init__(self, registrations, catalog, schedules, checkout):
+    def __init__(self, registrations, catalog, schedules, checkout, link_origin=None, site_registry=False):
+        self.link_origin = link_origin or schedules.classic_url
+        self.site_registry = site_registry
         self.paths = {}
         self.editor = None
         self.details = None
@@ -379,7 +384,13 @@ class ClassicFailures:
             self.paths[name] = self.outside(path, checkout)
             load_snapshot(self.paths[name], schedules.schedules[name])
         if self.catalog:
-            load_links(self.catalog, schedules.classic_url)
+            load_links(self.catalog, self.link_origin)
+
+    def bindings(self):
+        try:
+            return load_links(self.catalog, self.link_origin) if self.catalog else {}
+        except (OSError, ValueError):
+            return {}
 
     @staticmethod
     def outside(path, checkout):
@@ -409,14 +420,13 @@ class ClassicFailures:
             if groups:
                 result = grouped_known(schedule, data, filters)
                 return group_report(result) if filters["ascii"] else result
-            try:
-                bindings = load_links(self.catalog, self.schedules.classic_url) if self.catalog else {}
-            except (OSError, ValueError):
-                bindings = {}
+            bindings = self.bindings()
             if filters["ascii"]:
                 filters.update(known_failures=True, only_known_failures=True)
             result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,
                                self.details.href if self.details else None, self.files.href if self.files else None)
+            if self.site_registry:
+                result["links"]["registry"] = "/registries#results"
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

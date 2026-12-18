@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {chromium} = require("../../web/node_modules/playwright-core");
-const [origin, matching, different, attempt, master] = process.argv.slice(2);
+const [origin, matching, different, attempt, master, bundle] = process.argv.slice(2);
 const details = identifier => origin + "/classic-failure-details?schedule=demo&case=" + identifier;
 
 (async () => {
@@ -18,8 +18,13 @@ const details = identifier => origin + "/classic-failure-details?schedule=demo&c
         await page.goto(details(different));
         await page.getByText("Rerun unavailable.", {exact: false}).waitFor();
         assert.equal(await page.getByRole("link", {name: "Review linked native rerun"}).count(), 0);
+        assert.equal(await page.getByRole("link", {name: "Download private replay bundle"}).count(), 0);
         await page.goto(details(matching));
         await page.getByText("The original log slot has changed or is unavailable.", {exact: false}).waitFor();
+        const terminal = await page.getByRole("link", {name: "Open in Terminal"}).getAttribute("href");
+        const download = page.waitForEvent("download");
+        await page.getByRole("link", {name: "Download private replay bundle"}).click();
+        await (await download).saveAs(bundle);
         await page.getByRole("link", {name: "Review linked native rerun"}).click();
         await page.waitForURL(url => url.hash === "#attempt-" + attempt);
         const form = page.locator("#native-rerun-form");
@@ -37,7 +42,7 @@ const details = identifier => origin + "/classic-failure-details?schedule=demo&c
         await page.locator(".matrix-activity").getByText("0 / 1 passed", {exact: true}).waitFor({timeout: 90000});
         assert.equal(starts, 1);
         assert.deepEqual(errors, []);
-        console.log(JSON.stringify({different_classic_master_blocked: true, reopened_after_classic_workspace_removal: true,
+        console.log(JSON.stringify({terminal, different_classic_master_blocked: true, reopened_after_classic_workspace_removal: true,
             review_required_before_queue: true, preview_shows_pinned_master: true, repeated_comparison_failed: true}));
     } finally {
         await browser.close();

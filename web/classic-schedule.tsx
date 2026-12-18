@@ -22,6 +22,8 @@ type Schedule = {
            cells: (Cell | null)[]; color_class: string}[];
     totals: {failed: number; total: number; percent: string; cumulative: string; elapsed: string}[];
     links: Record<string, string | null>;
+    extra_files: {label: string; href: string}[];
+    builds: {unit: string; harness: string; report: string}[];
     triage_logs: {label: string; href: string}[];
     menu: {href: string; label: string}[];
 };
@@ -54,6 +56,12 @@ function Matrix({data}: {data: Schedule}) {
         {label: "Schedule file", href: data.links.schedule},
         {label: "Start tests", href: data.links.start},
         {label: "Scheduler", href: data.links.scheduler},
+        {label: "Option reference", href: "/registries#options"},
+        ...data.extra_files.map(file => ({label: "File · " + file.label, href: file.href})),
+        ...data.builds.flatMap(pair => [
+            {label: "Harness output · " + pair.unit, href: pair.harness},
+            {label: "Build report · " + pair.unit, href: pair.report},
+        ]),
         ...data.triage_logs.map(log => ({label: "Triage log · " + log.label, href: log.href})),
         ...data.menu,
     ].filter(item => item.href);

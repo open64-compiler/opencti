@@ -118,14 +118,14 @@ def parse_log(content, modified, digest=None):
     return Log(modified, status, counts, version, match[1] if match else "", timing, passed, digest, failures)
 
 
-def iter_summary_failures(lines):
-    """Yield the failures in a sequence of summary lines without line endings."""
+def iter_summary_failures(lines, *, include_passes=False):
+    """Read counted summary sections, skipping passes for the failure matrix."""
     kind, remaining = "", 0
     for line in lines:
         if section := re.match(r"# Total Number of (.+) =\s*(\d+)", line):
             kind, count = section.groups()
-            remaining = 0 if kind.lower() == "passes" else int(count)
-        elif remaining and not line.lstrip().startswith("#"):
+            remaining = 0 if not include_passes and kind.lower() == "passes" else int(count)
+        elif remaining and line.strip() and not line.lstrip().startswith("#"):
             yield line, kind
             remaining -= 1
 
@@ -304,6 +304,8 @@ class ClassicSchedules:
             def read():
                 view = snapshot(name, schedule, options, self.classic_url, files=files.href if files else None)
                 view["triage_logs"] = files.triage_links(name) if files else []
+                view["extra_files"] = files.extra_links(name) if files else []
+                view["builds"] = files.build_links(name) if files else []
                 if name in failure_views:
                     view["links"]["failures"] = "/classic-failures?" + urlencode({
                         "schedule": name, "old_log": int(options["old_log"]),

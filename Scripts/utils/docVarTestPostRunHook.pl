@@ -77,8 +77,24 @@ while ($line = <IN>) {
   print OUT "\# $line";
 }
 if ($as == 1) {
-print OUT "\#  <a href=\"$CTI_lib::CTI_WEBHOME/cgi-bin/get-build-log.cgi?file=$inf\">harness output</a>";
-print OUT " <a href=\"$CTI_lib::CTI_WEBHOME/cgi-bin/get-build-log.cgi?file=$rp\">report</a> \n";
+  # Existing sites can use the general reader until the schedule is registered.
+  my @urls = map {
+    my $path = $_;
+    $path =~ s/([^A-Za-z0-9_.\/~-])/sprintf("%%%02X", ord($1))/ge;
+    "$CTI_lib::CTI_WEBHOME/cgi-bin/get-file.cgi?file=$path&refresh=0"
+  } ($inf, $rp);
+  if ($ENV{OPENCTI_NATIVE_URL} && $ENV{OPENCTI_SCHEDULE}) {
+    if (open(my $links, '-|', 'python3', '-I', "$CTI_lib::CTI_HOME/cti/classic_links.py", 'build', $unit)) {
+      my @native = <$links>;
+      if (close($links) && @native == 2) {
+        chomp @native;
+        @urls = @native;
+      }
+    }
+  }
+  s/&/&amp;/g for @urls;
+  print OUT "#  <a href=\"$urls[0]\">harness output</a>";
+  print OUT " <a href=\"$urls[1]\">report</a> \n";
   print OUT "\#_________________________________________________________\n";
 }
 close IN;

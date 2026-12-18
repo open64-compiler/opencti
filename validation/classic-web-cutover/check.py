@@ -51,6 +51,10 @@ def exercise(root, archive):
     triage = logs / "triage + review.log"
     payload = b"first line\ncompiler output <&>\n"
     triage.write_bytes(payload)
+    (logs / "docVarGdbTest.err").write_bytes(payload)
+    (logs / "report").write_text("Build complete")
+    (logs / "test.opt").write_text('source "$CTI_GROUPS/child.opt"')
+    (logs / "child.opt").write_text("export LEVEL=2")
     definition, schedule, failures = (root / name for name in ("source.json", "schedule.json", "failures.json"))
     definition.write_text(json.dumps({"schema": "opencti.classic-definition/v1", "rows": [
         {"options": str(logs / "test.opt"), "log": str(logs / "DAY/run.log"), "days": ["mon"]}]}))
@@ -66,6 +70,8 @@ def exercise(root, archive):
     with trace.open("wb") as output:
         server = subprocess.Popen([install / "start-dashboard", "--classic-schedule", f"demo={schedule}",
                                    "--classic-failures", f"demo={failures}", "--classic-artifact-root", logs,
+                                   "--classic-build", f"demo=Demo={logs}", "--classic-option-var", f"CTI_GROUPS={logs}",
+                                   "--classic-registry-dir", release / "conf", "--classic-link-origin", "https://site.test",
                                    "--classic-triage-log", f"demo={triage}"],
                                   cwd=root, env=env, stdout=output, stderr=output)
     try:
@@ -86,12 +92,20 @@ def exercise(root, archive):
             return body
 
         props = json.loads(get("/v1/classic-schedules/demo"))["data"]
+        pair, = props["builds"]
+        for role, expected in (("harness", payload), ("report", b"Build complete")):
+            key, = parse_qs(urlsplit(pair[role]).query)["file"]
+            assert get(f"/v1/classic-files/demo/{key}/download") == expected
+        key, = parse_qs(urlsplit(props["rows"][0]["option_href"]).query)["file"]
+        assert b"export LEVEL=2" in get(f"/v1/classic-files/demo/{key}?includes=1")
+        assert get("/registries.js") and b"CompileErr" in get("/v1/registries/results")
         link, = props["triage_logs"]
         assert link["label"] == triage.name and str(logs) not in link["href"]
         key, = parse_qs(urlsplit(link["href"]).query)["file"]
         assert get(f"/v1/classic-files/demo/{key}/download") == payload
         assert "1001 CF    shared diagnostic" in get("/v1/classic-failures/demo/groups?ascii=1&limit=1").decode()
         assert "shared diagnostic" not in get("/v1/classic-failures/demo/groups?ascii=1&filterout=CF").decode()
+        assert request(port, "GET", "/cgi-bin/get-build-log.cgi")[0] == 404
         assert request(port, "GET", "/cgi-bin/bucketize.cgi")[0] == 404
         assert request(port, "GET", "/cgi-bin/get-triage-log-file.cgi")[0] == 404
     finally:
@@ -100,6 +114,7 @@ def exercise(root, archive):
         server.wait(timeout=15)
     assert triage.read_bytes() == payload
     return {"archive_sha256": digest, "classic_web_files": 0, "release_handler_rejection": True,
+            "installed_build_pair_and_nested_options": True, "installed_site_registry": True,
             "native_schedule_refresh": True, "installed_launcher_triage_download": True,
             "grouped_rows_with_matrix_limit_one": 1001, "excluded_code_omitted": True,
             "retired_routes_return_404": True, "original_log_unchanged": True}

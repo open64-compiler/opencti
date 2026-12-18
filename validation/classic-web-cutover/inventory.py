@@ -10,7 +10,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "b97e255c5dc6db646eadbf06b37ecb17e2ff37d1"
-RETIRED = {"bucketize.cgi", "get-triage-log-file.cgi", "awk_show_failures.sh", "awk_show_failures_group.sh"}
+RETIRED = {"bucketize.cgi", "get-build-log.cgi", "get-triage-log-file.cgi", "awk_show_failures.sh", "awk_show_failures_group.sh"}
 EXCLUDED = {".github", "validation", "tests", "doc", "output", "skills"}
 REFERENCE = re.compile(rb"(?<![\w.-])([\w-]+\.cgi|awk_show_failures(?:_group)?\.sh)(?![\w.-])")
 # These functions build a CGI URL from a literal stem, sometimes on the next line.
@@ -70,7 +70,10 @@ def main():
     assert not remaining and not (set(current) - set(old)), "Update the web cutover inventory"
     for name in RETIRED:
         assert not after[name], (name, after[name])
-        assert before[name] == ({"www/cgi-bin/bucketize.cgi"} if name in helpers else set()), name
+        expected = {"www/cgi-bin/bucketize.cgi"} if name in helpers else set()
+        if name == "get-build-log.cgi":
+            expected = {"Scripts/utils/docVarTestPostRunHook.pl"}
+        assert before[name] == expected, name
     print("endpoint\tinterpreter\tstatus\treferences_before\treferences_now")
     for endpoint in sorted(old):
         path, engine = old[endpoint]

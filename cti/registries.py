@@ -10,16 +10,29 @@ REGISTRIES = {"options": ("TestLevelCustomizableOptions.conf", ("key", "descript
 KEY = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
-def registry(name, *, conf=CONF):
+def registry(name, *, conf=None):
+    def lines(filename):
+        if conf is None:
+            return (CONF / filename).read_text(encoding="utf-8").splitlines()
+        from lib.cti_artifacts import read_artifact_bytes
+        directory = Path(conf)
+        try:
+            raw, _ = read_artifact_bytes(directory / filename, (directory,))
+            return raw.decode("utf-8").splitlines()
+        except (OSError, OverflowError, UnicodeError) as exc:
+            raise ValueError(f"Cannot read {filename} from --classic-registry-dir") from exc
+
     filename, fields = REGISTRIES[name]
     records, issues = [], []
     existing = set()
-    for line, raw in enumerate((conf / filename).read_text(encoding="utf-8").splitlines(), 1):
+    for line, raw in enumerate(lines(filename), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         columns = [part.strip() for part in raw.split("@", len(fields) - 1)]
         if name == "results" and len(columns) == 3:
             columns.insert(2, "n/a")
+        if name == "results" and len(columns) == 4 and not columns[2]:
+            columns[2] = "n/a"
         key = columns[0]
         if len(columns) != len(fields) or not KEY.fullmatch(key) or key in existing:
             issues.append({"line": line, "text": raw})
@@ -29,13 +42,14 @@ def registry(name, *, conf=CONF):
     data = {"file": filename, "entries": records, "issues": issues}
     if name == "options":
         for kind in ("saved", "unsaved"):
-            lines = (conf / f"{kind.capitalize()}Options.conf").read_text(encoding="utf-8").splitlines()
-            data[kind] = sorted(line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#"))
+            values = lines(f"{kind.capitalize()}Options.conf")
+            data[kind] = sorted(line.strip() for line in values if line.strip() and not line.lstrip().startswith("#"))
     return data
 
 
-def render_registry(name):
-    data = registry(name)
+def render_registry(name, data=None):
+    if data is None:
+        data = registry(name)
     fields = REGISTRIES[name][1]
     headings = "".join(f'<th scope="col">{field.capitalize()}</th>' for field in fields)
     rows = []

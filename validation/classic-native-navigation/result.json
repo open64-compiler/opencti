@@ -1,4 +1,13 @@
 {
+  "relocated_build_pair_and_header_links": true,
+  "site_registries_and_search": true,
+  "nested_option_variables_cycles_and_denials": true,
+  "summary_diagnostics_and_paginated_passes": true,
+  "event_regex_tail_and_refresh": true,
+  "staged_dtm_file": true,
+  "inline_saved_change_notes": true,
+  "case_cores_and_hashes_after_removal": true,
+  "stale_slot_and_duplicate_identity_denied": true,
   "registered_triage_preview_and_download": true,
   "missing_and_linked_triage_denied": true,
   "native_schedule_options_log_and_tmout": true,

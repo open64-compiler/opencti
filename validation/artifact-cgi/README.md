@@ -1,6 +1,6 @@
 # Legacy dashboard artifact migration
 
-The Classic Build log, general file and options-file endpoints use the same bounded file reader as the native dashboard. The [React triage viewer](../../doc/guide/scheduling.md#register-triage-logs-in-react) replaces the separate triage CGI endpoint. The schedule and failures pages can keep their existing links. The new dashboard continues to use its own retained artifact store.
+The general file and options-file endpoints share a bounded reader with the native dashboard. [React build and triage links](../../doc/guide/scheduling.md#browse-classic-logs-and-options-in-react) replace both dedicated log CGI endpoints. The parity check reads their original Perl implementations from Git history. The schedule and failures pages can keep their existing links. The new dashboard continues to use its own retained artifact store.
 
 The Python reader opens regular single-link files under the directories configured in the CGI service's `CTI_LEGACY_ARTIFACT_ROOTS`. It accepts files up to 8 MiB and displays them as text. A site with older file links containing raw plus signs can keep using those links. The general file viewer supports basic regular expression filters, tail counts, refresh and links to related run events.
 
