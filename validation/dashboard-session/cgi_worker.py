@@ -16,7 +16,8 @@ def inventory(root):
 
 
 before = inventory(Path('/opt/cti'))
-shutil.copytree('/incoming-www', '/tmp/web/www')
+# The Perl schedule page still uses the pinned, configured image library.
+shutil.copytree('/incoming-site/www', '/tmp/web/www')
 Path('/tmp/web/lib').symlink_to('/opt/cti/lib')
 Path('/export').mkdir(exist_ok=True)
 with tarfile.open('/capture/capture/original-evidence.tar.gz') as archive:
@@ -41,17 +42,22 @@ pages = {'show-failures.cgi': {'sched': '/tmp/dashboard.sched', 'old_log': '1'},
          'get-log-file.cgi': {'log': '/export/original/summary.log'},
          'chk_test_errors.cgi': {'log': '/export/original/summary.log', 'arg': 'Regression/FT09/debug_target.c'}}
 for name, parameters in pages.items():
-    script = '/tmp/web/www/cgi-bin/' + name
-    check = subprocess.run(['perl', '-c', script], capture_output=True, text=True)
-    assert check.returncode == 0, check.stderr
+    if name == 'show-failures.cgi':
+        script = '/tmp/web/www/cgi-bin/' + name
+        check = subprocess.run(['perl', '-c', script], capture_output=True, text=True)
+        assert check.returncode == 0, check.stderr
+        command = ['perl', script]
+    else:
+        command = ['python3', '-B', '/incoming-site/www/cgi-bin/' + name]
     for enabled in [False, True]:
         env = dict(os.environ, REQUEST_METHOD='GET', QUERY_STRING=urlencode(parameters),
+                   CTI_LEGACY_ARTIFACT_ROOTS='/export/original:/fixtures',
                    SERVER_NAME='127.0.0.1', SERVER_PORT='8766', SERVER_PROTOCOL='HTTP/1.1',
                    GATEWAY_INTERFACE='CGI/1.1', SCRIPT_NAME='/cgi-bin/' + name)
         env.pop('CTI_SESSION_LINKS_URL', None)
         if enabled:
             env['CTI_SESSION_LINKS_URL'] = '/session-links.json'
-        result = subprocess.run(['perl', script], env=env, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, (name, result.stderr)
         assert ('data-catalog="/session-links.json"' in result.stdout) == enabled
         assert 'Regression/FT09/debug_target.c' in result.stdout, (name, result.stdout[-2000:])

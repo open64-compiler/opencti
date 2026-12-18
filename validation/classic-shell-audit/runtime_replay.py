@@ -318,9 +318,10 @@ def verify_core_views(root, classic_home, work, expected, debugger_options):
     from cti.classic_details import capture_case
 
     summary = root / "kernel-summary.log"
-    raw = f"TEST_WORK_DIR --> {work}\nVIEW --> fixture-view\n# END OF HEADER\n".encode()
-    summary.write_bytes(raw)
     test = UNIT + "/passing.c"
+    raw = (f"TEST_WORK_DIR --> {work}\nVIEW --> fixture-view\n# END OF HEADER\n"
+           f"# Total Number of EXECUTION FAILURES = 1\n{test}\n").encode()
+    summary.write_bytes(raw)
 
     # Exercise the same capture function that supplies the existing React core list.
     pack = root / "kernel-pack"
@@ -345,12 +346,13 @@ def verify_core_views(root, classic_home, work, expected, debugger_options):
     page = site / "www/cgi-bin/chk_test_errors.cgi"
     page.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "www/cgi-bin" / page.name, page)
-    (site / "lib").symlink_to(classic_home / "lib", target_is_directory=True)
-    env = {**os.environ, "CTI_HOME": str(classic_home), "CT": "/bin/true", "CAT": "/bin/cat",
+    for package in ("lib", "cti", "tools"):
+        (site / package).symlink_to(ROOT / package, target_is_directory=True)
+    env = {**os.environ, "CTI_HOME": str(classic_home), "CTI_LEGACY_ARTIFACT_ROOTS": str(root),
            "REQUEST_METHOD": "GET", "SCRIPT_NAME": f"/cgi-bin/{page.name}",
            "SERVER_NAME": "localhost", "SERVER_PORT": "80", "GATEWAY_INTERFACE": "CGI/1.1",
            "QUERY_STRING": urlencode({"log": str(summary), "arg": test})}
-    response = subprocess.run(["perl", page], cwd=site, env=env, capture_output=True, text=True,
+    response = subprocess.run([sys.executable, "-B", page], cwd=site, env=env, capture_output=True, text=True,
                               timeout=20, **debugger_options)
     assert response.returncode == 0 and "Software error" not in response.stdout, response
     listing, = [line for line in response.stdout.splitlines() if line.startswith("Core files: ")]

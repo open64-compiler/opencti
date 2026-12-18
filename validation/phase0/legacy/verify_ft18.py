@@ -7,13 +7,14 @@ from pathlib import Path
 import shutil
 import sys
 import tarfile
+from urllib.parse import unquote
 
 from run_ft04 import digest, files
 from run_ft14 import inventory
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path.insert(0, str(REPO / 'tools'))
+sys.path[:0] = [str(REPO), str(REPO / 'tools')]
 from cti_session.capture import normalize
 from run_ft18 import CWD, IMAGE, TEST, validate_lines
 
@@ -119,7 +120,13 @@ def verify(root):
     assert browser['terminal_url'] == ready['terminal_url'] == native['browser_url_consumed']
     assert browser['details_url'].startswith(ready['base'] + 'cgi-bin/chk_test_errors.cgi?')
     assert all(browser['details'][k] for k in ['source', 'output', 'baseline', 'environment', 'compile', 'run', 'compare'])
-    assert browser['in_page_anchor_rewrite_observed'] and browser['detail_terminal_links'] > 1
+    # The old captured Perl page recorded the anchor-rewrite defect. The
+    # Python detail page exempts fragment links from the Terminal adapter.
+    python_page = (root / 'deployed/www/cgi-bin/chk_test_errors.cgi').is_file()
+    if python_page:
+        assert not browser['in_page_anchor_rewrite_observed'] and browser['detail_terminal_links'] == 1
+    else:
+        assert browser['in_page_anchor_rewrite_observed'] and browser['detail_terminal_links'] > 1
     assert all(browser['missing'][k] for k in ['noMasterOut', 'missingBaselineDiagnostic', 'sourceAvailable'])
     assert browser['local_modes'] == ['saved environment', 'inspection only']
     assert browser['browser_download_sha256'] == bundle_sha and browser['browser_download_bytes'] == (root / 'portable-bundle.tar.gz').stat().st_size
@@ -158,10 +165,13 @@ def verify(root):
     assert all(m['RW'] == (name == '/export') for name, m in mounts.items())
     requests = load(root / 'http-requests.json')
     bodies = [(row, (root / row['body']).read_bytes()) for row in requests]
-    assert all(row['status'] == 200 or (row['path'] == '/favicon.ico' and row['status'] == 404)
+    allowed_missing = {'/favicon.ico'}
+    if python_page:
+        allowed_missing.add(f'/cti/cgi-bin/get-file.cgi?file={CWD}/explicitly-missing.out')
+    assert all(row['status'] == 200 or (unquote(row['path']) in allowed_missing and row['status'] == 404)
                for row in requests), 'Unexpected fixture HTTP failure'
     assert any('get-log-file.cgi?' in row['path'] and b'OUTPUT DIFFERENCE FAILURES' in body for row, body in bodies)
-    details = [body for row, body in bodies if 'chk_test_errors.cgi?' in row['path'] and TEST in row['path']]
+    details = [body for row, body in bodies if 'chk_test_errors.cgi?' in row['path'] and TEST in unquote(row['path'])]
     assert details and any(all(marker in body for marker in [b'output_mismatch.compile.sh', b'output_mismatch.env',
                         b'output_mismatch.run.sh', b'output_mismatch.compare-out.sh', b'actual', b'expected']) for body in details)
     assert any('FT03NoMaster' in row['path'] and b'No such file or directory' in body for row, body in bodies)
@@ -171,7 +181,8 @@ def verify(root):
     return {'status': summary['status'], 'checksummed_files': len(actual), 'saved_phase_replays': 8,
             'browser_observations': 'actual_UI', 'terminal_handoff': 'actual_Terminal_without_global_URL_dispatch',
             'standalone': 'interactive_offline', 'incomplete_baseline': 'blocked_or_explicit_inspection',
-            'dashboard_anchor_defect': 'observed_not_fixed', 'full_FT18_acceptance': 'open'}
+            'dashboard_anchor_defect': 'not_observed' if python_page else 'observed_not_fixed',
+            'full_FT18_acceptance': 'open'}
 
 
 def pack(source, target):

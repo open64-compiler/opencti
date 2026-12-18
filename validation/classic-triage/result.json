@@ -1,0 +1,46 @@
+{
+  "perl_reference": "7a627a297be3a466c10abd6fd39291958c3af55c",
+  "pages": [
+    "get-log-file.cgi",
+    "chk_test_errors.cgi",
+    "rerun_test.cgi",
+    "remaster-test.cgi"
+  ],
+  "matched_log_cases": 5,
+  "matched_action_forms": 7,
+  "matched_editor_detail_links": 4,
+  "matched_previews": [
+    "rerun_selection_and_flags",
+    "remaster_targets_and_options"
+  ],
+  "browser_selection": {
+    "forms": [
+      "rerun_test.cgi",
+      "remaster-test.cgi"
+    ],
+    "distinct_groups": 7,
+    "failures_only": true
+  },
+  "session_adapter_present": true,
+  "replay": {
+    "B.c": "CompileErr",
+    "C.c": "ExecErr",
+    "D.c": "DiffPgmOut"
+  },
+  "classic_tm_rerun": {
+    "selected": "Regression/Reference/D.c",
+    "verdict": "DiffPgmOut",
+    "reopened": true,
+    "originals_unchanged": true,
+    "runtime_output": true
+  },
+  "classic_tm_compile_only": {
+    "selected": "Regression/Reference/D.c",
+    "verdict": "SuccessExec",
+    "reopened": true,
+    "originals_unchanged": true,
+    "runtime_output": false
+  },
+  "protected_evidence_unchanged": true,
+  "unit_checks": 32
+}

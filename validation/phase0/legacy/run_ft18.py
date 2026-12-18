@@ -31,7 +31,7 @@ from run_ft14 import inventory
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path.insert(0, str(REPO / 'tools'))
+sys.path[:0] = [str(REPO), str(REPO / 'tools')]
 from cti_session.capture import import_capture, normalize
 from cti_session.dashboard import Registry, link
 
@@ -121,13 +121,18 @@ def main():
              'cgi-bin/cti-session-identity.cgi', 'js/cti-sessions.js', 'css/homepages-v5.css',
              'images/plus.gif', 'images/minus.gif']
     for name in names:
-        target = deployment / name
-        target.parent.mkdir(exist_ok=True)
+        target = deployment / 'www' / name
+        target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / 'www' / name, target)
     sources = [Path(__file__), HERE / 'run_ft04.py', HERE / 'run_ft14.py', HERE / 'ft09/inventory.py',
                *sorted((HERE / 'ft18').glob('*')), *[REPO / 'www' / name for name in names],
-               REPO / 'tools/cti-session', REPO / 'tools/cti-dashboard',
-               *sorted((REPO / 'tools/cti_session').glob('*.py')), REPO / 'tools/cti_session/interactive.bash']
+               REPO / 'tools/cti-session', REPO / 'tools/cti-dashboard', REPO / 'tools/cti_session/interactive.bash']
+    for package in ('lib', 'cti', 'tools/cti_session', 'tools/cti_reservation'):
+        for source in sorted((REPO / package).rglob('*.py')):
+            target = deployment / source.relative_to(REPO)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            sources.append(source)
     save(out / 'execution-source-hashes.json', {str(p.relative_to(REPO)): digest(p) for p in sources if p.is_file()})
     save(out / 'retained-tool-hashes.json', {p.name: digest(p) for p in tools.iterdir() if p.is_file()})
     for folder in ['pages', 'public', 'http', 'worker']:
@@ -137,6 +142,8 @@ def main():
     for name in ['cti-session', 'cti-dashboard']:
         shutil.copyfile(REPO / 'tools' / name, kit / 'tools' / name)
     shutil.copytree(REPO / 'tools/cti_session', kit / 'tools/cti_session', ignore=shutil.ignore_patterns('__pycache__'))
+    # The current session CLI imports cti.worker_profiles and native regression recipes.
+    shutil.copytree(deployment / 'cti', kit / 'cti')
     artifacts = kit / 'artifacts'
     artifacts.mkdir()
     specification = import_capture(copied, TEST, artifacts)
