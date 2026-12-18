@@ -2,6 +2,8 @@
 
 OpenCTI runs compiler regression and application tests, stores their results, and keeps the evidence needed to reproduce failures.
 
+Read the [18 December 2026 release notes](doc/release-notes/2026-12-18.md) for Git test sources, dashboard submission and managed dTM workers, or [download the PDF](doc/release-notes/2026-12-18.pdf).
+
 ## Quickstart
 
 Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [remote GPU quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to submit a GEMM test and review its results.
