@@ -53,3 +53,16 @@ python3 -B doc/tools/build_docs.py --check
 ```
 
 These cover pinned input identity, hardware matching, recovery of reserved UUIDs, CPU capacity policy, administration inventory, receipt handling, and existing H20 transport and workstation packet compatibility. Local checks passed, as did the TypeScript administration UI build.
+
+## OpenPy → NVCC → Nsight Systems qualification
+
+The compiler-selection follow-up extends the managed GPU provider with an approved local frontend pipeline. On 2026-12-18 the actual administrator page registered the Ada GEMM Python application with OpenPy source revision `b518f2000be8d7437222712ad9b66439c544c55c`, image `sha256:db3d146d57364f7c2aa70c4676c4eff24967f2022c9b230c6916009eb4985faa`, and Nsight Systems profiling.
+
+- The selected frontend image executed OpenPy and AI optimization on the laptop, then Whirl2C emitted fresh CUDA. The controller retained the source, compiler logs, before/after WHIRL and trace, and the generated CUDA. The remote input packet contained the identical generated source.
+- On the workstation, the scheduler reserved an RTX 5000 Ada device and its shared CPU slot. NVCC 13.0.48 compiled the sm_89 executable. Both the correctness execution and Nsight Systems profiled execution matched all 16,384 FP32 reference outputs.
+- Nsight Systems 2025.3.2.367 returned a 112,404-byte native report and a CUDA kernel summary containing `ai_matmul_tile_f32`. The single recorded kernel invocation in the report took 25,568 ns.
+- The 71-case Open64 SYNC campaign passed concurrently. Seven CPU case intervals overlapped the GPU allocation/execution interval, with approximately 0.749 seconds of measured overlap.
+- After controller restart, the administrator-registered pipeline and its original completed result were recovered. A repeat using the final registration format also passed. A separate local frontend cancellation produced a cancelled result before any GPU allocation. The final Docker container query and NVIDIA compute-process query showed no remaining workloads.
+- Chromium verified source selection, frontend image selection, optional profiling, pipeline registration, submission, CPU compiler selection, GPU release and the retained GEMM results link.
+
+See the [cross-compilation configuration](../../doc/guide/dtm-native-provider.md#configure-a-local-openpy-to-workstation-cuda-pipeline). The opt-in [pipeline acceptance fixture](pipeline.py) uses the provisioned mixed-compiler pool, retained regression archive, Ada application source, immutable frontend image and configured Nsight Systems path. It can wait for the administrator page to register and submit the real job using `--browser`. Use `PYTHONPATH=. python3 -B validation/dtm-gpu/test_frontend.py` for pinned recipe, retained generated packet, missing image and cancellation checks without Docker or a physical GPU.

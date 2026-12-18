@@ -36,7 +36,7 @@ def gpu_rows(text):
     return rows
 
 
-def probe(alias, nvcc):
+def probe(alias, nvcc, nsys=None):
     """Probe only an already provisioned worker. Never accept a browser command."""
     def run(argv):
         command = [*SSH, alias, shlex.join(argv)] if alias else argv
@@ -56,6 +56,11 @@ def probe(alias, nvcc):
                     result["toolkit"] = version[2]
             except (OSError, subprocess.SubprocessError):
                 pass
+        if nsys and result["devices"]:
+            try:
+                result["nsys_version"] = run([nsys, "--version"]).strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, csv.Error):
         pass
     return result
@@ -70,18 +75,19 @@ class HardwareInventory:
         self.members = {}
         for label, spec in self.hosts.items():
             name(label)
-            check(isinstance(spec, dict) and {"profiles"} <= set(spec) <= {"profiles", "nvcc"},
-                  "Physical host requires profiles and an optional nvcc path")
+            check(isinstance(spec, dict) and {"profiles"} <= set(spec) <= {"profiles", "nvcc", "nsys"},
+                  "Physical host requires profiles and optional nvcc and nsys paths")
             members = spec["profiles"]
             check(isinstance(members, list) and members, "Physical host requires at least one profile")
             for profile in members:
                 check(isinstance(profile, str) and profile in profiles and profile not in self.members,
                       "Each physical host profile must be registered exactly once")
                 self.members[profile] = label
-            if "nvcc" in spec:
-                path = spec["nvcc"]
-                check(isinstance(path, str) and re.fullmatch(r"/[a-zA-Z0-9._/-]+/nvcc", path)
-                      and ".." not in PurePosixPath(path).parts, "Use an absolute CUDA nvcc path")
+            for tool in ("nvcc", "nsys"):
+                if tool in spec:
+                    path = spec[tool]
+                    check(isinstance(path, str) and re.fullmatch(r"/[a-zA-Z0-9._/-]+/" + tool, path)
+                          and ".." not in PurePosixPath(path).parts, "Use an absolute " + tool + " path")
         check(not self.hosts or set(self.members) == set(profiles), "Map every configured worker profile")
         if self.hosts:
             owners = {}
@@ -99,8 +105,8 @@ class HardwareInventory:
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
 
-    def gpu(self, alias, nvcc, verified=True):
-        key = (alias, nvcc)
+    def gpu(self, alias, nvcc, verified=True, nsys=None):
+        key = (alias, nvcc, nsys)
         future = self.pending.get(key)
         if future is not None and future.done():
             sample = future.result()
@@ -115,7 +121,7 @@ class HardwareInventory:
         if not verified:
             return {**sample, "state": "unavailable", "observed_at": sample.get("observed_at", sample["at"])}
         if key not in self.pending and time.time() - sample["at"] >= REFRESH_SECONDS:
-            self.pending[key] = self.executor.submit(probe, alias, nvcc)
+            self.pending[key] = self.executor.submit(probe, alias, nvcc, nsys)
         return sample
 
     def snapshot(self, inventory, readings):
@@ -130,7 +136,8 @@ class HardwareInventory:
             key = label or identity or alias or "local"
             row = groups.setdefault(key, {"label": label or alias or "Local host", "profiles": [],
                                          "identities": [], "alias": alias, "verified": verified,
-                                         "nvcc": self.hosts.get(label, {}).get("nvcc")})
+                                         "nvcc": self.hosts.get(label, {}).get("nvcc"),
+                                         "nsys": self.hosts.get(label, {}).get("nsys")})
             row["profiles"].append(profile)
             if identity and identity not in row["identities"]:
                 row["identities"].append(identity)
@@ -141,5 +148,6 @@ class HardwareInventory:
             # GPU discovery is independent of CPU worker health and admission.
             hosts.append({"label": row["label"], "profiles": row["profiles"], "identities": row["identities"],
                           "identity_type": "Linux host" if self.direct else "Docker engine",
-                          "nvcc": row["nvcc"], "gpu": self.gpu(row["alias"], row["nvcc"], row["verified"])})
+                          "nvcc": row["nvcc"], "nsys": row["nsys"],
+                          "gpu": self.gpu(row["alias"], row["nvcc"], row["verified"], row["nsys"])})
         return hosts

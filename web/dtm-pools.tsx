@@ -7,18 +7,21 @@ type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:
 type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
 type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
 type CPUPlan = {id:string; compiler:string; toolchain:string; platform:string; units:string[]; test_count:number};
-type GPUPlan = {id:string; test:string; requirements:GPURequirements};
+type Frontend = {image:string; revision?:string; profiler:string; state?:string; cuda_sha256?:string};
+type GPUPlan = {id:string; test:string; requirements:GPURequirements; frontend?:Frontend};
+type PipelineOptions = {sources:{id:string; test:string; target:string; memory_mib:number}[];
+    frontends:{id:string; image:string; revision?:string}[]; profilers:string[]};
 type GPUClaim = {run_key:string; machine:string; state:string};
-type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null;
-    gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null}};
+type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null; nsys?:string|null;
+    gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null; nsys_version?:string}};
 type Grant = {slots:number; expires:number};
 type Task = {gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {gpu_job?:boolean; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Job = {gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
-    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[]; cpu_plans?:CPUPlan[];
+    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[]; cpu_plans?:CPUPlan[]; pipeline_options?:PipelineOptions;
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
 };
 type Body = Record<string,unknown>;
@@ -61,7 +64,7 @@ function Hardware({data}:{data:Snapshot}) {
                 </div>
                 <div className="hardware-title gpu-title"><h4>CUDA GPU capability</h4><span>{state==="pending" ? "Discovering devices" : state==="unavailable" ? "GPU inventory unavailable" : state==="no_devices" ? "No NVIDIA devices detected" : `${devices.length} detected ${devices.length===1?"GPU":"GPUs"}`}</span></div>
                 {!!devices.length && <>
-                    <p className="hardware-identities">{host.gpu.enabled ? "GPU reservations enabled · shared CPU slots" : "GPU reservations disabled"} · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
+                    <p className="hardware-identities">{host.gpu.enabled ? "GPU reservations enabled · shared CPU slots" : "GPU reservations disabled"} · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.nsys && <small>Profiler <code>{host.nsys}</code> · {host.gpu.nsys_version??"Awaiting probe"}</small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
                     <div className="table-scroll"><table aria-label={`${host.label} GPU devices`}><thead><tr><th>Device / UUID</th><th>CUDA target</th><th>VRAM used / total</th><th>GPU utilization</th><th>Driver</th><th>Reservation</th></tr></thead>
                         <tbody>{devices.map(gpu=><tr key={gpu.uuid}><th>{gpu.model}<small><code>{gpu.uuid}</code></small></th><td>{gpu.target}</td><td>{gpu.used_mib??"—"} / {gpu.memory_mib} MiB</td><td>{gpu.utilization===null?"—":`${gpu.utilization}%`}</td><td>{gpu.driver}</td><td>{data.gpu_claims?.[gpu.uuid] ? <>{data.gpu_claims[gpu.uuid].run_key}<small>{data.gpu_claims[gpu.uuid].state}</small></> : host.gpu.enabled && state==="detected" ? "Unclaimed" : "Unavailable"}</td></tr>)}</tbody></table></div>
                 </>}
@@ -106,7 +109,10 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         setNotice("");
         try {
             const result = await request(token,path,body);
-            setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
+            if (result.id && result.frontend) {
+                setPlanId(result.id);
+                setNotice("Registered cross-compilation plan "+result.id.slice(0,12));
+            } else setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
             setRetry(undefined);
         } catch (e) {
             setNotice(String(e));
@@ -218,6 +224,17 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 </form>
             </details>)}
         </section>}
+        {data.role==="admin" && data.pipeline_options && !!data.pipeline_options.sources.length && !!data.pipeline_options.frontends.length &&
+        <section className="panel">
+            <div className="panel-head"><h2>Configure GPU cross-compilation</h2><span>Local OpenPy → workstation NVCC → execution and optional profiling</span></div>
+            <form className="filters" onSubmit={e=>{e.preventDefault(); const form=new FormData(e.currentTarget);
+                void send("gpu-pipelines",{source:form.get("source"),frontend:form.get("frontend"),profiler:form.get("profiler")});}}>
+                <label className="wide">GPU application source<select name="source">{data.pipeline_options.sources.map(s=><option key={s.id} value={s.id}>{s.test} · {s.target} · {s.memory_mib} MiB</option>)}</select></label>
+                <label className="wide">OpenPy compiler image<select name="frontend">{data.pipeline_options.frontends.map(f=><option key={f.id} value={f.id}>{f.id} · {f.revision?.slice(0,8)??f.image.slice(7,19)}</option>)}</select></label>
+                <label>GPU profiler<select name="profiler">{data.pipeline_options.profilers.map(p=><option key={p} value={p}>{p==="nsys"?"Nsight Systems (CUDA trace)":"Correctness only"}</option>)}</select></label>
+                <button className="primary" disabled={pending||!!error}>Register GPU pipeline</button>
+            </form>
+        </section>}
         <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>CPU and approved CUDA plans</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
             const priority=form.get("priority");
@@ -228,10 +245,10 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 {data.cpu_plans.map(p=><option key={p.id} value={p.id}>{p.compiler.split("/").pop()} · {p.units.join(", ")} · {p.test_count} tests · {p.id.slice(0,8)}</option>)}</select></label>}
             {!!data.gpu_plans?.length && <label className="wide">Registered GPU application<select value={data.gpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
                 <option value="">Choose an application or enter a CPU plan ID</option>
-                {data.gpu_plans.map(p=><option key={p.id} value={p.id}>{p.test} · {p.requirements.target} · {p.requirements.memory_mib} MiB · {p.id.slice(0,8)}</option>)}</select></label>}
+                {data.gpu_plans.map(p=><option key={p.id} value={p.id}>{p.test} · {p.requirements.target} · {p.requirements.memory_mib} MiB · {p.frontend ? "OpenPy → NVCC · "+p.frontend.profiler+" · " : ""}{p.id.slice(0,8)}</option>)}</select></label>}
             <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan" value={planId} onChange={e=>setPlanId(e.target.value)}/></label>
             {data.cpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Compiler <code>{p.compiler}</code> · {p.platform} · toolchain <code>{p.toolchain.slice(0,12)}</code></p>)}
-            {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s.</p>)}
+            {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s. {p.frontend && <span>Local OpenPy image <code>{p.frontend.revision?.slice(0,12)??p.frontend.image.slice(7,19)}</code> · remote NVCC · {p.frontend.profiler==="nsys"?"Nsight Systems":"Correctness only"}</span>}</p>)}
             <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
             <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
             <label>Run key<input required maxLength={64} name="run_key"/></label>
@@ -249,6 +266,8 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
             {(["running","queued"].includes(job.state) || (job.gpu_job && job.state==="unknown")) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
             {job.requirements?.device_type==="cpu" && job.requirements.compiler && <p>Compiler <code>{job.requirements.compiler}</code></p>}
+            {job.frontend && <p>OpenPy frontend · {job.frontend.state} · {job.frontend.revision?.slice(0,12)??job.frontend.image.slice(7,19)}
+                {job.frontend.cuda_sha256 && <> · CUDA <code>{job.frontend.cuda_sha256.slice(0,12)}</code></>} · NVCC · {job.frontend.profiler}</p>}
             {job.queue_reason && <p>{job.queue_reason}</p>}
             {job.gpu_job && job.state==="unknown" && <p>Reconnecting to the original GPU reservation.</p>}
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}

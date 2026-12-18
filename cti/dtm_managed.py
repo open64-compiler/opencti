@@ -231,8 +231,10 @@ class Managed:
                             job["state"] = "unknown"
                         else:
                             job.pop("gpu", None)
-                            job.update(group=None, state="cancelled" if job.get("cancel_requested") else "queued",
-                                       generation=self.generation)
+                            recovering_frontend = (job.get("frontend", {}).get("state") == "running"
+                                                   and job.get("cancel_requested"))
+                            state = "cancelling" if recovering_frontend else "cancelled" if job.get("cancel_requested") else "queued"
+                            job.update(group=None, state=state, generation=self.generation)
                             job["tasks"] = {"1": {"unit": task["unit"],
                                                  "state": "cancelled" if job["state"] == "cancelled" else "queued"}}
                     else:
@@ -439,9 +441,14 @@ class Managed:
                 job["cancel_requested"] = True
                 if job["state"] == "unknown":
                     pass  # Recovery continues to poll the original remote attempt.
+                elif job["group"] is None and job.get("frontend", {}).get("state") == "running":
+                    job["state"] = "cancelling"
+                    (self.root / job["ticket"] / "frontend.cancel").touch()
                 elif job["group"] is None:
                     job["state"] = "cancelled"
                     job.pop("queue_reason", None)
+                    if job.get("frontend", {}).get("state") == "queued":
+                        job["frontend"]["state"] = "cancelled"
                     job["tasks"]["1"]["state"] = "cancelled"
                 else:
                     job["state"] = "cancelling"
@@ -468,6 +475,8 @@ class Managed:
         for job in self.jobs.values():
             if job.get("gpu_job") and job["state"] == "unknown":
                 self.gpu.advance(job)
+            elif job.get("frontend") and job["state"] == "cancelling" and job["group"] is None:
+                self.gpu.prepare_frontend(job)
         if self.inventory.healthy_until > time.time():
             for job in sorted(self.jobs.values(), key=lambda j: -j.get("priority", 0)):
                 if job.get("gpu_job") and job["state"] == "queued" and job["group"] is None:
@@ -652,6 +661,9 @@ class Managed:
         return Route(read=call, write=call, authorize=authorize, json_body=True)
 
     def request(self, route, actor, role, body):
+        if route == "gpu-pipelines" and body is not None:
+            check(role == "admin", "Administrator credential required", 403)
+            return self.gpu.register_pipeline(body)
         if route == "jobs" and body is not None:
             return self.submit(body, actor)
         if route == "jobs" and body is None:
@@ -702,6 +714,7 @@ class Managed:
                 for host in snapshot["hardware"]:
                     host["gpu"]["enabled"] = any(p in self.gpu.hosts for p in host["profiles"])
                 snapshot["gpu_claims"] = self.gpu.claims()
+                snapshot["pipeline_options"] = self.gpu.pipeline_options()
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
                     "backend": "linux" if self.direct else "docker",
                     "jobs": visible, "cpu_plans": self.cpu_plans, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),

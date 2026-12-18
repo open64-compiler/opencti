@@ -189,10 +189,35 @@ def run_payload(work, packet, expected, flags, binding):
         verdict, tag = "incomplete", "MissingComparison"
     else:
         verdict, tag = "passed", "SuccessExec"
-    publish(work / "result.json", {"verdict": verdict, "tag": tag, "returncode": result.returncode,
-                                    "elapsed_seconds": round(time.monotonic() - started, 3),
-                                    "inputs_sha256": expected})
+    observation = {"verdict": verdict, "tag": tag, "returncode": result.returncode,
+                   "elapsed_seconds": round(time.monotonic() - started, 3), "inputs_sha256": expected}
+    if verdict == "passed" and settings.get("profiler"):
+        code = profile_workload(payload, settings["profiler"], environment)
+        observation["profiling"] = {"kind": "nsys", "returncode": code}
+        if code:
+            verdict = "failed"
+            observation.update(verdict=verdict, tag="ProfileErr", returncode=code)
+    publish(work / "result.json", observation)
     return 0 if verdict == "passed" else 1
+
+
+def profile_workload(payload, spec, environment):
+    """Profile the already-verified application while the same GPU lock is held."""
+    if (set(spec) != {"kind", "path", "entry"} or spec["kind"] != "nsys"
+            or not re.fullmatch(r"/[A-Za-z0-9._/-]+/nsys", spec["path"])
+            or ".." in Path(spec["path"]).parts):
+        raise ValueError("Invalid approved profiler")
+    executable = within(payload, spec["entry"])
+    command = [spec["path"], "profile", "--trace=cuda", "--sample=none", "--cpuctxsw=none",
+               "--stats=false", "--force-overwrite=true", "--output=profile", str(executable)]
+    profile = subprocess.run(command, cwd=payload, env=environment, check=False)
+    if profile.returncode:
+        return profile.returncode
+    with (payload / "profile.csv").open("xb") as out:
+        result = subprocess.run([spec["path"], "stats", "--report", "cuda_gpu_kern_sum",
+                                 "--format", "csv", "profile.nsys-rep"], cwd=payload, env=environment,
+                                stdout=out, check=False)
+    return result.returncode
 
 
 def check_workstation(spec):

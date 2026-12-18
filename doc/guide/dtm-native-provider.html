@@ -271,6 +271,37 @@ ssh &quot;$HOST&quot; /usr/bin/python3 -I -B -u &quot;$WORKER_SCRIPT&quot; probe
 <pre><code>python3 bin/TM.py --state-dir &quot;$STATE&quot; plan \
   --archive &quot;$OPEN64_PACKET&quot; --linux-toolchain &quot;$OPEN64_FINGERPRINT&quot;</code></pre>
 <p>Approve the returned plan ID in the pool configuration and restart the controller. Choose the approved Open64 or GCC regression plan in **dTM pools**, or submit its ID using the ordinary <code>TM.py run --provider java-dtm</code> command. The UI displays the exact compiler path and toolchain identity for the execution profiles and the selected CPU plan. A plan targeting an unregistered compiler or incompatible pool is rejected before Java assignment. GPU application plans continue to select compatible CUDA devices and use the configured <code>nvcc</code> executable.</p>
+<h3 id="configure-a-local-openpy-to-workstation-cuda-pipeline">Configure a local OpenPy to workstation CUDA pipeline</h3>
+<p>For a cross-compilation test, the local controller runs a pinned Linux/amd64 OpenPy compiler image to generate and retain CUDA. dTM reserves a compatible workstation GPU after generation completes. The workstation uses its registered NVCC compiler to build the executable and run the comparison. Optional Nsight Systems profiling reruns the verified application within the same GPU reservation and retains the trace report and kernel summary.</p>
+<p>The private pool configuration supplies the administrator&#x27;s trusted source and compiler-image choices. Add an absolute <code>nsys</code> executable to the physical host entry to enable profiling. Example additions for Ada GEMM:</p>
+<pre><code>{
+  &quot;gpu_frontends&quot;: {
+    &quot;openpy-ada&quot;: {
+      &quot;image&quot;: &quot;sha256:&lt;local Linux amd64 image ID&gt;&quot;,
+      &quot;revision&quot;: &quot;&lt;Open64 source SHA&gt;&quot;
+    }
+  },
+  &quot;gpu_pipeline_sources&quot;: {
+    &quot;ada-gemm&quot;: {
+      &quot;unit&quot;: &quot;/home/operator/gpu_test/CUDA/ada&quot;,
+      &quot;test&quot;: &quot;Ada GEMM from Python&quot;,
+      &quot;target&quot;: &quot;sm_89&quot;,
+      &quot;device&quot;: &quot;rtx_5000_ada&quot;,
+      &quot;memory_mib&quot;: 1024,
+      &quot;frontend_timeout_seconds&quot;: 180,
+      &quot;timeout_seconds&quot;: 150,
+      &quot;frontend_inputs&quot;: [&quot;pilot_gemm.py&quot;],
+      &quot;generated_cuda&quot;: &quot;selected.cu&quot;,
+      &quot;profile_entry&quot;: &quot;gemm&quot;,
+      &quot;artifacts&quot;: [&quot;gemm-output.f32&quot;, &quot;kernel.sass&quot;, &quot;cubins.txt&quot;, &quot;run.sha256&quot;],
+      &quot;evidence&quot;: [&quot;selected.cu&quot;, &quot;selected.B&quot;, &quot;selected.T&quot;, &quot;openpy.log&quot;, &quot;whirl2c.log&quot;,
+                   &quot;openpy.phase.t&quot;, &quot;decision-journal.txt&quot;, &quot;compiler.sha256&quot;]
+    }
+  }
+}</code></pre>
+<p>In this example the <code>unit</code> directory is on the controller, so use the controller&#x27;s actual absolute path. Its <code>Src/</code> directory supplies input Python, CUDA templates, the driver and executable comparison launcher. Its <code>compiler/compile.sh</code> generates CUDA under <code>/stage</code> in the pinned frontend image, receiving the CUDA target and device label as arguments. The pinned <code>compiler/bind-launch.py</code> updates the driver binding and input manifest using the retained phase trace. The controller captures the source and both scripts at registration. It executes them in the selected Docker image with networking disabled, a private writable output directory and a read-only recipe mount. The frontend container and its deadline are scoped to the dTM attempt.</p>
+<p>On **dTM pools**, an administrator can select the GPU application source, immutable OpenPy image, and correctness-only or Nsight Systems profiling. **Register GPU pipeline** pins the selected combination, adds it to the persistent approved plan registry, and selects its plan ID for submission. A client can then submit the approved plan from the same GPU application selector or through <code>TM.py run --provider java-dtm</code>. The admin hardware panel shows the configured NVCC and discovered Nsight Systems version. The ordinary job list shows the frontend image/revision, generation state, generated CUDA digest, and GPU allocation.</p>
+<p>The managed GPU queue applies the hardware requirements only after the frontend receipt and freshly generated CUDA packet have been verified. A failed, cancelled or timed-out frontend has no GPU reservation. Local generation can be recovered from its retained receipt after controller restart, and the original remote reservation is used once the GPU stage has started. The dashboard retains the pinned frontend inputs, OpenPy and Whirl2C logs, generated CUDA, comparison evidence, and when enabled <code>profile.nsys-rep</code> and <code>profile.csv</code>. GCC and Open64 native CPU profiles use their existing plan selection and CPU grants.</p>
 <h2 id="inspect-or-prune-retained-results">Inspect or prune retained results</h2>
 <p>Run the commands from the OpenCTI checkout or an installed native package. Set \<code>CTI_STATE\</code> to the results directory used by your dashboard.</p>
 <p>\<code>\</code>\<code>sh python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --limit 20 python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --run-id &quot;$RUN_ID&quot; python3 dtm/bin/dtm.py history --state-dir &quot;$CTI_STATE&quot; --ticket &quot;$SUBMISSION_ID&quot; \</code>\<code>\</code></p>
