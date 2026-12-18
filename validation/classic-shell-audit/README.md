@@ -233,15 +233,17 @@ docker run --rm --pull=never --network none --read-only \
 
 ## Classic comparison evidence publication
 
-Use the [Classic comparison replay container setup](#classic-comparison-replay)
-with `-B /src/validation/classic-shell-audit/comparison_evidence.py --classic-home /opt/cti`
-as the final arguments.
+Use the [Classic workspace hook container setup](#classic-workspace-hooks) with the
+[pinned Perl oracle mount](../perl-retirement/README.md) and
+`-B /src/validation/classic-shell-audit/comparison_evidence.py --classic-home /opt/cti`
+as the final arguments. The current Python stock comparator is exercised alongside
+the archived Perl implementation.
 
 The twenty-three checks use live GCC and scripted campaigns and independent saved
 workspace copies. They verify argument boundaries, partial evidence after tool
 failure, alternate verdict isolation, and both stock diff helpers. Review
 regressions cover the cycle-count comparator's sidecar and private dependencies,
-in-place filter failures, and legacy literal names in mixed filter lists. [ARM64 observations](comparison-evidence-arm64.json)
+in-place filter failures, and legacy literal names in mixed filter lists. [Historical ARM64 observations](comparison-evidence-arm64.json) · [Retirement verification](../perl-retirement/result.json)
 
 ## Classic triage replay
 
