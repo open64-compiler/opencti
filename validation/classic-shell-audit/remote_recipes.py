@@ -240,9 +240,12 @@ cat
         env["REAL_HARDWARE_DISABLE_LOCKING"] = "TRUE"
         del env["REAL_HARDWARE_LOCK_MACHINE"]
         del env["DTM_HOME_DIR"]
-    if scenario == "hpux":
+    if scenario in {"hpux", "hpux-legacy"}:
         env.update(CTI_TARGET_OS="HP-UX", REAL_HARDWARE_REMOTE_SHELL=str(Path(env["CTI_SSH"]).with_name("remsh")),
                    REAL_HARDWARE_COPY=str(Path(env["REAL_HARDWARE_COPY"]).with_name("rcp")))
+        if scenario == "hpux-legacy":
+            executable(Path(env["CTI_SSH"]).with_name("python3"),
+                       'printf "legacy fallback\n" > "$MOCK_ROOT/python-probe"\nexit 1\n')
     if scenario == "keep":
         env["REAL_HARDWARE_REMOVE_WORK_DIR"] = "FALSE"
     if scenario == "success":
@@ -279,10 +282,12 @@ cat
         assert (remaining[0] / "foreign-evidence").read_text() == "untouched"
     else:
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o700 for path in remaining)
-    if scenario in {"success", "unlocked", "hpux", "mismatch", "keep"}:
+    if scenario in {"success", "unlocked", "hpux", "hpux-legacy", "mismatch", "keep"}:
         for slot in (0, 1):
             assert (local / f"run{slot}/ex1.out").read_text() == "fixture benchmark\n", log
             assert (local / f"run{slot}/ex1.err").read_text() == "", log
+    if scenario == "hpux-legacy":
+        assert (root / "python-probe").is_file()
     if scenario == "success":
         assert (local / "vanilla.log").read_text() == "SPECIN=test\nSPECOUT=test\nSPECIN=train\nSPECOUT=train\n"
         assert "fixture clock" in (local / "time.out").read_text()
@@ -313,6 +318,7 @@ def main():
         "mismatch": (0, 0),
         "unlocked": (0, 0),
         "hpux": (0, 0),
+        "hpux-legacy": (0, 0),
         "keep": (0, 1),
         "denied": (1, 0),
         "cancel-grant": (143, 0),

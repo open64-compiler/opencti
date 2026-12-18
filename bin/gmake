@@ -1,39 +1,16 @@
-#!/usr/local/bin/perl -w
-# ====================================================================
-#
-# Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
-# All Rights Reserved.
-#
-# Open64 is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-#
-# Open64 is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA  02110-1301, USA.
-#
-# ====================================================================
-use strict;
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Original Classic implementation copyright (C) 2011 Hewlett-Packard Development Company, L.P.
+"""Launch the Linux Classic application build tool with literal arguments."""
+import os
+import platform
+import sys
 
-use FindBin;
-use lib "$FindBin::Bin/../lib";
-use CTI_lib;
-
-my $os=CTI_lib::get_osname();
-my $arch=CTI_lib::get_osarch();
-my @command = @ARGV;
-
-if ($os eq "Linux") {
-    unshift @command, "/usr/bin/gmake";
-    }
-else {
-	die ("ERROR: Unsupported platform $os:$arch\n");
-}
-exec(@command);
+if __name__ == "__main__":
+    machine = platform.uname()
+    if machine.system != "Linux":
+        sys.exit(f"ERROR: Unsupported platform {machine.system}:{machine.machine}")
+    try:
+        os.execv("/usr/bin/gmake", ["/usr/bin/gmake", *sys.argv[1:]])
+    except OSError as error:
+        sys.exit(f"Cannot execute /usr/bin/gmake: {error}")

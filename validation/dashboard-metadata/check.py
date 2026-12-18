@@ -55,6 +55,16 @@ def deployment(root):
     # Use the host Perl for the stock page's existing cache refresh command.
     cache_tool = location / "bin/www/update_cache.pl"
     cache_tool.write_text(cache_tool.read_text().replace("/usr/local/bin/perl", shutil.which("perl"), 1))
+    updater = location / "bin/www/update_cache.py"
+    updater.write_text(f"""#!{shutil.which('python3')}
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+from lib.classic_exports import cache_main
+raise SystemExit(cache_main(Path(__file__).resolve().parents[2], epoch=int(os.environ['FIXTURE_EPOCH'])))
+""")
+    updater.chmod(0o755)
     new = (location / "lib/CTI_lib.pm").read_bytes()
     old = subprocess.check_output(["git", "show", f"{BASE}:lib/CTI_lib.pm"], cwd=ROOT)
     changed = ("www/cgi-bin/show-failures.cgi", "www/cgi-bin/update_known_failures.cgi")
@@ -145,7 +155,12 @@ def exercise(root, deploy, env, epoch):
         assert entry["ERR_COMM_DATE"] == "11/13/26" and entry["ERR_COMM"] == comment, entry
 
     # The cache update CLI is also a confirmed caller of the week helper.
-    execute(deploy, env, str(deploy / "bin/www/update_cache.pl"), "-day", "fri", "-sched", str(case / "reference.sched"))
+    if "bin/www/update_cache.py" in (deploy / "lib/CTI_lib.pm").read_text():
+        refreshed_run = subprocess.run([deploy / "bin/www/update_cache.py", "-day", "fri", "-sched", case / "reference.sched"],
+                                       env=env, cwd=deploy, capture_output=True, text=True, timeout=20)
+        assert refreshed_run.returncode == 0, refreshed_run.stderr
+    else:
+        execute(deploy, env, str(deploy / "bin/www/update_cache.pl"), "-day", "fri", "-sched", str(case / "reference.sched"))
     refreshed = json.loads(execute(deploy, env, "-MCTI_lib", "-MJSON::PP=encode_json", "-e",
                                    "print encode_json(CTI_lib::retrieve_cache($ARGV[0]));", str(case / "cache/errors.fri.cache")))
     return pages, updated, refreshed

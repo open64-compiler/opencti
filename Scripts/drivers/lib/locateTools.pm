@@ -101,6 +101,7 @@ sub locateFilter {
 
 sub runHookPath {
   my ($name) = @_;
+  $name = "buildAuxiliaryModules.py" if $name eq "buildAuxiliaryModules.pl";
   return "$Utils_Dir/$name";
 }
 

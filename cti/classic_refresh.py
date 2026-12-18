@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from lib.cti_artifact_cgi import MAX_BYTES, read_artifact_bytes
+from lib.cti_artifact_cgi import MAX_BYTES, read_artifact_bytes, artifact_lines
 from lib.cti_dashboard_metadata import failure_codes
 from .api import unique_keys
 from .classic_annotations import known_failure, records
@@ -59,9 +59,10 @@ def directory_files(path, allowed):
 def diagnostic_lines(lines, suffix):
     if suffix == "cycdiff":
         return next((line for line in lines if CYCLE_ROW.search(line)), "")
-    if suffix:
-        return lines[1] if len(lines) > 1 else ""
     iterator = iter(lines)
+    if suffix:
+        next(iterator, None)
+        return next(iterator, "")
     for line in iterator:
         if line.startswith("# Did we get a coredump?"):
             continue
@@ -74,7 +75,7 @@ def diagnostic_lines(lines, suffix):
     return ""
 
 
-def diagnostic(work, test, result, allowed):
+def diagnostic(work, test, result, allowed, *, encoding="utf-8", stream=False):
     try:
         parts = child_parts(test)
     except ValueError:
@@ -94,10 +95,14 @@ def diagnostic(work, test, result, allowed):
         if not eligible:
             continue
         try:
-            raw, _ = read_artifact_bytes(path, allowed)
+            if stream:
+                with artifact_lines(path, allowed, encoding) as lines:
+                    message = diagnostic_lines(lines, suffix)
+            else:
+                raw, _ = read_artifact_bytes(path, allowed)
+                message = diagnostic_lines(raw.decode(encoding, errors="replace").splitlines(keepends=True), suffix)
         except (OSError, OverflowError):
             continue
-        message = diagnostic_lines(raw.decode("utf-8", errors="replace").splitlines(keepends=True), suffix)
         if message:
             return message
     return ""

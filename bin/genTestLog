@@ -1,95 +1,181 @@
-#!/usr/local/bin/perl -w
-# ====================================================================
-#
-# Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
-# All Rights Reserved.
-#
-# Open64 is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-#
-# Open64 is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA  02110-1301, USA.
-#
-# ====================================================================
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Original Classic implementation copyright (C) 2011 Hewlett-Packard Development Company, L.P.
+"""Reconcile saved Classic campaign messages and publish a summary."""
+import argparse
+from collections import defaultdict
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+import time
 
-use strict;
-use Cwd qw(abs_path);
-use File::Spec;
-use FindBin qw($Bin);
+ROOT = Path(__file__).resolve().parents[1]
 
-sub usage()
-{
-  print <<EOF;
-  Usage: genTestLog [-l log] -w dir
-  Options:
-    -h or -help    - display this message.
-    -w dir         - the work directory from which we try to produce log file
-    -l log         - the result log file. If not specified, use the log file
-                     specified with the TM run. For a copied run use dir/log.
-EOF
-  exit 1;
-}
-usage() if (@ARGV == 0);
 
-my ($WorkDir, $Log) = ('', '');
-while (@ARGV) {
-   $_ = shift @ARGV;
-   if (/^-w$/) {
-      $WorkDir = shift @ARGV or usage();
-   } elsif (/^-l$/) {
-      $Log = shift @ARGV or usage();
-   } else {
-      usage();
-   }
-}
-die("Work directory is not specified\n") unless $WorkDir;
+def lines(path):
+    return path.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
 
-use lib "$Bin/../Scripts/drivers/lib";
-use recordTestResult;
 
-# Read reporting fields as data. The worker environment is not needed to
-# regenerate a log, and paths in a copy must not point back to the old log.
-$WorkDir = File::Spec->rel2abs($WorkDir);
-my $envFile = "$WorkDir/TMEnv";
-open(my $snapshot, "<", $envFile) or die "Can't access env file $envFile: $!\n";
-my %saved;
-while (<$snapshot>) {
-   $saved{$1} = $2 if /\Aexport (LOG|TEST_WORK_DIR|CTI_START_TIME|CTI_REPORT_PASSES)="(.*)"\r?\n?\z/;
-}
-close($snapshot) or die "Can't close env file $envFile: $!\n";
-$ENV{'CTI_HOME'} = abs_path("$Bin/..");
-$ENV{'TEST_WORK_DIR'} = $WorkDir;
-my $originalWorkDir = $saved{'TEST_WORK_DIR'} // '';
-my $recordedLog = $saved{'LOG'} // '';
-my $inOriginal = $originalWorkDir eq $WorkDir;
-$ENV{'LOG'} = $Log || ($inOriginal && $recordedLog ? $recordedLog : "$WorkDir/log");
-$ENV{'CTI_REPORT_PASSES'} = $saved{'CTI_REPORT_PASSES'} // '';
-$ENV{'CTI_START_TIME'} = $saved{'CTI_START_TIME'} // (stat($envFile))[9];
-$ENV{'CTI_USE_RESULT_FILE'} = 'true';
+def saved_finished(prior, header):
+    if prior is None or not prior.is_file() or not header:
+        return False
+    with prior.open("rb") as source:
+        if source.read(len(header)) != header:
+            return False
+        source.seek(max(0, prior.stat().st_size - 1024))
+        return bool(re.search(rb"^# End Time was [^\r\n]+\r?\n\Z", source.read(), re.M))
 
-# Resolve older final reports within a copy, using only local files.
-my $priorLog = $inOriginal && $recordedLog ? $recordedLog : undef;
-if (!$inOriginal) {
-   my @candidates = ("$WorkDir/log");
-   unshift @candidates, "$WorkDir/$1"
-      if $originalWorkDir && $recordedLog =~ m{\A\Q$originalWorkDir\E/(.+)\z};
-   my $copyRoot = abs_path($WorkDir);
-   for my $candidate (@candidates) {
-      next unless -f $candidate && !-l $candidate;
-      my $resolved = abs_path($candidate);
-      if (defined($resolved) && index($resolved, "$copyRoot/") == 0) {
-         $priorLog = $resolved;
-         last;
-      }
-   }
-}
-rebuildSavedLog($priorLog);
+
+def rebuild(work, supplied):
+    snapshot = work / "TMEnv"
+    saved = {}
+    for line in lines(snapshot):
+        if match := re.fullmatch(r'export (LOG|TEST_WORK_DIR|CTI_START_TIME|CTI_REPORT_PASSES)="(.*)"', line):
+            saved[match[1]] = match[2]
+    original, recorded = saved.get("TEST_WORK_DIR", ""), saved.get("LOG", "")
+    in_original = original == str(work)
+    log = Path(os.path.abspath(supplied or (recorded if in_original and recorded else work / "log")))
+    prior = Path(recorded) if in_original and recorded else None
+    if not in_original:
+        candidates = [work / "log"]
+        if original and recorded.startswith(original + "/"):
+            candidates.insert(0, work / recorded[len(original) + 1:])
+        prior = next((p for p in candidates if p.is_file() and not p.is_symlink()
+                      and work.resolve() in p.resolve().parents), None)
+    header = (work / "log.header").read_bytes()
+    complete = saved_finished(prior, header)
+
+    units = []
+    for index, line in enumerate(lines(work / "TMUnits"), 1):
+        match = re.fullmatch(r"([1-9][0-9]*)[ \t]+(\S+)[ \t]*", line)
+        if not match or int(match[1]) != index:
+            raise ValueError(f"Invalid TMUnits entry {index} in {work / 'TMUnits'}")
+        units.append(match[2])
+    if not units:
+        raise ValueError(f"No campaign units in {work / 'TMUnits'}")
+    types = {}
+    for line in lines(ROOT / "conf/TestResultTypes.conf"):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, label, *_ = line.split("@")
+        if key in types:
+            raise ValueError(f"duplicate definition of {key}")
+        types[key] = label
+    messages = work / "TMmsgs"
+    counts = defaultdict(list)
+    total = finished = failed = remaining = available = 0
+    show_pass = saved.get("CTI_REPORT_PASSES") == "true"
+    for index, unit in enumerate(units, 1):
+        result = messages / f"result.{index}"
+        enumeration = messages / f"enumfile.{index}"
+        cancelled = (messages / f"dtm_cancel.{index}").is_file()
+        completed = complete or (messages / f"unit_finished.{index}").is_file()
+        has_status = completed or cancelled or result.is_file()
+        if not enumeration.is_file():
+            raise ValueError(f"Missing enumeration for unit {index} ({unit}): {enumeration}")
+        available += has_status
+        unit_result, cases = None, {}
+        if cancelled:
+            unit_result = "Cancelled"
+        elif result.is_file():
+            records = lines(result)
+            match = re.match(r"^UNIT\s+(\S+)\s+(\S+)", records[0]) if records else None
+            if match:
+                unit_result = match[2]
+            else:
+                for line in records:
+                    if match := re.match(r"^(\S+)\s+(\S+)", line):
+                        cases[match[1]] = match[2]
+        pending = False
+        for line in lines(enumeration):
+            match = re.match(r"^(\S+)", line)
+            if not match:
+                continue
+            case = match[1]
+            total += 1
+            verdict = unit_result if unit_result is not None else cases.get(case)
+            if verdict is None and not completed:
+                pending = True
+                continue
+            verdict = verdict if verdict is not None else "Missing"
+            if verdict not in types:
+                verdict = "DriverInternalError"
+            finished += 1
+            if verdict == "SuccessExec" and not show_pass:
+                continue
+            failed += verdict != "SuccessExec"
+            counts[verdict].append(case)
+        remaining += not has_status or pending
+    if not available:
+        raise ValueError(f"No unit results under {messages}")
+    parts = []
+    errors = work / "log.errmsg"
+    if errors.is_file() and errors.stat().st_size:
+        parts.append(errors.read_bytes().decode("utf-8", errors="surrogateescape") + "\n")
+    if not remaining and total != finished:
+        parts.append("# Something is WRONG! Some of the tests did not run.\n")
+        failed += total - finished
+        finished = total
+    parts.append(f"# TOTAL TESTS={total},  PASS={finished - failed},  FAIL={failed},  RUNNING={total - finished}\n")
+    if not finished and len(units) != remaining:
+        parts.append("# Something is WRONG! None of the tests ran.\n")
+    else:
+        for verdict, label in types.items():
+            if verdict not in counts:
+                continue
+            cases = sorted(counts[verdict])
+            parts.extend(("\n#_________________________________________________________\n",
+                          f"#  {label} \n#_________________________________________________________\n",
+                          f"# Total Number of {label} = {len(cases)}\n", "\n".join(cases) + "\n"))
+    reports = []
+    for item in messages.iterdir():
+        match = re.fullmatch(r"run\.([1-9][0-9]*)\.(Pre|Post)", item.name, re.I)
+        if match and int(match[1]) <= len(units) and item.is_file():
+            reports.append((units[int(match[1]) - 1], match[2].lower() != "pre", item.name))
+    for _, _, name in sorted(reports):
+        parts.append((messages / name).read_bytes().decode("utf-8", errors="surrogateescape"))
+    start = int(saved.get("CTI_START_TIME", int(snapshot.stat().st_mtime)))
+    now = int(time.time())
+    elapsed = now - start
+    parts.append(f"\n# TIME_TAKEN --> {elapsed // 3600:02d}:{elapsed % 3600 // 60:02d}:{elapsed % 60:02d} [{now} - {start}]\n")
+    if remaining == 1:
+        parts.append(f"\n# At {time.ctime(now)}, there is 1 unit running\n")
+    elif remaining:
+        parts.append(f"\n# At {time.ctime(now)}, there are {remaining} units running\n")
+    else:
+        parts.append(f"\n# End Time was {time.ctime(now)}\n")
+    mask = os.umask(0)
+    os.umask(mask)
+    mode = stat.S_IMODE(log.stat().st_mode) & 0o777 if log.is_file() and not log.is_symlink() else 0o666 & ~mask
+    with tempfile.NamedTemporaryFile(dir=log.parent, prefix=".cti-summary.", delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(header + "".join(parts).encode("utf-8", errors="surrogateescape"))
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            output.close()
+            temporary.replace(log)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
+    parser.add_argument("-h", "-help", "--help", action="store_true")
+    parser.add_argument("-w")
+    parser.add_argument("-l")
+    args = parser.parse_args()
+    if args.help or not args.w:
+        parser.print_help()
+        raise SystemExit(1)
+    try:
+        rebuild(Path(os.path.abspath(args.w)), args.l)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

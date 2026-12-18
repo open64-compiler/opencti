@@ -138,7 +138,7 @@ def linked_destination(root, home):
     previous.write_text("older auxiliary diagnostics\n")
     (destination / "support").symlink_to(retained, target_is_directory=True)
     result = run(
-        ["/usr/bin/perl", home / "Scripts/utils/buildAuxiliaryModules.pl", UNIT, destination, ""],
+        [home / "Scripts/utils/buildAuxiliaryModules.py", UNIT, destination, ""],
         root, {**os.environ, "CTI_HOME": str(home), "CTI_GROUPS": str(root / "groups"), "CC": str(compiler),
                "TEST_WORK_DIR": str(worker), "CTI_MSGS_FILE": str(root / "hook-result"),
                "TEST_AUXMODDIR": "support", "TEST_AUXMODFILES": "alpha.c", "EXT_TO_FE": "c:CC",

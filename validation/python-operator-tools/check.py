@@ -245,6 +245,11 @@ OUT
             "#!/usr/local/bin/perl -w", "#!/usr/bin/env perl", 1))
         updater.chmod(0o755)
         (self.root / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
+        (self.root / "cti").symlink_to(ROOT / "cti", target_is_directory=True)
+        (self.root / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+        python_updater = self.root / "bin/www/update_cache.py"
+        python_updater.write_bytes((ROOT / "bin/www/update_cache.py").read_bytes())
+        python_updater.chmod(0o755)
         self.assertIn("No regressions found.", self.compare("show_regressions", *args, "-refresh"))
         self.assertTrue(left.is_file() and right.is_file())
 

@@ -52,7 +52,7 @@ def render(home, work, code, *, total, units=1, output=None, use_files=False):
 
 def regenerate(home, work):
     return subprocess.run(
-        ["/usr/bin/perl", home / "bin/genTestLog", "-w", work],
+        [home / "bin/genTestLog", "-w", work],
         cwd=work.parent,
         env={**os.environ, "CTI_HOME": str(home), "LC_ALL": "C"},
         capture_output=True, text=True, timeout=20,

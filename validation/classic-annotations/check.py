@@ -34,7 +34,7 @@ def deployment(root, epoch):
                  "bin/www/import_known_failures.pl"):
         (site / file).write_bytes(subprocess.check_output(["git", "show", f"{BASE}:{file}"], cwd=ROOT))
     (site / "tools").mkdir()
-    shutil.copy2(ROOT / "tools/export-classic-schedule", site / "tools")
+    shutil.copy2(ROOT / "tools/export-classic-schedule.pl", site / "tools/export-classic-schedule")
     env = {**os.environ, "CTI_HOME": str(site), "DTM_HOME": "", "TZ": "UTC", "FIXTURE_EPOCH": str(epoch),
            "WEB_SERVER": socket.gethostname(), "PERL_HASH_SEED": "0", "PERL_PERTURB_KEYS": "0"}
     cases = REFERENCE["fixtures"](root, epoch)

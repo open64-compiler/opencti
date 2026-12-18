@@ -1,6 +1,6 @@
 """Serve text artifacts from explicitly deployed legacy dashboard directories."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from html import escape
 import os
@@ -32,7 +32,8 @@ def opened(stack, name, flags, parent=None):
     return fd
 
 
-def read_artifact_bytes(path, roots):
+@contextmanager
+def artifact_fd(path, roots, *, resolve_links=False):
     if not path.is_absolute() or ".." in path.parts:
         raise PermissionError
     for configured in roots:
@@ -41,7 +42,15 @@ def read_artifact_bytes(path, roots):
         root = configured.resolve(strict=True)
         if root == Path(root.anchor):
             raise PermissionError
-        requested = path.relative_to(configured)
+        if resolve_links:
+            # The local cache updater can consume a saved diagnostic link.
+            # Open its in-workspace target through the same no-follow walk.
+            try:
+                requested = path.resolve(strict=True).relative_to(root)
+            except (RuntimeError, ValueError) as error:
+                raise PermissionError("Invalid or out-of-workspace diagnostic link") from error
+        else:
+            requested = path.relative_to(configured)
         # Walk using directory descriptors so a concurrent pathname change cannot redirect the read.
         with ExitStack() as cleanup:
             directory = opened(cleanup, root.anchor, DIRECTORY)
@@ -51,18 +60,33 @@ def read_artifact_bytes(path, roots):
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise PermissionError
-            if info.st_size > MAX_BYTES:
-                raise OverflowError
-            with os.fdopen(os.dup(fd), "rb") as stream:
-                data = stream.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise OverflowError
+            yield fd, info
             after = os.fstat(fd)
-            if (len(data) != info.st_size or info.st_mtime_ns != after.st_mtime_ns
-                    or info.st_ctime_ns != after.st_ctime_ns):
+            if info.st_mtime_ns != after.st_mtime_ns or info.st_ctime_ns != after.st_ctime_ns:
                 raise OSError("Artifact changed while it was being read")
-            return data, info
+            return
     raise PermissionError
+
+
+def read_artifact_bytes(path, roots):
+    with artifact_fd(path, roots) as (fd, info):
+        if info.st_size > MAX_BYTES:
+            raise OverflowError
+        with os.fdopen(os.dup(fd), "rb") as stream:
+            data = stream.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise OverflowError
+        if len(data) != info.st_size:
+            raise OSError("Artifact changed while it was being read")
+        return data, info
+
+
+@contextmanager
+def artifact_lines(path, roots, encoding):
+    """Stream a trusted local diagnostic without increasing the web view limit."""
+    with artifact_fd(path, roots, resolve_links=True) as (fd, _):
+        with os.fdopen(os.dup(fd), "r", encoding=encoding, errors="replace", newline="") as stream:
+            yield stream
 
 
 def read_artifact(path, roots):

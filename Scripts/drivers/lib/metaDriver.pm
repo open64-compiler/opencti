@@ -324,7 +324,7 @@ sub metaDriver
     my $pre_run_hooks = getEnvVar('PRE_RUN_HOOKS');
     # add implicit pre_run_hook(s)
     if (defined $ENV{'TEST_AUXMODDIR'}) {
-      $pre_run_hooks = "buildAuxiliaryModules.pl $pre_run_hooks";
+      $pre_run_hooks = "buildAuxiliaryModules.py $pre_run_hooks";
     }
 
     $run_hook_rc = execute_run_hooks('Pre', $pre_run_hooks);

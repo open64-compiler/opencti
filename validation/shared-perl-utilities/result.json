@@ -1,0 +1,80 @@
+{
+  "oracle_revision": "e01d3ecaef7f95f0d3b9e29eae6ab95a69a74231",
+  "disposition": {
+    "reviewed": 9,
+    "python_primary": 9,
+    "perl_implementations_removed": 6,
+    "perl_compatibility_retained": [
+      "Scripts/real_hardware_scripts/dan_limit.pl",
+      "tools/export-classic-schedule.pl",
+      "bin/www/update_cache.pl"
+    ],
+    "remaining_production_perl": 111
+  },
+  "arm64": {
+    "archived_parity_groups": [
+      "stage",
+      "reporting",
+      "limiters",
+      "build",
+      "schedule_and_cache",
+      "numeric_schedule",
+      "linked_diagnostics"
+    ],
+    "numeric_dry_run_levels": [0, 1],
+    "changed_linked_diagnostic_visible_with_known_filter": true,
+    "unsafe_diagnostic_targets_refused": ["external", "chained_external", "cycle", "dangling", "fifo"],
+    "shared_cache": {
+      "updater_accounts": 2,
+      "caller_umask": "0022",
+      "directory_mode": "0775",
+      "daily_cache_mode": "0664",
+      "lock_mode": "0664",
+      "first_publication_backed_up": true,
+      "reused_0644_lock": true,
+      "symlink_lock_refused": true
+    },
+    "operator_tests_passed": 22,
+    "classic_comparison_fixture_groups": 23,
+    "classic_reporting_fixture_groups": 9,
+    "auxiliary_order_and_saved_replay": true,
+    "auxiliary_missing_and_compile_failure_preserved": true,
+    "application_perf_ex1": true,
+    "remote_mock_scenarios": 19,
+    "cross_host_exit_and_file_limit_checks": true,
+    "raw_benchmark_status_log_parity": true,
+    "snapshot_originals_preserved": true,
+    "static_schedule_and_cache_export_without_perl": true,
+    "legacy_dynamic_schedule_fallback": true,
+    "large_diagnostic_cache_parity": true
+  },
+  "macos": {
+    "operator_tests_passed": 21,
+    "linux_only_test_skipped": true,
+    "classic_metadata_byte_identical_pages": 7,
+    "calendar_cases": 4,
+    "known_failure_and_cache_refresh_parity": true,
+    "artifact_view_size_and_root_boundaries": true
+  },
+  "native": {
+    "b11_b13_passed": true,
+    "fresh_session_replayed": true,
+    "original_evidence_preserved": true
+  },
+  "b02": "user_verification_computer",
+  "native_release_gate": {
+    "archive_sha256": "aca635aff33b89124ea582cf3776e5652d29bde9b8ece07f843a4b08e0531a48",
+    "worker_image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "controller_and_worker_without_perl": true,
+    "checksum_rejection": true,
+    "perl_free_campaign_packets": 7,
+    "dashboard_submitted": "Regression/lno/bug15841.c",
+    "collected_verdict": "DiffPgmOut",
+    "private_session_replayed": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1
+    },
+    "original_master_preserved": true
+  }
+}

@@ -34,11 +34,12 @@ umask 0002;
 
 (my $Me = $0) =~ s|.*/||; # got a name !
 
-my ($Opt_sched, $Opt_day, $Opt_log, $Opt_help, $Opt_forceit);
+my ($Opt_sched, $Opt_day, $Opt_log, $Opt_help, $Opt_forceit, $Opt_replace);
 if (! GetOptions( "day=s"   => \$Opt_day,
                   "sched=s" => \$Opt_sched,
                   "log=s"   => \$Opt_log,
                   "forceit" => \$Opt_forceit,
+                  "replace" => \$Opt_replace,
                   "help|h"  => \$Opt_help,
 		)
    ) { usage("Incorrect command line option(s) !"); }
@@ -75,7 +76,7 @@ mkpath($cache_dir, 1, 0777) || die "Couldn't create $cache_dir, $!" unless -d $c
 my $cache_file = "$cache_dir/errors.$Opt_day.cache";
 
 my ($cache_ref, %cache_data);
-if( -e $cache_file)
+if( -e $cache_file && !$Opt_replace )
   { $cache_ref = CTI_lib::retrieve_cache($cache_file) if -e $cache_file;
     %cache_data =  %{ dclone($cache_ref) };
   }
