@@ -77,6 +77,8 @@ CTI_SESSION_LINKS_FILE=/private/cti/session-links.json
 
 The Classic service needs Python 3 and read access to the catalog and logs. Install the matching Python modules, Classic pages and CTI library together. The Python helper verifies the configured origin, exact case, failed status and original summary digest on each request. A missing, changed or ambiguous registration withholds Terminal access. The failure name opens Terminal for a verified binding. **[details]** remains available for inspection. A saved React bookmark checks its immutable summary independently of live slot reuse.
 
+The Classic failure list can open a verified capture in Terminal even when its summary exceeds the 8 MiB viewer limit. The service streams the entire summary to check the SHA-256 digest and the failed case. A linked or changing summary cannot authorize a session. The limit on viewing the file in the browser stays in place.
+
 The former browser adapter, public catalog URL and identity CGI are retired. Remove `CTI_SESSION_LINKS_URL`, published copies of the catalog, `www/js/cti-sessions.js` and `www/cgi-bin/cti-session-identity.cgi` from existing deployments. See [Classic navigation](scheduling.md#connect-classic-pages-to-registered-react-views) for routing registered details into React.
 
 ### Registration lifecycle and rollback

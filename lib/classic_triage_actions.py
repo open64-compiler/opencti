@@ -187,11 +187,17 @@ def rerun(log, params, env, tests, rule):
     response = remote(env, host, env["CTI_USER"], launch)
     note = (f"Original log: {log.path}\nOptions file: {opt}\nLog file: {result}\n"
             f"Work dir: {work}\nTM output: {out}\n")
+    # The worker writes a fresh path. Only the next failure export can register
+    # it with the dashboard, so keep the live, root-checked viewer available.
+    live = "get-log-file.cgi?" + urlencode({"log": result})
+    links = f'<a href="{escape(live)}">Open live rerun log</a>'
     try:
         url, = producer_urls(os.environ["OPENCTI_NATIVE_URL"], os.environ["OPENCTI_SCHEDULE"], "log", str(result))
     except (KeyError, ValueError):
-        url = "get-log-file.cgi?" + urlencode({"log": result})
-    return response, note, f'<a href="{escape(url)}">Open rerun log</a>'
+        pass
+    else:
+        links += f' · <a href="{escape(url)}">Open in dashboard after refresh</a>'
+    return response, note, links
 
 
 def remaster(log, params, env, tests, rule, single):

@@ -22,6 +22,7 @@ from cti.classic_navigation import link_key
 from cti.classic_refresh import refresh
 from cti.serve import make_server
 from cti.store import Store
+from lib.cti_artifacts import MAX_BYTES
 
 REFERENCE = runpy.run_path(str(ROOT / "validation/classic-details/check.py"))
 TOOLS = REFERENCE["REFERENCE"]
@@ -64,6 +65,50 @@ echo json_encode(array(
     output = subprocess.check_output([*command, "--", str(log), str(options), REMOTE],
                                      input=probe.replace("<?php", "<?php\n" + helpers), text=True)
     return [unescape(url) for url in json.loads(output)]
+
+
+def large_summary(page, sched, log, links, entry, cache, detail):
+    """Exercise the actual Perl failure list even when the viewer cannot load the log."""
+    def report():
+        hrefs = page("show-failures", sched=sched, old_log="OK", known_failures=1, cache_dir=cache)
+        assert detail in hrefs  # The cached failure is still displayed.
+        return TERMINAL in hrefs
+
+    def publish():
+        binding = {**entry, "log_sha256": sha256(log.read_bytes()).hexdigest()}
+        links.write_text(json.dumps({"schema": "cti-dashboard-links/v1", "failures": [binding]}))
+
+    failure = f"# Total Number of COMPILATION FAILURES = 1\r\n{CASE}\r\n".encode()
+    padding = b"#" + b"x" * (MAX_BYTES - len(failure) - 2) + b"\n"
+    for extra in (b"", b"\n"):
+        log.write_bytes(padding + extra + failure)
+        publish()
+        assert report(), f"Missing Terminal at {log.stat().st_size} bytes"
+    # Both the failure and the change to its digest occur beyond the viewer limit.
+    prefix = b"#" + b"x" * MAX_BYTES + b"\n"
+    log.write_bytes(prefix + failure)
+    publish()
+    assert report()
+    with log.open("ab") as stream:
+        stream.write(b"# changed\n")
+    assert not report()
+    publish()
+    assert report()
+    saved = log.with_suffix(".saved")
+    log.rename(saved)
+    log.symlink_to(saved)
+    assert not report()
+    log.unlink()
+    os.link(saved, log)
+    assert not report()
+    log.unlink()
+    log.write_bytes(prefix + f"# Total Number of PASSES = 1\n{CASE}\n".encode())
+    publish()
+    assert not report()
+    # A continuation at a read boundary cannot become a failure heading.
+    log.write_bytes(prefix[:-1] + b"x" * (64 * 1024 - 1) + failure)
+    publish()
+    assert not report()
 
 
 def exercise(root):
@@ -158,12 +203,16 @@ def exercise(root):
         assert TERMINAL not in page("get-log-file", log=log)
         links.write_bytes(valid_catalog)
         assert log.read_bytes() == original
+        # Pin the original list so that a later changed or passing summary still
+        # exercises identity verification for the same visible failure row.
+        cache = shutil.copytree(cases / "cache", root / "saved-cache")
         result = subprocess.run(["node", HERE / "readers.cjs", detail, summary, filtered, str(log), TERMINAL],
                                 cwd=ROOT, env={**os.environ, "CTI_CHROME_PATH": chrome},
                                 text=True, capture_output=True, timeout=120)
         assert result.returncode == 0, result.stdout + result.stderr
         assert TERMINAL not in page("get-log-file", log=log)
         assert TERMINAL not in page("show-failures", sched=sched, old_log="OK")
+        large_summary(page, sched, log, links, entry, cache, detail)
     finally:
         server.shutdown()
         thread.join()
@@ -173,6 +222,8 @@ def exercise(root):
             "dtm_php_staged_log_alias_tail_literal_filter_and_unregistered_fallback": True,
             "site_registry_links": True, "classic_action_forms_reachable": True, "duplicate_catalog_rejected": True, "no_browser_catalog": True,
             "active_terminal_binding": True, "wrong_origin_and_reused_slot_denied": True,
+            "terminal_at_and_above_8_mib": True, "large_changed_linked_and_passing_logs_denied": True,
+            "oversized_line_continuation_ignored": True,
             "saved_bookmark_after_reuse": True}
 
 

@@ -11,10 +11,15 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from cti.api import APIError
+from cti.classic_failures import ClassicFailures
+from cti.classic_files import ClassicFiles
+from cti.classic_refresh import initialize, refresh, save_snapshot
+from cti.classic_schedules import ClassicSchedules
 from lib.classic_triage import load_log
 from lib.classic_triage_actions import reserve, rerun_options, saved_flags
 
@@ -33,11 +38,14 @@ class CaseForm(HTMLParser):
         super().__init__()
         self.fields = {}
         self.actions = {}
+        self.links = []
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
-        if tag == "details":
+        if tag == "a":
+            self.links.append(urlsplit(fields["href"]))
+        elif tag == "details":
             self.artifact = fields["id"]
         elif tag == "input":
             name = fields["name"]
@@ -151,11 +159,11 @@ print("alpha:available:aarch64:node:true:true")
                 self.env.update(OPENCTI_NATIVE_URL="https://dashboard.example.org", OPENCTI_SCHEDULE="demo")
             output = self.request(RERUN, {**self.fields, "dtm_pool": pool, "dir": "/forged"})
             self.assertIn("Rerun submitted", output)
-            if pool == "alpha":
-                self.assertIn("get-log-file.cgi?", output)
-            else:
+            self.assertIn("get-log-file.cgi?", output)
+            if pool == "alpha:fixture-host":
                 self.assertIn("https://dashboard.example.org/classic-file?schedule=demo&amp;file=", output)
-                self.assertNotIn("get-log-file.cgi?", output)
+            else:
+                self.assertNotIn("/classic-file?", output)
         self.assertEqual([call[:3] for call in self.calls()],
                          [["-l", "runner", "available"], ["-l", "runner", "fixture-host"]])
         for *_, command in self.calls():
@@ -172,6 +180,41 @@ print("alpha:available:aarch64:node:true:true")
             for flag, suffix in (("-w", ".work"), ("-l", ".log")):
                 self.assertEqual(args[args.index(flag) + 1], str(opt.with_suffix(suffix)))
         self.assertEqual(len(list(self.work.glob("rerun.*.opt"))), 2)
+        self.assertEqual(sha256(self.log.read_bytes()).hexdigest(), self.digest)
+
+    def test_live_rerun_before_refresh_and_registered_copy_after_refresh(self):
+        definition = self.base / "definition.json"
+        schedule = self.base / "schedule.json"
+        snapshot = self.base / "failures.json"
+        definition.write_text(json.dumps({"schema": "opencti.classic-definition/v1", "rows": [
+            {"options": str(self.base / "run.opt"), "log": str(self.log), "days": ["mon"]}]}))
+        rows, seed = initialize(definition, self.base, ROOT / "conf/TestResultTypes.conf")
+        schedule.write_text(json.dumps(rows))
+        save_snapshot(snapshot, seed)
+        refresh(schedule, snapshot, snapshot, (self.base,))
+        schedules = ClassicSchedules([f"demo={schedule}"], ROOT, None)
+        failures = ClassicFailures([f"demo={snapshot}"], None, schedules, ROOT)
+        files = ClassicFiles([str(self.base)], schedules, failures)
+
+        output = self.request(RERUN, {**self.fields, "dtm_pool": "alpha:fixture-host"},
+                              OPENCTI_NATIVE_URL="https://dashboard.example.org", OPENCTI_SCHEDULE="demo")
+        self.assertIn("Rerun submitted", output)
+        live, dashboard = CaseForm(output).links
+        self.assertEqual((live.scheme, live.netloc, live.path), ("", "", LOG))
+        self.assertIn("Open in dashboard after refresh", output)
+        command = shlex.split(self.calls()[0][-1])
+        path = Path(command[command.index("-l") + 1])
+        self.assertEqual(parse_qs(live.query), {"log": [str(path)]})
+        path.write_text("# END OF HEADER\nFresh rerun output\n")
+        self.assertIn("Fresh rerun output", self.request(live.path, parse_qs(live.query), get=True))
+        self.assertEqual(dashboard.path, "/classic-file")
+        params = parse_qs(dashboard.query)
+        route = files.resolve(f"/v1/classic-files/{params['schedule'][0]}/{params['file'][0]}", "")
+        with self.assertRaises(APIError) as error:
+            route.read()
+        self.assertEqual(error.exception.code, "classic_file_not_registered")
+        refresh(schedule, snapshot, snapshot, (self.base,))
+        self.assertIn("Fresh rerun output", route.read()["preview"]["head"])
         self.assertEqual(sha256(self.log.read_bytes()).hexdigest(), self.digest)
 
     def test_execution_settings_survive_both_override_phases(self):
