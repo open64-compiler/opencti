@@ -117,6 +117,13 @@ check-in, in-place remastering, cache/known-failure editors and the Classic
 browser bridge. React provides the qualified native workflows. A live
 Classic site may retain separate SCM, cache or authorization contracts.
 
+After the [P1 utility batch](shared-perl-utilities.md), the
+[P2 Classic failure batch](../../validation/classic-failure-tools/README.md)
+migrated four confirmed report callers to Python. The daily cache refresh,
+both annotation editors and the cross-schedule importer now use the Python
+cache and annotation rules. This leaves 15 Classic web administration
+implementations in Perl. The counts above describe the original audit.
+
 The audit also found interpreter dependencies outside the Perl inventory.
 `configure.py` checks Classic Perl modules and configures shebang paths.
 The native catalog has a legacy-options admission path, and the

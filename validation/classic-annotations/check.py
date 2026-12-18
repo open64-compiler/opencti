@@ -93,7 +93,11 @@ def reference_steps(site, env, cases, schedule, source, cache):
         REFERENCE["request"](site, env, "update_all_known_failures.cgi", {**common, **fields}, post=True)
         expected[operation] = read_classic(site, env, cache, cases)
 
-    REFERENCE["execute"](site, env, str(site / "bin/www/import_known_failures.pl"), "-from", str(source), "-to", str(schedule))
+    importer = site / "bin/www/import_known_failures.py"
+    if importer.exists():
+        REFERENCE["python_entry"](site, env, importer, "-from", str(source), "-to", str(schedule))
+    else:
+        REFERENCE["execute"](site, env, str(importer.with_suffix(".pl")), "-from", str(source), "-to", str(schedule))
     expected["import"] = read_classic(site, env, cache, cases)
     assert len(expected["import"]) == 1 and expected["import"][0][-2] == "Imported annotation"
     return expected

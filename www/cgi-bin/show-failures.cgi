@@ -68,6 +68,19 @@ elsif($method eq 'POST') { post_form($query); }
 
 exit 0;
 
+# Keep literal '+' (for example, C++), spaces and delimiters in each
+# editor argument. The query keys below are fixed by the report.
+sub failure_query {
+    my @fields;
+    while (@_) {
+        my ($key, $value) = splice(@_, 0, 2);
+        $value = '' unless defined $value;
+        $value =~ s{([^A-Za-z0-9_./~,-])}{sprintf("%%%02X", ord($1))}ge;
+        push @fields, "$key=$value";
+    }
+    return join('&', @fields);
+}
+
 #------------------------------------------
 BEGIN
 { sub h_err { my $msg = shift; print qq(<pre><font color = "red">Error: $msg</font></pre>); }
@@ -245,7 +258,8 @@ sub display_page
 	{ $th .= qq(<td $th_atr><a href="./get-options-file.cgi?day=$day&file=$cache_dir/errors.${day}.cache&sched=$schedule"><b>$dd</b></a></td>\n);
 
           $tf .= qq(<td $th_atr><a href="./update_all_known_failures.cgi?);
-          $tf .= qq(day=$weekdays{$weekdates[1]}&file=$cache_dir/errors.${day}.cache&sched=$schedule">$dd</a></td>\n);
+          $tf .= failure_query(day => $weekdays{$weekdates[1]}, file => "$cache_dir/errors.${day}.cache", sched => $schedule);
+          $tf .= qq(">$dd</a></td>\n);
         }
       else
         { $th .= qq(<td $th_atr><a href="./get-options-file.cgi?day=$day&file=$cache_dir/errors.${day}.cache&sched=$schedule">);
@@ -256,7 +270,8 @@ sub display_page
 
           $tf .= qq(<td $th_atr><a href="./update_cache.cgi?);
           $tf .= qq(old_log=OK&) if $show_old_log;
-          $tf .= qq(day=$day&file=$cache_dir/errors.${day}.cache&sched=$schedule">$dd</a></td>\n);
+          $tf .= failure_query(day => $day, file => "$cache_dir/errors.${day}.cache", sched => $schedule);
+          $tf .= qq(">$dd</a></td>\n);
         }
     }
   $th .= qq(<th $th_atr> OPTIONS</th>\n);
@@ -268,14 +283,14 @@ sub display_page
       my $cache_file = "$cache_dir/errors.$day.cache";
       if(-e $cache_file)
 	{ my $r_hash = CTI_lib::retrieve_cache($cache_file);
-          if (! exists $r_hash->{TIME_STAMP} || (($r_hash->{TIME_STAMP} ne $date) && ($day ne $Known_failures))) # force an update for the cache
-            { system ("$Update_cache -sched $schedule -day $day");
+          if ($day ne $Known_failures && (! exists $r_hash->{TIME_STAMP} || $r_hash->{TIME_STAMP} ne $date))
+            { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day;
               $r_hash = CTI_lib::retrieve_cache($cache_file);
             }
           $weeklogs{$day} = $r_hash;
         }
       else
-        { system ("$Update_cache -sched $schedule -day $day");
+        { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day unless $day eq $Known_failures;
           my $r_hash = CTI_lib::retrieve_cache($cache_file);
           $weeklogs{$day} = $r_hash;
         }
@@ -470,11 +485,11 @@ sub display_page
 		{ $td .= qq([ $n_fails / $n_k_fails / $n_pass / $n_tests ]$time_stamp</td>);
                   if ($n_fails || $n_k_fails)
                      { $td .= qq(<td align="right"><a href="./update_known_failures.cgi);
-                       $td .= qq(?day=$day&opt=$bucket->{OPTIONS}&view=$bucket->{VIEW}&log=$log&cache_dir=$cache_dir);
-                       $td .= qq(&sched=$schedule);
-                       $td .= qq(&prev_day=$prev_day&prev_log=$prev_log) if $prev_day && $prev_log;
-                       $td .= qq(&filterin=)  . $q->param('filterin')  if $q->param('filterin');
-                       $td .= qq(&filterout=) . $q->param('filterout') if $q->param('filterout');
+                       $td .= '?' . failure_query(day => $day, opt => $bucket->{OPTIONS}, view => $bucket->{VIEW},
+                                                  log => $log, cache_dir => $cache_dir, sched => $schedule);
+                       $td .= '&' . failure_query(prev_day => $prev_day, prev_log => $prev_log) if $prev_day && $prev_log;
+                       $td .= '&' . failure_query(filterin => scalar $q->param('filterin')) if $q->param('filterin');
+                       $td .= '&' . failure_query(filterout => scalar $q->param('filterout')) if $q->param('filterout');
                        $td .= qq(&sortresby=ALPHABETIC) if ($sortresby && $sortresby eq 'ALPHABETIC');
                        $td .= qq(">ukf</a></td>);
                      }
@@ -752,9 +767,9 @@ sub display_known_failures # display_known_failures($test, $cache_dir, $schedule
 
   if (keys %hoh)
    { $td .= qq(</td><td align="right"><a href="./update_known_failures.cgi); #)
-     $td .= qq(?opt=$test->{OPTIONS}&view=$test->{VIEW}&cache_dir=$cache_dir&sched=$schedule);
-     $td .= qq(&filterin=)  . join(',', @$fi) if @$fi;
-     $td .= qq(&filterout=) . join(',', @$fo) if @$fo;
+     $td .= '?' . failure_query(opt => $test->{OPTIONS}, view => $test->{VIEW}, cache_dir => $cache_dir, sched => $schedule);
+     $td .= '&' . failure_query(filterin => join(',', @$fi)) if @$fi;
+     $td .= '&' . failure_query(filterout => join(',', @$fo)) if @$fo;
      $td .= qq(">ukf</a></td></tr>);
 
    }
@@ -824,10 +839,18 @@ sub post_form
   my $to_schedule = $q->param('to_schedule');
   my $full_url = $q->url();
   #my $full_url = $q->self_url;
-  my $cmd = "$CTI_lib::CTI_HOME/bin/www/import_known_failures.pl -from $from_schedule -to $to_schedule";
-
-  my @output = qx($cmd 2>&1); 
-  my $err = $? >> 8;
+  my $tool = "$CTI_lib::CTI_HOME/bin/www/import_known_failures.py";
+  my @args = ('-from', $from_schedule, '-to', $to_schedule);
+  my $pid = open(my $pipe, '-|');
+  die "Cannot start importer: $!" unless defined $pid;
+  if (!$pid) {
+      open STDERR, '>&', STDOUT or die "Cannot capture diagnostics: $!";
+      exec {$tool} $tool, @args or die "Cannot run importer: $!";
+  }
+  my @output = <$pipe>;
+  my $err = !close($pipe);
+  my $report = $q->escapeHTML(join(' ', $tool, @args) . "\n\n" . join('', @output));
+  my $target = CGI::escape($to_schedule);
 
   print $q->header();
   if ($err) 
@@ -840,10 +863,10 @@ sub post_form
      print $q->start_html( -title=>'importing known failures ...',
                         -style=>{-src=>'../css/homepages-v5.css'},
                         -head=>meta({-http_equiv => 'Refresh',
-                                     -content => "3;url=$full_url?sched=$to_schedule", }),
+                                     -content => "3;url=$full_url?sched=$target", }),
                       );
      }
-  print "<pre><code>$cmd\n\n\n@output</code></pre>";
+  print "<pre><code>$report</code></pre>";
   print $q->end_html;
 
 }

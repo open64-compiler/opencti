@@ -2,11 +2,13 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
@@ -67,7 +69,8 @@ raise SystemExit(cache_main(Path(__file__).resolve().parents[2], epoch=int(os.en
     updater.chmod(0o755)
     new = (location / "lib/CTI_lib.pm").read_bytes()
     old = subprocess.check_output(["git", "show", f"{BASE}:lib/CTI_lib.pm"], cwd=ROOT)
-    changed = ("www/cgi-bin/show-failures.cgi", "www/cgi-bin/update_known_failures.cgi")
+    changed = ("www/cgi-bin/show-failures.cgi", "www/cgi-bin/update_known_failures.cgi",
+               "www/cgi-bin/update_all_known_failures.cgi")
     previous = {name: subprocess.check_output(["git", "show", f"{BASE}:{name}"], cwd=ROOT) for name in changed}
     current = {name: (location / name).read_bytes() for name in changed}
     return location, {"lib/CTI_lib.pm": old, **previous}, {"lib/CTI_lib.pm": new, **current}
@@ -93,14 +96,30 @@ def fixtures(root, epoch):
     return case
 
 
+def python_entry(deploy, env, tool, *args, post=""):
+    wrapper = """import os, runpy, sys, time
+time.time = lambda: int(os.environ['FIXTURE_EPOCH'])
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", wrapper, tool, *args],
+                            cwd=deploy, env={**env, "PYTHONPATH": str(ROOT),
+                                             "CTI_LEGACY_ARTIFACT_ROOTS": str(deploy.parent / "cases")},
+                            input=post, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, (tool, result.stdout, result.stderr)
+    return result.stdout
+
+
 def request(deploy, env, page, params, *, post=False):
-    data = urlencode(params)
+    data = urlencode(params, doseq=True)
     cgi_env = {**env, "REQUEST_METHOD": "POST" if post else "GET",
                "QUERY_STRING": "" if post else data, "SERVER_NAME": "localhost", "SERVER_PORT": "80",
                "SCRIPT_NAME": f"/cgi-bin/{page}", "GATEWAY_INTERFACE": "CGI/1.1"}
     if post:
         cgi_env.update({"CONTENT_TYPE": "application/x-www-form-urlencoded", "CONTENT_LENGTH": str(len(data))})
-    result = execute(deploy, cgi_env, str(deploy / "www/cgi-bin" / page), post=data if post else "")
+    tool = deploy / "www/cgi-bin" / page
+    runner = python_entry if b"python3" in tool.read_bytes().splitlines()[0] else execute
+    result = runner(deploy, cgi_env, str(tool), post=data if post else "")
     if post:
         assert result.startswith("Status: 302") and "Location:" in result, result
     else:
@@ -108,6 +127,22 @@ def request(deploy, env, page, params, *, post=False):
     assert not any(message in result for message in ("Software error", "Can't access the provided",
                                                      "couldn't parse", "Dashboard metadata helper failed")), result
     return result
+
+
+class EditorFields(HTMLParser):
+    """Compare submitted cases across the CGI.pm and Python HTML renderers."""
+    def __init__(self, page):
+        super().__init__()
+        self.fields = []
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        name = fields.get("name", "")
+        if tag == "input" and name.startswith(("comm_", "ck_delete_")):
+            self.fields.append(name)
+        if tag == "option" and not fields["value"].endswith(",STATUS"):
+            self.fields.append(fields["value"])
 
 
 def exercise(root, deploy, env, epoch):
@@ -198,7 +233,12 @@ def main():
             shutil.rmtree(root / "cases")
         before, after = observations
         assert before[0] == after[0], (before[0], after[0])
+        editors = ("known_failures", "bulk_known_failures")
         for name in before[1]:
+            if name in editors:
+                expected, actual = (EditorFields(run[1][name]).fields for run in observations)
+                assert expected and sorted(expected) == sorted(actual), (name, expected, actual)
+                continue
             assert before[1][name] == after[1][name], (name, before[1][name], after[1][name])
         assert before[2:] == after[2:], (before[2:], after[2:])
         rejected = subprocess.run(["perl", "-I" + str(deploy / "lib"), "-MCTI_lib", "-e",
@@ -207,7 +247,8 @@ def main():
         assert rejected.returncode and "Unknown weekday" in rejected.stderr
     print(json.dumps({"perl_baseline": BASE, "checked_calendars": list(before[0]),
                       "failure_labels": len(before[0]["reference"]["codes"]),
-                      "byte_identical_read_pages": list(before[1]),
+                      "byte_identical_read_pages": [name for name in before[1] if name not in editors],
+                      "editor_test_selections": editors,
                       "single_and_bulk_known_failure_cache_parity": True, "cache_refresh_parity": True,
                       "invalid_weekday_rejected": True,
                       "reference_log_sha256": sha256((REFERENCE / "alpha/fri/summary.log").read_bytes()).hexdigest()},
