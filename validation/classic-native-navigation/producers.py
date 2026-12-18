@@ -14,7 +14,7 @@ BASE = "https://dashboard.example.test"
 UNIT = "Regression/Example"
 
 
-def check(root, log):
+def check(root, log, rerun):
     original = root / "build + & symbols"
     original.mkdir()
     (original / "docVarGdbTest.err").write_text("... statistics:\nfixture statistics\n")
@@ -38,12 +38,17 @@ def check(root, log):
     env.update(OPENCTI_NATIVE_URL=BASE, OPENCTI_SCHEDULE="demo")
     generated = links()
     assert generated == producer_urls(BASE, "demo", "build", UNIT)
-    subprocess.run(["perl", "-I" + str(ROOT / "Scripts/drivers/lib"), "-MrecordTestResult", "-e", "generateLogHeader()"],
-                   cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
-    header = (original / "log.header").read_text()
-    summary, = producer_urls(BASE, "demo", "log", str(log))
-    assert "# " + summary + "\n" in header and "/cgi-bin/" not in header
-    assert not any(str(root) in link for link in (*generated, summary))
+    for path in (log, rerun):
+        env.update(LOG=str(path), USER_OPTIONS_FILE=str(path.with_suffix(".opt")))
+        subprocess.run(["perl", "-I" + str(ROOT / "Scripts/drivers/lib"), "-MrecordTestResult", "-e", "generateLogHeader()"],
+                       cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
+        header = (original / "log.header").read_text()
+        summary, = producer_urls(BASE, "demo", "log", str(path))
+        assert "# " + summary + "\n" in header and "/cgi-bin/" not in header
+        generated.append(summary)
+        if path == rerun:
+            rerun.write_text(header + "rerun output\n")
+    assert not any(str(root) in link for link in generated)
     staged = root / "cases/relocated"
     original.rename(staged)
-    return f"demo={UNIT}={staged}", [url.removeprefix(BASE) for url in (*generated, summary)]
+    return f"demo={UNIT}={staged}", [url.removeprefix(BASE) for url in generated]

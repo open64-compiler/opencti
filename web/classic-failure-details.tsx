@@ -20,6 +20,7 @@ const groups = [
     ["Saved core files", ["core"]],
 ] as const;
 const unavailable: Record<string, string> = {
+    core_excluded: "Core data excluded from this artifact. Only explicitly captured case cores can be downloaded.",
     missing: "Missing at capture",
     outside_roots: "Outside the configured capture roots",
     unreadable: "Unreadable at capture",

@@ -10,7 +10,7 @@ import stat
 import subprocess
 from urllib.parse import parse_qs, quote, urlencode
 
-from lib.cti_artifacts import MAX_BYTES, option_lines, read_artifact_bytes
+from lib.cti_artifacts import MAX_BYTES, artifact_fd, option_lines, read_artifact_bytes
 from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
@@ -59,10 +59,20 @@ class File:
     parent: str = ""
     parent_digest: str = ""
     unit: str = ""
+    rerun_log: str = ""
 
     @property
     def key(self):
         return file_key(self.role, self.unit or self.path, self.parent, self.parent_digest)
+
+    def companions(self):
+        # The Classic launcher reserves a shared stem for .log, .opt and
+        # .out. Other TM producers append .tmout to the summary filename.
+        log = Path(self.path)
+        if self.role == "rerun" and re.fullmatch(r"rerun\..+\.log", log.name):
+            for role, path in (("options", log.with_suffix(".opt")), ("tmout", self.path + ".tmout"),
+                               ("tmout", log.with_suffix(".out"))):
+                yield File(role, str(path), self.parent, self.parent_digest, rerun_log=self.path)
 
 
 class ClassicFiles:
@@ -146,13 +156,26 @@ class ClassicFiles:
             return item
         if name in self.failures.paths:
             data = read_snapshot(self.failures.paths[name], self.schedules[name])
+            aliases = set()
             for bucket in data["buckets"]:
                 for cell in bucket["cells"].values():
-                    if cell["sha256"]:
-                        for path in cell["reruns"]:
-                            item = File("rerun", path, cell["log"], cell["sha256"])
-                            if item.key == key:
-                                return item
+                    if not cell["sha256"]:
+                        continue
+                    for path in cell["reruns"]:
+                        rerun = File("rerun", path, cell["log"], cell["sha256"])
+                        if rerun.key == key:
+                            return rerun
+                        # recordTestResult.pm only knows LOG at header creation.
+                        # Resolve its ordinary log key to one registered parent.
+                        if file_key("log", path) == key:
+                            aliases.add(rerun)
+                        for companion in rerun.companions():
+                            if companion.key == key:
+                                return companion
+            if len(aliases) > 1:
+                raise APIError(409, "classic_rerun_ambiguous", "Open this rerun from its original failure listing.")
+            if aliases:
+                return aliases.pop()
         raise APIError(404, "classic_file_not_registered", "No registered Classic artifact matches this link.")
 
     def read(self, name, item):
@@ -179,6 +202,10 @@ class ClassicFiles:
                         raise APIError(409, "classic_rerun_stale", "The original log slot changed. Refresh the failure listing.")
 
             check_parent()
+            if item.rerun_log:
+                with artifact_fd(Path(item.rerun_log), self.roots) as (_, info):
+                    if info.st_size > MAX_BYTES:
+                        raise OverflowError
             path = Path(item.path)
             data, info = read_artifact_bytes(path, self.roots)
             check_parent()
@@ -195,9 +222,19 @@ class ClassicFiles:
         header = log_header(text)
         options = header.get("OPTIONS_FILE")
         registered = {row["options"] for row in self.schedules[name]["rows"]}
-        tmout = item.path + ".tmout"
-        links = {"options": self.href(name, "options", options) if options in registered else None,
-                 "tmout": self.href(name, "tmout", tmout) if permitted(tmout, self.roots) and Path(tmout).is_file() else None}
+        links = {"options": None, "tmout": None}
+        candidates = item.companions() if item.role == "rerun" else [File("tmout", item.path + ".tmout")]
+        for candidate in candidates:
+            if links[candidate.role]:
+                continue
+            try:
+                with artifact_fd(Path(candidate.path), self.roots) as (_, info):
+                    if info.st_size <= MAX_BYTES:
+                        links[candidate.role] = file_link(name, candidate.key)
+            except OSError:
+                continue
+        if not links["options"] and options in registered:
+            links["options"] = self.href(name, "options", options)
         digest = sha256(raw).hexdigest()
         base = self.failures.schedules.classic_url
         bindings = self.failures.bindings()
@@ -268,7 +305,7 @@ class ClassicFiles:
             data, label, info = self.read(name, item)
             if len(data) > MAX_BYTES:
                 raise APIError(413, "classic_file_too_large", "The registered artifact exceeds the 8 MiB limit.")
-            endpoint = f"/v1/classic-files/{name}/{key}/download"
+            endpoint = f"/v1/classic-files/{name}/{item.key}/download"
             if download:
                 return Payload(data, "application/octet-stream", headers=(
                     ("Content-Disposition", "attachment; filename*=UTF-8''" + quote(label, safe="")),))

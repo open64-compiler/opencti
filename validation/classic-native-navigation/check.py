@@ -67,7 +67,9 @@ def main():
         tmout = log.with_suffix(".log.tmout")
         tmout.write_text("launcher output\nAdding 19: queued\nLaunching 19: abc\nCompleted 19: done\nNew group 21: next\n")
         rerun = work / "rerun.native.log"
-        rerun.write_text("rerun output\n")
+        build, urls = producers.check(root, log, rerun)
+        rerun.with_suffix(".opt").write_text("export RERUN_ONLY=1\n")
+        rerun.with_suffix(".out").write_text("TM output from rerun.native.out\n")
         (work / "rerun.escape.log").symlink_to(root / "not-approved.txt")
         # The stock comparator operates only on this disposable work tree.
         script = """
@@ -110,6 +112,7 @@ def main():
         new_cell = json.loads(native_failures.read_bytes())["buckets"][0]["cells"]["fri"]
         assert new_cell["failures"] == [{**item, "known": False} for item in cell["failures"]]
 
+        (unit / "B.linked.file").symlink_to("B.core")
         (unit / "B.c.file").write_text("0:B.c:SrcFilechange\n")
         (unit / "core").write_text("unknown owner")
         (unit / "core.B").symlink_to(unit / "B.c")
@@ -126,7 +129,6 @@ def main():
         for name, digest in saved.items():
             assert (archive / "objects" / digest).read_bytes() == (unit / name).read_bytes()
             (unit / name).unlink()
-        build, urls = producers.check(root, log)
         conf = root / "reference"
         conf.mkdir()
         (conf / "TestLevelCustomizableOptions.conf").write_text("TEST_OPT@site <tag>\n")
@@ -179,7 +181,7 @@ def main():
                 output = subprocess.run(["node", str(HERE / "browser.cjs"),
                                          f"http://127.0.0.1:{server.server_address[1]}", str(log),
                                          str(options), CAPTURE, str(triage), str(second), *urls, str(links)],
-                                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=75)
+                                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=150)
             assert output.returncode == 0, output.stdout + output.stderr
         finally:
             server.shutdown()

@@ -326,10 +326,25 @@ def verify_core_views(root, classic_home, work, expected, debugger_options):
     # Exercise the same capture function that supplies the existing React core list.
     pack = root / "kernel-pack"
     (pack / "objects").mkdir(parents=True)
-    capture = capture_case(pack, {"schedule": "runtime-fixture"}, str(summary), sha256(raw).hexdigest(),
-                           raw, {"test": test, "type": "EXECUTION FAILURES", "message": "core fixture"},
-                           (work,), ())
+    unit = work / UNIT
+    dumps = [unit / name for name in sorted(expected)]
+    (unit / "passing.c.file").symlink_to(dumps[0])
+    shutil.copyfile(dumps[1], unit / "passing.renamed.log")
+    args = ({"schedule": "runtime-fixture"}, str(summary), sha256(raw).hexdigest(), raw,
+            {"test": test, "type": "EXECUTION FAILURES", "message": "core fixture"}, (work,), ())
+    capture = capture_case(pack, *args)
     assert set(capture["cores"]) == expected, capture["cores"]
+    digests = {sha256(path.read_bytes()).hexdigest() for path in dumps}
+    assert not any((pack / "objects" / digest).exists() for digest in digests)
+    assert {item["name"] for item in capture["artifacts"] if item["status"] == "core_excluded"} >= {
+        "passing.c.file", "passing.renamed.log"}
+    opted = root / "kernel-opt-in"
+    (opted / "objects").mkdir(parents=True)
+    retained = capture_case(opted, *args, include_cores=True)
+    assert {item["name"] for item in retained["artifacts"] if item["object"] in digests} == expected
+    for item in retained["artifacts"]:
+        if item["role"] == "core":
+            assert (opted / "objects" / item["object"]).read_bytes() == (unit / item["name"]).read_bytes()
 
     if debugger_options:
         # The capture's filesystem scan must also work under the shared debugger identity.
@@ -388,6 +403,7 @@ def main():
     }
     if args.kernel_cores:
         observed_evidence["kernel_cores"] = "Classic CGI and React capture listed two real ELF cores and ignored unrelated entries"
+        observed_evidence["core_capture_policy"] = "linked and renamed dumps withheld by default, both original ELF cores available only with explicit opt-in"
         observed_evidence["linked_core"] = "archived a private copy of a real hard-linked ELF core and kept the original mode"
     if args.shared_debugger:
         observed_evidence["shared_debugger"] = "a second user in the worker group opened both real ELF cores"

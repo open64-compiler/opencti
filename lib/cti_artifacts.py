@@ -57,13 +57,13 @@ def artifact_fd(path, roots, *, resolve_links=False):
     raise PermissionError
 
 
-def read_artifact_bytes(path, roots):
+def read_artifact_bytes(path, roots, *, limit=MAX_BYTES):
     with artifact_fd(path, roots) as (fd, info):
-        if info.st_size > MAX_BYTES:
+        if info.st_size > limit:
             raise OverflowError
         with os.fdopen(os.dup(fd), "rb") as stream:
-            data = stream.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
             raise OverflowError
         if len(data) != info.st_size:
             raise OSError("Artifact changed while it was being read")

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("../../web/node_modules/playwright-core");
-const [origin, log, options, registration, triage, second, harness, report, summary, catalog] = process.argv.slice(2);
+const [origin, log, options, registration, triage, second, harness, report, summary, rerunHeader, catalog] = process.argv.slice(2);
 const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failures=1";
 
 (async () => {
@@ -84,6 +84,9 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
         await page.getByRole("heading", {name: "Saved Classic failure"}).waitFor();
         const bookmark = page.url();
         await page.getByRole("link", {name: "B.c.file", exact: true}).waitFor();
+        const alias = page.getByRole("region", {name: "B.linked.file", exact: true});
+        await alias.getByText(/Core data excluded/).waitFor();
+        assert.equal(await alias.getByRole("link").count(), 0);
         const savedCore = page.getByRole("region", {name: ".B.run.12abcd/cores/core.234"});
         const coreURL = await savedCore.getByRole("link", {name: "Download"}).getAttribute("href");
         assert.deepEqual(await (await page.request.get(origin + coreURL)).body(), Buffer.from("\0owned B"));
@@ -137,12 +140,29 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
 
         await page.goto(origin + rerun);
         await page.locator("pre").filter({hasText: "rerun output"}).waitFor();
+        const matrixDownload = await page.getByRole("link", {name: "Download original"}).getAttribute("href");
+        await page.goto(origin + rerunHeader);
+        await page.getByRole("heading", {name: "Rerun log", exact: true}).waitFor();
+        assert.equal(await page.getByRole("link", {name: "Download original"}).getAttribute("href"), matrixDownload);
+        const companions = [];
+        for (const [label, expected] of [["Options file", "export RERUN_ONLY=1"], ["TM output", "TM output from rerun.native.out"]]) {
+            await page.getByRole("link", {name: label, exact: true}).click();
+            await page.locator("pre").filter({hasText: expected}).waitFor();
+            const download = await page.getByRole("link", {name: "Download original"}).getAttribute("href");
+            assert.equal(await (await page.request.get(origin + download)).text(), expected + "\n");
+            companions.push(download);
+            await page.goto(origin + rerunHeader);
+        }
         const endpoint = new URL(origin + rerun).searchParams.get("file");
         const api = origin + "/v1/classic-files/demo/" + endpoint;
         assert.equal((await page.request.get(api + "?path=/etc/passwd")).status(), 400);
         assert.equal((await page.request.get(origin + "/v1/classic-files/demo/" + "0".repeat(64))).status(), 404);
         fs.appendFileSync(log, "# Weekday slot reused\n");
-        assert.equal((await page.request.get(api + "/download")).status(), 409);
+        const headerKey = new URL(origin + rerunHeader).searchParams.get("file");
+        for (const path of [api + "/download", origin + "/v1/classic-files/demo/" + headerKey,
+                            ...companions.map(href => origin + href)]) {
+            assert.equal((await page.request.get(path)).status(), 409);
+        }
         for (const target of [matrix, origin + summary]) {
             await page.goto(target);
             await page.getByText(/Regression\/Reference\/B.c/).first().waitFor();
@@ -164,6 +184,7 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
             event_regex_tail_and_refresh: true, staged_dtm_file: true, inline_saved_change_notes: true, case_cores_and_hashes_after_removal: true,
             stale_slot_and_duplicate_identity_denied: true, registered_triage_preview_and_download: true, missing_and_linked_triage_denied: true,
             native_schedule_options_log_and_tmout: true, native_details_roundtrip: true,
+            rerun_producer_options_and_output_pinned: true, core_alias_has_no_download: true,
             native_cache_and_rerun_links: true, text_filter_source_include_and_exact_download: true,
             terminal_binding_matches_summary: true, unregistered_file_and_stale_rerun_rejected: true}));
     } finally {

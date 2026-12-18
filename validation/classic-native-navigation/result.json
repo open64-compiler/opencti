@@ -12,6 +12,8 @@
   "missing_and_linked_triage_denied": true,
   "native_schedule_options_log_and_tmout": true,
   "native_details_roundtrip": true,
+  "rerun_producer_options_and_output_pinned": true,
+  "core_alias_has_no_download": true,
   "native_cache_and_rerun_links": true,
   "text_filter_source_include_and_exact_download": true,
   "terminal_binding_matches_summary": true,
