@@ -1,0 +1,56 @@
+# Validate the Python dTM worker
+
+Run from the repository root. The [worker guide](../../doc/guide/dtm-native-provider.md) describes the entry point. The [recovery plan](../../doc/audits/dtm-recovery-plan.md) compares Classic dTM, the earlier dashboard and the current managed Docker workflow.
+
+## Local contract checks
+
+```sh
+python3 -B validation/dtm-python-worker/classic.py -v
+python3 -B validation/dtm-python-worker/dispatch.py -v
+PYTHONPATH=. python3 -B validation/dtm-provider/test_receipts.py
+python3 -B validation/python-operator-tools/check.py DtmClassicTests.test_ut_worker_protocol_matches_perl
+```
+
+The first two tests use temporary stores and site copies. They exercise 12 site-driver contracts and five dispatch cases, including a group with 11 units, a missing result, a changed assignment, failed scratch transfer, duplicate delivery, literal arguments, cancellation and private replay. The last command runs the historical comparison oracle in isolation. It requires the source checkout and Perl only on the validation host.
+
+## Java assignment
+
+Build the [scheduler image](../../doc/guide/dtm-native-provider.md) first. The following test builds the production Java classes again from the mounted source with a small loopback client. It uses the production request handler, scheduler and unit launcher. Two host aliases use local process transport inside a single container. The failed comparison is intentional. Both units must finish, both slots must be released, and no retry is allowed.
+
+```sh
+docker run --rm --pull=never --network none --read-only --cap-drop=ALL \
+  --tmpfs /tmp:exec,nosuid,nodev,size=192m -v "$PWD:/src:ro" \
+  --entrypoint /usr/bin/python3 opencti:dtm-scheduler \
+  -B /src/validation/dtm-python-worker/java.py
+```
+
+## Pinned regression and replay
+
+Use a [freshly extracted native package](../perl-free/README.md) and the immutable image ID of an approved local Linux ARM64 GCC worker. This test copies the LNO packet, changes one baseline in the copy and stages a new group. It removes access to the submitter's store, checks the Java markers, verifies both results, then replays the comparison failure privately with the original packet and baseline. A separate copied run cancels during execution after the first pass. Repeating each dispatch must leave the journal, receipt and result unchanged.
+
+```sh
+python3 -B validation/dtm-python-worker/native.py \
+  --package "$NATIVE_PACKAGE" --worker "$QUALIFIED_GCC_IMAGE"
+```
+
+Rerun the [dashboard acceptance test](../dtm-provider/README.md) separately to check all 87 cases on the existing local provider. The [compact results](result.json) distinguish the single-container Java assignment, pinned native execution, dashboard submissions and Perl-free installation. They cover local CPU execution only.
+
+## Managed pool acceptance
+
+The [earlier managed record](managed-result.json) used two machine aliases and is retained for comparison. Use the [independent container record](container-result.json) for the current distribution, transfer, cancellation and replay results.
+
+Build the current scheduler with `tools/dtm-provider.Dockerfile`. Use the full local Docker image IDs. For the optional browser test install the locked dependencies under web and set `DTM_TEST_BROWSER` to a Chromium executable. Set `DTM_TEST_RUNTIME` to an extracted package directory to run its Python code. Set `DTM_TEST_PACKAGE` to the extracted opencti directory to include the seven packaged campaigns.
+
+```sh
+docker run --rm --pull=never --network none --read-only --cap-drop=ALL \
+  --tmpfs /tmp:exec,nosuid,nodev,size=192m -v "$PWD:/src:ro" \
+  --entrypoint /usr/bin/python3 "$SCHEDULER_IMAGE" \
+  -B /src/validation/dtm-python-worker/admin.py
+python3 -B validation/dtm-python-worker/managed.py "$SCHEDULER_IMAGE" "$QUALIFIED_GCC_IMAGE"
+```
+
+Repeat the isolated Docker command with `admission.py` in place of `admin.py` to test stale health, simultaneous owners, shared slots, fallback, expiry and a missing worker return. The Classic fixture checks signed mutations, partial failure, incompatible explicit hosts, duplicates, global removal and detach. The [managed fixture](managed.py) uses a temporary dashboard, an isolated Java scheduler container and two independent single-use Docker worker containers. It records the prepared IDs before submitting one group through TM.py. It checks the assigned IDs, distinct Docker process IDs, read-only roots, disabled networking, absence of shared mounts and overlapping worker timestamps. Each unit compiles and runs a real C program. One baseline is deliberately wrong.
+
+The fixture drains both machines, cancels queued work, changes membership while a group waits and cancels the next active executable during its run phase. It checks that worker containers have exited, moves the original job directory offline and reproduces the failure from the collected store in a fresh private session. It also checks duplicate import, corrupt receipts and archives, grant expiry, authorization and restart persistence. Only disposable files and sessions are used.
+
+To repeat the [recorded package check](container-result.json), set both `DTM_TEST_RUNTIME` and `DTM_TEST_PACKAGE` to the same freshly extracted opencti directory. Set `DTM_TEST_BROWSER` as above and `DTM_TEST_REPORT` to a new JSON path outside the checkout. The seven unmodified plans must produce 87 distinct SuccessExec results across both machines. The separate intentional failure and cancellation fixtures are excluded from that total.

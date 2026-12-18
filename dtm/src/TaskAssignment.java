@@ -28,16 +28,41 @@ class TaskAssignment extends Thread
    {
       theTask = task;
       theMachine = mach;
+      if (ManagedPool.enabled) task.grantGeneration = ManagedPool.generation(mach);
       task.machine(mach);
       mach.addTask(task);
       task.group().markTaskRunning(task);
       incTaskCount();
    }
 
+   void launch() {
+      try {
+         start();
+      } catch (RuntimeException | Error failure) {
+         try {
+            theMachine.removeTask(theTask);
+            theTask.machine(null);
+            theTask.group().retryTask(theTask);
+         } finally {
+            decTaskCount();
+         }
+         throw failure;
+      }
+   }
+
    public void run()
    {
-      theTask.runningOn(theMachine);
-      decTaskCount();
+      try {
+         theTask.runningOn(theMachine);
+      } catch (RuntimeException failure) {
+         LogWriter.log("Task launch failed", failure);
+         theMachine.removeTask(theTask);
+         theTask.machine(null);
+         theTask.conn().send("FINISH", theTask.idString() + " launch failed");
+         theTask.group().removeRunningTask(theTask);
+      } finally {
+         decTaskCount();
+      }
    }
 
    // We replaced "remsh" with our own "dtm_rexec". As a result,

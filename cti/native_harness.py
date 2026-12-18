@@ -77,7 +77,7 @@ def optional(path, limit=BINARY_LIMIT):
         return None
 
 
-def observation(root, recipe, recipe_digest, stopped_reason, *, capture_limit=BINARY_LIMIT):
+def observation(root, recipe, recipe_digest, stopped_reason, *, capture_limit=BINARY_LIMIT, cooperative_cancellation=False):
     """A completed launcher is only evidence once its complete return has been verified."""
     files = {}
     for phase in recipe["phases"]:
@@ -99,7 +99,8 @@ def observation(root, recipe, recipe_digest, stopped_reason, *, capture_limit=BI
         result = optional(root / "result.json")
         if result is None or raw is None:
             raise ValueError("missing worker result")
-        report, returned = verify_return(recipe, recipe_digest, result, raw, max_bytes=capture_limit)
+        report, returned = verify_return(recipe, recipe_digest, result, raw, max_bytes=capture_limit,
+                                         cooperative_cancellation=cooperative_cancellation)
         files["observation.json"] = result
         files.update(returned)
         return report, files, raw

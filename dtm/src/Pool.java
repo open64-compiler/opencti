@@ -34,12 +34,12 @@ class Pool
    public Pool(String name, Vector<TestMachine> machineVector)
    {
       theName = name;
-      theMachines = machineVector;
+      theMachines = new Vector<TestMachine>(new LinkedHashSet<TestMachine>(machineVector));
       thePoolMap.put(theName, this);
       if (isPerformance()) {
          perfPool = this;
       }
-      for ( Enumeration e = machineVector.elements();
+      for ( Enumeration e = theMachines.elements();
             e.hasMoreElements(); )
       {
          TestMachine tm = (TestMachine)e.nextElement();
@@ -62,15 +62,15 @@ class Pool
 
    public void addMachine(TestMachine mach)
    {
-      mach.disableInfo(dTMConfig.admin(), "newly added");
+      if (contains(mach)) return;
+      if (!mach.isUsed()) mach.disableInfo(dTMConfig.admin(), "newly added");
       theMachines.add(mach);
       mach.inPool(this);
    }
 
    public void removeMachine(TestMachine mach)
    {
-      theMachines.remove(mach);
-      mach.outOfPool(this);
+      if (theMachines.remove(mach)) mach.outOfPool(this);
    }
 
    public String dumpPoolState(boolean dumpTasks)
@@ -194,15 +194,16 @@ class Pool
       }
    }
    
-    static boolean removePool(String poolName){
-        try{
-            Pool pool = get(poolName);
-            if(pool != null && pool.size() == 0){
-               thePoolMap.remove(poolName);
-               return true;
-            }
-        }catch (Exception e) {}
-        return false;
-    }
+   static long revision;
+
+   static boolean removePool(String name) {
+      Pool pool = get(name);
+      if (pool == null || pool.size() != 0 || pool.isPerformance()
+            || name.equals("Default") || User.references(pool)) return false;
+      for (TaskGroup group : new Vector<TaskGroup>(TaskScheduler.theQueue))
+         if (group.references(name)) return false;
+      thePoolMap.remove(name);
+      return true;
+   }
 
 }

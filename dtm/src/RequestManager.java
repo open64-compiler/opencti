@@ -233,40 +233,13 @@ class RequestManager extends Thread
             task.markInactive();
             break;
          }
-         else if (msg.equals("ENABLE"))
-         {
-            String machName = (String)decodeVector.get(0);
-            //String userName = (String)decodeVector.get(1);
-            TestMachine mach = TestMachine.get(machName);
-            if (mach == null) {
-               conn.send("MSG", "Unknown machine: " + machName);
-               break;
+         else if (PoolAdmin.handles(msg)) {
+            try {
+               conn.send(PoolAdmin.apply(msg, decodeVector));
+            } catch (IllegalArgumentException error) {
+               conn.send("FAIL", error.getMessage());
             }
-            mach.enable();
-            conn.send("ENABLED", machName);
-            if (mach.isPerfMachine()) {
-               Pool.outputPerfMachineState();
-            } else {
-               TestMachine.outputMachineState();
-            }
-         }
-         else if (msg.equals("DISABLE"))
-         {
-            String machName = (String)decodeVector.get(0);
-            String userName = (String)decodeVector.get(1);
-            String info = (String)decodeVector.get(2);
-            TestMachine mach = TestMachine.get(machName);
-            if (mach == null) {
-               conn.send("MSG", "Unknown machine: " + machName);
-               break;
-            }
-            mach.user_disable(userName, info);
-            conn.send("DISABLED", machName);
-            if (mach.isPerfMachine()) {
-               Pool.outputPerfMachineState();
-            } else {
-               TestMachine.outputMachineState();
-            }
+            break;
          }
          else if (msg.equals("SYSPOOLSUSERS"))
          {
@@ -488,165 +461,6 @@ class RequestManager extends Thread
             conn.send("PASS"); 
             break;
          }
-         else if (msg.equals("ADDMACHINE"))
-         {
-            // Format of the command
-            //            0    1        2
-            // ADDMACHINE user poolname machine_descriptor
-            int mcount = decodeVector.size();
-            if (mcount < 3) {
-               conn.send("MSG", "No machine was specified.");
-               break;
-            }
-            // verify if he or she is the administrator
-            String user = (String)decodeVector.get(0);
-            if (! user.equals(dTMConfig.admin())) {
-               conn.send("MSG", "You are not the dTM administrator");
-               break;
-            }
-            String poolName = (String)decodeVector.get(1);
-            Pool pool = Pool.get(poolName);
-            if (pool == null) {
-               conn.send("MSG", "Pool not found: " + poolName);
-               break;
-            }
-
-            // The  format for machine decriptor
-            //  # 1    2         3   4        5    6 7    8
-            // host_name:HP-UX_11.23:IPF:Itanium2:1300:4:/dTM:sevices
-            // or  host_name1:sameas:host_name2
-            // or  host_name:1frompool:Default
-            //
-            String hostStr = (String)decodeVector.get(2);
-            String[] tk = hostStr.split(":");
-            String host = tk[0];    // #1
-            TestMachine mach = TestMachine.get(host);
-            try{
-                String os   = "";
-                String arch = "";
-                if(tk[1] != null && tk[1].trim().length() != 0)
-                    os   = tk[1];    // #2  sameas   or frompool
-                if(tk[2] != null && tk[2].trim().length() != 0)
-                    arch = tk[2];    // #3  hostname or poolname
-                if (os.equals("sameas")) {
-                   if (mach != null && mach.isUsed()) {
-                      conn.send("ERR", "Machine already exists: " + host);
-                      break;
-                   }
-                   TestMachine sameasMach = TestMachine.get(arch);
-                   if (sameasMach == null) {
-                      conn.send("ERR", "The sameas machine not found: " + arch);
-                      break;
-                   }
-                   mach = new TestMachine(host, sameasMach);
-                   // fall through to add a machine
-                } else if (os.equals("frompool")) {
-                   if (mach == null || ! mach.isUsed()) {
-                      conn.send("ERR", "Machine does not exists: " + host);
-                      break;
-                   }
-                   if (poolName.equals(arch)) {
-                      conn.send("ERR", "The same pool is specified: "+ arch);
-                      break;
-                   }
-                   Pool fromPool = Pool.get(arch);
-                   if (fromPool == null) {
-                      conn.send("ERR", "The frompool not found: "+ arch);
-                      break;
-                   }
-                   if (! fromPool.contains(mach)) {
-                      conn.send("ERR", "Machine is not in frompool: "+ arch);
-                      break;
-                   }
-                   // fall through to add a machine
-                } else {
-                   // format:
-                   // host_name:HP-UX_11.23:IPF:Itanium2:1300:4:/dTM:sevices
-                   if (mach != null && mach.isUsed()) {
-                      conn.send("ERR", "Machine already exists: " + host);
-                      break;
-                   }
-                   String impl    = "";
-                   int    freq    = -1;
-                   int    CPUs    = -1;
-                   String workDir = dTMConfig.defWorkDir();
-                   Vector<String> sv = dTMConfig.defservices();
-                   if(tk[3] != null && tk[3].trim().length() != 0)
-                          impl    = tk[3]; // #4
-                   if(tk[4] != null && tk[4].trim().length() != 0)
-                          freq    = Integer.parseInt(tk[4]);// (tk.nextToken()); // #5
-                   if(tk[5] != null && tk[5].trim().length() != 0)
-                          CPUs    = Integer.parseInt(tk[5]); //(tk.nextToken()); // #6
-                   if(tk[6] != null && tk[6].trim().length() != 0)
-                          workDir = tk[6]; // #7
-                   // String service = tk.nextToken(); // #8
-                   if(tk[7] != null && tk[7].trim().length() != 0){
-                       sv = new Vector<String>();
-                       for(int i = 7; i < tk.length; i++){
-                            sv.add(tk[i]);
-                       }
-                   }
-                   mach = new TestMachine(host, os, arch, impl,
-                                          freq, CPUs, workDir, sv);
-                   // fall through to add a machine
-                }
-             }
-             catch (Exception e){
-                conn.send("ERR", " Machine String is invalid: " + hostStr);
-                break;
-             }
-            pool.addMachine(mach);
-            conn.send("MSG", " Machine "+ host +" added to pool "+poolName);
-            if (pool.isPerformance()) {
-               Pool.outputPerfMachineState();
-            } else {
-               TestMachine.outputMachineState();
-            }
-            break;
-         }
-         else if (msg.equals("REMOVEMACHINE"))
-         {
-            int mcount = decodeVector.size();
-            if (mcount <= 1) {
-               conn.send("MSG", " No machine was specified.");
-               break;
-            }
-            // verify if he or she is the administrator
-            String user = (String)decodeVector.get(0);
-            if (! user.equals(dTMConfig.admin())) {
-               conn.send("MSG", "You are not the dTM administrator");
-               break;
-            }
-            String host = (String)decodeVector.get(1);
-            TestMachine mach = TestMachine.get(host);
-            if (mach == null || ! mach.isUsed()) {
-               conn.send("MSG", " Machine "+ host +" was not in dTM server");
-               break;
-            }
-            if (mach.hasTask()) {
-               conn.send("MSG", " There are still tasks running on machine "+ host);
-               break;
-            }
-            if (mach.available()) {
-               conn.send("MSG", " Machine "+ host +" was not disabled");
-               break;
-            }
-             
-            boolean isInPerfPool = mach.isPerfMachine();
-            // remove the machine from the candidate list for all groups
-            if (! isInPerfPool) {
-               TaskScheduler.rmCandidateMachine(mach);
-            }
-            // remove it from theMachineMap, allMachines and all pools 
-            TestMachine.removeMachine(mach);
-            conn.send("MSG", " Machine was removed from all pools: "+host);
-            if (isInPerfPool) {
-               Pool.outputPerfMachineState();
-            } else {
-               TestMachine.outputMachineState();
-            }
-            break;
-         }
          else if (msg.equals("PERFSTATUS"))
          {
             if (Pool.perfPool == null) {
@@ -757,37 +571,6 @@ class RequestManager extends Thread
             if (sconn != null) {
                sconn.send("BGSERVERDIE");
                sconn.close();
-            }
-         }
-         else if (msg.equals("SETLAUNCH")){
-            try{
-                String launchSetting = (String)decodeVector.get(0);
-                String[] tk = launchSetting.split(":");
-                if(tk[0] != null && tk[0].trim().length() != 0)
-                    TaskScheduler.setLaunchCount(Integer.parseInt(tk[0]));
-                if(tk.length == 2 && tk[1] != null && tk[1].trim().length() != 0)
-                    TaskScheduler.setLaunchWait(Integer.parseInt(tk[1]));
-                conn.send("PASS"," changing launch setting successful");
-            }catch (Exception e) {
-               conn.send("FAIL", " changing launch setting failed with " + (String)decodeVector.get(0));
-            }
-         }
-         else if (msg.equals("CREATEPOOL")){
-                String poolName = (String)decodeVector.get(0);
-                Pool pool = Pool.get(poolName);
-                if(pool == null){
-                    new Pool(poolName, new Vector<TestMachine>());
-                    conn.send("PASS"," new pool " + poolName + " is successfully created");
-                }else{
-                    conn.send("FAIL", " pool name " + poolName + " is already in use!");
-                }
-         }
-         else if (msg.equals("DELETEPOOL")){
-            String poolName = (String)decodeVector.get(0);
-            if(Pool.removePool(poolName)){
-                conn.send("PASS", " pool name " + poolName + " removed successfully");
-            }else{
-                conn.send("FAIL", " pool name " + poolName + " isn't empty or doesn't exist to remove!");
             }
          }
          else {

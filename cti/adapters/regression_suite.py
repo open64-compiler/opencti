@@ -22,10 +22,15 @@ def registration(entries):
         if entry.data is None or len(entry.data) > 16384:
             raise ValueError("expected a regular file of at most 16 KiB")
         value = json.loads(entry.data)
-        if (not isinstance(value, dict) or set(value) != {"schema", "unit", "worker", "cases"}
-                or value["schema"] != "opencti.regression-suite/v1"):
-            raise ValueError("expected opencti.regression-suite/v1")
-        path_name(value["unit"])
+        multi = isinstance(value, dict) and value.get("schema") == "opencti.regression-suite/v2"
+        if multi:
+            if set(value) != {"schema", "worker", "cases"}:
+                raise ValueError("v2 requires unit-qualified case IDs")
+        elif (not isinstance(value, dict) or set(value) != {"schema", "unit", "worker", "cases"}
+              or value["schema"] != "opencti.regression-suite/v1"):
+            raise ValueError("expected opencti.regression-suite/v1 or v2")
+        else:
+            path_name(value["unit"])
         worker = value["worker"]
         if (not isinstance(worker, dict) or not {"platform", "compiler"} <= set(worker) <= {"platform", "compiler", "core_mib"}
                 or not isinstance(worker["platform"], str) or worker["platform"] not in PLATFORMS):
@@ -39,7 +44,12 @@ def registration(entries):
         if not isinstance(cases, dict) or not cases:
             raise ValueError("expected at least one registered case")
         for name, spec in cases.items():
-            basename(name)
+            if multi:
+                unit, _, filename = name.rpartition("/")
+                path_name(unit)
+                basename(filename)
+            else:
+                basename(name)
             if not isinstance(spec, dict) or not spec or set(spec) - CASE_KEYS:
                 raise ValueError(f"{name}: unsupported or empty case declaration")
             if "assembly" in spec:
@@ -80,8 +90,9 @@ def basename(name):
 
 def attach(catalog, manifest):
     for test in catalog["tests"]:
-        case = manifest["cases"].get(test["name"])
-        if (test["unit"] != manifest["unit"] or case is None or test.get("driver", "regression") != "regression"
+        multi = manifest["schema"] == "opencti.regression-suite/v2"
+        case = manifest["cases"].get(test["id"] if multi else test["name"])
+        if ((not multi and test["unit"] != manifest["unit"]) or case is None or test.get("driver", "regression") != "regression"
                 or any(source["frontend"] != "CC" for source in test["sources"])):
             fail("unqualified_regression_case", f'{test["id"]}: select only registered C regression cases')
         test["regression_extension"] = case

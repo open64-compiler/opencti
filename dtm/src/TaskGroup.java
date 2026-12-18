@@ -38,7 +38,8 @@ public class TaskGroup
    private String  theDTM_POOL;
    private Vector  thePrimaryPool;
    private Vector  theSecondaryPool;
-   private int[]   theThreshold;    // for theSecondaryPool
+   private Map<TestMachine,Integer> theThreshold;
+   private long revision;
    private Vector  thePendingTasks;
    private Vector  theRunningTasks;
    private String  theJobName;
@@ -104,6 +105,21 @@ public class TaskGroup
       conn.send("MSG", "  DTM_MINCPUS=" + (theMinimumCpus==0 ? "" : mincpus));
       conn.send("MSG", "  DTM_PRIORITY=" + priority);
 
+      synchronized (Pool.class) {
+         resolvePools(true);
+      }
+      LogWriter.log("New group " + idString);
+   }
+
+   boolean references(String name) {
+      for (String side : theDTM_POOL.split("/"))
+         for (String spec : side.split(":", -1)[0].split(","))
+            if (spec.split("#", -1)[0].equals(name)) return true;
+      return false;
+   }
+
+   private void resolvePools(boolean initial) throws Exception {
+      revision = Pool.revision;
       // Split the pool string into primary and secondary pools
       //    DTM_POOL=PrimaryPools[/SecondaryPools]
       //
@@ -115,7 +131,7 @@ public class TaskGroup
       // primary pool list is in pools[0]
       thePrimaryPool = new Vector();
       checkPools(pools[0], thePrimaryPool, null);
-      if (thePrimaryPool.isEmpty()) {
+      if (initial && thePrimaryPool.isEmpty()) {
          throw new Exception("Primary pool is empty in " + theDTM_POOL);
       }
 
@@ -123,7 +139,7 @@ public class TaskGroup
       if (pools.length > 1 && !pools[1].equals("")) {
          // secondary pool list is in pools[1]
          theSecondaryPool = new Vector();
-         theThreshold = new int[200];
+         theThreshold = new HashMap<TestMachine,Integer>();
          checkPools(pools[1], theSecondaryPool, theThreshold);
          if (theSecondaryPool.isEmpty()) {
             theSecondaryPool = null;
@@ -135,7 +151,6 @@ public class TaskGroup
          theThreshold = null;
       }
 
-      LogWriter.log("New group " + idString);
    }
 
    //
@@ -154,7 +169,7 @@ public class TaskGroup
    // the selected machines and their thresholds into mpool and threshold 
    // respectively
    //
-   private void checkPools(String poolstr, Vector mpool, int[] threshold)
+   private void checkPools(String poolstr, Vector mpool, Map<TestMachine,Integer> threshold)
       throws Exception
    {
       // Split the pool string into pool list and machine list
@@ -164,7 +179,7 @@ public class TaskGroup
       }
 
       Vector tmpools = new Vector();
-      int plthreshold[] = new int[20];
+      int plthreshold[] = new int[ps[0].split(",").length];
 
       if ( ! ps[0].equals("") ) {
          // pool list is provided with ps[0]
@@ -205,14 +220,15 @@ public class TaskGroup
             Pool pl = (Pool)tmpools.get(pi);
             for (Enumeration e = pl.machines().elements(); e.hasMoreElements(); ) {
                TestMachine mach = (TestMachine)e.nextElement();
-               if (mach.meetConditions(theOS, theArch, theImpl, theFreq,
+               if (!mach.isPerfMachine() && !mpool.contains(mach) && (threshold == null || !thePrimaryPool.contains(mach))
+                     && mach.meetConditions(theOS, theArch, theImpl, theFreq,
 				       theMinimumCpus,
                                        theService, conn)) {
                   if (threshold != null) {
-                     threshold[mpool.size()] = plthreshold[pi];
+                     threshold.put(mach, plthreshold[pi]);
                      conn.send("MSG", "Machine: " + mach.name() + " is selected with "
                                       + plthreshold[pi]);
-                  } else 
+                  } else
                      conn.send("MSG", "Machine: " + mach.name() + " is selected");
                   mpool.add(mach);
                }
@@ -261,9 +277,12 @@ public class TaskGroup
                   continue;
                }
             }
+            if (!tm.isUsed() || tm.isPerfMachine() || mpool.contains(tm) || (threshold != null && thePrimaryPool.contains(tm))
+                  || !tm.meetConditions(theOS, theArch, theImpl, theFreq, theMinimumCpus, theService, conn))
+               continue;
             if (threshold != null) {
                conn.send("MSG", "Machine: " + mName + " is selected with " + mthreshold);
-               threshold[mpool.size()] = mthreshold;
+               threshold.put(tm, mthreshold);
             } else 
                conn.send("MSG", "Machine: " + mName + " is selected");
             mpool.add(tm);
@@ -279,7 +298,25 @@ public class TaskGroup
    public String workDir()       { return theWorkDir; }
    public String clearcaseView() { return theView; }
    public String jobname()       { return theJobName; }
-   public Vector primaryPool()   { return thePrimaryPool; }
+   private boolean refresh() {
+      if (revision != Pool.revision) {
+         try { resolvePools(false); }
+         catch (Exception failure) {
+            thePrimaryPool.clear();
+            theSecondaryPool = null;
+            LogWriter.log("Cannot refresh pool", failure);
+            return false;
+         }
+      }
+      return true;
+   }
+
+   public Vector primaryPool() {
+      synchronized (Pool.class) {
+         refresh();
+         return thePrimaryPool;
+      }
+   }
    public Vector secondaryPool() { return theSecondaryPool; }
 
    public void rmCandidateMachine(TestMachine mach)
@@ -314,6 +351,12 @@ public class TaskGroup
       if (thePendingTasks.isEmpty())
          return null;
 
+      synchronized (Pool.class) {
+         return refresh() ? assign(secondary) : null;
+      }
+   }
+
+   private TaskAssignment assign(boolean secondary) {
       Vector candMachines = thePrimaryPool;
       if (secondary) {
          if (theSecondaryPool == null)
@@ -322,14 +365,7 @@ public class TaskGroup
             candMachines = theSecondaryPool;
       }
 
-      if (candMachines.isEmpty()) {
-         String msg = "WARNING: The number of machines reduced to 0 in your "
-                      + (secondary? "secondary":"primary") + " pool. Your tasks"
-                      + " in group " + theId + " may may not go furthur.";
-         LogWriter.log(msg);
-         conn.send("MSG", msg);
-         return null;
-      }
+      if (candMachines.isEmpty()) return null;
 
       // sort the machine list on remaining idle CPU percentage
       Collections.sort(candMachines);
@@ -343,7 +379,7 @@ public class TaskGroup
          // oversubscribed, assign a task to it.
          TestMachine mach = (TestMachine) candMachines.get(i);
          int threshold = -1;
-         if (secondary) threshold = theThreshold[i];
+         if (secondary) threshold = theThreshold.get(mach);
          if ( mach.acceptingTasks(threshold) ) 
             return new TaskAssignment(task, mach);
       }

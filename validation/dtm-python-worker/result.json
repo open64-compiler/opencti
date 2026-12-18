@@ -1,0 +1,107 @@
+{
+  "base_commit": "6328def5258795ab5a571c671ffa899a00cc75c8",
+  "site_driver_tests": 12,
+  "assignment_tests": 5,
+  "local_queue_tests": 4,
+  "classic_protocol_oracle": "passed",
+  "java_assignment": {
+    "scheduler": "Classic Java TaskScheduler",
+    "transport": "local simulated hosts",
+    "worker": "dtm_runUTM.py",
+    "pool": "Default",
+    "hosts": [
+      "worker-a",
+      "worker-b"
+    ],
+    "accepted": 2,
+    "finished": 2,
+    "dispatch_retries": 0,
+    "case_results": {
+      "alpha": "SuccessExec",
+      "beta": "DiffPgmOut"
+    },
+    "worker_pid_and_return_markers": true,
+    "saved_environment": true,
+    "group_and_slots_released": true,
+    "perl_on_path": false
+  },
+  "native_unit": {
+    "image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "fixture_sha256": "7919d81f967d6af30f0340f6e82a3e8c5fe35a4314344674e9f0ef556fc064fd",
+    "failure": {
+      "classic_results": {
+        "Regression/lno/bug15841.c": "DiffPgmOut",
+        "Regression/lno/bug16160.c": "SuccessExec"
+      },
+      "dispatch_exit": 0,
+      "baseline_sha256": "439ec78e5d43cf9678c3f16dca8f131beb2f43c274f9b8a270a9bfc814b0f02f",
+      "private_replay_exit_codes": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1
+      },
+      "wrong_group_task_unit_and_enumeration_rejected": true,
+      "duplicate_delivery_unchanged": true
+    },
+    "cancellation": {
+      "classic_results": {
+        "Regression/lno/bug15841.c": "SuccessExec",
+        "Regression/lno/bug16160.c": "Cancelled"
+      },
+      "dispatch_exit": 5,
+      "cancel_during_run": true,
+      "duplicate_delivery_unchanged": true
+    }
+  },
+  "local_dashboard": {
+    "architecture": "linux/arm64",
+    "scheduler": "Java dTM",
+    "slots": 4,
+    "campaigns": 7,
+    "cases": 87,
+    "successful": 87,
+    "submissions": 8,
+    "cancellation": {
+      "queued": "cancelled",
+      "running": "cancelled",
+      "running_evidence": "partial"
+    },
+    "failure": {
+      "tag": "DiffPgmOut",
+      "phases": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1
+      },
+      "original_evidence_unchanged": true
+    },
+    "approved_packets_unchanged": true
+  },
+  "local_package": {
+    "archive_sha256": "5fe45214c32b58a81a88259fb3f3014f875c68899ea718d99675fb1e61f99089",
+    "b02": "separate_verification_computer",
+    "controller_and_worker_without_perl": true,
+    "installer_pin": "native-v0.1.0-rc.2",
+    "local_workflow": {
+      "archive_sha256": "5fe45214c32b58a81a88259fb3f3014f875c68899ea718d99675fb1e61f99089",
+      "checksum_rejection": true,
+      "classic_cgi_routes_absent": 21,
+      "classic_php_route_absent": true,
+      "collected_verdict": "DiffPgmOut",
+      "controller_perl_on_path": false,
+      "dashboard_submitted": "Regression/lno/bug15841.c",
+      "original_master_preserved": true,
+      "private_session_replayed": {
+        "compare": 1,
+        "compile": 0,
+        "run": 0
+      },
+      "python_launcher": true
+    },
+    "perl_free_campaign_packets": 7,
+    "release_download_checked_against_staged_assets": true,
+    "worker_image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12"
+  },
+  "physical_remote_workers": false,
+  "live_b02": false
+}

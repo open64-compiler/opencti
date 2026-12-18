@@ -38,9 +38,10 @@ public class UnitTask
    private long             theStartTime;   // for pending and running
    private long             oldStartTime;   // for killing task process
    private boolean          runPerformance;
-   private int              theState;
+   private volatile int     theState;
    private String           runcmd;
    private int              errorCount;
+   long grantGeneration;
 
    static final int PENDING = 0;
    static final int RUNNING = 1;
@@ -107,6 +108,7 @@ public class UnitTask
 
    public void writeKillMarker()
    {
+      if (ManagedPool.enabled) return; // Controller delivers the task-scoped marker.
       String file = group().workDir() + "/TMmsgs/dtm_cancel." + id();
       try {
          FileOutputStream stream = new FileOutputStream(file);
@@ -130,7 +132,7 @@ public class UnitTask
       // if the remsh command is hanging
       oldStartTime = theStartTime;
       theState = newstate;
-      if (NativePilot.enabled()) {
+      if (ManagedPool.enabled || NativePilot.enabled()) {
          // The Python worker checks the existing cancellation marker and reaps its phase process group.
          return true;
       }
@@ -168,6 +170,16 @@ public class UnitTask
    
    public void runningOn(TestMachine mach)
    {
+      if (ManagedPool.enabled) {
+         try {
+            ManagedPool.dispatch(this, mach);
+         } finally {
+            mach.removeTask(this);
+            machine(null);
+            theGroup.removeRunningTask(this);
+         }
+         return;
+      }
       String runIdString = idString() + " on " + mach.name();
       LogWriter.log("Launching " + runIdString); 
       conn.send("MSG", "Launching " + runIdString);

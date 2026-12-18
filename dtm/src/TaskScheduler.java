@@ -132,7 +132,7 @@ class TaskScheduler extends Thread
             // tasks get machines first.
             //
             tcount = 0;
-            cur_machines = new TreeSet<TestMachine>(TestMachine.allMachines);
+            cur_machines = new HashSet<TestMachine>(new Vector<TestMachine>(TestMachine.allMachines));
             if (! priorityGroups.isEmpty()) {
                iter = priorityGroups.iterator();
                while (iter.hasNext()) {
@@ -147,7 +147,7 @@ class TaskScheduler extends Thread
                      if (TA == null)
                         TA = group.taskAssignment(true); // try secondary pool
                      if (TA != null) {
-                        TA.start();     // start a thread to run the new task
+                        TA.launch();     // start a thread to run the new task
                         ++tcount;
                      }
                   } while (TA != null && group.hasPendingTask());
@@ -221,7 +221,7 @@ class TaskScheduler extends Thread
                   // the pool
                   TA = group.taskAssignment(false);   // try primary pool
                   if (TA != null) {
-                     TA.start();   // start a thread to run a new task
+                     TA.launch();   // start a thread to run a new task
                      ++tcount;
                      lastGroup = group;
                      if (! assignedGroups.contains(group))
@@ -241,7 +241,7 @@ class TaskScheduler extends Thread
                      group = (TaskGroup)iter.next();
                      TA = group.taskAssignment(true);  // try secondary pool
                      if (TA != null) {
-                        TA.start();   // start a thread to run a new task
+                        TA.launch();   // start a thread to run a new task
                         ++tcount;
                         lastGroup = group;
                      }

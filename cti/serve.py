@@ -170,7 +170,10 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
                 dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None,
                 classic_triage_logs=(), classic_builds=(), classic_option_vars=(), classic_link_origin=None,
-                classic_registry_dir=None, classic_files=(), classic_refresh=()):
+                classic_registry_dir=None, classic_files=(), classic_refresh=(), dtm_pool_root=None):
+    managed = None
+    if dtm_pool_root is not None and state_dir is None:
+        raise ValueError("Managed dTM requires --state-dir")
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -324,6 +327,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     refresher = ClassicRefresh(failures, classic_refresh, root) if classic_refresh else None
 
     def resolve(path, query, headers):
+        if managed and path.startswith("/v1/dtm/"):
+            return managed.resolve(path, headers, server.intent_policy)
         if dtm:
             route = dtm.resolve(path, query)
             if route:
@@ -376,6 +381,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                     content = content.replace("<!-- test-adoption -->", '<a class="nav-link" href="/test-adoption">Add tests</a>')
                 if schedules.schedules:
                     content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
+                if managed:
+                    content = content.replace("<!-- dtm-pilot -->", '<a class="nav-link" href="/dtm-pools">dTM pools</a><!-- dtm-pilot -->')
                 if dtm:
                     content = content.replace("<!-- dtm-pilot -->", '<a class="nav-link" href="/dtm-pilot">dTM pilot</a>')
                 if launcher is not None:
@@ -559,6 +566,22 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         origin = f"http://127.0.0.1:{server.server_address[1]}"
         server.intent_policy = IntentPolicy(origin, token_urlsafe(32), token_urlsafe(32),
                                             client_token or token_urlsafe(32))
+        if dtm_pool_root is not None:
+            from .dtm_managed import Managed
+            managed = Managed(dtm_pool_root.absolute(), primary.store)
+            prior = server.on_close
+
+            def close_managed():
+                managed.close()
+                if prior:
+                    prior()
+
+            server.on_close = close_managed
+            server.routes.update({
+                "/dtm-pools": Route(read=lambda: browser_page("dtm-pools.html", server.intent_policy)),
+                "/dtm-pools.js": Route(read=lambda: Payload((ROOT / "web/dtm-pools.js").read_bytes(), "text/javascript")),
+                "/dtm-pools.css": Route(read=lambda: Payload((ROOT / "web/dtm-pools.css").read_bytes(), "text/css")),
+            })
     except (OSError, ValueError):
         for provider in providers:
             provider.close()
@@ -602,6 +625,7 @@ def main():
                         help="bind a registered Classic schedule to a local native plan, repeatable")
     parser.add_argument("--dtm-pilot-spool", type=Path, help="private spool for an isolated Linux dTM pilot")
     parser.add_argument("--dtm-pilot-port", type=int, help="loopback port of that Java scheduler")
+    parser.add_argument("--dtm-pool-root", type=Path, help="private managed Java dTM inventory and spool")
     parser.add_argument("--dtm-provider-root", type=Path, help="private spool for the local Java dTM execution provider")
     parser.add_argument("--classic-details", action="append", default=[], metavar="NAME=PATH",
                         help="register a read-only Classic per-test details archive, repeatable")
@@ -649,7 +673,7 @@ def main():
                              classic_registry_dir=args.classic_registry_dir, classic_files=args.classic_file,
                              dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
                              classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion,
-                             dtm_provider_root=args.dtm_provider_root,
+                             dtm_provider_root=args.dtm_provider_root, dtm_pool_root=args.dtm_pool_root,
                              baseline_maintainer_credentials=args.baseline_maintainer_credentials,
                              baseline_admin_credentials=args.baseline_admin_credentials)
     except (OSError, ValueError) as error:

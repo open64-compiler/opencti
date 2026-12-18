@@ -1,0 +1,234 @@
+# Restore multi-server dTM while retiring Perl
+
+**Design proposal for OpenCTI · 18 December 2026**
+Source reviewed at [OpenCTI 4b261a9](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3). This is a separate proposal from PR #112. See [recovery progress](#recovery-progress-on-18-december-2026) for the implemented local Docker workflow and remaining site work. The worker implementation lives separately on `codex/dtm-python-worker` based on master at `6328def`. No live workers or B02 resources were used.
+
+## Decision
+
+Keep the Java scheduler. Restore its ability to assign independent test units in a campaign to different machines. Extend `bin/TM.py` to perform the distributed work of `bin/TM.pl`. Keep the `UnitTask.java` launch and completion interface, including the distinction between dispatch success and a failed test. Port the remaining Perl unit driver responsibilities to Python using the native harness where it already provides the right behavior.
+
+The administrator grants **machine capacity** to dTM through a pool API. Java selects a worker for **each test unit** and accounts for its allocation. The dashboard requests a pool and shows assignments. A user never has to choose individual servers to distribute a run.
+
+**Example.** A team grants two slots on `builder-a` and one on `builder-b` to the same pool. One campaign selects four independent units. With both machines healthy, Java can launch three units at once and queue the fourth. If a unit contains 40 cases with shared setup, those cases stay together. For a suite that declares each case independent, the planner can later form smaller units. The dashboard still shows one submission with per-case results and a separate replay action for each captured failure.
+
+## Keep a worker between the scheduler and the harness
+
+A **machine** is a host managed by Java. Its capacity may serve several tasks. A **worker** accepts one assignment on that machine, restores its execution context, starts the driver, observes cancellation and publishes evidence. A **driver** runs the selected unit through the appropriate harness. The harness knows how to compile, run and compare its tests. A worker cannot choose its next machine or allocate a slot. Java retains that authority.
+
+| Owner | Durable identity and responsibility |
+| --- | --- |
+| TM.py | Retain a parent plan, enumerate selected units and bind each Java task to one unit. Keep the original units and case membership available to reporting. |
+| Java | Use the active machine grant, pool, constraints and load to select a host. Bind a group and task to the machine in `TaskAssignment`. Launch `UnitTask`, observe its worker PID, handle retry or cancellation, then release capacity. |
+| Python worker | Accept the exact group, task and unit. Resolve the pinned child plan and worker-local run key. Validate membership before execution. Run or resume the assigned unit, publish a receipt and return the Java dispatch status. Keep prior logs and partial evidence. |
+| Python unit driver | Delegate pinned native tests to their existing harness. For a trusted site deployment, apply declared unit settings and hooks, launch the installed driver with literal arguments, and collect scratch files and verdicts. |
+| Collector | Verify each reported test against the saved enumeration and import it through the dashboard store. Track worker, transfer and publication acknowledgements separately. |
+
+**Implemented in the worker branch.** The local dashboard provider now uses `cti.dtm_worker.Worker`. The new `TM.py stage-dtm` command writes independent unit stores and the saved enumeration. The unchanged Java entry point calls `dtm/bin/dtm_runUTM.py`. Staged jobs use the native worker and a durable per-unit receipt. A trusted site can select `Scripts/drivers/meta-driver.py` with `DTM_WORKER_DRIVER=python`. The native archive includes both routes and no Perl driver. Unconverted full-checkout campaigns retain their existing Classic behavior.
+
+**Verified separately.** The production Java scheduler dispatched two real units through the Python site driver on two simulated hosts in one isolated container. It released both slots without retrying the intended comparison failure. A second test staged a pinned native unit, moved the submitter store offline, ran ARM64 Docker, replayed a saved comparison failure privately, and verified cancellation and duplicate delivery. These checks establish the worker boundary. The next milestone connects the two paths through the distributed submission client and pool API.
+
+**Remaining.** The staging command does not open a scheduler connection. A real pool still needs the authenticated management and allocation API, grant generations, worker health checks, distributed group submission, transfer and parent-run aggregation. Keep the worker store on a local filesystem. Do not share the laptop database over a network filesystem. Retain one opaque worker identity per assignment and persist the selected host and scheduler generation when the pool adapter is added. Two independently provisioned servers have yet to be qualified.
+
+## Reference implementation before this worker change
+
+| Responsibility | Existing implementation | Recovery work |
+| --- | --- | --- |
+| Submission | [TM.pl](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/bin/TM.pl#L605-L740) sends one group and one `RUN` per unit, then handles `FINISH` and unit output. [TM.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/bin/TM.py#L19-L74) pins and executes local regression plans. | Add distributed mode to the Python client. Keep local defaults, option precedence, selection and exit status. |
+| Configuration and administration | [dTM_conf.xml](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/conf/dTM_conf.xml#L28-L65) and [dTMConfig.java](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/dTMConfig.java#L310-L482) describe machines, services, pools, users, priorities and defaults. [dtm_admin.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/lib/dtm_admin.py#L78-L178) already speaks Classic pool commands. | Reuse the semantics behind an authenticated API. Today `dtm.py classic` requires the full checkout. Surface the supported management functions in the native package. |
+| Scheduling | [TaskScheduler](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TaskScheduler.java#L105-L254) implements priority, user fairness and fallback. [TaskGroup](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TaskGroup.java#L95-L270) resolves primary and secondary pools. [TestMachine](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TestMachine.java#L411-L448) tests OS, architecture, processor, frequency, CPUs and service. | Keep those decisions in Java. Add verified worker capabilities and explicit granted capacity to admission. |
+| Dispatch | [TaskAssignment](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TaskAssignment.java#L25-L43) binds the task to a machine. [UnitTask](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/UnitTask.java#L168-L333) launches, parses PID and return markers, retries process errors and reports completion. | Keep both classes. Make launch, cancellation and capacity release safe across retries and disconnects. |
+| Workers | [dtm_runUTM.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/bin/dtm_runUTM.py#L31-L74) already restores `TMEnv`, sets group and task IDs, forwards signals and writes a per-unit log. It calls [meta-driver.pl](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/Scripts/drivers/meta-driver.pl#L24-L40), whose main logic lives in [metaDriver.pm](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/Scripts/drivers/lib/metaDriver.pm#L170-L441). | Retain the worker interface. Port the remaining dispatch, hook, workspace and result handling to Python. |
+| Dashboard | [dtm_scheduler.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/dtm_scheduler.py#L23-L46) generates a single loopback machine. [NativePilot.java](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/NativePilot.java#L26-L63) rejects multiple workers. [RequestManager](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/RequestManager.java#L83-L120) accepts only one fixed pilot unit per group in this mode. | Preserve this supported local deployment. Add an explicit pool deployment using the same Java sources and scheduler. Editing the site XML alone cannot enable multi-server execution. |
+
+The current [bridge worker](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/dtm_scheduler.py#L108-L125) writes an assignment receipt and waits. [DtmQueue](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/dtm_provider.py#L93-L141) starts the actual execution on the Mac. [The launcher](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/test_launcher.py#L444-L486) groups tests by plan, and [NativeHarness](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/native_harness.py#L395-L436) runs that plan's cases in sequence under one run lock. Simply raising the slot limit would still execute on the Mac and leave one large plan serial.
+
+## Recovery progress on 18 December 2026
+
+The original local dashboard remains available. The new managed mode adds a second deployment profile. Its verified boundary is **two independent CPU worker containers on one Linux ARM64 Docker engine**. The [operator guide](../guide/dtm-native-provider.md#administer-a-managed-local-pool) describes the implemented commands and API. The [acceptance record](../../validation/dtm-python-worker/container-result.json) contains image IDs, worker IDs, timestamps, returned archive digests and per-plan results.
+
+| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM on this branch |
+| --- | --- | --- | --- |
+| Java scheduler | TaskScheduler and UnitTask | Same Java sources in local pilot mode | Retained in a dedicated Docker scheduler. Java chooses the machine and accounts for the slot. |
+| Multiple machine pools | Named primary and fallback pools | Single loopback pool | Create, delete, share members, detach and refresh queued selection. CLI and API accept fallback. |
+| Multiple physical servers | Site workers | One Docker host | **Open**. The two isolated workers share one engine. |
+| Dynamic machine registration | Live add and global removal | Fixed worker | Register approved XML profiles, remove globally or detach one membership. Classic removal, duplicate handling and error reporting corrected. |
+| Enable and disable | Machine controls | No fleet controls | Enable, drain and disable. Grant, resize, expire and revoke slots across shared pools. |
+| Machine load monitoring | CPU, disk, swap, task load | Limited local checks | **Partial**. Docker availability, image, worker readiness, grant freshness and active slots. Physical host telemetry remains open. |
+| User priority and fairness | Site users, priority and fairness | Limited | **Partial**. Retained Java scheduling and tested competing owners. The managed API has two configured actors and fixed priority. |
+| Concurrent jobs and slots | Per machine | 1–4 local plan slots, default 2 | Two one-slot machines ran units concurrently. Total configured capacity is capped at 64 slots. Only two were exercised here. |
+| Worker selection | Pool, capability, capacity and load | Local ARM64 image | Java pool selection, compatible Linux ARM64 image, current health and grants. One inspected Docker ID per assignment. |
+| Scheduling granularity | One RUN per unit | One registered plan per pilot group | TM.py or React submits one pinned plan. Java schedules one task per nonempty unit. Cases stay together within their unit. |
+| Python driver and Perl dependency | TM.pl and Perl meta-driver | Perl-free native harness | Python entry point and in-container phase worker. Managed execution covers native regression. Other Classic driver contracts need separate qualification. |
+| Administration | Classic command protocol | No pool API | Signed Classic pool mutations plus authenticated Python API and React pool page with machine, grant, Docker and evidence details. |
+| Evidence and replay | Shared work directories and logs | Local native capture and replay | Private pipes carry input and results. Verify manifest, assignment, recipes and file digests before import. Reproduce a failure from the store after removing the original workers. |
+| Cancellation and recovery | Kill, retry, reschedule, server handover | Local job cancellation and receipts | Queued and running cancellation, verified returns, duplicate collection and restart persistence tested. Ambiguous starts block admission. Active handover and automatic remote recovery remain open. |
+| Performance reservations | Dedicated Performance pool and locks | Unavailable | **Open**. Only ordinary CPU grants in managed mode. |
+
+## Verified Docker workflow
+
+```mermaid
+flowchart TD
+    UI["React dashboard or TM.py"] --> API["Authenticated Python management API"]
+    Admin["Administrator"] -->|membership, grants, drain| API
+    subgraph Engine["One local Linux ARM64 Docker engine"]
+        subgraph Scheduler["Scheduler container"]
+            Pools["Java machine pools and grants"] --> Java["TaskScheduler → TaskAssignment → UnitTask"]
+        end
+        A["Machine A · Docker worker A<br/>Python unit driver and GCC<br/>compile → run → compare"]
+        B["Machine B · Docker worker B<br/>Python unit driver and GCC<br/>compile → run → compare"]
+    end
+    API -->|inventory and group, one RUN per unit| Pools
+    Java -->|machine and grant per unit| Host["Mac controller · dtm_runUTM.py"]
+    Host -->|private pipe, unit 1| A
+    Host -->|private pipe, unit 2| B
+    API -.->|cancel active assignment| Host
+    A -->|streams, trace, archive| Verify["Python collector on the Mac"]
+    B -->|streams, trace, archive| Verify
+    Verify -->|verified receipt| Store["Local results and failure evidence"]
+    Store --> Dashboard["Run matrix"]
+    Store -->|captured inputs, baseline and recipe| Replay["Fresh private Docker replay"]
+```
+
+The controller prepares one single-use worker per enabled slot before dispatch. It binds the chosen machine to its inspected worker and retains that ID with the unit. Workers receive no host directory, credentials or Docker socket. The controller publishes each unit after it verifies the returned evidence. A successful dispatch can contain a failed test. Replay uses a new workspace and the pinned worker image.
+
+The sections below preserve the original design and acceptance targets. Proposed site routes, disconnected collection and multi-server operation are future work. Consult the operator guide for the supported local routes.
+
+## Machine pool and allocation API
+
+**Prerequisites found in isolated administration tests.** Before exposing a management API, correct global host removal. `TestMachine.removeMachine` enumerates its memberships while `Pool.removeMachine` changes that collection. After removal from two pools one pool retained a host that the registry could no longer find. Add an atomic, pool-scoped detach operation that keeps all other memberships, scheduler candidates and capacity intact. Iterate a stable membership snapshot on full removal. Reconcile the machine registry, load monitoring, default and performance pools before reporting success. Reject duplicate additions, accept a single mutation per request and surface negative replies as errors. Test all of these against a rebuilt Java server, including disable, drain, pending tasks and scheduler restart. The Classic operating guide documents the interim site XML procedure.
+
+
+Use one authority for placement. Python validates requests and stores versioned configuration, operation IDs and audit records. Java applies a configuration revision, acknowledges it and owns the live machine, queue and task state. The API reports both requested and applied revisions. A configuration change is pending until Java acknowledges it. Retry the same operation ID after a lost acknowledgement.
+
+### Proposed public routes
+
+All routes in this table are proposals under `/v1/dtm`. Apply authorization on all pool routes. Reuse the dashboard's authenticated write conventions and require a separate pool administrator credential for administrative changes. Restrict site automation to its assigned machines and maximum resource limits. Resolve all identities from the authenticated session.
+
+| Request | Purpose and constraints |
+| --- | --- |
+| `GET /pools`, `GET /pools/{id}`, `GET /machines/{id}` | Report membership, services, compatibility, last health observation, available and reserved slots, queue depth and reason for exclusion. Redact connection details and credentials. |
+| `POST /pools`, `POST /pools/{id}/update`, `POST /pools/{id}/delete` | Create or update a pool. Preserve user defaults and named fallback pools. Refuse to delete a non-empty pool or a referenced default. |
+| `POST /users/{id}/policy`, `POST /launch-settings` | Assign authorized pools, default pool and priority range. Update Java launch count and wait interval with an audited administrator action. |
+| `POST /machines`, `POST /pools/{id}/members`, `POST /pools/{id}/members/remove` | Register an approved worker profile disabled, add or remove a membership. One host can belong to several pools. Removing a membership leaves unrelated memberships intact. |
+| `POST /capacity-grants`, `GET /capacity-grants/{id}`, `POST /capacity-grants/{id}/renew`, `POST /capacity-grants/{id}/revoke` | Delegate a bounded share of a machine to a named Java scheduler. Support permanent site capacity and expiring external allocations. Reduce or withdraw capacity by draining. |
+| `POST /machines/{id}/enable`, `/drain`, `/disable`, `/remove` | Enable after a compatible probe. Drain blocks new placement and allows running tasks to finish. Record disable reasons. Remove a host only after it is disabled and idle, including inactive tasks and performance locks. |
+| `GET /allocations`, `GET /allocations/{id}` | Inspect Java's per-task worker assignments. Restrict normal users to their own jobs. |
+| `POST /reservations`, `POST /reservations/{id}/release` | Restore exclusive performance-machine requests through Java's existing performance queue. Track wait limit, lock duration and owner. |
+
+Use an expected revision for changes and an idempotency key for every mutation. The same key and body return the same receipt. A changed body, stale revision or conflicting capacity claim returns a conflict with the current version. A normal submission cannot grant itself capacity or raise its priority beyond site policy.
+
+**Example capacity grant**
+An operator with rights to `builder-a` posts to `/v1/dtm/capacity-grants` for a site with an existing `regression` pool.
+
+```json
+{
+  "request_id": "grant-regression-a-001",
+  "expected_revision": 41,
+  "scheduler_id": "site-dtm",
+  "machine_id": "builder-a",
+  "pool_ids": ["regression"],
+  "slots": 2,
+  "services": ["native"],
+  "duration_seconds": 14400,
+  "expiry_action": "drain"
+}
+```
+
+The management API returns `grant_id`, applied revision, expiry, status and granted slots. A slot means one concurrent unit. Keep physical CPU count and minimum CPU requirements separate. Enforce any external hard stop by ensuring enough time is available for execution and evidence staging before dispatch. A hard stop must preserve partial evidence.
+
+### Java allocation boundary
+
+1. Keep the existing user and priority ordering, primary selection and fallback behavior. Preserve the Java absolute-priority threshold of 9000 and user fairness for relative priorities. Preserve the Classic `DTM_POOL` forms for named pools, optional machine subsets and secondary idle thresholds. Resolve the caller's allowed pools before constructing a task group. Reject out-of-pool hosts even when named directly.
+2. Let `TaskGroup.taskAssignment` call a Java `tryReserve(machine, task, grantRevision)` method immediately before constructing `TaskAssignment`. Atomically check the current grant, health, capability match, drain state, free slots and exclusivity. Record a unique allocation ID, scheduler generation and attempt number. A failed reservation leaves the unit pending.
+3. At the worker, validate the assignment against the current grant and a monotonically increasing generation. Bind execution to that identity and reject duplicate starts. Persist the worker's start receipt before acknowledging it. Renew active assignments while connected. If connectivity is lost, quarantine the allocation until the worker confirms completion or termination. An expired heartbeat alone cannot prove the previous copy stopped.
+4. Use one capacity counter per physical machine across all memberships. For two slots granted to a machine in two pools, its maximum remains two. Account for an outstanding exclusive lock before admitting ordinary work. Release compute after termination and durable evidence staging. A matching release operation is idempotent. Retain evidence separately until verified receipt on the Mac.
+5. Persist all state transitions needed for reconciliation. A restarted Java scheduler starts with placement disabled until its configuration, active worker receipts and pending units agree. Keep the existing Classic handover for Classic deployments. Treat unresolved launches as unknown and inspect by identity before resubmitting.
+
+**Java details to fix while restoring the pool.** [TaskGroup](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TaskGroup.java#L312-L350) sorts candidate machines but uses a separate positional threshold array. Store each threshold with its machine so sorting cannot change its meaning. Deduplicate overlapping pools. [TestMachine.compareTo](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/TestMachine.java#L564-L582) can return equality for two distinct hosts with equal load and frequency. Use immutable worker IDs for membership and fairness accounting. Keep the load comparator for ranking. Preserve static compatibility checks for explicit hosts. The existing machine-list branch in `checkPools` needs the same validation as the pool-list branch. Add cleanup on launch failure and `finally` accounting to `TaskAssignment` so an exception cannot leak a slot.
+
+## Keep the Classic protocols
+
+### Static configuration, live management and health
+
+Start with `dTM_conf.xml` as the site-owned bootstrap. Preserve `machine` records for host, OS, architecture, implementation, frequency, CPUs, work directory and services, `pool` records for named memberships, and `user` records for default pool and priority. Existing permanent machines can receive their approved slot counts at startup. They do not need an external capacity service. An optional external allocator can later grant a time-limited share using the same accounting.
+
+Use [RequestManager.java](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/RequestManager.java#L236-L316) and its [machine management commands](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/RequestManager.java#L491-L649) behind the private Python adapter. Reuse the command encoding and parser functions in [dtm_classic.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/lib/dtm_classic.py#L19-L121) and the Python Classic admin client. Only package their audited, Perl-free dependencies.
+
+| Function | Java wire operations and handling |
+| --- | --- |
+| Inspect | `SYSPOOLSUSERS`, `DUMPMACHINELIST`, `DUMPPOOLSTATE`, `DUMPUSERSTATE`, `DYNAMACHSTATE`. Reconcile the observed inventory with the site file and the last acknowledged revision. |
+| Change pool | `CREATEPOOL`, `DELETEPOOL`, `ADDMACHINE` with a descriptor, `sameas` or `frompool`. Reuse `Pool.addMachine` and `Pool.removeMachine`. Add a narrow remove-membership operation because `REMOVEMACHINE` attempts global removal of a disabled, idle machine and can leave stale memberships. Validate one change at a time and update pending groups when membership changes. |
+| Operate | `ENABLE`, `DISABLE`, `SETLAUNCH`. Introduce draining as a flag checked before placement. Do not let automatic health recovery clear an administrator's disable. Persist live changes across restart and report conflicts with edited XML before activation. |
+| Control jobs | `KILL`, `RESCHED`, `INACTIVE`. Validate the owner, stable submission, scheduler generation and exact task mapping. Preserve the whole-group cancellation path and per-task scope. |
+| Reserve exclusive hardware | `GETLOCK`, `RELEASELOCK`, `PERFSTATUS`, `PERFKILL`. Keep [PerfScheduler](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/PerfScheduler.java#L82-L130), `PerfTask` and the reserved `Performance` pool. Reuse [getlock.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/bin/getlock.py#L44-L70) and `releaselock.py` semantics for a dTM task, rerun and interactive owner. Release a grant that arrives after cancellation. |
+
+Keep the Java command socket private. Several Classic commands trust caller-supplied text and some accept no identity field. An authenticated Python service should derive the user, validate operations and talk to Java over a restricted local connection. Retain the supported loopback pilot's strict allowlist. For a pool deployment add a distinct opt-in mode with its own approved operations. Preserve Java's `TestMachineMonitor`, `PerfScheduler` and watchdog. [dTMServer](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/dTMServer.java#L105-L119) currently suppresses the first two in pilot mode.
+
+Continue to accept the Classic load source on existing sites. For a Perl-free deployment feed the same Java machine state from a Python worker probe. Report CPU availability, disk, swap, runtime, image digest, compiler, required capabilities and available scratch. Preserve the distinction between reachable, compatible, busy, drained, stale and administratively disabled. The existing Mac-only checks in [test_launcher.py](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/test_launcher.py#L190-L203) must evaluate registered worker profiles for pool jobs. A remote compiler image can be available on the worker even when absent from the Mac.
+
+### TM.py and UnitTask.java
+
+Extend the existing [execution provider](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/execution_providers.py#L79-L88) methods `capabilities`, `check`, `submit`, `query`, `cancel` and `collect`. Both the CLI and **Submit tests** should call the same Python implementation for the `java-dtm` provider. Add a pool choice alongside the existing local dTM option. Reuse the public job routes under `/v1/execution-providers/java-dtm/jobs`. No user-facing operation should take a raw shell command, unregistered host or writable path.
+
+The following proposed CLI uses an already pinned plan and an existing store.
+
+```sh
+python3 bin/TM.py --state-dir "$CTI_STATE" run \
+  --plan "$PLAN_ID" --provider java-dtm --pool regression \
+  --run-key nightly-001
+```
+
+1. Preserve `-px` and `-x` precedence, saved-plan immutability and current local behavior. Resolve the approved compiler profile and resource policy. Pin the exact selected cases, per-unit membership, recipe, input, dependency and baseline hashes before submission. Keep `TMUnits` and `TMmsgs/enumfile.<tid>` compatibility for Classic consumers. Empty, missing and cancelled units are distinct outcomes.
+2. Partition one submission by compatible scheduling requirements. Within each group preserve the stable unit order. Send the Classic 13-field request in [TM.pl order](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/bin/TM.pl#L605-L645). Use safe internal identifiers for fields containing delimiters and resolve them against the saved manifest. Preserve the original display names separately.
+
+```text
+OPENGRP%user%priority%pool%os%arch%impl%freq%log%service%view%workdir%jobname%mincpus
+← MSG ... / GRPOPEN
+RUN%unit-A
+← ACCEPT%gid:tid:unit-A
+RUN%unit-B
+← ACCEPT%gid:tid:unit-B
+CLSGRP
+← MSG ... / TASKOUT ... / FINISH%gid:tid:unit ...
+```
+
+3. Save the accepted ID map before `CLSGRP`. Java queues the group at close. Classic has no guaranteed `GRPQUEUED` acknowledgement. The pilot supports one. Negotiate that enhancement for the pool mode and retain compatibility with Classic. Store a stable submission key that Java can query after an uncertain close. Never resubmit the group merely because a socket was lost.
+4. Keep `UnitTask.runningOn(TestMachine)` and the worker arguments `-id=gid:tid:unit -w=workdir`. Preserve `PID <pid>`, `%%RTN%% <status>`, `TMmsgs/dTMcmdline.<tid>`, `TMmsgs/dtm_cancel.<tid>` and `runUTM.out.<tid>`. Preserve per-attempt copies before any retry can reuse a name. Use a fixed Python launcher with an argument vector for typed host and task IDs. For a remote target invoke the configured site transport with an approved host alias and fixed worker entry point. For local Docker run the same worker contract locally. This small change to string-based [Exec.exec](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/dtm/src/Exec.java#L45-L55) preserves literal arguments and keeps arbitrary commands out of the API.
+5. A zero `%%RTN%%` means the dispatch completed and the worker recorded its results. Compiler, runtime and comparison failures remain ordinary test verdicts. Preserve Classic's three-try limit for confirmed recoverable process errors. Keep each try separate. For ambiguous worker loss, reconcile first. The new worker must report a missing return as an infrastructure problem even if a wrapper process exited successfully.
+6. Preserve cancel-before-start, cancel-while-running and finish-before-cancel races. Signal only the bound worker's process group or container. Verify the worker stopped, preserve partial output, and release the matching allocation once. Handle rescheduling as a new attempt linked to the original unit.
+
+### Python unit driver and evidence
+
+Complete parity testing for the Python replacement of the [Classic meta-driver](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/Scripts/drivers/lib/metaDriver.pm#L170-L441) behind `dtm_runUTM.py`. Keep the entry point and the role of the per-unit driver. Reuse native regression, application and external-script adapters only for contracts each one actually supports. Verify each separately. Preserve unit options, enumeration, private scratch versus real work directory, auxiliary build order, pre-hooks, driver invocation, post-hooks and copy-back. A failed pre-hook records `PreRunHookError` and skips the driver. The Classic post-run hook is advisory. Preserve completed case verdicts. Unsupported contracts stay visible with a specific reason and their existing Classic execution remains available outside the native package.
+
+Start with the existing shared-path model on sites with compatible mounts. Each worker sees the same immutable input tree and an isolated writable directory for its assigned unit. For machines without shared storage, stage the same pinned objects under a private worker root, verify sizes and hashes, then reconstruct the expected paths there. The scheduler host owns the group metadata. Keep the Mac's credentials, private session catalog and results database off worker mounts.
+
+| Step | Durable record and destination |
+| --- | --- |
+| Before launch | Store the parent submission, group, unit, expected test IDs, selected compiler/options, captured baseline, resource policy, packet and recipe digests. User-visible runs remain linked to their original plans. |
+| On the worker | Write ordered per-case compile, run and compare events, return status, streams, diagnostics and attempt files. Include source, generated files, filters, saved environment, commands, baselines and required dependency identities. Capture cores only when authorized. Report capture limits or missing files explicitly. |
+| During the run | Publish completed attempts incrementally to the scheduler's durable spool with a manifest, digest, event sequence and worker ID. A failed case should be inspectable while another unit is running. Keep partial output for timeout, cancellation and worker loss. |
+| On the Mac | Resume collection by submission and attempt ID. Verify the packet, manifest, lengths, checksums, original unit membership and recipe using the native [observation and publication logic](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/native_harness.py#L80-L163). Import through a local store transaction. A replayed receipt is harmless. Reject conflicting bytes for a published ID. Acknowledge only after durable publication. |
+| After collection | Distinguish submission, execution, transfer and publication. Update [job_lifecycle](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/execution_providers.py#L104-L135), which currently labels all dTM transfers local. Expose worker, task, pool, progress, links and completeness in Run matrix. Release staged objects only after receipt and retention checks. Keep protected baselines and prior evidence intact. |
+| On failure | Use [opencti.attempt-evidence/v1](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/cti/attempt_evidence.py#L1-L38). Reopen a new private workspace using the captured input, baseline, environment and compatible image. If replay prerequisites are missing or the Mac cannot run that architecture, show the precise reason and retain inspection. A compatible approved worker may provide remote replay. |
+
+Preserve the current run lock by using one child run for each independent unit and a single parent aggregator. Map each child to its Java group and task. Do not run multiple full-plan controllers under the same key. Keep one aggregate count per selected case, retain earlier attempts, and mark absent records missing or incomplete according to the saved enumeration. Compare with [Classic result handling](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/Scripts/drivers/lib/recordTestResult.pm#L293-L473).
+
+## Delivery sequence and acceptance
+
+Each change is independently reversible. Keep the current self-contained local dTM provider operational throughout.
+
+| Batch | Primary changes | Evidence required before advancing |
+| --- | --- | --- |
+| 1. Record parity | Capture isolated Classic protocol transcripts and the Python local reference for two units, expected test order, hooks, cancellation, failure, partial results, load and lock handling. Use a separate Classic oracle only in validation. | A fixture can replay the request and reply sequence. Report differences in selected cases, arguments, tags, baselines, generated files and recovery behavior. |
+| 2. Restore the pool | Introduce the opt-in Java pool configuration and Python API with static import, dynamic membership, health, administrative drain, grants and durable reconciliation. Keep the normal scheduler and private listener. | Two independent worker endpoints in separate isolated containers. Verify membership changes during queueing, simultaneous users, primary and fallback selection, equal-load hosts, incompatible named hosts, stale health, no double counting and restart persistence. |
+| 3. Restore distributed TM | Add the Python group client and multi-unit API to `TM.py`. Use the existing Java `UnitTask` and a fixed Perl-free worker entry. Qualify the regression meta-driver and shared-path operation first. | One submission opens one compatible group, sends several `RUN` requests, uses both workers concurrently and preserves case membership. Verify overlapping execution with distinct worker process logs. Compare one failed and one passing unit with the reference. |
+| 4. Collect and replay | Add staged transfer without shared mounts, incremental Run matrix updates, authenticated cancel, verified acknowledgement and remote staging retention. | Disconnect the Mac, finish on workers, reconnect and collect once. Inject a lost close acknowledgement, duplicate event, corrupt object, full disk, cancellation at grant and scheduler restart. Remove original worker directories and reproduce a comparison failure from the Mac's saved evidence. |
+| 5. Recover the remaining contracts | Qualify application and external-script units separately. Restore exclusive hardware allocation, lock timeout and release, inactive-task accounting, administration and handover. Add optional case batching only for suites whose setup is independent. | Compare each harness with Classic. Prove an exclusive reservation cannot overlap an ordinary task on that resource. Exercise pending, granted, expired and cancelled locks, worker loss and scheduler handover with disposable CPU fixtures. |
+| 6. Qualify the package | Package the Python admin client, worker and drivers plus the existing Java sources. Extend the release tests and operator guide. Use separate deployment profiles for local and pooled dTM. | Rerun the [87-case, seven-plan local reference](https://github.com/open64-compiler/opencti/blob/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3/validation/dtm-provider/result.json) and the same manifest across two workers. Compare per-case verdicts and baseline hashes. Verify fresh install, dashboard submit, cancellation, independent replay, no Perl in controller, scheduler or worker, and rollback. |
+
+**Original pool demonstration target.** Use two separate local worker containers, each with one slot, a real Java scheduler and two independent units. Keep one unit running while the other produces a deliberate comparison failure, then open that case in a fresh private session. Disable the busy machine, verify draining and queue another unit. Confirm both original results and the new assignment through the API. This demonstrates the protocol and placement on isolated endpoints. Claim physical multi-server qualification only after repeating on two independently provisioned, authorized hosts.
+
+**Rollback.** Stop new admissions to the affected pool. Drain or explicitly cancel outstanding work, reconcile unknown starts and collect all available evidence. Save the applied configuration revision, allocations, spool and receipts. Switch the affected campaign back to its prior provider. Leave published attempts, pinned inputs, named baselines and original captures intact. Never reuse a prior attempt ID for a rollback submission.
+
+**Scope.** This plan retains Java as the scheduler and uses Python for the client, management interface, worker, driver and collection. Live GPU and B02 verification remain separate. No new scheduler, universal harness or public raw dTM command interface is required.

@@ -54,6 +54,12 @@ public class User
       theTaskGroupList.removeElement(group);
    }
  
+   static boolean references(Pool pool) {
+      for (Object user : usersQueue.values())
+         if (((User)user).defaultPool() == pool) return true;
+      return false;
+   }
+
    static public User get(String userName)
    {
       return (User)usersQueue.get(userName);

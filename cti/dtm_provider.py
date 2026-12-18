@@ -8,8 +8,10 @@ from . import dtm_pilot
 from .api import APIError
 from .dtm_files import agrees, read
 from .ingest import row
-from .native_catalog import NATIVE_OPTIONS, prepare
-from .native_harness import execute, get_run, request_cancel
+from .dtm_worker import Worker
+from .native_catalog import NATIVE_OPTIONS
+from .native_harness import get_run, request_cancel
+from .records import StoreError
 from .worker_checks import check
 
 TARGET = "java-dtm"
@@ -122,15 +124,7 @@ class DtmQueue:
 
     def run(self, job, directory, cancel_requested):
         try:
-            try:
-                get_run(self.store.records(), job["run_key"])
-            except ValueError as exc:
-                if getattr(exc, "code", None) != "unknown_run":
-                    raise
-                prepare(self.store, job["plan_id"], job["run_key"])
-            if cancel_requested:
-                request_cancel(self.store, job["run_key"])
-            execute(self.store, job["run_key"])
+            Worker(self.store, job["plan_id"], job["run_key"]).run(cancel_requested)
             agrees(directory / "done.json", {"run_id": job["run_id"]})
         except (OSError, ValueError) as exc:
             if getattr(exc, "code", None) not in {"native_controller_busy", "docker_disconnected"}:

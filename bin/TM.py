@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Plan or run a local Docker regression campaign without Perl."""
+"""Plan, run or stage a Docker regression campaign without Perl."""
 
 import argparse
+from http.client import HTTPConnection
 import json
+import os
+import time
+from uuid import uuid4
 from pathlib import Path
 import sys
 import tarfile
@@ -16,6 +20,33 @@ from cti.snapshots import read_regular
 from cti.store import Store
 
 
+def pool_run(args, plan):
+    token = os.environ.get("OPENCTI_DTM_TOKEN")
+    if not token or not args.dtm_port or not 1 <= args.dtm_port <= 65535 or not args.pool:
+        raise ValueError("Set OPENCTI_DTM_TOKEN and supply --dtm-port and --pool")
+    key = args.run_key or uuid4().hex
+
+    def request(method, path, data=None):
+        connection = HTTPConnection("127.0.0.1", args.dtm_port, timeout=60)
+        try:
+            connection.request(method, "/v1/dtm/jobs" + path, json.dumps(data) if data else None,
+                               {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            response = connection.getresponse()
+            result = json.load(response)
+            if response.status != 200:
+                raise ValueError(result["error"]["message"])
+            return result["data"]
+        finally:
+            connection.close()
+
+    print("dTM run key " + key, file=sys.stderr, flush=True)
+    job = request("POST", "", {"run_key": key, "plan": plan["id"], "pool": args.pool})
+    while job["state"] in {"queued", "running", "cancelling"}:
+        time.sleep(.5)
+        job = request("GET", "/" + key)
+    return job
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, type=Path, help="initialized OpenCTI dashboard state directory")
@@ -23,7 +54,14 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="action", required=True)
     plan_cmd = actions.add_parser("plan", help="pin a packet and show its selected tests")
     plan_cmd.add_argument("--archive", type=Path, required=True)
+    stage = actions.add_parser("stage-dtm", help="stage a pinned native plan for Java dTM unit dispatch")
+    stage.add_argument("--plan", required=True, help="full pinned plan ID")
+    stage.add_argument("--group", required=True, help="positive Java dTM group ID")
+    stage.add_argument("--work-dir", required=True, type=Path, help="new absolute campaign directory")
     run_cmd = actions.add_parser("run", help="run a packet or a saved plan and publish its results")
+    run_cmd.add_argument("--provider", choices=["local", "java-dtm"], default="local")
+    run_cmd.add_argument("--pool", help="managed primary pool or primary/fallback")
+    run_cmd.add_argument("--dtm-port", type=int, help="local dashboard port")
     source = run_cmd.add_mutually_exclusive_group(required=True)
     source.add_argument("--archive", type=Path)
     source.add_argument("--plan", help="full plan ID reported by plan")
@@ -35,13 +73,17 @@ def main(argv=None):
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
                              help="override packet options after loading them")
     args = parser.parse_args(argv)
-    if args.archive and not args.image:
+    if args.action != "stage-dtm" and args.archive and not args.image:
         run_cmd.error("--archive requires --image")
-    if not args.archive and (args.image or args.early or args.set):
+    if args.action != "stage-dtm" and not args.archive and (args.image or args.early or args.set):
         run_cmd.error("--image, --early and --set require --archive")
 
     try:
         store = Store(args.state_dir)
+        if args.action == "stage-dtm":
+            from cti.dtm_worker import stage_group
+            print(json.dumps(stage_group(store, args.plan, args.group, args.work_dir), indent=2))
+            return 0
         if args.archive:
             _, policy = load_config(args.config)
             plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
@@ -56,9 +98,14 @@ def main(argv=None):
                       "tests": [test["id"] for test in plan["tests"]]}
             status = 0
         else:
-            prepared = prepare(store, plan["id"], args.run_key)
-            result = {"plan_id": plan["id"], **execute(store, prepared["run_key"])}
-            result["dashboard_path"] = "/?run=" + result["run_id"]
+            if args.provider == "java-dtm":
+                result = pool_run(args, plan)
+            else:
+                if args.pool or args.dtm_port:
+                    raise ValueError("--pool and --dtm-port require --provider java-dtm")
+                prepared = prepare(store, plan["id"], args.run_key)
+                result = {"plan_id": plan["id"], **execute(store, prepared["run_key"])}
+                result["dashboard_path"] = "/?run=" + result["run_id"]
             if result["state"] != "completed":
                 status = 2
             else:

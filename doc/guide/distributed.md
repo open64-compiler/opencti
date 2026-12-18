@@ -35,11 +35,43 @@ python3 "$CTI_HOME/dtm/bin/dtm.py" classic -pool_status Default,Performance
 python3 "$CTI_HOME/dtm/bin/dtm.py" classic -dynamic
 ```
 
-`-start` errors if the server is already reachable; it is not an idempotent start operation despite the old help wording. Its wait loop has no explicit startup deadline. If startup stalls, inspect both server logs and the Java command configuration.
+The Python client rejects `-start` if the server is already reachable. Its startup wait loop has a 60-second timeout by default. If startup times out, check server status, both server logs and the Java command configuration before trying again.
 
 After confirming worker readiness, enable a worker with `-enable worker1`. Disable one using `-disable worker1 -info maintenance`. `-cancel 'GROUP:2,5..8'` cancels selected tasks; `-cancel 'GROUP:-1'` cancels a group's tasks. `-stop` stops the service. Use these operations only as part of deliberate pool administration.
 
-To submit tests, use your configured options file and a new work/log location:
+## Administer Classic machine pools
+
+Use the **full OpenCTI checkout** on the configured site. [Rebuild the Java classes](#rebuild-server-components) in a staged installation to pick up the Python worker entry point. Old class files can still reference Perl launchers. The [packaged Java dTM target](dtm-native-provider.md) runs one local worker with one to four slots. Its dashboard handles jobs and results. For local worker management, use the [separate managed pool mode](dtm-native-provider.md#administer-a-managed-local-pool). Its private scheduler accepts only the local job protocol. Editing the packaged XML does not turn it into a site scheduler.
+
+The site administrator defines each host's capabilities in a `machine` element in `dTM_conf.xml` and lists its `host` under each desired `pool`. Keep one record per host. The ordinary pools share host capacity. Treat the special `Performance` pool and its reservations separately. A submission requests a pool. Java assigns a compatible machine and starts a worker for each unit. Adding a host to two pools does not double its capacity.
+
+For lasting changes, back up the site XML, update the host lists, check pool references in user defaults and verify the configuration with `-verify`. Schedule a controlled restart after draining active work and reservations. Inspect all affected pools and readiness afterward. Live commands change running state and leave the site XML unchanged.
+
+### Inspect and add
+
+Use the configured administrator account on the private site network. Restrict access to the Classic control socket. Rebuild the server and update the Python client together. Set `DTM_ADMIN_KEY_FILE` in both environments before startup to point to the same private signing key of at least 32 random bytes. Use a mode 0600 file outside worker mounts. Pool, launch-setting and machine changes require the configured administrator account and an HMAC-SHA256 signature. Keep clocks within 30 seconds. The server rejects unsigned clients, including old CGI controls. Other Classic commands still trust the private network. The example assumes an existing pool named `Builders` and a new, provisioned host with the same profile as `worker-a`.
+
+```sh
+client="$CTI_HOME/dtm/bin/dtm.py"
+site="$CTI_HOME/dtm/conf/dTM_conf.xml"
+python3 "$client" classic --config "$site" -pool_status Default,Builders
+python3 "$client" classic --config "$site" -addmachine worker-c -pool Builders -sameas worker-a
+python3 "$client" classic --config "$site" -machine_status worker-c
+```
+
+Check the worker's load service, unit launcher, compiler, scratch and shared paths before using `-enable worker-c`. To add an **existing** host to a second pool, use `-addmachine worker-a -pool Builders -frompool Default` once. The original membership remains. Repeating the same membership is rejected. Use `-createpool NAME` for a new live pool and `-deletepool NAME` only for an empty, unused pool.
+
+The client sends one signed request per host and prints each outcome. A refusal makes the command exit nonzero. A list may partially succeed. Read back membership before retrying.
+
+### Remove one membership or retire a host
+
+Disable with `-disable worker-a -info maintenance`. Wait for active and inactive work to finish. Use `-detachmachine worker-a -pool Builders` to drop only that membership while retaining Default. For retirement use `-rmmachine worker-a` without a pool. Java removes every membership from a stable snapshot. The CLI rejects `-rmmachine` combined with `-pool`. A final membership requires explicit global removal. Performance machines remain reserved for site administration. Recheck each affected pool and reconcile the site XML before restarting.
+
+See the [Python administration client](../../dtm/lib/dtm_admin.py), [Java request handler](../../dtm/src/RequestManager.java), [machine registry](../../dtm/src/TestMachine.java) and [pool membership code](../../dtm/src/Pool.java).
+
+## Submit a Classic campaign
+
+To submit tests, use your configured options file and a new work/log location.
 
 ```sh
 perl "$CTI_HOME/bin/TM.pl" -d -nomail -f ./local.opt \

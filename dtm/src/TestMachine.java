@@ -394,7 +394,7 @@ public class TestMachine implements Comparable
          isPerf = false;
          perfTask = null;
       }
-      else
+      else if (thePool.size() == (isPerf ? 1 : 0))
          allMachines.remove(this);
    }
    
@@ -476,8 +476,9 @@ public class TestMachine implements Comparable
    }
    
    public boolean available() { return isAvailable; }
-   public void enable()
-   { 
+   public synchronized void enable()
+   {
+      operatorDisabled = false;
       isAvailable = true;
       theErrorCount = 0;
       disabler = null;
@@ -492,15 +493,18 @@ public class TestMachine implements Comparable
    // distinguish these two cases is by the error count. With a 
    // user disabled machine, its error count theErrorCount must be 0.
    //
-   public void server_disable(String info)
+   public synchronized void server_disable(String info)
    {
+      if (operatorDisabled) return;
       isAvailable = false;
       disableInfo = info;
       disabler = "dTM server";
       disableTime = new Date().getTime();
    }
-   public void user_disable(String who, String info)
+   private volatile boolean operatorDisabled;
+   public synchronized void user_disable(String who, String info)
    {
+      operatorDisabled = true;
       isAvailable = false;
       theErrorCount = 0;
       disableInfo = info;
@@ -517,6 +521,9 @@ public class TestMachine implements Comparable
    public boolean acceptingTasks(int threshold)
    {
       int activeTasks = theCurrentTaskList.size();
+      if (isPerf) return false;
+      if (ManagedPool.enabled)
+         return ManagedPool.admits(this, activeTasks + theInactiveTaskList.size());
       if (NativePilot.enabled())
          return available() && activeTasks < numberCpus();
       int totalTasks = activeTasks + theInactiveTaskList.size();
@@ -534,24 +541,19 @@ public class TestMachine implements Comparable
       return false;
    } 
 
-   public boolean reachMaxErrorCount() { return theErrorCount >= theMaxErrorCount; }
-   public void resetErrorCount()
+   public boolean reachMaxErrorCount() { return !operatorDisabled && theErrorCount >= theMaxErrorCount; }
+   public synchronized void resetErrorCount()
    {
-      if (theErrorCount >= theMaxErrorCount)
-         if (!isAvailable) {
-            // currently in AUTO DISABLED state, change to ENABLED
-            isAvailable = true;
-            theErrorCount = 0;
-            if(isPerf) { query_sysinfo(); }
-         }
-      else
-         if (theErrorCount != 0 && isAvailable) {
-            // in ENABLED state, but error count != 0, reset error count
-            theErrorCount = 0;
-         }
+      if (operatorDisabled) return;
+      if (theErrorCount >= theMaxErrorCount && !isAvailable) {
+         isAvailable = true;
+         if (isPerf) query_sysinfo();
+      }
+      if (isAvailable) theErrorCount = 0;
    }
-   public void incErrorCount(String err_msg) 
+   public synchronized void incErrorCount(String err_msg)
    { 
+      if (operatorDisabled) return;
       theLastFailTime = new Date().getTime();
       if ( ++theErrorCount >= theMaxErrorCount )
       {
@@ -669,6 +671,7 @@ public class TestMachine implements Comparable
       theLastFailTime = Long.parseLong((String)tk.nextToken());
       if (! isAvailable && tk.hasMoreTokens()) {
          disabler = (String)tk.nextToken();
+         operatorDisabled = !disabler.equals("dTM server");
          disableInfo = (String)tk.nextToken();
          // initial disabled time is updated to the current time
          if ( disabler.equals("dTM server") &&
@@ -706,12 +709,8 @@ public class TestMachine implements Comparable
    static public void removeMachine(TestMachine mach)
    {
       theMachineMap.remove(mach.name());
-      for (Enumeration e = mach.thePool.elements();
-           e.hasMoreElements(); )
-      {
-         Pool pool = (Pool) e.nextElement();
+      for (Pool pool : new Vector<Pool>(mach.thePool))
          pool.removeMachine(mach);
-      }
    }
 
    public static String printDynamicStatus()
