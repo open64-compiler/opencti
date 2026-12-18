@@ -3,6 +3,7 @@ import {createRoot} from "react-dom/client";
 
 type Artifact = {
     name: string; role: string; download: string; tail_limited: boolean;
+    metadata: {mode: string; size: number; modified: string} | null;
     preview: {head: string; tail: string; binary: boolean; truncated: boolean};
     links: {options?: string; tmout?: string};
     tests: {test: string; result: string; detail?: string; terminal?: string}[];
@@ -15,7 +16,7 @@ const key = query.get("file") ?? "";
 const valid = /^[a-zA-Z0-9_-]{1,64}$/.test(schedule) && /^[0-9a-f]{64}$/.test(key);
 const roles: Record<string, string> = {
     log: "Live summary log", options: "Options file", tmout: "Test Manager output", rerun: "Rerun log",
-    schedule: "Registered schedule", "daily-cache": "Failure cache snapshot", "known-cache": "Known-failure snapshot",
+    schedule: "Registered schedule", triage: "Triage log", "daily-cache": "Failure cache snapshot", "known-cache": "Known-failure snapshot",
 };
 
 function App() {
@@ -83,6 +84,8 @@ function App() {
                 <button type="submit" disabled={busy}>Refresh preview</button>
             </form>}
             <div className="classic-file-body">
+                {data.metadata && <small>{data.metadata.mode} · {data.metadata.size} bytes · Modified{" "}
+                    <time dateTime={data.metadata.modified}>{new Date(data.metadata.modified).toLocaleString()}</time></small>}
                 {data.preview.binary ? <p>Binary file. Download the original to inspect its bytes.</p>
                     : <><pre>{data.preview.head || "(no lines)"}</pre>
                         {data.preview.truncated && <><p>Preview shortened. Download the original for the complete file.</p>

@@ -8,9 +8,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from cti.registries import registry
+
 PAGES = ("describe-cti-options.cgi", "describe-test-results.cgi")
 BASE = "2b9071863eaa4c92ec01fd582dbd4c95cc0cb69d"
 
@@ -72,9 +76,18 @@ def main():
         stock = [cgi(old / "www/cgi-bin" / name, root, {**common, "CTI_HOME": str(old), "DTM_HOME": ""}, "perl")[1]
                  for name in PAGES]
         options, results = [cgi(new / "www/cgi-bin" / name, root, common)[1] for name in PAGES]
-        legacy_options = [(key.removeprefix("TestLevelCustomizableOptions.conf:"), description)
-                          for key, description in rows(stock[0])]
+        # Hook descriptions have changed since the historical deployment.
+        # Verify historical identifiers, then compare renderers on the same data.
+        historical = {key.removeprefix("TestLevelCustomizableOptions.conf:") for key, _ in rows(stock[0])}
+        assert historical == {key for key, _ in rows(options)}
+        assert {row[0] for row in rows(stock[1])} == {row[0] for row in rows(results)}
+        for name in ("TestLevelCustomizableOptions.conf", "TestResultTypes.conf"):
+            shutil.copy2(new / "conf" / name, old / "conf" / name)
+        current = [cgi(old / "www/cgi-bin" / name, root, {**common, "CTI_HOME": str(old), "DTM_HOME": ""}, "perl")[1]
+                   for name in PAGES]
+        legacy_options = rows(current[0])
         assert sorted(legacy_options) == rows(options)
+        assert sorted((r["key"], r["description"]) for r in registry("options")["entries"]) == rows(options)
         assert ("APP_LANG",) == tuple(key for key, _ in rows(options) if key == "APP_LANG")
         count = {}
         for kind in ("saved", "unsaved"):
@@ -82,10 +95,12 @@ def main():
             assert option_group(stock[0], kind, stock=True) == entries
             count[kind] = len(entries)
 
-        prior_results = rows(stock[1])
+        prior_results = rows(current[1])
         labels = [(tag, label.removesuffix("@") if properties == "n/a" else label, properties, description)
                   for tag, label, properties, description in prior_results]
         assert labels == rows(results)
+        assert sorted((r["key"], r["label"], r["properties"] or "n/a", r["description"])
+                      for r in registry("results")["entries"]) == rows(results)
 
         alternate = root / "alternate site"
         (alternate / "conf").mkdir(parents=True)
@@ -106,7 +121,7 @@ def main():
         assert "Status: 500 Internal Server Error" in headers and str(root) not in missing
 
     print(json.dumps({"perl_baseline": args.baseline, "option_rows": len(legacy_options), "option_groups": count,
-                      "result_rows": len(prior_results),
+                      "result_rows": len(prior_results), "native_registry_parity_and_historical_keys": True,
                       "legacy_trailing_at_labels_corrected": sum(before != after for before, after in zip(prior_results, labels)),
                       "historical_three_column_results": True, "configured_cti_home_and_environment_override": True,
                       "malformed_rows_and_missing_files_reported": True, "request_cannot_select_a_registry_path": True,

@@ -5,6 +5,7 @@
     "get-file.cgi",
     "get-triage-log-file.cgi"
   ],
+  "native_triage_parity": true,
   "filter_tail_and_event_links": true,
   "encoded_names_and_legacy_plus_links": true,
   "artifacts_escaped_and_noncacheable": true,

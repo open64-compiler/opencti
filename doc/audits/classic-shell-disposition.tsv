@@ -84,5 +84,3 @@ validation/phase0/adoption-fixtures/script/invoke.sh	retain-fixture	validation-a
 validation/phase0/legacy/evidence/ft11-005/fixtures/broken-compare.sh	retain-fixture	validation-and-replay
 validation/phase1/check.sh	retain-fixture	validation-and-replay
 validation/phase5/gemm-check.sh	retain-fixture	validation-and-replay
-www/cgi-bin/awk_show_failures.sh	retain-caller	classic-dashboard
-www/cgi-bin/awk_show_failures_group.sh	retain-caller	classic-dashboard

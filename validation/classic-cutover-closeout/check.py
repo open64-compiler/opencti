@@ -26,9 +26,10 @@ QUALIFICATION = runpy.run_path(str(ROOT / "validation/native-release-cutover/che
 def package_previous(root, archive):
     subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", ROOT, root], check=True)
     subprocess.run(["git", "-C", root, "update-ref", "HEAD", PREVIOUS], check=True)
-    files = {path for path in RELEASE["FILES"] if not path.startswith("cti_regression/")}
-    paths = sorted(set(RELEASE["DIRS"]) | files | {"cti_regression", "web", "validation/h20-pilot",
-                                                     "validation/perl-free/build_release.py"})
+    # Use the old builder's source directories. The current release no longer
+    # includes the CGI adapter that supplied the previous version's file reader.
+    paths = ["bin/TM.py", "cti", "cti_regression", "lib", "web", "conf", "tools", "doc/guide",
+             "validation/h20-pilot", "validation/perl-free", "validation/test-launch"]
     source = subprocess.check_output(["git", "-C", root, "archive", PREVIOUS, "--", *paths])
     subprocess.run(["tar", "-xf", "-", "-C", root], input=source, check=True)
     subprocess.run([sys.executable, "-B", root / "validation/perl-free/build_release.py", "--output", archive],

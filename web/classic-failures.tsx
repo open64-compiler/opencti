@@ -94,6 +94,8 @@ function GroupedFailures({endpoint}: {endpoint: string}) {
         return () => controller.abort();
     }, [endpoint, open]);
     const rows = scope ? groups?.options.find(item => item.name === scope)?.groups ?? [] : groups?.overall ?? [];
+    const report = new URL(endpoint, location.origin);
+    report.searchParams.set("ascii", "1");
     return <details className="classic-known-groups" onToggle={event => setOpen(event.currentTarget.open)}>
         <summary>Group known failures</summary>
         {open && (error ? <p role="alert">{error}</p> : groups ? <>
@@ -101,6 +103,7 @@ function GroupedFailures({endpoint}: {endpoint: string}) {
                 <option value="">All options files</option>
                 {groups.options.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
             </select></label>
+            <a href={report.pathname + report.search} download="known-failure-groups.txt">Download all groups by options file</a>
             {rows.length > 0 ? <div className="table-scroll"><table>
                 <thead><tr><th>Occurrences</th><th>Failure code</th><th>Comment</th></tr></thead>
                 <tbody>{rows.map(row => <tr key={row.code + "\0" + row.comment}>

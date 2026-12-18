@@ -167,7 +167,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 classic_schedules=(), classic_failures=(), classic_failure_links=None, enable_classic_annotations=False,
                 classic_details=(), classic_artifact_roots=(), classic_launch=(),
                 dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
-                dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None):
+                dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None,
+                classic_triage_logs=()):
     static = routes()
     if (dtm_pilot_spool is None) != (dtm_pilot_port is None):
         raise ValueError("Configure both --dtm-pilot-spool and --dtm-pilot-port")
@@ -179,7 +180,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     failures.details = details
     if classic_artifact_roots and not schedules.schedules:
         raise ValueError("Classic artifact roots require a registered Classic schedule")
-    files = ClassicFiles(classic_artifact_roots, schedules, failures) if classic_artifact_roots else None
+    if classic_triage_logs and not classic_artifact_roots:
+        raise ValueError("Register a --classic-artifact-root for triage logs")
+    files = ClassicFiles(classic_artifact_roots, schedules, failures, classic_triage_logs) if classic_artifact_roots else None
     failures.files = files
     launch_enabled = enable_launcher or demo_launch_state is not None
     if dtm_provider_root is not None and (not enable_launcher or state_dir is None):
@@ -336,7 +339,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if route:
                 return route
         if schedules.schedules:
-            route = schedules.resolve(path, query, failures.paths, files.href if files else None,
+            route = schedules.resolve(path, query, failures.paths, files,
                                       classic_dispatch.href if classic_launch else None)
             if route:
                 return route
@@ -570,6 +573,8 @@ def main():
                         help="register a failure-cache export for a Classic schedule, repeatable")
     parser.add_argument("--classic-artifact-root", action="append", default=[], metavar="PATH",
                         help="permit native reads of registered Classic files below an absolute directory, repeatable")
+    parser.add_argument("--classic-triage-log", action="append", default=[], metavar="NAME=PATH",
+                        help="attach a triage log under an artifact root to a registered schedule, repeatable")
     parser.add_argument("--classic-launch", action="append", default=[], metavar="NAME=PLAN_ID",
                         help="bind a registered Classic schedule to a local native plan, repeatable")
     parser.add_argument("--dtm-pilot-spool", type=Path, help="private spool for an isolated Linux dTM pilot")
@@ -613,6 +618,7 @@ def main():
                              classic_failure_links=args.classic_failure_links,
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
+                             classic_triage_logs=args.classic_triage_log,
                              dtm_pilot_spool=args.dtm_pilot_spool, dtm_pilot_port=args.dtm_pilot_port,
                              classic_rerun=args.classic_rerun, enable_classic_promotion=args.enable_classic_promotion,
                              dtm_provider_root=args.dtm_provider_root,

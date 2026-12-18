@@ -1,13 +1,15 @@
 """Serve bounded, registered Classic logs, options and structured snapshots."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import stat
 from urllib.parse import parse_qs, quote, urlencode
 
-from lib.cti_artifact_cgi import MAX_BYTES, option_lines, read_artifact_bytes
+from lib.cti_artifacts import MAX_BYTES, option_lines, read_artifact_bytes
 from tools.cti_session.dashboard import link as terminal_link
 
 from .api import APIError, Payload, Route
@@ -44,10 +46,26 @@ class File:
 
 
 class ClassicFiles:
-    def __init__(self, directories, schedules, failures):
+    def __init__(self, directories, schedules, failures, triage_logs=()):
         self.roots = roots(directories)
         self.schedules = schedules.schedules
         self.failures = failures
+        self.triage = {name: {} for name in self.schedules}
+        for registration in triage_logs:
+            name, separator, value = registration.partition("=")
+            if not separator or name not in self.schedules:
+                raise ValueError("Use --classic-triage-log NAME=PATH with a registered schedule")
+            path = absolute(value)
+            if not permitted(path, self.roots):
+                raise ValueError("Register triage logs below a --classic-artifact-root")
+            label = Path(path).name
+            if label in self.triage[name]:
+                raise ValueError("Choose distinct triage log filenames for each schedule")
+            self.triage[name][label] = File("triage", path)
+
+    def triage_links(self, name):
+        return [{"label": label, "href": self.href(name, item.role, item.path)}
+                for label, item in self.triage[name].items()]
 
     def href(self, name, role, path="", parent="", parent_digest=""):
         if role in VIRTUAL or permitted(path, self.roots):
@@ -58,6 +76,7 @@ class ClassicFiles:
     def registered(self, name):
         schedule = self.schedules[name]
         yield File("schedule", "")
+        yield from self.triage[name].values()
         for row in schedule["rows"]:
             yield File("options", row["options"])
             for path in set(row["logs"].values()):
@@ -86,7 +105,7 @@ class ClassicFiles:
     def read(self, name, item):
         schedule = self.schedules[name]
         if item.role == "schedule":
-            return encode(schedule), "schedule.json"
+            return encode(schedule), "schedule.json", None
         if item.role in {"daily-cache", "known-cache"}:
             data = read_snapshot(self.failures.paths[name], schedule)
             if item.role == "known-cache":
@@ -94,10 +113,10 @@ class ClassicFiles:
                     self.failures.editor.overlay(name, data)
                 known = [{"options": bucket["options"], "view": bucket["view"], "known": bucket["known"]}
                          for bucket in data["buckets"]]
-                return encode(known), "known-failures.json"
+                return encode(known), "known-failures.json", None
             daily = [{"options": bucket["options"], "view": bucket["view"], **bucket["cells"][item.path]}
                      for bucket in data["buckets"]]
-            return encode(daily), f"{item.path}-failures.json"
+            return encode(daily), f"{item.path}-failures.json", None
 
         try:
             def check_parent():
@@ -108,9 +127,9 @@ class ClassicFiles:
 
             check_parent()
             path = Path(item.path)
-            data, _ = read_artifact_bytes(path, self.roots)
+            data, info = read_artifact_bytes(path, self.roots)
             check_parent()
-            return data, path.name
+            return data, path.name, info
         except FileNotFoundError as exc:
             raise APIError(404, "classic_file_missing", "The registered artifact is unavailable.") from exc
         except OverflowError as exc:
@@ -164,7 +183,7 @@ class ClassicFiles:
 
         def read():
             item = self.entry(name, key)
-            data, label = self.read(name, item)
+            data, label, info = self.read(name, item)
             if len(data) > MAX_BYTES:
                 raise APIError(413, "classic_file_too_large", "The registered artifact exceeds the 8 MiB limit.")
             endpoint = f"/v1/classic-files/{name}/{key}/download"
@@ -182,7 +201,9 @@ class ClassicFiles:
                 data = "".join(selected[-int(lines):] if tail_limited else selected).encode()
             else:
                 tail_limited = False
-            return {"name": label, "role": item.role, "download": endpoint, "preview": preview(data),
+            metadata = {"size": info.st_size, "mode": stat.filemode(info.st_mode),
+                        "modified": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()} if info else None
+            return {"name": label, "role": item.role, "download": endpoint, "preview": preview(data), "metadata": metadata,
                     "tail_limited": tail_limited, "links": links, "tests": tests, "test_count": count}
 
         return Route(read=read)

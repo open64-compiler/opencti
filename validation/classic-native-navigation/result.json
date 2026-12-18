@@ -1,4 +1,6 @@
 {
+  "registered_triage_preview_and_download": true,
+  "missing_and_linked_triage_denied": true,
   "native_schedule_options_log_and_tmout": true,
   "native_details_roundtrip": true,
   "native_cache_and_rerun_links": true,

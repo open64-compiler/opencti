@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("../../web/node_modules/playwright-core");
-const [origin, log, options, registration] = process.argv.slice(2);
+const [origin, log, options, registration, triage, second] = process.argv.slice(2);
 const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failures=1";
 
 (async () => {
@@ -11,6 +11,25 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
         page.setDefaultTimeout(10000);
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
+        await page.goto(origin + "/classic-schedule?schedule=demo&old_log=1");
+        const other = await page.getByRole("link", {name: "Triage log · second.log"}).getAttribute("href");
+        const triageLink = page.getByRole("link", {name: "Triage log · triage + review.log"});
+        assert.match(await triageLink.getAttribute("href"), /^\/classic-file\?schedule=demo&file=[a-f0-9]{64}$/);
+        await triageLink.click();
+        await page.getByRole("heading", {name: "Triage log", exact: true}).waitFor();
+        assert.equal(await page.locator("pre").textContent(), fs.readFileSync(triage, "utf8"));
+        assert.equal(await page.locator("pre script").count(), 0);
+        await page.getByText(new RegExp(fs.statSync(triage).size + " bytes")).waitFor();
+        const url = await page.getByRole("link", {name: "Download original"}).getAttribute("href");
+        assert.deepEqual(await (await page.request.get(origin + url)).body(), fs.readFileSync(triage));
+        assert.equal((await page.request.get(origin + url + "?log=" + encodeURIComponent(log))).status(), 400);
+        await page.goto(origin + other);
+        await page.locator("pre").filter({hasText: "Separate registration"}).waitFor();
+        const secondUrl = await page.getByRole("link", {name: "Download original"}).getAttribute("href");
+        fs.renameSync(second, second + ".saved");
+        assert.equal((await page.request.get(origin + secondUrl)).status(), 404);
+        fs.symlinkSync(triage, second);
+        assert.equal((await page.request.get(origin + secondUrl)).status(), 403);
         await page.goto(origin + "/classic-schedule?schedule=demo&old_log=1");
         await page.getByRole("link", {name: "Schedule file", exact: true}).click();
         await page.getByRole("heading", {name: "Registered schedule", exact: true}).waitFor();
@@ -62,7 +81,8 @@ const matrix = origin + "/classic-failures?schedule=demo&old_log=1&known_failure
         fs.appendFileSync(log, "# Weekday slot reused\n");
         assert.equal((await page.request.get(api + "/download")).status(), 409);
         assert.deepEqual(errors, []);
-        console.log(JSON.stringify({native_schedule_options_log_and_tmout: true, native_details_roundtrip: true,
+        console.log(JSON.stringify({registered_triage_preview_and_download: true, missing_and_linked_triage_denied: true,
+            native_schedule_options_log_and_tmout: true, native_details_roundtrip: true,
             native_cache_and_rerun_links: true, text_filter_source_include_and_exact_download: true,
             terminal_binding_matches_summary: true, unregistered_file_and_stale_rerun_rejected: true}));
     } finally {

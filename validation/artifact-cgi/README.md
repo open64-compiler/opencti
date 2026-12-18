@@ -1,6 +1,6 @@
 # Legacy dashboard artifact migration
 
-The legacy dashboard's Build log, general file, triage log and options-file URLs now use one Python reader. The schedule and failures pages can keep their existing links. The new dashboard continues to use its own retained artifact store.
+The Classic Build log, general file and options-file endpoints use the same bounded file reader as the native dashboard. The [React triage viewer](../../doc/guide/scheduling.md#register-triage-logs-in-react) replaces the separate triage CGI endpoint. The schedule and failures pages can keep their existing links. The new dashboard continues to use its own retained artifact store.
 
 The Python reader opens regular single-link files under the directories configured in the CGI service's `CTI_LEGACY_ARTIFACT_ROOTS`. It accepts files up to 8 MiB and displays them as text. A site with older file links containing raw plus signs can keep using those links. The general file viewer supports basic regular expression filters, tail counts, refresh and links to related run events.
 
@@ -20,7 +20,7 @@ The [compact evidence](result.json) covers log output parity, nested option expa
 
 | Legacy workflow | Dependency to qualify before replacement |
 | --- | --- |
-| Run, failure and schedule pages | `show-failures.cgi`, `show-schedule.cgi`, `get-log-file.cgi` and `chk_test_errors.cgi` still use `CTI_lib.pm` for cache, schedule, status and detailed failure markup. Compare the native pages against actual deployed schedules and preserved logs before retiring these routes. |
+| Run, failure and schedule pages | `show-failures.cgi`, `show-schedule.cgi`, `get-log-file.cgi` and `chk_test_errors.cgi` still serve Classic report links. The latter two use Python behind the existing URLs. Compare the native pages against actual deployed schedules and preserved logs before retiring these routes. |
 | Known-failure updates and reports | Review cache-format consumers and the text/grouped report separately. The native known-failures API already manages native annotations. Historical cache import needs a representative archive. |
 | Add test, rerun, and baseline promotion | Map these actions to the existing native submission, immutable evidence and Git adoption contracts. Site-specific repository and promotion workflows need their own cutover fixtures. |
 | Launch, cache refresh and command execution | Use named native actions for submission and collection. Keep the generic command tool out of the Python replacement. A deployment owner must identify and cut over any local consumers before removing the legacy route. |

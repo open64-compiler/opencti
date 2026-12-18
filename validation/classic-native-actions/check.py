@@ -27,6 +27,7 @@ from cti.test_launcher import TestLauncher
 DETAILS = runpy.run_path(str(ROOT / "validation/classic-details/check.py"))
 CUTOVER = runpy.run_path(str(ROOT / "validation/cutover/check_local.py"))
 REFERENCE = DETAILS["REFERENCE"]
+GROUPING_REFERENCE = "b97e255c5dc6db646eadbf06b37ecb17e2ff37d1"
 
 
 def grouping_fixture(root, schedule, failures):
@@ -45,7 +46,13 @@ def grouping_fixture(root, schedule, failures):
     failures.write_text(json.dumps(failure_data))
     original = root / "known.txt"
     original.write_text("\n".join(report) + "\n")
-    base = ROOT / "www/cgi-bin"
+    # Only the two known historical helpers and synthetic option filenames.
+    # The grouped script creates and deletes files in its working directory.
+    base = root / "oracle"
+    base.mkdir()
+    for helper in ("awk_show_failures.sh", "awk_show_failures_group.sh"):
+        (base / helper).write_bytes(subprocess.check_output(
+            ["git", "show", f"{GROUPING_REFERENCE}:www/cgi-bin/{helper}"], cwd=ROOT))
     all_options = subprocess.check_output(["/bin/sh", str(base / "awk_show_failures.sh"), str(original)], cwd=root, text=True)
     by_option = subprocess.check_output(["/bin/sh", str(base / "awk_show_failures_group.sh"), str(original)], cwd=root, text=True)
     counts = Counter()
@@ -54,6 +61,7 @@ def grouping_fixture(root, schedule, failures):
         counts[code, comment] = int(count)
     assert counts == {("CF", "Synthetic compiler diagnostic"): 2}, all_options
     assert by_option.count("1 CF    Synthetic compiler diagnostic") == 2, by_option
+    (root / "expected-groups.txt").write_text(all_options + by_option)
 
 
 def read_plan(root, store):
@@ -97,7 +105,8 @@ def main():
         try:
             with patch("cti.classic_schedules.time", return_value=epoch), patch("cti.classic_failures.time", return_value=epoch):
                 result = subprocess.run(["node", str(HERE / "browser.cjs"),
-                                         f"http://127.0.0.1:{server.server_address[1]}", case, plan["id"]],
+                                         f"http://127.0.0.1:{server.server_address[1]}", case, plan["id"],
+                                         str(root / "expected-groups.txt")],
                                         cwd=ROOT, env=env, capture_output=True, text=True, timeout=125)
             assert result.returncode == 0, result.stdout + result.stderr
         finally:

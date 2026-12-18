@@ -1,0 +1,11 @@
+{
+  "archive_sha256": "c99e181f98282ac88f499dff69b6718890dfa890f1cfccae31c7e4ea20e30188",
+  "classic_web_files": 0,
+  "release_handler_rejection": true,
+  "native_schedule_refresh": true,
+  "installed_launcher_triage_download": true,
+  "grouped_rows_with_matrix_limit_one": 1001,
+  "excluded_code_omitted": true,
+  "retired_routes_return_404": true,
+  "original_log_unchanged": true
+}

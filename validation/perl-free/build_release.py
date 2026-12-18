@@ -26,7 +26,7 @@ FILES = (
     "cti_regression/native_schedule.py", "cti_regression/native_sync_schedule.py",
     "cti_regression/native_sync_fetch_schedule.py",
     "cti_regression/native_local_schedule.py",
-    "lib/cti_dashboard_metadata.py", "lib/cti_artifact_cgi.py",
+    "lib/cti_dashboard_metadata.py", "lib/cti_artifacts.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
     "tools/native-worker.Dockerfile", "tools/dtm-provider.Dockerfile", "tools/dtm-provider-worker",
     "dtm/conf/dTM_conf.xml", "dtm/bin/dtm.py", "dtm/bin/cleanup_by_day.py", "tools/cti_reservation/README.md",
@@ -41,7 +41,10 @@ LEGACY = {"cti/test_manager.py", "cti/docker_jobs.py", "cti/docker_collection.py
 
 
 def verify_perl_free_entry(name, raw):
-    filename = PurePosixPath(name.lower()).name
+    path = PurePosixPath(name.lower())
+    filename = path.name
+    if "cgi-bin" in path.parts or filename.endswith(("_cgi.py", ".php")):
+        raise ValueError(f"Classic web handler in native release: {name}")
     perl_filename = filename.startswith("libperl.") or re.fullmatch(r"perl[0-9.]*", filename)
     perl_shebang = raw.startswith(b"#!") and b"perl" in raw.partition(b"\n")[0].lower()
     if filename.endswith((".pl", ".pm", ".cgi")) or perl_filename or perl_shebang:

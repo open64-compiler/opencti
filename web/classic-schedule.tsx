@@ -22,6 +22,7 @@ type Schedule = {
            cells: (Cell | null)[]; color_class: string}[];
     totals: {failed: number; total: number; percent: string; cumulative: string; elapsed: string}[];
     links: Record<string, string | null>;
+    triage_logs: {label: string; href: string}[];
     menu: {href: string; label: string}[];
 };
 
@@ -53,6 +54,7 @@ function Matrix({data}: {data: Schedule}) {
         {label: "Schedule file", href: data.links.schedule},
         {label: "Start tests", href: data.links.start},
         {label: "Scheduler", href: data.links.scheduler},
+        ...data.triage_logs.map(log => ({label: "Triage log · " + log.label, href: log.href})),
         ...data.menu,
     ].filter(item => item.href);
     return <section className="panel" aria-labelledby="schedule-title">

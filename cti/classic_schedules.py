@@ -302,7 +302,8 @@ class ClassicSchedules:
             schedule = self.schedules[name]
             options = read_options(query, schedule["defaults"])
             def read():
-                view = snapshot(name, schedule, options, self.classic_url, files=files)
+                view = snapshot(name, schedule, options, self.classic_url, files=files.href if files else None)
+                view["triage_logs"] = files.triage_links(name) if files else []
                 if name in failure_views:
                     view["links"]["failures"] = "/classic-failures?" + urlencode({
                         "schedule": name, "old_log": int(options["old_log"]),

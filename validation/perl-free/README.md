@@ -23,6 +23,10 @@ Keep live SVN and legacy distributed pool workflows in their documented
 historical scope. Retain the earlier revision as the rollback point for a
 campaign whose native migration still needs qualification.
 
+## Native web boundary
+
+The release builder includes the shared read-only artifact reader and excludes the Classic CGI adapter and PHP deployment. The installation check requests each historical and current Classic endpoint on the local server and expects HTTP 404. See the [cutover decisions](../../doc/audits/classic-web-cutover.md) for the remaining compatibility sites.
+
 ## Install and run the native release
 
 Download **setup-opencti** from the [pinned native prerelease](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.2)

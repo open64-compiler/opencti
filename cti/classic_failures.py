@@ -188,6 +188,19 @@ def grouped_known(schedule, data, filters):
             "options": [{"name": option, "groups": entries(counts)} for option, counts in sorted(by_options.items())]}
 
 
+def group_report(groups):
+    """Export the overall and per-options counts without temporary files."""
+    lines = []
+    for section in [{"name": "All options files", "groups": groups["overall"]}, *groups["options"]]:
+        lines.append(" ".join(section["name"].split()) + ":")
+        for row in section["groups"]:
+            code = " ".join(row["code"].split())
+            lines.append(f'{row["count"]:7d} {code}    {row["comment"]}')
+        lines.append("====================")
+    return Payload(("\n".join(lines) + "\n").encode(), "text/plain; charset=utf-8",
+                   headers=(("Content-Disposition", 'attachment; filename="known-failure-groups.txt"'),))
+
+
 def sort_failures(entries, selection):
     if selection == "ALPHABETIC":
         return sorted(entries, key=lambda item: item["test"])
@@ -347,7 +360,7 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                           "update_all_known_failures", day=first_day, file=failure_cache("known_failures"), sched=schedule_path),
                       "known_import": editor(mode="import") if editable else classic(
                           "show-failures", sched=schedule_path, import_known_failures=1),
-                      "registry": classic("describe-test-results")},
+                      "registry": classic("describe-test-results") or "/registries#results"},
             "as_of": datetime.fromtimestamp(now).astimezone().isoformat()}
 
 
@@ -394,7 +407,8 @@ class ClassicFailures:
                 self.editor.overlay(name, data)
             filters = read_filters(query, {**schedule["defaults"], "known_failures": data["known_failures"]})
             if groups:
-                return grouped_known(schedule, data, filters)
+                result = grouped_known(schedule, data, filters)
+                return group_report(result) if filters["ascii"] else result
             try:
                 bindings = load_links(self.catalog, self.schedules.classic_url) if self.catalog else {}
             except (OSError, ValueError):

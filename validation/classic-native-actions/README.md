@@ -1,6 +1,6 @@
 # Native Classic actions qualification
 
-The check compares React grouping against both Classic grouping scripts on a disposable known-failure report. It registers a Classic schedule with one approved native application plan, alongside a second plan for the same test and image. The browser verifies that review selects the approved plan and does not queue work, and then submits that selection through the existing Local Docker provider.
+The check compares the React grouped download with both archived grouping scripts from the PR #109 merge. It uses disposable known-failure data, checks bucket and failure-code filters, follows the local Results registry link and rejects unexpected CGI requests. It registers a Classic schedule with one approved native application plan, alongside a second plan for the same test and image. The browser verifies that review selects the approved plan and does not queue work, and then submits that selection through the existing Local Docker provider.
 
 ```sh
 npm --prefix web ci

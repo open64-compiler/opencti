@@ -110,6 +110,8 @@ Use the same registration name for the schedule and its failure export. Run the 
 
 Choose **Show failures** on the React Classic schedules page. Filter by failure code, view, options filename, or schedule keyword. Enter comma-separated values for multiple matches. **Group known failures** counts matching failure codes and comments across all visible options files or for a selected options file. Exclude code `KF` to hide known failures. Use **Display** for the known-failure column, known failures only, older logs, compiler versions, and reruns. **Apply filters** saves the selection in the page URL so you can reopen or share the view with someone who has the same registration.
 
+To replace a `bucketize.cgi` bookmark, select **Group known failures** and choose **Download all groups by options file**. The text report contains the overall counts followed by a section for each matching options filename. It uses the applied bucket and code filters and all matching annotated rows, regardless of the matrix display limit. The options selector narrows the table on screen only. The separate **Download known failures** action exports individual entries. Without a Classic site URL, **Failure codes** opens the local Results registry.
+
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
 The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. Re-export after Classic cache refresh or a known-failure edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. Automate that export on the Classic host if you want regular updates. [Isolated parity check](../../validation/classic-failures/README.md)
@@ -215,6 +217,21 @@ The schedule link uses the native submission provider and its durable run receip
 ## Browse Classic logs and options in React
 
 Pass `--classic-artifact-root /absolute/path/results` and repeat the option for the directories that contain the registered options files or permitted includes. Use narrow, private roots. The React schedule and failure pages then link to the registered summary log, Test Manager output, options, rerun log, and structured cache snapshot. The viewer provides literal line filtering, a tail preview, refresh, literal options includes, and byte-for-byte download. File reads are limited to 8 MiB and exclude symlinks. An uncaptured case can still open Classic details if a Classic URL is configured. A rerun link stops working when its original summary no longer matches.
+
+## Register triage logs in React
+
+To replace `get-triage-log-file.cgi` links, register each log with its schedule on the dashboard host. For example, from an installation built with this feature, run
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/absolute/path/private/local-schedule.json \
+  --classic-artifact-root /absolute/path/results \
+  --classic-triage-log local=/absolute/path/results/compiler-triage.log
+```
+
+Open **Classic schedules**, select **local**, then choose **Triage log · compiler-triage.log**. Check the file size and modification time, filter lines or refresh the preview. **Download original** retrieves the complete current file. Bookmark the React link. Old CGI URLs do not redirect.
+
+Repeat `--classic-triage-log NAME=PATH` for more files. Use a different filename for each log on the same schedule. Only registered files below an approved root are available. The browser receives an opaque identifier. Use regular, single-link files up to 8 MiB. For original failure evidence, keep a separate immutable capture. This viewer reads the current file, so a reused path can display a later log.
 
 ## Refresh a Classic failure snapshot with Python
 

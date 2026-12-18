@@ -118,19 +118,38 @@ def main():
         args = {"legacy_url": SITE, "classic_schedules": (f"demo={schedule}",),
                 "classic_failures": (f"demo={snapshots}",), "classic_failure_links": links,
                 "classic_details": (f"demo={archive}",)}
-        server = make_server(0, store.root, classic_artifact_roots=(str(cases),), **args)
+        triage = cases / "triage + review.log"
+        triage.write_text("First line\n<script>literal & safe</script>\n")
+        raw = triage.read_bytes()
+        second = cases / "second.log"
+        second.write_text("Separate registration\n")
+        registered = f"demo={triage}"
+        for allowed, logs in [
+            ((), [registered]), ((str(cases),), [f"unknown={triage}"]),
+            ((str(cases),), [f"demo={root}/private"]), ((str(cases),), [registered, registered]),
+            ((str(cases),), [f"demo={cases}/../private"]),
+        ]:
+            try:
+                with make_server(0, store.root, classic_artifact_roots=allowed, classic_triage_logs=logs, **args):
+                    raise AssertionError("invalid triage registration accepted")
+            except ValueError as error:
+                assert "triage" in str(error) or "absolute paths" in str(error), error
+        server = make_server(0, store.root, classic_artifact_roots=(str(cases),),
+                             classic_triage_logs=[registered, f"demo={second}"], **args)
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
             with patch("cti.classic_failures.time", return_value=epoch), patch("cti.classic_schedules.time", return_value=epoch):
                 output = subprocess.run(["node", str(HERE / "browser.cjs"),
                                          f"http://127.0.0.1:{server.server_address[1]}", str(log),
-                                         str(options), CAPTURE], cwd=ROOT, env=env, capture_output=True, text=True, timeout=75)
+                                         str(options), CAPTURE, str(triage), str(second)],
+                                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=75)
             assert output.returncode == 0, output.stdout + output.stderr
         finally:
             server.shutdown()
             thread.join()
             server.server_close()
+        assert triage.read_bytes() == raw
         with make_server(0, store.root, **args) as legacy:
             assert "/classic-file" not in legacy.routes
             with patch("cti.classic_failures.time", return_value=epoch):
