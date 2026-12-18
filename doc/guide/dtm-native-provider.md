@@ -179,6 +179,26 @@ For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example 
 
 Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
 
+### Inspect physical hardware and execution profiles
+
+The administrator's **Physical hardware and execution profiles** panel lists the registered CPU profiles grouped by their host identity and shows the currently observed CPU core count, pool grants, GPU devices, CUDA target, VRAM, utilization and driver. SSH probes use the already configured worker connection and verify its pinned identity through the regular worker health checks. Discovery runs independently of CPU admission. Unavailable or stale GPU observations are labeled. GPU utilization is telemetry, and GPU reservations are managed by the applicable provider.
+
+For a site that uses several execution profiles or wants recognizable physical host names, add a `physical_hosts` mapping to the private pool configuration. List each registered profile once. For a CUDA workstation, optionally provide the absolute `nvcc` executable path to query its version.
+
+```json
+{
+  "physical_hosts": {
+    "laptop": {"profiles": ["laptop-cpu"]},
+    "gpu-workstation": {
+      "profiles": ["gpu-workstation-cpu"],
+      "nvcc": "/opt/cuda/bin/nvcc"
+    }
+  }
+}
+```
+
+This metadata describes host capabilities. The native CPU profile keeps its established scheduler admission and resource grants. Detected GPU devices appear as GPU capability information even when the managed pool has yet to implement GPU reservation dispatch. The hardware panel and its API data require administrator credentials.
+
 ### Size grants from physical cores
 
 In **dTM pools → Manage capacity**, select **Grant slots** for a new grant or **Change grant** to adjust an existing one. Enter a reason and apply. New grants default to **80% of available cores**, rounded down with a one-worker minimum. For example, 18 cores give 14 workers and 128 cores give 102. Existing smaller grants stay in place. Each slot runs one unit. Increasing capacity helps when multiple units are ready.

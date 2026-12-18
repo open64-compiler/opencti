@@ -3,7 +3,10 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type Machine = {os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
+type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null;
+    gpu:{at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null}};
 type Grant = {slots:number; expires:number};
 type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
 type Job = {arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
@@ -11,7 +14,7 @@ type Snapshot = {
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
-    grants:Record<string,Grant>; jobs:Job[];
+    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[];
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
 };
 type Body = Record<string,unknown>;
@@ -29,6 +32,38 @@ async function request(token:string, route:string, body?:Body) {
     const envelope = await response.json();
     if (!response.ok) throw new Error(envelope.error.message);
     return envelope.data;
+}
+
+function Hardware({data}:{data:Snapshot}) {
+    return <section className="panel hardware-panel" aria-labelledby="hardware-heading">
+        <div className="panel-head"><h2 id="hardware-heading">Physical hardware and execution profiles</h2><span>Managed CPU capacity and discovered CUDA devices</span></div>
+        {(data.hardware??[]).map((host,index)=>{
+            const profiles=host.profiles.map(name=>({name,machine:data.machines[name]}));
+            const loads=profiles.map(p=>p.machine?.load).filter((load): load is Load=>!!load);
+            const cores=loads.length ? Math.max(...loads.map(load=>Math.min(load.cores,load.host_cores??load.cores))) : null;
+            const threads=loads.length ? Math.max(...loads.map(load=>load.cpus)) : null;
+            const devices=host.gpu.devices;
+            const state=host.gpu.state;
+            return <article className="hardware-host" key={host.label+index}>
+                <div className="hardware-title"><h3>{host.label}</h3><span>{profiles.find(p=>p.machine)?.machine.arch??"Architecture unavailable"} · {cores===null ? "Core count unavailable" : `${cores} physical cores · ${threads} logical CPUs`}</span></div>
+                <p className="hardware-identities">{host.identities.length ? <>{host.identity_type} {host.identities.map(id=><code key={id} title={id}>{id.slice(0,12)}</code>)}</> : "Host identity awaiting probe"}</p>
+                <div className="hardware-profiles" aria-label="CPU execution profiles">
+                    {profiles.map(({name,machine})=><div className="hardware-profile" key={name}>
+                        <strong>{name}</strong><span>Native CPU · {machine?.os??"Linux"} {machine?.arch??""} · {data.backend==="linux"?"Direct Linux":"Docker"}</span>
+                        <span>{machine?.status??"Unregistered"} · {data.grants[name]?.slots??0} granted / {data.worker_limits[name]??0} limit · {machine?.active??0} active</span>
+                        <small>{Object.entries(data.pools).filter(([,members])=>members.includes(name)).map(([pool])=>pool).join(", ")||"No pool membership"}</small>
+                    </div>)}
+                </div>
+                <div className="hardware-title gpu-title"><h4>CUDA GPU capability</h4><span>{state==="pending" ? "Discovering devices" : state==="unavailable" ? "GPU inventory unavailable" : state==="no_devices" ? "No NVIDIA devices detected" : `${devices.length} detected ${devices.length===1?"GPU":"GPUs"}`}</span></div>
+                {!!devices.length && <>
+                    <p className="hardware-identities">dTM GPU reservation integration pending · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
+                    <div className="table-scroll"><table aria-label={`${host.label} GPU devices`}><thead><tr><th>Device / UUID</th><th>CUDA target</th><th>VRAM used / total</th><th>GPU utilization</th><th>Driver</th></tr></thead>
+                        <tbody>{devices.map(gpu=><tr key={gpu.uuid}><th>{gpu.model}<small><code>{gpu.uuid}</code></small></th><td>{gpu.target}</td><td>{gpu.used_mib??"—"} / {gpu.memory_mib} MiB</td><td>{gpu.utilization===null?"—":`${gpu.utilization}%`}</td><td>{gpu.driver}</td></tr>)}</tbody></table></div>
+                </>}
+            </article>;
+        })}
+        {!data.hardware?.length && <p className="notice">No physical host inventory is available.</p>}
+    </section>;
 }
 
 const actions = ["Enable","Drain","Disable","Grant slots","Change grant","Revoke grant","Add member",
@@ -121,12 +156,13 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <div className="overview-stat"><strong>{machines.reduce((n,[,m])=>n+m.active,0)}</strong>Running units</div>
             <div className="overview-stat changed"><strong>{tasks.filter(t=>t.state==="queued").length}</strong>Queued units</div>
         </div>
+        {data.role==="admin" && <Hardware data={data}/>}
         <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform} · native regression</span></div>
         <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}<small>{m.arch} · {load?.transport.toUpperCase()}</small></th>
+            return <tr key={host}><th>{host}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small></th>
             <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
@@ -135,7 +171,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
             <td>{m.active}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles on one host share that limit. Each machine shares its grant across all pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>

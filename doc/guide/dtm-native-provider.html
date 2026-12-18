@@ -135,6 +135,19 @@ ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes builder-b \
 }</code></pre>
 <p>For a mixed pool replace <code>linux_toolchain</code> with <code>linux_toolchains</code>, for example <code>{&quot;linux/amd64&quot;:&quot;&lt;x86 GCC fingerprint&gt;&quot;,&quot;linux/riscv64&quot;:&quot;&lt;RISC-V GCC fingerprint&gt;&quot;}</code>. Each machine&#x27;s XML architecture selects its profile. Pin a separate plan per target. Start the same dashboard with <code>--dtm-pool-root</code>. Grant slots and enable hosts in **dTM pools**. Run with <code>TM.py --provider java-dtm</code> as above.</p>
 <p>Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.</p>
+<h3 id="inspect-physical-hardware-and-execution-profiles">Inspect physical hardware and execution profiles</h3>
+<p>The administrator&#x27;s **Physical hardware and execution profiles** panel lists the registered CPU profiles grouped by their host identity and shows the currently observed CPU core count, pool grants, GPU devices, CUDA target, VRAM, utilization and driver. SSH probes use the already configured worker connection and verify its pinned identity through the regular worker health checks. Discovery runs independently of CPU admission. Unavailable or stale GPU observations are labeled. GPU utilization is telemetry, and GPU reservations are managed by the applicable provider.</p>
+<p>For a site that uses several execution profiles or wants recognizable physical host names, add a <code>physical_hosts</code> mapping to the private pool configuration. List each registered profile once. For a CUDA workstation, optionally provide the absolute <code>nvcc</code> executable path to query its version.</p>
+<pre><code>{
+  &quot;physical_hosts&quot;: {
+    &quot;laptop&quot;: {&quot;profiles&quot;: [&quot;laptop-cpu&quot;]},
+    &quot;gpu-workstation&quot;: {
+      &quot;profiles&quot;: [&quot;gpu-workstation-cpu&quot;],
+      &quot;nvcc&quot;: &quot;/opt/cuda/bin/nvcc&quot;
+    }
+  }
+}</code></pre>
+<p>This metadata describes host capabilities. The native CPU profile keeps its established scheduler admission and resource grants. Detected GPU devices appear as GPU capability information even when the managed pool has yet to implement GPU reservation dispatch. The hardware panel and its API data require administrator credentials.</p>
 <h3 id="size-grants-from-physical-cores">Size grants from physical cores</h3>
 <p>In **dTM pools → Manage capacity**, select **Grant slots** for a new grant or **Change grant** to adjust an existing one. Enter a reason and apply. New grants default to **80% of available cores**, rounded down with a one-worker minimum. For example, 18 cores give 14 workers and 128 cores give 102. Existing smaller grants stay in place. Each slot runs one unit. Increasing capacity helps when multiple units are ready.</p>
 <p>The probe groups Linux hardware threads by their core sibling sets and uses the cores available to the worker. The Classic XML <code>&lt;cpus&gt;</code> value does not cap managed worker grants. On a local Mac the controller also reads <code>hw.physicalcpu</code> and uses the smaller of the host and Docker VM counts. A remote VM can report only the topology exposed by its hypervisor. Check that count against the hardware before granting capacity. Missing or stale topology blocks new placements.</p>

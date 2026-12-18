@@ -18,6 +18,7 @@ from .api import APIError, Route, equal, header
 from .backends.docker import DockerWorker, LIMITS
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
+from .dtm_hardware import HardwareInventory
 from .worker_profiles import LinuxProfile, worker_for
 from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
 from .dtm_worker import classic_results, stage_group, RECEIPT
@@ -234,6 +235,7 @@ class Managed:
             check(self.command("VERSION") == "MANAGED%2", "Rebuild the managed scheduler")
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
+            self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
             for job in self.jobs.values():
                 if job["state"] == "unknown":
                     self.reconcile(job)
@@ -506,6 +508,8 @@ class Managed:
             self.java.wait()
         self.java.stdout.close()
         self.pool.shutdown(wait=True)
+        if hasattr(self, "hardware"):
+            self.hardware.close()
         self.fleet.close()
         if self.classes:
             self.classes.cleanup()
@@ -583,6 +587,8 @@ class Managed:
         if route == "policies":
             return policies
         if route == "pools":
+            if role == "admin":
+                snapshot["hardware"] = self.hardware.snapshot(snapshot, self.fleet.hosts.samples)
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
                     "backend": "linux" if self.direct else "docker",
                     "jobs": visible, "platform": ", ".join(self.profiles),
