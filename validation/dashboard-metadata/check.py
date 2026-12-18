@@ -111,14 +111,21 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 
 def request(deploy, env, page, params, *, post=False):
+    tool = deploy / "www/cgi-bin" / page
+    runner = python_entry if b"python3" in tool.read_bytes().splitlines()[0] else execute
+    if post and runner is python_entry and "revision" not in params:
+        # Follow the actual form on each save, including the fresh revision.
+        scope = {name: value for name, value in params.items() if name in
+                 ("sched", "opt", "view", "day", "file", "cache_dir", "log", "prev_day", "prev_log",
+                  "filterin", "filterout", "link_back")}
+        form = EditorFields(request(deploy, env, page, scope))
+        params = {**params, "revision": form.hidden["revision"]}
     data = urlencode(params, doseq=True)
     cgi_env = {**env, "REQUEST_METHOD": "POST" if post else "GET",
                "QUERY_STRING": "" if post else data, "SERVER_NAME": "localhost", "SERVER_PORT": "80",
                "SCRIPT_NAME": f"/cgi-bin/{page}", "GATEWAY_INTERFACE": "CGI/1.1"}
     if post:
         cgi_env.update({"CONTENT_TYPE": "application/x-www-form-urlencoded", "CONTENT_LENGTH": str(len(data))})
-    tool = deploy / "www/cgi-bin" / page
-    runner = python_entry if b"python3" in tool.read_bytes().splitlines()[0] else execute
     result = runner(deploy, cgi_env, str(tool), post=data if post else "")
     if post:
         assert result.startswith("Status: 302") and "Location:" in result, result
@@ -134,11 +141,14 @@ class EditorFields(HTMLParser):
     def __init__(self, page):
         super().__init__()
         self.fields = []
+        self.hidden = {}
         self.feed(page)
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
         name = fields.get("name", "")
+        if tag == "input" and fields.get("type") == "hidden":
+            self.hidden[name] = fields.get("value", "")
         if tag == "input" and name.startswith(("comm_", "ck_delete_")):
             self.fields.append(name)
         if tag == "option" and not fields["value"].endswith(",STATUS"):

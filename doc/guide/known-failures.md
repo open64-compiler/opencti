@@ -29,7 +29,11 @@ The first save seeds the schedule's local annotations from the editable export. 
 
 From the Classic failure report, choose **ukf** on a day cell to open the [bucket editor](../../www/cgi-bin/update_known_failures.cgi). Follow the report link so the schedule, view, options and cache directory match. Use the known-failures column for deletions without selecting a day. The [schedule-wide editor](../../www/cgi-bin/update_all_known_failures.cgi) accepts multiple selections and one shared comment. It lists real failures and omits the cache's internal status row.
 
-The Python editors update the Classic site's cache. Before adding an annotation, they check the summary for the named test and failure type. If a log has changed or is missing, refresh the day's cache from the report and check the failure again. Opening the report with old logs enabled lets the [refresh link](../../www/cgi-bin/update_cache.cgi) process older results.
+The Python editors update the Classic site's cache. Before adding an annotation they read the affected summaries, including summaries larger than 8 MiB, and check the test name and failure type. A missing log in another bucket only matters if the action extends to that bucket. Opening the report with old logs enabled lets the [refresh link](../../www/cgi-bin/update_cache.cgi) process older results.
+
+If the editor reports a conflict (HTTP 409), reload it and review the current failures and comments before saving again. Each new form includes a revision. A changed summary, diagnostic, or annotation can invalidate that revision. Already-open CGI.pm multipart forms can still add a new note. Reload before replacing notes, deleting them or expanding a match. The editor accepts older Latin-1 comments, preserves literal plus signs in names such as `C++.opt`, and saves Unicode comments in a format both readers understand.
+
+**Alternate caches are read-only.** Opening the report with `cache_dir` set to a different directory displays its cached totals and annotations. The report skips automatic refresh and cleanup and hides edit, refresh and import controls. Remove the override to work on the cache configured by the schedule.
 
 - To add individual failures, enter comments in their fields and select Add.
 - To include failures with identical error messages, choose the same-message add mode. The code collects messages from commented records and applies the associated comments to matching cached failures.
@@ -40,7 +44,7 @@ Pattern and same-message expansion can cover multiple log buckets in the day's c
 
 ### Delete annotations
 
-Select records and choose Delete. The editor supports deleting only the selected records, expanding by identical error message, or expanding by identical comment. These operations write the known-failure cache.
+The bucket editor gives each test one checkbox. **Delete for all days** removes that test's annotations for every day in the bucket, including filtered records. The same-diagnostic and same-comment modes can extend the deletion to other buckets. To delete one day's note while keeping the others, open the schedule-wide editor, select the specific log and test, and choose **Delete**.
 
 Matching in [CTI_lib.pm](../../lib/CTI_lib.pm) compares recorded error messages through `cmp_err_msg` when a message is present; otherwise it compares the error type. This allows some normalization of diagnostic text, so matching is not simply raw string equality in every reporting path.
 
@@ -52,7 +56,9 @@ Use **Import known failures** on the Classic failure report or run [import_known
 bin/www/import_known_failures.py -from /site/release.sched -to /site/current.sched
 ```
 
-**Import replaces the destination list.** Check the options-file basenames first. Matches land in the destination's current weekday logs. The command reports unmatched entries and refuses ambiguous mappings, empty matches, or a shared source and destination cache. Each import saves the previous destination as `errors.known_failures.cache.bak1` and keeps seven generations. Ordinary edits leave those backups in place. To undo an import, pause writers, save the current cache, restore the desired backup with its group access intact, and reopen the report.
+**Import replaces the destination list.** Check the options-file basenames first. Matches land in the destination's current weekday logs. The command reports unmatched entries. It rejects malformed source records, ambiguous mappings, empty matches and source and destination paths that identify the same file. This includes case aliases on a case-insensitive Mac.
+
+Each successful import saves the previous destination as `errors.known_failures.cache.bak1` and keeps seven generations. Ordinary edits leave those backups in place. The importer stages both files before rotating backups and reverses the rotation if publication fails. If the importer reports success with a cleanup warning, inspect the indicated retired backup instead of retrying the import. To undo an import, pause writers, save the current cache, restore the desired backup with its group access intact, and reopen the report.
 
 ### Deploy the Python handlers
 

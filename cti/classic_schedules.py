@@ -118,16 +118,20 @@ def parse_log(content, modified, digest=None):
     return Log(modified, status, counts, version, match[1] if match else "", timing, passed, digest, failures)
 
 
-def summary_failures(content):
-    failures, kind, remaining = {}, "", 0
-    for line in content.splitlines():
+def iter_summary_failures(lines):
+    """Yield the failures in a sequence of summary lines without line endings."""
+    kind, remaining = "", 0
+    for line in lines:
         if section := re.match(r"# Total Number of (.+) =\s*(\d+)", line):
             kind, count = section.groups()
             remaining = 0 if kind.lower() == "passes" else int(count)
         elif remaining and not line.lstrip().startswith("#"):
-            failures[line] = kind
+            yield line, kind
             remaining -= 1
-    return failures
+
+
+def summary_failures(content):
+    return dict(iter_summary_failures(content.splitlines()))
 
 
 def read_log(name, *, identify=False):

@@ -2,6 +2,7 @@
 from email import policy
 from email.parser import BytesParser
 from html import escape
+from itertools import groupby
 import os
 from pathlib import Path
 import sys
@@ -9,7 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from lib.classic_data import DAYS, classic_environment, perl_truth
 from lib.classic_exports import update_cache
-from lib.classic_known_failures import Campaign
+from lib.classic_known_failures import Campaign, StaleForm, form_revision
 
 SCOPE = ("sched", "file", "opt", "view", "cache_dir", "day", "log", "prev_day", "prev_log",
          "filterin", "filterout", "sortresby", "limit", "link_back", "old_log")
@@ -38,7 +39,14 @@ def form(method):
                 name = part.get_param("name", header="content-disposition")
                 if not name or part.is_multipart() or part.get_filename() is not None:
                     raise ValueError("Expected text fields.")
-                fields.setdefault(name, []).append(part.get_payload(decode=True).decode("utf-8"))
+                data = part.get_payload(decode=True)
+                # Pre-cutover CGI.pm forms declared ISO-8859-1. Some browsers
+                # submitted UTF-8 even without a per-part charset.
+                try:
+                    value = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    value = data.decode("latin-1")
+                fields.setdefault(name, []).append(value)
             return fields
         if kind != "application/x-www-form-urlencoded":
             raise ValueError("Expected a Classic form.")
@@ -85,10 +93,19 @@ def bucket_form(ctx, scope):
     option = scope["opt"]
     url = "./get-options-file.cgi?" + urlencode({"file": option, "view": scope.get("view", "")})
     yield f'<p><a href="{escape(url)}">{escape(Path(option).name)}</a> {escape(scope.get("view", ""))}</p>'
-    yield "<h2>Known failures</h2><table>"
-    for item in sorted(ctx.known.values(), key=lambda item: item["test"]):
-        yield (f'<tr><td><input type="checkbox" name="ck_delete_{escape(item["test"])}"> {case_link(item)}</td>'
-               f'<td>{escape(item["comment"])} {escape(item["date"])}</td></tr>')
+    yield """<h2>Known failures</h2>
+<p>Deletion here covers all days for a checked test in this bucket, including filtered records.
+Use the schedule-wide editor to remove just one log's annotation.</p><table>"""
+    # The Classic delete action is keyed by test, even if bulk edits added
+    # separate notes for several days. Give it one unambiguous control.
+    items = sorted(ctx.known.values(), key=lambda item: item["test"])
+    for name, group in groupby(items, key=lambda item: item["test"]):
+        yield (f'<tr><td><label><input type="checkbox" name="ck_delete_{escape(name)}">'
+               f'Delete {escape(name)} for all days</label></td><td>')
+        for item in group:
+            yield (f'<div>{case_link(item)} · {escape(item["log"])}<br>'
+                   f'{escape(item["comment"])} {escape(item["date"])}</div>')
+        yield "</td></tr>"
     yield """</table>
 <label><input type="radio" name="delete_opt" value="rd_delete" checked>Selected</label>
 <label><input type="radio" name="delete_opt" value="rd_delete_alike_msg">Same diagnostic</label>
@@ -129,7 +146,8 @@ Matches can extend to other buckets on the reference day.</p>"""
 
 
 def editor(ctx, scope):
-    hidden = "".join(f'<input type="hidden" name="{key}" value="{escape(value)}">' for key, value in scope.items())
+    fields = {**scope, "revision": form_revision(ctx)}
+    hidden = "".join(f'<input type="hidden" name="{key}" value="{escape(value)}">' for key, value in fields.items())
     controls = bulk_form(ctx) if ctx.index is None else "\n".join(bucket_form(ctx, scope))
     return f"""Content-Type: text/html; charset=utf-8\r
 \r
@@ -161,7 +179,10 @@ def dispatch(root, page):
         bulk = page == "update_all_known_failures"
         if method == "GET":
             return editor(campaign.context(scope, bulk=bulk), scope)
-        campaign.edit(scope, fields, bulk=bulk)
+        # Only the old CGI.pm multipart forms predate revision fields.
+        kind = os.environ["CONTENT_TYPE"].partition(";")[0].strip().lower()
+        legacy = "revision" not in fields and kind == "multipart/form-data"
+        campaign.edit(scope, fields, bulk=bulk, legacy=legacy)
         location = f"./{page}.cgi?" + urlencode(scope)
     return f"Status: 302 Found\r\nLocation: {location}\r\n\r\n"
 
@@ -169,6 +190,8 @@ def dispatch(root, page):
 def main(root, page):
     try:
         response = dispatch(root, page)
+    except StaleForm as exc:
+        response = f"Status: 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{exc}\n"
     except (KeyError, OSError, ValueError) as exc:
         response = "Status: 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
         response += f"Classic failure request failed. {exc}\n"
