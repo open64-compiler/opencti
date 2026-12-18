@@ -67,6 +67,48 @@ python3 -B -m unittest discover -s validation/classic-web-cutover -p '*_regressi
 - [Terminal access](terminal_regressions.py) follows a real CGI redirect into the report and editor. It tests failures before and beyond the 8 MiB boundary, links, replacement during verification, changed verdicts and the unchanged viewer limit.
 - [Editor scope](scope_regressions.py) follows a saved bookmark and an old index after reordering. It verifies load, preview and apply, including rejection of stale scopes and a fresh edit of the intended bucket.
 
+## Site actions and registration
+
+To compare the dashboard's schedule workflow with **Submit tests**, run the following in the checkout. Open the loopback URL it prints. Choose one row or the whole schedule, preview a site dry run and confirm it. Reload the receipt, then open **Submit tests**. The demo replaces SSH with a local simulation, uses temporary results and sends no email. Press Ctrl+C to close it. It uses the checked-in React bundle.
+
+```sh
+python3 -B validation/classic-web-cutover/start_browser.py --demo
+```
+
+[Start tests screenshot](classic-start.png) · [Add tests screenshot](test-adoption.png) · [Site configuration](../../doc/guide/scheduling.md#register-a-site-for-start-tests) · [Add tests comparison](../../doc/guide/adding-tests.md#classic-and-react-add-tests)
+
+For automated checks, use the same browser and local ARM64 image as the native actions tests. Run the regression discovery command above as well.
+
+```sh
+python3 -B validation/classic-web-cutover/start_browser.py > /tmp/opencti-start.json
+diff -u validation/classic-web-cutover/start_browser.json /tmp/opencti-start.json
+python3 -B validation/classic-web-cutover/enrollment.py > /tmp/opencti-enrollment.json
+diff -u validation/classic-web-cutover/enrollment.json /tmp/opencti-enrollment.json
+python3 -B validation/classic-web-cutover/action_regressions.py --docker > /tmp/opencti-actions.json
+diff -u validation/classic-web-cutover/action_reviews.json /tmp/opencti-actions.json
+```
+
+- [Start tests](start_browser.json) covers the three dashboard entry points, disabled schedules, approved identities, subset validation, site dry run and full launch through a mock SSH executable. [Scheduler tests](start_regressions.py) also exercise the actual scheduler's dry run with colliding names, concurrent confirmations, changed approvals, atomic receipt replacement and connection loss.
+- [Git enrollment](enrollment.json) follows a local upload through staging, native plan resolution, All tests and Submit tests. An unrelated plan containing the same case fails the generation check. [Input tests](enrollment_regressions.py) exercise source lists, output and diagnostic masters, literal settings and rejected writes.
+- [Rerun and remaster](action_reviews.json) follow approved links from a copied summary into native reviews. The index rejects mismatched evidence. Changes to the source attempt or summary invalidate the review. [Multi-case promotion](../classic-batch-promotion/browser.cjs) also refreshes the failure report while editing and checks that one live draft remains.
+- The [inventory](inventory.py) verifies that the web command gateway had one shipped client and no remaining callers. [B13](../cutover-b11-b13/result.json) checks the absence of both paths. The installed package refuses GET and POST for every historical CGI route.
+
+### Git sources and replay
+
+Use the [Git enrollment guide](../../doc/guide/adding-tests.md#add-tests-from-git) for operator setup. The checks below use only temporary repositories and stores. The browser checks need the local web dependencies, Chromium and a loopback listener. Set `CTI_CHROME_PATH` if necessary. The Docker checks use local Linux ARM64 images. Set `CTI_CLASSIC_RERUN_IMAGE` for the GCC regression worker and `CTI_BENCHMARK_IMAGE` for the Python and GNU make worker.
+
+```sh
+python3 -B validation/classic-web-cutover/repository_regressions.py --browser
+python3 -B validation/classic-web-cutover/source_launch.py
+python3 -B validation/classic-web-cutover/source_replay.py
+```
+
+- [Source discovery](repository_regressions.py) checks the full tracked catalog, shared benchmark utilities, ambiguous aliases, a DSL manifest, external Git branch refresh, one case from a 280-file directory and object integrity. [Publication](publish_regressions.py) uses private bare origins to check approval, competing writes, withdrawal, master promotion and executable modes. Both are part of regression discovery.
+- [Browser enrollment](git_sources.cjs) follows a tagged benchmark into both views without a worker and checks stale selections. [Local submission](source_launch.py) advances the Git master after enrollment. The reviewed source still fails as expected in Run progress.
+- [Offline replay](source_replay.py) removes the original checkout, opens the service again, resolves a plan and removes the staging cache before execution. It checks the saved source, timing output, comparison, original evidence and independent reruns for both a C regression and a small make-based benchmark. The benchmark fixture needs no proprietary inputs.
+- [Compact results](git-verification.json) include the integrated [Java dTM acceptance](../dtm-python-worker/README.md#managed-pool-acceptance). The isolated package runs cover local CPU machines only.
+
+
 ## Installed package
 
 Test the installed launcher on loopback with a private state directory. This check needs only Python, Git history for the build and local files. It verifies the release contents, initializes a schedule, downloads the registered build pair and triage log, expands a local include, loads the site reference and checks that 1,001 matching annotations survive a one-row display limit. It also checks the archive objects and download routes with core capture off and on, the two rerun output conventions, and rejection of linked companions, ambiguous parents and stale summary slots.
@@ -78,3 +120,13 @@ python3 -B validation/classic-web-cutover/check.py --archive "$lab/opencti-nativ
 ```
 
 Run the [release check](../perl-free/README.md) and [rollback rehearsal](../classic-cutover-closeout/README.md) on the local ARM64 machine. The release builder rejects CGI, PHP, CGI adapter modules and cgi-bin paths. The installed dashboard must return HTTP 404 for the original CGI URLs and dTM PHP page. The [local native package test](release-gate.json) submits, collects and replays a deliberate comparison failure. Its checksummed build is a local verification artifact. It does not change the published installer pin. The separate rollback check opens the candidate failure from the previous package. [Compact evidence](result.json)
+
+### Dedicated dTM pilot bookmark
+
+Run the [dTM regression tests](dtm_regressions.py) with the same PHP image, browser, built dashboard and Perl prerequisites as the reader checks. The PHP image must already be present locally.
+
+```sh
+python3 -B validation/classic-web-cutover/dtm_regressions.py -v
+```
+
+The checks run PHP in an offline container and use two private ticket receipts. The [browser](dtm.cjs) follows the PHP redirect destination into the local React dashboard. A simulated Java connection records the Python API's cancellation request. The old bookmark names group 42. Only the explicitly confirmed ticket for group 41 receives a cancellation, and group 42 remains queued across reload. Other checks cover malformed addresses, stale commands and the Classic machine controls rendered in isolation. Live pool administration and scheduler recovery are outside this fixture. See the [deployment instructions](../../doc/guide/distributed.md#open-a-classic-dtm-bookmark-in-the-pilot-dashboard).

@@ -21,6 +21,17 @@
 #
 # ====================================================================
 
+# Reject old bookmarks and saved forms before interpreting a command, even
+# when the dedicated pilot dashboard address is empty or malformed.
+BEGIN {
+   if (exists $ENV{OPENCTI_DTM_PILOT_URL}) {
+      print "Status: 410 Gone\r\nCache-Control: no-store\r\n";
+      print "Content-Type: text/plain; charset=UTF-8\r\n\r\n";
+      print "Classic dTM controls are disabled. Review the ticket in the dTM pilot dashboard.\n";
+      exit 0;
+   }
+}
+
 use CGI::Pretty qw/:standard/;
 use CGI::Carp qw(fatalsToBrowser set_message);
 use CGI::Cookie;

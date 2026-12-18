@@ -13,6 +13,10 @@
     padding: 0;
 }
 
+.adoption-review section {
+    overflow-wrap: anywhere;
+}
+
 .adoption-review dl {
     display: grid;
     grid-template-columns: max-content 1fr;
@@ -46,3 +50,153 @@
     padding: .75rem 0 0;
 }
 .promotion-provenance dl + dl { border-top: 1px solid var(--line); padding-top: .7rem; }
+
+.enroll {
+    padding: 1.25rem;
+    overflow-wrap: anywhere;
+}
+.enroll-heading p, .enroll small {
+    display: block;
+    color: var(--muted);
+    font-size: .9rem;
+    font-weight: 400;
+}
+.enroll-heading { margin-bottom: 1rem; }
+.enroll fieldset, .enroll legend {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+.enroll > fieldset { display: grid; gap: 1rem; }
+.enroll-pair, .enroll-mode > div, .enroll-option {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem 1rem;
+}
+.enroll-field, .enroll label {
+    display: grid;
+    gap: .3rem;
+    min-width: 0;
+    align-content: start;
+}
+.enroll label, .enroll legend, .enroll summary {
+    font-size: .95rem;
+    font-weight: 660;
+}
+.enroll input:not([type="radio"]), .enroll select, .enroll textarea {
+    min-width: 0;
+    width: 100%;
+    background: white;
+    border: 1px solid #9eb1c0;
+    border-radius: .33rem;
+    padding: .5rem .65rem;
+    font: inherit;
+    font-weight: 400;
+    font-size: .95rem;
+    color: var(--ink);
+}
+.enroll textarea { resize: vertical; }
+.enroll :is(input, textarea, summary):focus-visible {
+    outline: 3px solid #0d8496;
+    outline-offset: 3px;
+}
+.enroll-files, .enroll-footer {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+}
+.enroll .enroll-files input[type="file"] {
+    flex: 1 1 0;
+    padding: .25rem;
+    background: #fafcfd;
+    border-style: dashed;
+}
+.enroll-files button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.enroll input::file-selector-button {
+    background: #e6f2f4;
+    color: var(--link);
+    border: 0;
+    border-radius: .2rem;
+    padding: .32rem .55rem;
+    margin-right: .6rem;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.enroll-mode > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: .35rem;
+}
+.enroll-mode label {
+    grid-template-columns: auto 1fr;
+    gap: .55rem;
+    cursor: pointer;
+    padding: .75rem;
+    border: 1px solid var(--line);
+    border-radius: .4rem;
+}
+.enroll-mode label:has(:checked) {
+    background: #ebf6f3;
+    border-color: var(--teal);
+    color: #17553f;
+}
+.enroll-mode input {
+    align-self: start;
+    margin: .24rem 0 0;
+    accent-color: var(--teal);
+}
+.enroll details {
+    border-top: 1px solid var(--line);
+    padding-top: 1rem;
+}
+.enroll summary { cursor: pointer; color: var(--link); }
+.enroll details > * + * { margin-top: .7rem; }
+.enroll-option { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.enroll-option small { grid-column: 1 / -1; }
+.enroll-footer {
+    flex-wrap: wrap;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+}
+.enroll-footer button:not(:disabled) {
+    background: var(--teal);
+    border-color: var(--teal);
+    color: white;
+    padding: .62rem 1rem;
+    font-weight: 650;
+}
+.enroll-footer button:not(:disabled):hover { background: #17553f; }
+.enroll [role="alert"] { color: #8b2332; }
+
+@media (max-width: 46rem) {
+    .enroll { padding: .9rem; }
+    .enroll-pair, .enroll-mode > div, .enroll-option { grid-template-columns: minmax(0, 1fr); }
+    .enroll-option button { justify-self: start; }
+    .enroll-footer button { width: 100%; }
+}
+
+.git-sources > summary { font-weight: 650; font-size: 1.12rem; }
+.git-tree {
+    display: grid;
+    max-height: 16rem;
+    overflow-y: auto;
+    margin: .6rem 0 1rem;
+    border: 1px solid var(--line);
+    border-radius: .4rem;
+}
+.git-tree button, .git-tree code, .enroll .git-tree label {
+    padding: .5rem .75rem;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.enroll .git-tree label { grid-template-columns: auto 1fr; }
+.git-tree button { color: var(--link); }
+.git-tree button:hover, .git-tree label:hover { background: #ebf6f3; }

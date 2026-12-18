@@ -1,0 +1,76 @@
+{
+  "checkout_candidates": {
+    "Regression": 255,
+    "Applications": 2,
+    "Perf": 1
+  },
+  "isolated_web_and_repository_tests": 58,
+  "browser": {
+    "git_browser": "passed",
+    "protected_routes": 6,
+    "benchmark": "Perf/two",
+    "visible_without_plan": true,
+    "submission": false
+  },
+  "submission": {
+    "platform": "linux/arm64",
+    "test": "Regression/Progress/a_failure.c",
+    "add_tests": true,
+    "submit_tests": true,
+    "git_binding": true,
+    "run_matrix": true,
+    "run_progress": "DiffPgmOut",
+    "submitted_plan_retained_provenance": true,
+    "original_master_used_after_head_changed": true
+  },
+  "replay": {
+    "platform": "linux/arm64",
+    "regression": {
+      "test": "Regression/Progress/a_failure.c",
+      "replay": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1
+      },
+      "independent_rerun": "DiffPgmOut",
+      "git_provenance": true,
+      "original_evidence_unchanged": true,
+      "cold_resolution_without_checkout": true,
+      "replayed_without_cache": true
+    },
+    "benchmark": {
+      "test": "Perf/Sum",
+      "replay": {
+        "compile": 0,
+        "run": 1
+      },
+      "independent_rerun": "DiffPgmOut",
+      "git_provenance": true,
+      "original_evidence_unchanged": true,
+      "cold_resolution_without_checkout": true,
+      "replayed_without_cache": true
+    }
+  },
+  "managed_pool": {
+    "cases": 87,
+    "plans": 7,
+    "workers": 2,
+    "browser": true,
+    "active_cancel": "Cancelled",
+    "queued_never_started": true,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  },
+  "publication": "temporary local bare origins only",
+  "live_spec": false,
+  "b02": false
+}

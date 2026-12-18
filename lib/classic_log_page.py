@@ -119,8 +119,8 @@ def navigation(log, params, expanded):
     links = [link("get-log-file.cgi", "Concise" if expanded else "Details", **toggle)]
     if expanded and params["details"] != "all":
         links.append(link("get-log-file.cgi", "details=all", details="all", **toggle))
-    links.extend([link("rerun_test.cgi", "Rerun", log=log.path),
-                  link("remaster-test.cgi", "Remaster", log=log.path)])
+    links.extend([link("rerun_test.cgi", "Rerun", native=destination("rerun", log.path), log=log.path),
+                  link("remaster-test.cgi", "Remaster", native=destination("remaster", log.path), log=log.path)])
     output = Path(str(log.path) + ".tmout")
     try:
         with artifact_fd(output, log.roots) as (_, info):

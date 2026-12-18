@@ -8,12 +8,14 @@ from urllib.parse import urlencode
 
 from lib.cti_dashboard_metadata import NAVIGATION_SCHEMA as SCHEMA, links_digest
 
-from .classic_details import ClassicDetails
+from .classic_details import ClassicDetails, ClassicReruns, action_link
 from .classic_failures import ClassicFailures, bucket_id
 from .classic_files import ClassicFiles, File
 from .classic_links import file_link, producer_urls
+from .classic_promotion import ClassicPromotion
 from .classic_refresh import ClassicRefresh
-from .classic_schedules import ClassicSchedules, read_log
+from .classic_schedules import ClassicSchedules, read_log, single_failure_summary
+from .store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +25,39 @@ def link_key(role, path, test=""):
     return sha256(f"{role}\0{path}\0{test}".encode()).hexdigest()
 
 
-def export(base, name, files, details, aliases=()):
+def action_file_key(info, digest):
+    """Catch alternate spellings of the same approved file on a shared filesystem."""
+    return f"{info.st_dev}:{info.st_ino}:{digest}"
+
+
+def action_links(name, files, details, promote):
+    """Hand off only whole, single-case summaries selected by the operator."""
+    if not details.reruns:
+        return
+    promotion = ClassicPromotion(details.reruns, None) if promote else None
+    records = promotion.records() if promotion else None
+    for (_, identifier), expected in details.reruns.attempts.items():
+        record = details.captured_case(name, identifier)
+        log, digest, test = record["log"], record["log_sha256"], record["test"]
+        raw, _, info = files.read(name, File("log", log))
+        failure = single_failure_summary(raw.decode("utf-8", errors="replace").splitlines())
+        if sha256(raw).hexdigest() != digest or failure != (test, record["type"]):
+            raise ValueError("Action cutover requires a finished single-case summary matching the saved failure")
+        detail = details.href(name, log, digest, test)
+        rerun = details.reruns.view(name, identifier, details.paths[name], record)
+        if not detail or not rerun or rerun.get("attempt") != expected:
+            raise ValueError("Verify the linked native attempt, saved source and original master before cutover")
+        if promotion:
+            # Validate compared bytes without creating a Git review, writing
+            # adoption state or granting this index access to site credentials.
+            promotion.candidate(name, identifier, details.paths[name], record, records)
+        for action in (("rerun", "remaster") if promotion else ("rerun",)):
+            route = action_link(detail, action, expected)
+            yield action, Path(log), route
+            yield action + "-file", action_file_key(info, digest), route
+
+
+def export(base, name, files, details, aliases=(), *, promote=False, git_enrollment=False, start=False):
     # Apply the summary producer's origin and schedule validation.
     producer_urls(base, name, "log", "check")
     base = base.rstrip("/")
@@ -42,7 +76,13 @@ def export(base, name, files, details, aliases=()):
 
     for section in ("results", "options"):
         add("registry", section, "/registries#" + section)
+    for role, path, route in action_links(name, files, details, promote):
+        add(role, path, route)
     identity = schedule["schedule"]
+    if git_enrollment:
+        add("enroll", "git", "/test-adoption")
+    if start:
+        add("start", identity, "/classic-start?" + urlencode({"start": name}))
     add("matrix", identity, "/classic-schedule?" + urlencode({"schedule": name}))
     for item in files.registered(name):
         if item.role in ("daily-cache", "known-cache"):
@@ -113,8 +153,16 @@ def export(base, name, files, details, aliases=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True, help="browser-visible native dashboard URL")
+    parser.add_argument("--git-enrollment", action="store_true", help="offer the configured Git Add tests form")
+    parser.add_argument("--start-tests", action="store_true", help="offer the registered schedule in Start tests")
     parser.add_argument("--cutover-state", type=Path,
                         help="opt into native reports, refresh and annotation writes for this fully migrated site")
+    parser.add_argument("--action-state", type=Path,
+                        help="dashboard state directory for verifying reruns, defaults to --cutover-state")
+    parser.add_argument("--classic-rerun", action="append", default=[], metavar="NAME=CASE_ID=ATTEMPT_ID",
+                        help="move one single-case summary's rerun form to its verified native binding")
+    parser.add_argument("--enable-classic-promotion", action="store_true",
+                        help="also move the selected summaries' remaster forms to Git promotion review")
     parser.add_argument("--classic-schedule", required=True, metavar="NAME=PATH")
     for option in ("classic-failures", "classic-details", "classic-file", "classic-artifact-root", "alias"):
         parser.add_argument("--" + option, action="append", default=[])
@@ -128,12 +176,21 @@ def main():
             raise ValueError("Use the same --classic-artifact-root settings as the dashboard")
         files = ClassicFiles(args.classic_artifact_root, schedules, failures, extra_files=args.classic_file)
         failures.files = files
+        if args.classic_rerun:
+            state = args.action_state or args.cutover_state
+            if not state or not (state / "head.json").is_file():
+                raise ValueError("Use --action-state with the dashboard's results store for action cutover")
+            details.reruns = ClassicReruns(args.classic_rerun, details.paths, Store(state.resolve(strict=True)))
+        elif args.enable_classic_promotion or args.action_state:
+            raise ValueError("Choose single-case summaries with --classic-rerun before moving actions")
         if args.cutover_state:
             state = args.cutover_state.resolve(strict=True)
             if not (state / "head.json").is_file() or not (state / "classic-annotations").is_dir():
                 raise ValueError("Start the dashboard with the same state directory and --enable-classic-annotations")
             ClassicRefresh(failures, [name], state)
-        print(json.dumps(export(args.base, name, files, details, args.alias), sort_keys=True, indent=2))
+        print(json.dumps(export(args.base, name, files, details, args.alias, promote=args.enable_classic_promotion,
+                                git_enrollment=args.git_enrollment, start=args.start_tests),
+                         sort_keys=True, indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

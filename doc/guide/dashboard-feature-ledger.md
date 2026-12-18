@@ -46,7 +46,7 @@ Function names and parameters below are locators in these files. Links intention
 | S08 | [rerun_test.cgi](../../www/cgi-bin/rerun_test.cgi) | Selected failures, `gen_opt_tmp`, original options, pool/view, preview, distinct rerun paths |
 | S09 | [remaster-test.cgi](../../www/cgi-bin/remaster-test.cgi), [remaster-test.pl](../../bin/www/remaster-test.pl), [addtest.cgi](../../www/cgi-bin/addtest.cgi), [addtest.pl](../../bin/www/addtest.pl) | Preview/apply, user/comment, source/master/config enrollment and legacy repository integration |
 | S10 | [dTMState.php](../../dtm/www/cgi-bin/dTMState.php), [dtmcmd.cgi](../../dtm/www/cgi-bin/dtmcmd.cgi), [dtm.pl](https://github.com/open64-compiler/opencti/blob/e514eb87547a94fba1627e947185285682fafef1/dtm/bin/dtm.pl) | Pool/user/performance tables, foreground/background views, host filters, enable/disable and cancellation |
-| S11 | [update_cache.cgi](../../www/cgi-bin/update_cache.cgi), [update_cache.py](../../bin/www/update_cache.py), [webserver_run.cgi](../../www/cgi-bin/webserver_run.cgi) | Cache refresh/forced old-log processing and generic command execution endpoint |
+| S11 | [update_cache.cgi](../../www/cgi-bin/update_cache.cgi), [update_cache.py](../../bin/www/update_cache.py), [retired webserver_run.cgi](https://github.com/open64-compiler/opencti/blob/fd2d9ccb10efcd4b47b6cca6f9aa0fc55c365386/www/cgi-bin/webserver_run.cgi) | Cache refresh/forced old-log processing and generic command execution endpoint |
 | S12 | [React reference](../../web/registries.tsx), [registry API](../../cti/registries.py), [option registry](../../conf/TestLevelCustomizableOptions.conf), [result registry](../../conf/TestResultTypes.conf) | Option/result catalogs; declared keys, labels, properties and descriptions |
 | S13 | [metaDriver.pm](../../Scripts/drivers/lib/metaDriver.pm), [recordTestResult.pm](../../Scripts/drivers/lib/recordTestResult.pm), [TM.pl](../../bin/TM.pl) | Scratch/copy-back, generated artifacts, enumerated missing results, summary/cleanup |
 
@@ -90,7 +90,7 @@ Feature IDs are stable review references. `DA` scenarios are defined below; `FT`
 | DF32 | Cancel selected unit/group or all a user's jobs; show operation response and updated queue | S10 | DA15, FT16 | Operations |
 | DF33 | Performance machine reservation state and queued performance tasks | S10 | DA14, FT14 | Operations |
 | DF34 | Preserve auxiliary operator actions such as reschedule/performance cancellation through the dTM CLI when the dashboard has no equivalent link | S10 | DA15 | Operations |
-| DF35 | Generic web command tool remains explicitly accounted for; replacement disposition requires a decision | S11 | DA16 | Operations |
+| DF35 | General web command gateway retired with its sole shipped client. Use registered actions | S11 | DA16 | Operations |
 | DF36 | Direct links and bookmarked context, including options/schedule identity and rerun discovery | S01, S02, S04 | DA03, DA11 | Dashboard |
 | DF37 | Faithful import of partial/unknown results and unavailable artifacts without inventing successful outcomes | S03, S13 | DA02, FT10, FT11 | Results |
 | DF38 | Dashboard access to preservation status, reconstructed workspace and remote GPU replay capabilities | S03, S13 plus new preservation requirement | FT04, FT10, FT14, FT18 | Harness |
@@ -192,7 +192,7 @@ Against the isolated FX06 service, enable/disable a host with person/reason, can
 
 ### DA16 Account for the generic command endpoint
 
-`webserver_run.cgi` executes a submitted command; it is not a result viewer. In FX05, characterize a harmless sandbox command and its output only. Record which peer workflows, if any, depend on it. Keep a controlled legacy route until a decision chooses equivalent named operations, restricted delegation or explicit retirement. Do not make unrestricted native shell execution an accidental parity obligation. Evidence: usage inventory, observed response and a reviewer-approved disposition before removing the legacy capability. Covers DF35.
+The [caller inventory](../audits/classic-web-cutover.md#retired-together) identified `bin/www/webserver_run.pl` as the sole shipped client for `webserver_run.cgi`. Both paths have retired. Verify that the installed dashboard rejects GET and POST to the old endpoint. Inventory external clients separately and qualify each required action with an explicit authorization and input policy. Covers DF35.
 
 ## Evidence record and outstanding work
 

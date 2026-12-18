@@ -142,7 +142,7 @@ def validate_option_roles(options, allowed):
             if item["value"] != {"CTI_HOME": CTI_HOME, "CTI_GROUPS": GROUPS}[key]:
                 fail("external_option_path", f"{key} at {item['origin']} must refer to the captured worker layout")
             continue
-        if key in allowed or key in GLOBAL or key.startswith(("Regression_", "Applications_", "ScriptSuites_")):
+        if key in allowed or key in GLOBAL or key.startswith(("Regression_", "Applications_", "Perf_", "ScriptSuites_")):
             continue
         fail("unsupported_option", f"{key} at {item['origin']} requires the legacy resolver")
 

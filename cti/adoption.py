@@ -25,7 +25,8 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 REV = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAX_FILE = 128 * 1024
 MAX_PLAN = 2 * 1024 * 1024
-FAMILY = {"regression": "Regression", "application": "Applications", "script": "ScriptSuites"}
+FAMILY = {"regression": "Regression", "application": "Applications", "script": "ScriptSuites",
+          "benchmark": "Perf", "dsl": "DSL"}
 ORDER = {"source": 0, "master": 1, "settings": 2, "parent_enrollment": 3}
 
 
@@ -41,7 +42,7 @@ def boundary(name):
     """Interruption point exercised by the adoption recovery check."""
 
 
-def git(root, *args, allow_missing=False):
+def git(root, *args, allow_missing=False, stdin=None):
     env = {key: val for key, val in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0",
                GIT_TERMINAL_PROMPT="0", LC_ALL="C")
@@ -49,7 +50,7 @@ def git(root, *args, allow_missing=False):
         result = subprocess.run(
             ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.autocrlf=false",
              "-c", "core.ignorecase=false", "-c", "core.fsmonitor=false", "-C", str(root), *args],
-            capture_output=True, timeout=45, check=False, env=env,
+            input=stdin, capture_output=True, timeout=45, check=False, env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise APIError(503, "git_unavailable", "Local Git is unavailable") from exc
@@ -65,15 +66,18 @@ def private_json(path, limit):
     return json.loads(read_regular(path, limit), object_pairs_hook=unique_keys)
 
 
-def load_config(path):
+def load_config(path, *, offline=False):
     try:
         values = private_json(path, 16 * 1024)
-        if set(values) != {"checkout", "state", "drafts", "client_token"} or not TOKEN.fullmatch(values["client_token"]):
+        if set(values) - {"repositories"} != {"checkout", "state", "drafts", "client_token"} or not TOKEN.fullmatch(values["client_token"]):
             raise ValueError
         checkout, state, drafts = (Path(values[name]) for name in ("checkout", "state", "drafts"))
         if any(not path.is_absolute() for path in (checkout, state, drafts)):
             raise ValueError
-        return Adoption(checkout, state, drafts), values["client_token"]
+        service = Adoption(checkout, state, drafts, offline=offline)
+        from .repositories import GitRepositories
+        service.repositories = GitRepositories(service, values.get("repositories", {}))
+        return service, values["client_token"]
     except (OSError, TypeError, ValueError) as exc:
         raise ValueError("Expected private adoption configuration with a Git checkout, external state and drafts, and a client token") from exc
 
@@ -234,13 +238,13 @@ def stored(path, expected=None):
 
 
 class Adoption:
-    def __init__(self, checkout, root, drafts):
-        self.checkout = checkout.resolve(strict=True)
+    def __init__(self, checkout, root, drafts, *, offline=False):
+        self.checkout = checkout.resolve(strict=not offline)
         self.root = root.resolve()
-        self.drafts = drafts.resolve(strict=True)
+        self.drafts = drafts.resolve(strict=not offline)
         if (self.root == self.checkout or self.checkout in self.root.parents or self.root in self.checkout.parents
                 or self.drafts == self.checkout or self.checkout in self.drafts.parents
-                or Path(git(self.checkout, "rev-parse", "--show-toplevel").decode().strip()) != self.checkout):
+                or (not offline and Path(git(self.checkout, "rev-parse", "--show-toplevel").decode().strip()) != self.checkout)):
             raise ValueError("Adoption requires a Git root, with state and drafts outside the checkout")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.root.stat().st_mode & 0o077:
@@ -259,6 +263,20 @@ class Adoption:
 
     def head(self):
         return git(self.checkout, "rev-parse", "HEAD").decode().strip()
+
+    def regression_units(self):
+        """Suggest tracked units from this checkout, preserving Git's case spelling."""
+        names = git(self.checkout, "ls-tree", "-d", "-r", "-z", "--name-only", self.head(),
+                    "--", "cti_groups/Regression")
+        units = set()
+        for path in names.decode(errors="replace").split("\0"):
+            if not path.endswith("/Src"):
+                continue
+            unit = path.removeprefix("cti_groups/").removesuffix("/Src")
+            if (unit.startswith("Regression/") and len(unit) <= 200 and
+                    all(NAME.fullmatch(part) and not part.startswith(".") for part in unit.split("/"))):
+                units.add(unit)
+        return sorted(units)
 
     def paths(self, plan_id):
         if not isinstance(plan_id, str) or not SHA256.fullmatch(plan_id):
@@ -305,7 +323,7 @@ class Adoption:
             raise APIError(400, "invalid_adoption", "The private draft is unavailable") from exc
         return self.prepare(draft)
 
-    def prepare(self, draft, *, promotion=None):
+    def prepare(self, draft, *, promotion=None, enrollment=None):
         """Persist the exact review from a private draft or server-derived promotion."""
         with self.locked():
             if not isinstance(draft, dict):
@@ -315,6 +333,8 @@ class Adoption:
             plan = {"schema": SCHEMA, "backend": "git", "family": draft.get("family"), "unit": draft.get("unit"),
                     "base_revision": draft["base_revision"],
                     "changes": reviewed_changes(self.checkout, draft, promotion=promotion)}
+            if enrollment is not None:
+                plan["enrollment"] = enrollment
             if promotion is not None:
                 if any(entry["before"] is None or entry["before"]["mode"] != entry["mode"]
                        for entry in plan["changes"]):
@@ -473,6 +493,14 @@ class Adoption:
     def check_promotion_comparisons(self, plan_id, tests):
         """Keep the reviewed comparison for affected tests selected in a new plan."""
         plan = stored(self.paths(plan_id)[0], plan_id)
+        enrollment = plan.get("enrollment", {})
+        if expected := enrollment.get("diagnostic"):
+            selected = next((row for row in tests if row["id"] == enrollment["test"]), None)
+            if selected:
+                diagnostic = selected.get("regression_extension", {}).get("diagnostic", {})
+                if (diagnostic.get("phase", "compile") != expected["phase"]
+                        or diagnostic.get("baseline") != expected["baseline"]):
+                    conflict("precondition_changed", "Register the reviewed compile diagnostic in regression-suite.json.")
         reviewed = {case["test"]: case for case in promotion_cases(plan)}
         for test in tests:
             name = test["id"]
@@ -490,6 +518,7 @@ class Adoption:
                         or [entry["path"] for entry in test["sources"]] != [source]
                         or test.get("auxiliary")):
                     conflict("precondition_changed", f"The qualified diagnostic comparison differs from the reviewed master for {name}")
+        return enrollment
 
     def rollback(self, plan_id):
         """Withdraw readiness and keep published generation bytes for existing readers."""

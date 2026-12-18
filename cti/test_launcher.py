@@ -25,7 +25,7 @@ from .launch_h20 import CAMPAIGN as H20_CAMPAIGN, H20Queue, POLL_SECONDS, QUEUE
 from .launch_options import DEFAULT_PRESET, LEVELS, check_flags, flags_from_text
 from .native_catalog import CAMPAIGN, NATIVE_OPTIONS, pin_plan, prepare, require_runnable, retained_plan
 from .native_harness import CANCEL_PREFIX as NATIVE_CANCEL, execute
-from .records import StoreError
+from .records import SHA256, StoreError
 from .snapshots import archive_entries, pack
 from .store import canonical, sha256
 from .test_inventory import TestInventory
@@ -45,6 +45,14 @@ def repository_tests(root):
     raw = subprocess.check_output([*command, "ls-tree", "-r", "-z", "--name-only", "HEAD", "cti_groups"], timeout=10)
     files = {item.decode(errors="surrogateescape").removeprefix("cti_groups/")
              for item in raw.split(b"\0") if item}
+    def content(path):
+        return subprocess.check_output([*command, "show", f"HEAD:cti_groups/{path}"], timeout=5)
+
+    return tracked_tests(files, content)
+
+
+def tracked_tests(files, read):
+    """Use the same case and source-list rules for a checkout or a Git snapshot."""
     rows = {}
     units = defaultdict(list)
     for name in files:
@@ -58,7 +66,7 @@ def repository_tests(root):
             if f"{unit}/tmconfig.list" in files:
                 lists.add(f"{unit}/tmconfig.list")
             for path in sorted(lists):
-                content = subprocess.check_output([*command, "show", f"HEAD:cti_groups/{path}"], timeout=5)
+                content = read(path)
                 for line in content.decode(errors="replace").splitlines():
                     if not line.strip() or line.lstrip().startswith("#"):
                         continue
@@ -90,6 +98,11 @@ def can_override(test):
             and test.get("driver", "regression") in {"regression", "application"})
 
 
+def enrollment_binding(test, machine, compiler, preset, plan):
+    # The content-addressed plan includes its exact Git review or generation.
+    return sha256(canonical([test, machine, compiler, preset, plan["id"]]))
+
+
 def selected_native_plan(store, original, selected, compiler, preset, optimization, flags):
     plan = {key: value for key, value in original.items() if key != "id"}
     packet = store.read_object(plan["inputs_sha256"], max_bytes=BINARY_LIMIT)
@@ -110,6 +123,9 @@ def selected_native_plan(store, original, selected, compiler, preset, optimizati
             scope_inputs.append(plan["compile_profile"])
         scope = sha256(canonical(scope_inputs))
         tests.append({**test, "options": options, "launch_flags": flags, "launch_comparison": scope})
+        if "enrollment_contract" in test:
+            # Recheck after overrides before publishing a ticket or a derived plan.
+            build_recipe(tests[-1], files, native_only=True)
     plan.update(tests=tests, units=sorted({test["unit"] for test in tests}), launch_parent_plan=original["id"],
                 baseline_root=original.get("baseline_root", original["id"]),
                 baseline_generation=original.get("baseline_generation", original["id"]),
@@ -139,6 +155,7 @@ class TestLauncher:
         self.catalog_only = catalog_only
         self.result_prefix = result_prefix
         self.queued_providers = {} if demo else {QUEUE: H20Queue(store, remote)}
+        self.git_sources = None
         self.repository = {} if demo else repository_tests(root)
         kinds = () if catalog_only else ("demo",) if demo else (
             LOCAL, *self.queued_providers, *((dtm_provider.TARGET,) if dtm else ()))
@@ -165,7 +182,11 @@ class TestLauncher:
             choices = {(test, machine, compiler, DEFAULT_PRESET): ("demo", None, None, False)
                        for test in demo_launch.TESTS for compiler in demo_launch.COMPILERS}
             return compilers, demo_launch.TESTS, choices
-        compilers, tests, bindings = {}, {}, {}
+        sources = self.git_sources.active() if self.git_sources else {}
+        compilers, tests, bindings = {}, {key: row["unit"] for key, row in sources.items()}, {}
+        if inventory is not None:
+            for test, source in sources.items():
+                inventory.add(test)["git_source"] = source
         seen = set()
         registered = {}
         for store, records in self.plan_sources(inventory):
@@ -202,6 +223,9 @@ class TestLauncher:
                     compilers[dtm_provider.TARGET, image] = compilers[LOCAL, image]
                 for test in plan["tests"]:
                     test_id = test["id"]
+                    source = sources.get(test_id) or sources.get(test["unit"])
+                    if source and plan.get("git_source", {}).get("review") != source["review"]:
+                        continue
                     profile = plan.get("compile_profile")
                     options = (f"Compile only · {profile['name']}",) if profile else (
                         DEFAULT_PRESET, *sorted(self.presets.get(plan_id, ())))
@@ -215,6 +239,8 @@ class TestLauncher:
             compilers.update({(entry["machine"], entry["id"]): entry["label"]
                               for entry in queued_catalog["compilers"]})
             for test, offered in queued_catalog["choices"].items():
+                if test in sources:
+                    continue
                 for choice in offered:
                     key = (test, choice["machine"], choice["compiler"], choice["preset"])
                     bindings[key] = (QUEUE, None, None, choice["editable"])
@@ -235,9 +261,34 @@ class TestLauncher:
     def catalog(self):
         return self.browse()[0]
 
+    def inventory(self):
+        return (TestInventory(self.inventory_sources) if self.inventory_sources is not None
+                else TestInventory.for_stores(self.sources))
+
+    def enrollment(self, review):
+        """Look up selected bindings, excluding unrelated plans with the same test names."""
+        if review["state"] != "ready" or review.get("promotion"):
+            raise APIError(409, "generation_unavailable", "Stage the reviewed enrollment before checking the catalog.")
+        inventory = self.inventory()
+        try:
+            _, _, bindings = self.available(inventory=inventory)
+        except (OSError, StoreError) as error:
+            raise APIError(503, "catalog_unavailable", "Could not verify the native plan catalog.") from error
+        unit = review["unit"]
+        enrolled = review.get("enrollment", {}).get("test")
+        tests, links = set(), {}
+        for (test, machine, compiler, preset), (target, _, plan, _) in bindings.items():
+            if (plan and plan.get("adoption_generation") == review["id"]
+                    and (not enrolled or test == enrolled)
+                    and (test == unit or test.startswith(unit + "/"))):
+                tests.add(test)
+                if not self.catalog_only and self.binding_status(target, compiler)["state"] == "eligible":
+                    links.setdefault(test, enrollment_binding(test, machine, compiler, preset, plan))
+        return {"tests": sorted(tests), "bindings": links,
+                "catalog_only": self.catalog_only, "partial": bool(inventory.unavailable)}
+
     def browse(self):
-        inventory = (TestInventory(self.inventory_sources) if self.inventory_sources is not None
-                     else TestInventory.for_stores(self.sources))
+        inventory = self.inventory()
         queued_catalog = self.h20.catalog() if self.h20 is not None else None
         compilers, tests, bindings = self.available(queued_catalog, inventory)
         inventory.register(tests)
@@ -247,7 +298,11 @@ class TestLauncher:
             inventory.checks.setdefault(test, []).append(
                 {"machine": machine, "compiler": compiler, "preset": preset, **status})
             if status["state"] == "eligible":
+                source = plan and plan.get("git_source", {}).get("review")
                 choices[test].append({"machine": machine, "compiler": compiler, "preset": preset, "editable": editable,
+                                      **({"binding": enrollment_binding(test, machine, compiler, preset, plan)}
+                                         if plan and (plan.get("adoption_generation") or source) else {}),
+                                      **({"source_review": source} if source else {}),
                                       **({"scope": "compile-only"} if plan and plan.get("compile_profile") else {})})
         default_machine = LOCAL
         if self.demo:
@@ -284,7 +339,8 @@ class TestLauncher:
                 inventory.checks.setdefault(test, []).extend(checks)
             for test, options in offered["choices"].items():
                 inventory.add(test)
-                choices[test].extend(options)
+                if not inventory.tests[test].get("git_source"):
+                    choices[test].extend(options)
         if self.catalog_only:
             choices.clear()
 
@@ -292,6 +348,9 @@ class TestLauncher:
         for entry in inventory.ordered():
             test = entry["id"]
             options = choices[test]
+            if entry.get("git_source") and not options:
+                availability[test] = ("No qualified plan for enrolled Git revision "
+                                      + entry["git_source"]["revision"][:12] + ". Resolve this source review first.")
             if self.catalog_only:
                 reason = "Submission disabled for this results-only service."
                 checks = []
@@ -372,7 +431,9 @@ class TestLauncher:
         machine = body.get("machine", LOCAL)
         preset = body.get("preset", DEFAULT_PRESET)
         optimization = body.get("optimization", "")
-        if (set(body) - {"machine", "compiler", "tests", "preset", "optimization", "flags", "comparison_baselines"}
+        digests = {"binding", "git_bindings"} & body.keys()
+        if (set(body) - digests - {"machine", "compiler", "tests", "preset", "optimization", "flags", "comparison_baselines"}
+                or any(self.demo or not isinstance(body[key], str) or not SHA256.fullmatch(body[key]) for key in digests)
                 or not isinstance(machine, str) or not isinstance(compiler, str) or not isinstance(preset, str)
                 or optimization not in LEVELS
                 or not isinstance(tests, list) or not 1 <= len(tests) <= 40
@@ -384,6 +445,7 @@ class TestLauncher:
         flags = flags_from_text(body.get("flags", ""))
         return {"machine": machine, "compiler": compiler, "tests": sorted(tests), "preset": preset,
                 "optimization": optimization, "flags": flags,
+                **{key: body[key] for key in digests},
                 **({"comparison_baselines": chosen} if chosen else {})}
 
     def submit(self, body):
@@ -461,11 +523,18 @@ class TestLauncher:
             selection[key] for key in ("machine", "compiler", "preset", "optimization", "flags"))
         native = defaultdict(set)
         plans, remote = {}, []
+        pending = selection.get("binding")
+        git_bindings = []
         for test in selection["tests"]:
             binding = bindings.get((test, machine, compiler, preset))
             if binding is None:
                 raise APIError(409, "test_unavailable", f"{test} has no plan for this machine, compiler and options preset.")
             target, source, plan, editable = binding
+            if plan and plan.get("git_source", {}).get("review"):
+                git_bindings.append(enrollment_binding(test, machine, compiler, preset, plan))
+            if (pending and plan and plan.get("adoption_generation")
+                    and enrollment_binding(test, machine, compiler, preset, plan) == pending):
+                pending = None
             status = self.binding_status(target, compiler)
             if status["state"] != "eligible":
                 raise APIError(409, status["code"], status["message"])
@@ -477,6 +546,11 @@ class TestLauncher:
                 check_flags(flags)
                 native[plan["id"]].add(test)
                 plans[plan["id"]] = source, plan
+        # One fixed-size digest covers every selected Git case even in a
+        # mixed 40-case submission. Recheck before publishing any derived plan.
+        digest = sha256("".join(sorted(git_bindings)).encode()) if git_bindings else None
+        if pending or selection.get("git_bindings") != digest:
+            raise APIError(409, "enrollment_changed", "The reviewed launch plan changed. Recheck the Add tests catalog.")
         return native, plans, remote
 
     def prepare_native_plans(self, selection, native, plans, compiler_label):

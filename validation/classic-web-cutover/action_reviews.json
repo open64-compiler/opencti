@@ -1,0 +1,12 @@
+{
+  "platform": "linux/arm64",
+  "single_case_review": [
+    "rerun",
+    "remaster"
+  ],
+  "rerun_preview_verified_master": true,
+  "git_promotion_preview_only": true,
+  "index_rejected_mismatched_master_and_actual": true,
+  "changed_attempt_and_reused_log_blocked": true,
+  "archive_store_and_git_master_unchanged": true
+}

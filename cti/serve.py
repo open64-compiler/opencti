@@ -1,6 +1,7 @@
 """Start the local OpenCTI service."""
 
 import argparse
+from dataclasses import replace
 from html import escape
 from http import HTTPStatus
 import json
@@ -9,9 +10,9 @@ import re
 import signal
 from secrets import token_urlsafe
 from threading import Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .adoption import load_config as load_adoption_config
+from .adoption import MAX_PLAN, load_config as load_adoption_config
 from .api import API_VERSION, APIError, IntentPolicy, LocalServer, Payload, Route
 from .catalog import Catalog
 from .classic_annotations import ClassicAnnotations
@@ -19,6 +20,7 @@ from .classic_details import ClassicDetails, ClassicReruns
 from .classic_failures import ClassicFailures
 from .classic_files import ClassicFiles
 from .classic_launch import ClassicLaunch, PREFIX as CLASSIC_PRESET_PREFIX
+from .classic_start import ClassicStart
 from .classic_promotion import ClassicPromotion
 from .classic_refresh import ClassicRefresh
 from .classic_schedules import ClassicSchedules
@@ -41,6 +43,7 @@ from .test_launcher import DEFAULT_PRESET, TestLauncher
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCH_LINK = '<a class="nav-link" href="/launch">Submit tests</a>'
+START_LINK = '<a class="nav-link" href="/classic-start">Start tests</a>'
 CLASSIC_SCHEDULE_LINK = '<a class="nav-link" href="/classic-schedule">Classic schedules</a>'
 
 
@@ -75,7 +78,8 @@ def legacy_dashboard_url(value):
     return value
 
 
-def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None, classic_schedules=False):
+def dashboard_page(policy, enable_annotations=False, enable_launcher=False, legacy_url=None, classic_schedules=False,
+                   add_tests=""):
     content = (ROOT / "web/dashboard.html").read_text(encoding="utf-8")
     if policy:
         meta = (f'<meta name="cti-browser-token" content="{policy.browser_token}">'
@@ -84,7 +88,7 @@ def dashboard_page(policy, enable_annotations=False, enable_launcher=False, lega
     if enable_annotations:
         content = content.replace("<!-- features -->", '<meta name="cti-failure-annotations" content="enabled">')
     if enable_launcher:
-        content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+        content = content.replace("<!-- launcher -->", LAUNCH_LINK + START_LINK + add_tests)
     if classic_schedules:
         content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
     if legacy_url:
@@ -158,7 +162,7 @@ def protect_write(route, store):
                            "Restore the unavailable evidence before modifying this results store.") from exc
         return route.write(*args)
 
-    return Route(read=route.read, write=write, json_body=route.json_body, authorize=route.authorize)
+    return replace(route, write=write)
 
 
 def make_server(port, state_dir=None, session_config=None, docker_config=None, adoption_config=None,
@@ -170,7 +174,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 dtm_pilot_spool=None, dtm_pilot_port=None, classic_rerun=(), enable_classic_promotion=False,
                 dtm_provider_root=None, baseline_maintainer_credentials=None, baseline_admin_credentials=None,
                 classic_triage_logs=(), classic_builds=(), classic_option_vars=(), classic_link_origin=None,
-                classic_registry_dir=None, classic_files=(), classic_refresh=(), dtm_pool_root=None):
+                classic_registry_dir=None, classic_files=(), classic_refresh=(), classic_start_config=None, dtm_pool_root=None):
     managed = None
     if dtm_pool_root is not None and state_dir is None:
         raise ValueError("Managed dTM requires --state-dir")
@@ -203,7 +207,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         raise ValueError("Choose live submission or demo submission for this dashboard.")
     if open_replay_in_terminal and not enable_replay:
         raise ValueError("Opening replay in Terminal requires --enable-replay")
-    if (launch_presets or h20_launch_config or classic_launch) and not enable_launcher:
+    if (launch_presets or h20_launch_config or classic_launch or classic_start_config) and not enable_launcher:
         raise ValueError("Launch configuration requires --enable-launcher")
     if classic_rerun and (details is None or not enable_launcher):
         raise ValueError("Classic rerun bindings require --classic-details and --enable-launcher")
@@ -323,12 +327,57 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         return safe_action(lambda: render_report(report(store.records(), run), prefix))
 
     classic_dispatch = ClassicLaunch(classic_launch, schedules.schedules, Store(root))
+    if classic_start_config is not None and ROOT in classic_start_config.resolve().parents:
+        raise ValueError("Keep the private Classic start configuration outside the checkout.")
+    starts = ClassicStart(classic_start_config, schedules.schedules, root)
+    site = legacy_url.rstrip("/") + "/" if legacy_url else None
+    enrollment_href = "/test-adoption" if adoption else (site + "cgi-bin/addtest.cgi" if site else "/add-tests")
+    if not adoption and not site:
+        static["/add-tests"] = Route(read=lambda: html_page(
+            '<!doctype html><title>Add tests</title><link rel="stylesheet" href="/dashboard.css">'
+            '<main class="shell"><a href="/">OpenCTI</a><h1>Add tests</h1>'
+            '<p>Ask the administrator to register the test repository and start the dashboard with '
+            '<code>--adoption-config</code>. See “Adding regression and application tests” in the user guide.</p>'
+            '<a href="/all-tests">All tests</a></main>'))
+    add_tests = (f'<a class="nav-link" href="{escape(enrollment_href, quote=True)}">Add tests</a>'
+                 if enrollment_href else "")
+
+    def start_catalog():
+        data = starts.catalog()
+        for item in data["schedules"]:
+            name = item["name"]
+            schedule = schedules.schedules[name]
+            item["native_url"] = classic_dispatch.href(name)
+            if site and schedule["schema"] == "opencti.classic-schedule/v1":
+                item["dtm_url"] = site + "dtm/www/cgi-bin/dTMState.php"
+                item["legacy_url"] = site + "cgi-bin/start_tests.cgi?" + urlencode({"sched": schedule["schedule"]})
+        return data
+
+    def start_href(name):
+        if name in configured_starts:
+            return "/classic-start?" + urlencode({"start": name})
+        return classic_dispatch.href(name)
+
+    configured_starts = starts.sites
     classic_editor = ClassicAnnotations(failures, root) if enable_classic_annotations else None
     refresher = ClassicRefresh(failures, classic_refresh, root) if classic_refresh else None
 
     def resolve(path, query, headers):
         if managed and path.startswith("/v1/dtm/"):
             return managed.resolve(path, headers, server.intent_policy)
+        if path.startswith("/v1/classic-start/") and classic_start_config is not None:
+            match = re.fullmatch(r"/v1/classic-start/([A-Za-z0-9_-]{1,64})/(preview|[a-f0-9]{64})(/confirm)?", path)
+            if query or not match or match[1] not in configured_starts:
+                return None
+            name, identifier, confirm = match.groups()
+            if identifier == "preview":
+                if confirm:
+                    return None
+                return protect_write(Route(write=lambda body: starts.preview(name, body), json_body=True,
+                                           json_limit=2 * 1024 * 1024), primary.store)
+            if confirm:
+                return protect_write(Route(write=lambda: starts.confirm(name, identifier)), primary.store)
+            return Route(write=lambda: starts.status(name, identifier))
         if dtm:
             route = dtm.resolve(path, query)
             if route:
@@ -358,13 +407,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             if route:
                 return route
         if schedules.schedules:
-            route = schedules.resolve(path, query, failures.paths, files,
-                                      classic_dispatch.href if classic_launch else None)
+            route = schedules.resolve(path, query, failures.paths, files, start_href)
             if route:
                 return route
         if path == "/all-tests":
             options = query_options(query, len(sources))
             template = (ROOT / "web/all-tests.html").read_text(encoding="utf-8")
+            template = template.replace("<!-- test-adoption -->", add_tests)
+
             def all_tests():
                 listing, inventory = launcher.browse()
                 return html_page(render_overview(template, sources, options, inventory, listing["tests"]))
@@ -377,8 +427,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             def matrix_page():
                 content = template.replace("<!-- retention -->",
                                            '<a class="nav-link" href="/admin/retention">Results retention</a>')
-                if adoption:
-                    content = content.replace("<!-- test-adoption -->", '<a class="nav-link" href="/test-adoption">Add tests</a>')
+                content = content.replace("<!-- test-adoption -->", add_tests)
                 if schedules.schedules:
                     content = content.replace("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK)
                 if managed:
@@ -386,7 +435,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                 if dtm:
                     content = content.replace("<!-- dtm-pilot -->", '<a class="nav-link" href="/dtm-pilot">dTM pilot</a>')
                 if launcher is not None:
-                    content = content.replace("<!-- launcher -->", LAUNCH_LINK)
+                    content = content.replace("<!-- launcher -->", LAUNCH_LINK + START_LINK)
                     try:
                         recent = launcher.recent()
                         for provider in providers:
@@ -432,6 +481,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", path)
             if replay:
                 return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(Store(root))))
+        enrollment = re.fullmatch(r"/v1/adoption-plans/([0-9a-f]{64})/catalog", path)
+        if adoption and enrollment:
+            # Use the same private, intent-checked POST as the review itself.
+            return protect_write(Route(write=lambda: launcher.enrollment(adoption.review(enrollment[1]))),
+                                 primary.store)
+        if adoption and path.startswith("/v1/repositories/") and not query:
+            route = adoption.repositories.resolve(path)
+            return protect_write(route, primary.store) if route else None
         for service in (jobs, adoption, *providers, launcher, execution, retention):
             route = service.resolve(path) if service is not None else None
             if route is not None:
@@ -458,8 +515,18 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         "/v1/registries/results": Route(read=lambda: registries["results"]),
     })
     if adoption:
+        from .enrollment import allowed_options, preview
+        options = registries["options"]
+        classic_add = (f'<a href="{escape(legacy_url.rstrip("/") + "/cgi-bin/addtest.cgi", quote=True)}" '
+                       'target="_blank" rel="noopener">Classic Add tests for site repositories</a>') if legacy_url else ""
         static.update({
-            "/test-adoption": Route(read=lambda: browser_page("test-adoption.html", server.intent_policy)),
+            "/test-adoption": Route(read=lambda: browser_page("test-adoption.html", server.intent_policy,
+                                                               [("<!-- classic-add -->", classic_add)])),
+            "/v1/adoption-plans/units": Route(write=lambda: {"units": adoption.regression_units(),
+                                                             "options": allowed_options(options)}),
+            "/v1/adoption-plans/regression": protect_write(
+                Route(write=lambda body: preview(adoption, body, options), json_body=True, json_limit=MAX_PLAN),
+                primary.store),
             "/test-adoption.js": Route(read=lambda: Payload((ROOT / "web/test-adoption.js").read_bytes(), "text/javascript")),
             "/test-adoption.css": Route(read=lambda: Payload((ROOT / "web/test-adoption.css").read_bytes(), "text/css")),
         })
@@ -541,6 +608,8 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
             else:
                 launcher = TestLauncher(ROOT, Store(root), stores, labels, presets, h20, providers=providers,
                                         catalog_only=catalog_only, inventory_sources=sources, dtm=dtm_queue)
+            if adoption and not launcher.demo:
+                launcher.git_sources = adoption.repositories
             execution = ProviderRoutes([
                 WebQueueProvider("local-docker", "local", launcher),
                 SshProvider(providers[0], catalog_only),
@@ -558,7 +627,15 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
 
             server.on_close = close
             server.routes.update({
-                "/launch": Route(read=lambda: browser_page("launch.html", server.intent_policy)),
+                "/launch": Route(read=lambda: browser_page("launch.html", server.intent_policy,
+                                                            [("<!-- test-adoption -->", add_tests),
+                                                             ("<!-- classic-start -->", START_LINK)])),
+                "/classic-start": Route(read=lambda: browser_page("classic-start.html", server.intent_policy,
+                    [("<!-- test-adoption -->", add_tests),
+                     ("<!-- classic-schedules -->", CLASSIC_SCHEDULE_LINK if schedules.schedules else "")])),
+                "/v1/classic-start": Route(write=start_catalog),
+                "/classic-start.js": Route(read=lambda: Payload((ROOT / "web/classic-start.js").read_bytes(), "text/javascript")),
+                "/classic-start.css": Route(read=lambda: Payload((ROOT / "web/classic-start.css").read_bytes(), "text/css")),
                 "/launch.css": Route(read=lambda: Payload((ROOT / "web/launch.css").read_bytes(), "text/css")),
                 "/launch.js": Route(read=lambda: Payload((ROOT / "web/launch.js").read_bytes(), "text/javascript")),
                 "/matrix-refresh.js": Route(read=lambda: Payload((ROOT / "web/matrix-refresh.js").read_bytes(), "text/javascript")),
@@ -588,7 +665,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         server.server_close()
         raise
     server.routes["/"] = Route(read=lambda: dashboard_page(server.intent_policy, enable_annotations, launch_enabled,
-                                                           legacy_url, bool(schedules.schedules)))
+                                                           legacy_url, bool(schedules.schedules), add_tests))
     return server
 
 
@@ -623,6 +700,8 @@ def main():
     parser.add_argument("--classic-registry-dir", type=Path, help="read the four site reference files at startup")
     parser.add_argument("--classic-launch", action="append", default=[], metavar="NAME=PLAN_ID",
                         help="bind a registered Classic schedule to a local native plan, repeatable")
+    parser.add_argument("--classic-start-config", type=Path,
+                        help="private configuration of approved site schedules, machines, users and recipients")
     parser.add_argument("--dtm-pilot-spool", type=Path, help="private spool for an isolated Linux dTM pilot")
     parser.add_argument("--dtm-pilot-port", type=int, help="loopback port of that Java scheduler")
     parser.add_argument("--dtm-pool-root", type=Path, help="private managed Java dTM inventory and spool")
@@ -666,7 +745,7 @@ def main():
                              classic_schedules=args.classic_schedule, classic_failures=args.classic_failures,
                              classic_failure_links=args.classic_failure_links,
                              enable_classic_annotations=args.enable_classic_annotations, classic_details=args.classic_details,
-                             classic_refresh=args.classic_refresh,
+                             classic_refresh=args.classic_refresh, classic_start_config=args.classic_start_config,
                              classic_artifact_roots=args.classic_artifact_root, classic_launch=args.classic_launch,
                              classic_triage_logs=args.classic_triage_log, classic_builds=args.classic_build,
                              classic_option_vars=args.classic_option_var, classic_link_origin=args.classic_link_origin,

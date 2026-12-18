@@ -12,6 +12,8 @@ type Preview = {binary: boolean; truncated: boolean; head: string; tail: string}
 const query = new URLSearchParams(location.search);
 const schedule = query.get("schedule") ?? "";
 const identifier = query.get("case") ?? "";
+const review = query.get("review");
+const attempt = query.get("attempt");
 const valid = /^[a-zA-Z0-9_-]{1,64}$/.test(schedule) && /^[0-9a-f]{64}$/.test(identifier);
 const groups = [
     ["Run records", ["summary", "options"]],
@@ -79,7 +81,7 @@ function ArtifactPanel({item, id, open, toggle}: {item: Artifact; id: string; op
 }
 
 function BaselinePromotion() {
-    const [opened, setOpened] = useState(false);
+    const [opened, setOpened] = useState(review === "remaster");
     const endpoint = `/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}/baseline-promotion`;
     return <section className="panel classic-file classic-promotion" aria-label="Baseline promotion">
         <div className="panel-head">
@@ -147,6 +149,12 @@ function Details({data}: {data: CaseDetails}) {
                     : data.classic_log && <a href={data.classic_log}>Open Classic run log</a>}
             </nav>
             {!data.current_log && <p className="notice">The original log slot has changed or is unavailable. This page shows the saved copy.</p>}
+            {review === "rerun" && <p className="notice">
+                Choose <strong>Review linked native rerun</strong> to preview the saved commands and baseline before queuing a new attempt.
+            </p>}
+            {review === "remaster" && <p className="notice">
+                Review the proposed Git baseline below. Staging a generation preserves the saved failure and its original master.
+            </p>}
             {data.rerun?.error && <p className="notice">Rerun unavailable. {data.rerun.error}</p>}
             {data.notice && <p className="notice">{data.notice}</p>}
             <dl className="classic-metadata">
@@ -187,7 +195,14 @@ function App() {
     useEffect(() => {
         if (!valid) return;
         const controller = new AbortController();
-        const guard = query.get("live") === "1" ? "?live=1" : "";
+        let guard = query.get("live") === "1" ? "?live=1" : "";
+        if (review !== null || attempt !== null) {
+            if (!guard || (review !== "rerun" && review !== "remaster") || !attempt || !/^[0-9a-f]{64}$/.test(attempt)) {
+                setError("Open the review from the current summary log.");
+                return;
+            }
+            guard += "&" + new URLSearchParams({review, attempt});
+        }
         request<CaseDetails>(`/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}${guard}`, controller.signal)
             .then(value => {if (!controller.signal.aborted) setData(value);})
             .catch(err => {if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load the saved failure.");});

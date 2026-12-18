@@ -1,6 +1,6 @@
 # Classic web cutover
 
-The [PR #109 merge](https://github.com/open64-compiler/opencti/tree/b97e255c5dc6db646eadbf06b37ecb17e2ff37d1) had 21 deployed CGI endpoints, 14 Python and seven Perl. Six have retired along with the two grouped-report shell helpers and the public session adapter. **15 endpoints remain in the source checkout**, nine Python and six Perl. The native package uses React views and Python APIs and ships zero CGI endpoints. The release builder also excludes the Python CGI adapter formerly packaged with the file reader.
+The [PR #109 merge](https://github.com/open64-compiler/opencti/tree/b97e255c5dc6db646eadbf06b37ecb17e2ff37d1) had 21 deployed CGI endpoints, 14 Python and seven Perl. Seven have retired along with the two grouped-report shell helpers, the public session adapter and the general web command client. **14 endpoints remain in the source checkout**, nine Python and five Perl. The native package uses React views and Python APIs and ships zero CGI endpoints. The release builder also excludes the Python CGI adapter formerly packaged with the file reader.
 
 The [caller inventory](classic-web-inventory.tsv) compares both trees. It counts web handlers under the main and dTM deployments. It excludes historical captures and tests. A source reference can be a link, configuration entry or browser adapter. It cannot establish whether a site uses a bookmark, a custom menu or an external script. [Reproduce the scan and checks](../../validation/classic-web-cutover/README.md)
 
@@ -16,6 +16,7 @@ New dashboard work belongs in React and the Python API. Make a CGI exception onl
 | `cti-session-identity.cgi` | [Private Terminal bindings](../guide/debugging-sessions.md#enable-the-existing-cti-dashboard) | React and the remaining Classic forms use a private catalog. The browser receives a verified registration URL. The public JavaScript adapter and identity endpoint are gone. |
 | `describe-test-results.cgi` | `/registries#results` and `GET /v1/registries/results` | Both failure views use the native definitions. Historical labels and properties match the [registry comparison](../../validation/registry-cgi/result.json). |
 | `describe-cti-options.cgi` | `/registries#options` and `GET /v1/registries/options` | Both Classic Add tests help links now use the searchable site registry, including saved and unsaved groups. |
+| `webserver_run.cgi` | Approved, named actions only | The sole shipped client was `bin/www/webserver_run.pl`. Neither had another shipped caller. Both are retired. The [installed package check](../../validation/classic-web-cutover/result.json) rejects GET and POST. There is no general dashboard command executor. |
 
 ## P1 coverage and retained consumers
 
@@ -46,20 +47,21 @@ The repository retains each handler for the fallback consumers below. A private 
 
 The [annotation comparison](../../validation/classic-annotations/result.json) checks ten write operations against Classic. The [browser check](../../validation/classic-web-cutover/workflows.json) also verifies filter and Terminal identity, weekday scope, normal and forced dates, stale requests, restart and recovery after failed publication. Retire the five files together from a site once its old callers are gone. Keep its cache backup and private state separate for rollback.
 
-## Remaining P3 workflows
+## P3 actions and retained consumers
 
-| Priority and endpoint | Existing native route | Remaining dependency and acceptance check |
+The dashboard now offers five workflows with different site prerequisites. [Reproduce the action checks](../../validation/classic-web-cutover/README.md#site-actions-and-registration). The unregistered site actions still need a Classic deployment.
+
+| Endpoint | Confirmed caller and dashboard destination | What a site must check before removal |
 | --- | --- | --- |
-| P3 `start_tests.cgi` | Registered plan review through `/v1/classic-launch` and Submit tests | Replace the schedule link and configurator reference. Verify site roles, launch identity, notifications, submission, cancellation and collection. |
-| P3 `rerun_test.cgi` | [Linked native rerun](../guide/scheduling.md#review-a-linked-native-rerun-from-a-saved-classic-failure) | Register eligible plans for Classic options, including compile-only. Compare selection and flags, preserve prior attempts, and replace the Classic TM and pool handoff. |
-| P3 `remaster-test.cgi` | [Git baseline promotion](../guide/scheduling.md#promote-a-saved-output-baseline-in-react) | Move site-owned masters with approval. Verify output and diagnostic suffixes, alternate paths, multi-case review, history and rollback. Keep captured baselines immutable. |
-| P3 `addtest.cgi` | [Git enrollment](../guide/adding-tests.md#review-git-enrollment-in-the-dashboard) | No direct shipped link was found. The form still supports non-Git site check-in. Confirm repository ownership and qualify source, master, configuration and discovery in both test lists. |
-| P3 `dtmcmd.cgi` | Python dTM provider and `/v1/dtm-pilot/jobs` | `dtm/www/cgi-bin/dTMState.php` controls Classic jobs and pools. Verify scoped operator permissions, locks, machine state and cancellation. Retire the PHP page and commands together. |
-| P3 `webserver_run.cgi` | Named, registered provider operations only | Inventory the operations used by `bin/www/webserver_run.pl`. Migrate approved operations individually, reject arbitrary commands and retire both ends of the gateway. |
+| `start_tests.cgi` | The schedule link can open [Start tests](../guide/scheduling.md#start-tests-from-a-schedule). A registered native campaign can also open Submit tests. | Qualify site SSH accounts, trusted schedule revisions, expanded TM commands, notifications and live status. Compare the standalone form with Submit tests before retiring the Classic choice. |
+| `rerun_test.cgi` | Eligible single-case summary links open [native rerun review](../guide/scheduling.md#review-a-linked-native-rerun-from-a-saved-classic-failure) with the exact captured attempt. | Compare settings, flags, pool selection, multi-case submissions and collection for site TM reruns. An unbound case still needs the site form. |
+| `remaster-test.cgi` | Approved summary links offer [Git baseline review](../guide/scheduling.md#promote-a-saved-output-baseline-in-react). The source attempt stays unchanged. | Check site-owned master locations, suffixes, bulk forms, publication rights and rollback. |
+| `addtest.cgi` | The Classic form can link to [React Add tests](../guide/adding-tests.md#classic-and-react-add-tests). On a dashboard configured only with a Classic URL the site form remains reachable. | Check non-Git check-in, inherited environment display, site options, author notifications and shared catalog registration. |
+| `dtmcmd.cgi` | A dedicated pilot deployment can route `dTMState.php` bookmarks to [registered pilot jobs](../guide/distributed.md#open-a-classic-dtm-bookmark-in-the-pilot-dashboard). | Retain Classic machine and pool administration, locks, global queue actions and permissions. This pilot covers only registered tickets. |
 
 ## Deployment and rollback
 
-1. The dashboard owner should check server access logs, bookmarks, custom schedule menus, published reports and site launchers against the inventory. Old links to the six retired pages do not redirect. Deploy a clean tree so overwritten directories cannot leave handlers installed.
+1. The dashboard owner should check server access logs, bookmarks, custom schedule menus, published reports and site launchers against the inventory. Old links to the seven retired pages do not redirect. Deploy a clean tree so overwritten directories cannot leave handlers installed.
 2. Register the corresponding exports, build pairs, site files and triage logs. Compare the selected groups and log bytes. For changes to execution, also compare commands, verdicts and baseline digests, and reopen a failure in an independent workspace. Assign campaign and repository owners before switching writers.
-3. If a site still needs an old URL, keep its access-controlled deployment at the last version serving that URL while updating links. Use the PR #110 merge for the most recent three retirements and PR #109 for the previous three. For rollback, switch the web root back to that version with its matching configuration. Leave captures, result stores, masters and private sessions in place.
+3. If a site still needs an old URL, keep its access-controlled deployment at the last version serving that URL while updating links. PR #112 is the last tree containing the web command gateway. Check site scripts and replace any remaining gateway use with named operations before upgrading. Avoid restoring general command access. PR #110 contains the last three P1 retirements' original files and PR #109 contains the first three. For rollback, switch the web root back to that version with its matching configuration. Leave captures, result stores, masters and private sessions in place.
 4. Once the retained callers have moved, remove optional fallback links, deployment templates and web assets together. Keep historical verification inputs pinned to Git revisions. The [native release check](../../validation/perl-free/README.md) verifies that Classic endpoints stay unavailable throughout.

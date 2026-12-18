@@ -217,6 +217,10 @@ def exercise(root, archive):
             assert status == 200, (path, status, body[:240])
             return body
 
+        assert b'href="/classic-start"' in get("/launch")
+        assert b"Start tests" in get("/classic-start")
+        assert get("/classic-start.js") and get("/classic-start.css")
+        assert request(port, "POST", "/v1/classic-start")[0] == 401
         details = "/v1/classic-details/demo/" + identifier
         items = json.loads(get(details + "?live=1"))["data"]["artifacts"]
         for role, path, expected in (("file", "/worker/server.log", payload), ("log", log, log.read_bytes()),
@@ -249,11 +253,13 @@ def exercise(root, archive):
         check_rerun(port, get, log, rerun, failures)
         assert request(port, "GET", details + "?live=1")[0] == 409
         assert json.loads(get(details))["data"]["current_log"] is False
-        assert request(port, "GET", "/cgi-bin/get-build-log.cgi")[0] == 404
-        for handler in ("bucketize", "describe-test-results", "describe-cti-options", "cti-session-identity",
-                        "show-schedule", "show-failures", "update_cache", "update_known_failures", "update_all_known_failures"):
-            assert request(port, "GET", "/cgi-bin/" + handler + ".cgi")[0] == 404
-        assert request(port, "GET", "/cgi-bin/get-triage-log-file.cgi")[0] == 404
+        # Use the complete historical inventory, including the separate dTM web root.
+        paths = {line.split("\t", 1)[0].split("www/", 1)[1]
+                 for line in (ROOT / "doc/audits/classic-web-inventory.tsv").read_text().splitlines()[1:]}
+        assert len(paths) == 21
+        for path in paths | {"dtm/cgi-bin/dtmcmd.cgi"}:
+            for method in ("GET", "POST"):
+                assert request(port, method, "/" + path)[0] == 404, (method, path)
     finally:
         if server.poll() is None:
             server.terminate()
@@ -267,6 +273,8 @@ def exercise(root, archive):
             "installed_weekday_refresh_and_no_p2_cgi": True,
             "native_schedule_refresh": True, "installed_launcher_triage_download": True,
             "grouped_rows_with_matrix_limit_one": 1001, "excluded_code_omitted": True,
+            "original_cgi_get_and_post_blocked": len(paths),
+            "installed_start_tests_and_private_catalog": True,
             "retired_routes_return_404": True, "original_log_unchanged": True}
 
 

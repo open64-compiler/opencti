@@ -203,7 +203,7 @@ exec "$SHELL" -c "$3"
     command = invocation(schedule, {"home": str(home)}, SimpleNamespace(dryrun=False), work, log)
     result = run(["/bin/sh", "-c", command], cwd=root, env=env)
     assert result.returncode == 7, result
-    args = Path(log + ".tmout").read_bytes().decode().split("\0")
+    args = result.stdout.split("\0")
     assert args == ["site work root", os.environ.get("CTI_GROUPS", ""), "-d", "-w", work,
                     "-l", log, "-f", "site options", "run", "two words", "-nomail", ""], args
 

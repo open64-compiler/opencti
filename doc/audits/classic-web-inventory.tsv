@@ -1,5 +1,5 @@
 endpoint	interpreter	status	references_before	references_now
-www/cgi-bin/addtest.cgi	Perl	retained	-	-
+www/cgi-bin/addtest.cgi	Perl	retained	-	cti/serve.py
 www/cgi-bin/bucketize.cgi	Perl	retired	-	-
 www/cgi-bin/chk_test_errors.cgi	Python	retained	cti/classic_annotations.py,cti/classic_details.py,cti/classic_failures.py,cti/classic_files.py,lib/CTI_lib.pm,lib/classic_case_page.py,lib/classic_failure_cgi.py,lib/classic_log_page.py,www/cgi-bin/show-failures.cgi,www/js/cti-sessions.js	cti/classic_annotations.py,cti/classic_details.py,cti/classic_failures.py,cti/classic_files.py,lib/CTI_lib.pm,lib/classic_case_page.py,lib/classic_failure_cgi.py,lib/classic_log_page.py,www/cgi-bin/show-failures.cgi
 www/cgi-bin/cti-session-identity.cgi	Python	retired	www/js/cti-sessions.js	-
@@ -15,8 +15,8 @@ www/cgi-bin/remaster-test.cgi	Python	retained	lib/classic_log_page.py,lib/classi
 www/cgi-bin/rerun_test.cgi	Python	retained	lib/classic_log_page.py	cti/classic_files.py,lib/classic_log_page.py
 www/cgi-bin/show-failures.cgi	Perl	retained	cti/classic_failures.py,cti/classic_schedules.py,lib/classic_failure_cgi.py,www/cgi-bin/show-schedule.cgi	cti/classic_failures.py,cti/classic_schedules.py,lib/classic_failure_cgi.py,www/cgi-bin/show-schedule.cgi
 www/cgi-bin/show-schedule.cgi	Perl	retained	cti/classic_schedules.py,www/cgi-bin/show-failures.cgi	cti/classic_schedules.py,www/cgi-bin/show-failures.cgi
-www/cgi-bin/start_tests.cgi	Perl	retained	configure.py,cti/classic_schedules.py,www/cgi-bin/show-schedule.cgi	configure.py,cti/classic_schedules.py,www/cgi-bin/show-schedule.cgi
+www/cgi-bin/start_tests.cgi	Perl	retained	configure.py,cti/classic_schedules.py,www/cgi-bin/show-schedule.cgi	configure.py,cti/classic_schedules.py,cti/serve.py,www/cgi-bin/show-schedule.cgi
 www/cgi-bin/update_all_known_failures.cgi	Python	retained	cti/classic_failures.py,www/cgi-bin/show-failures.cgi	cti/classic_failures.py,www/cgi-bin/show-failures.cgi
 www/cgi-bin/update_cache.cgi	Python	retained	cti/classic_failures.py,www/cgi-bin/show-failures.cgi	cti/classic_failures.py,www/cgi-bin/show-failures.cgi
 www/cgi-bin/update_known_failures.cgi	Python	retained	cti/classic_failures.py,www/cgi-bin/show-failures.cgi	cti/classic_failures.py,www/cgi-bin/show-failures.cgi
-www/cgi-bin/webserver_run.cgi	Perl	retained	bin/www/webserver_run.pl	bin/www/webserver_run.pl
+www/cgi-bin/webserver_run.cgi	Perl	retired	bin/www/webserver_run.pl	-

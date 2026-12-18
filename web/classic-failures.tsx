@@ -361,10 +361,10 @@ function ClassicFailures() {
         </form>
         {error && <p role="status" className="notice">{error}</p>}
         {entries.find(entry => entry.id === selected)?.baseline_promotions &&
-            <BatchPromotion key={selected} schedule={selected}
+            <BatchPromotion key={"promotion:" + selected} schedule={selected}
                 initialCase={selected === initial.get("schedule") ? initial.get("promotion") ?? "" : ""}
                 initialOpen={promotionLink && selected === initial.get("schedule")}/>}
-        {data && !error ? <Matrix key={selected} data={data} endpoint={endpoint} reload={() => setGeneration(value => value + 1)}
+        {data && !error ? <Matrix key={"matrix:" + selected} data={data} endpoint={endpoint} reload={() => setGeneration(value => value + 1)}
             ascii={endpoint + "?" + new URLSearchParams({...query, ascii: "1"})}
             grouped={endpoint + "/groups?" + new URLSearchParams(query)}/>
             : !error && <p role="status" className="notice">Loading Classic failures…</p>}

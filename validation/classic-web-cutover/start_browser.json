@@ -1,0 +1,14 @@
+{
+  "page": "/classic-start",
+  "preview_contacts": 0,
+  "confirmed_mock_calls": 3,
+  "site_dry_run": true,
+  "subset_validation": true,
+  "whole_schedule_run": true,
+  "identity_and_recipient_bound": true,
+  "disabled_schedule_blocked": true,
+  "dtm_status_link": true,
+  "reopened_without_resubmission": true,
+  "no_live_ssh_or_email": true,
+  "unchanged_schedule_config_and_results": true
+}

@@ -30,7 +30,7 @@ sessions from the retained bundles with read-only baselines.
   in a private modern dashboard. The rehearsal reads the retained run and named
   catalog, checks route absence with a read-only request, and verifies that the
   journal and retained compatibility sources remain intact. It also verifies
-  that retired Classic shell paths in the fixture are absent and the Python host sweeper and SSH adapter are present. Deployment cutover and rollback
+  that retired Classic shell paths, the general web command client and its CGI endpoint are absent. The Python host sweeper and SSH adapter must still be present. Deployment cutover and rollback
   owner assignments remain site-specific. [Shell retirement record](../../doc/audits/classic-shell-audit.md#retired-shell-paths)
 
 See the [compact results](result.json). General iterations, Fortran and

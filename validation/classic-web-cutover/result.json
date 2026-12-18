@@ -1,5 +1,5 @@
 {
-  "archive_sha256": "4be5c8448cfe4fe2a79e237a6362761a91fca3d22044123db499bc34c79612cd",
+  "archive_sha256": "194f9430656330175fef15fdea4b3a46b69629c7055f2e21f21677c8d1467cd4",
   "classic_web_files": 0,
   "release_handler_rejection": true,
   "core_aliases_and_renamed_dumps_excluded": true,
@@ -15,6 +15,8 @@
   "installed_launcher_triage_download": true,
   "grouped_rows_with_matrix_limit_one": 1001,
   "excluded_code_omitted": true,
+  "original_cgi_get_and_post_blocked": 21,
+  "installed_start_tests_and_private_catalog": true,
   "retired_routes_return_404": true,
   "original_log_unchanged": true
 }
