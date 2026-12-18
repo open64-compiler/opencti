@@ -56,5 +56,20 @@
     "native_b11_b13_passed": true,
     "native_original_evidence_preserved": true
   },
-  "b02": "user_verification_computer"
+  "b02": "user_verification_computer",
+  "native_release_gate": {
+    "archive_sha256": "32db904e39ef70cd2412850a652ca33f973ab7b39f8e72f39946905ec268c527",
+    "worker_image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "controller_and_worker_without_perl": true,
+    "checksum_rejection": true,
+    "perl_free_campaign_packets": 7,
+    "dashboard_submitted": "Regression/lno/bug15841.c",
+    "collected_verdict": "DiffPgmOut",
+    "private_session_replayed": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1
+    },
+    "original_master_preserved": true
+  }
 }

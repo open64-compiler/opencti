@@ -109,7 +109,9 @@ summarizes the local and isolated ARM64 checks. The archived comparator,
 configuration, operator and dTM programs are obtained from pinned Git
 snapshots in disposable directories. The fixtures retain the original
 master files, logs, modes and replay evidence. Targeted cancellation uses
-only processes created by the fixture.
+only processes created by the fixture. The checksum-verified native release gate
+also passed on a local controller and worker without Perl, including
+dashboard submission, failure collection and private-session replay.
 
 Two historical behaviors differ from the current Python implementations.
 The archived scratch cleanup references the unavailable `Test_lib::epochsecs`
