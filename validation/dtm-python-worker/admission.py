@@ -13,8 +13,8 @@ def verify(process):
         assert response and not response.startswith("FAIL"), response
         return response
 
-    def submit(owner, key, pools, priority=2):
-        group = command("OPENGRP", owner, priority, pools, "Linux", "aarch64", "null", 0,
+    def submit(owner, key, pools, priority=2, arch="aarch64"):
+        group = command("OPENGRP", owner, priority, pools, "Linux", arch, "null", 0,
                         "log", "native", "None", key, key, 1).split("%")[1]
         identity = group + ":1:Regression/one"
         assert command("RUN", key, 1, "Regression/one") == "ACCEPT%" + identity
@@ -90,6 +90,16 @@ def verify(process):
     for key, ident in [("one", one), ("two", two)]:
         command("COMPLETE", key, ident, 0)
         expect(f"FINISH%{key}%{ident}%0")
+    # A fully idle RISC-V host must never receive an x86-64 unit.
+    for revision, selection in [(7, "Default"), (8, "Other/Default")]:
+        command("APPLY", revision, pools, f"rv:8:8:0:Default,Other:7:100:{now+100}:riscv64",
+                f"x86:4:1:0:Default:7:20:{now+100}:x86_64")
+        key = "target" + str(revision)
+        ident = submit("alice", key, selection, arch="x86_64")
+        expect(f"START%{key}%{ident}%x86:7")
+        command("COMPLETE", key, ident, 0)
+        expect(f"FINISH%{key}%{ident}%0")
+    print("Passed x86-64 vs RISC-V architecture filtering and compatible fallback")
     print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")
     print("Passed stale health, concurrent users, shared capacity, fallback, expiry and lost-worker accounting")
 

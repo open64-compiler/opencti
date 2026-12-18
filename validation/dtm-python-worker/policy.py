@@ -8,7 +8,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from cti.dtm_hosts import Engine, Hosts, PROBE, pressure, thresholds
+from cti.dtm_hosts import Engine, Hosts, execution_arch, execution_backend, pressure, thresholds
+from cti.dtm_probe import elf_arch
+from cti.dtm_linux import LinuxHost
+from cti.worker_profiles import LinuxProfile, LIMITS
 from cti.dtm_pools import Inventory, policy, worker_limit, worker_limits
 
 IMAGE = "sha256:" + "f"*64
@@ -17,11 +20,41 @@ TARGET = {"ssh": "builder", "engine": "a"*32}
 
 class Admission(unittest.TestCase):
     def test_threads_share_a_core(self):
-        namespace = {}
-        exec(PROBE.split("cpus, cores = topology()")[0], namespace)
+        from cti.dtm_probe import topology
         with patch("os.sched_getaffinity", create=True, return_value={0, 1, 2, 3}), patch(
                 "builtins.open", side_effect=[StringIO(s) for s in ("0,2", "1,3", "0,2", "1,3")]):
-            self.assertEqual(namespace["topology"](), (4, 2))
+            self.assertEqual(topology(), (4, 2))
+
+    def test_runtime_selection(self):
+        config = {"linux_hosts": {"a": {"host_id": "a"*64}}}
+        self.assertEqual(execution_backend(config, "darwin"), "docker")
+        self.assertEqual(execution_backend(config, "linux"), "linux")
+        self.assertEqual(execution_backend({}, "linux"), "docker")
+        self.assertEqual(execution_backend(dict(config, backend="docker"), "linux"), "docker")
+        with self.assertRaises(ValueError):
+            execution_backend(dict(config, backend="linux"), "darwin")
+        profile = LinuxProfile("b"*64, "linux/amd64", LIMITS)
+        for alias, path in [("-oBad", "/opt/dtm_process.py"), ("host", "/opt/a;bad/dtm_process.py")]:
+            with self.assertRaises(ValueError):
+                LinuxHost(profile, dict(host_id="a"*64, ssh=alias, script=path))
+
+    def test_target_filter(self):
+        test = {"id": "Regression/example", "options": {"CTI_TARGET_ARCH": {"value": "x86_64"}}}
+        plan = {"platform": "linux/amd64", "tests": [test]}
+        self.assertEqual(execution_arch(plan), "x86_64")
+        with self.assertRaises(ValueError):
+            execution_arch(dict(plan, platform="linux/riscv64"))
+        for flag in ("--target=riscv64-linux-gnu", "-target aarch64-linux-gnu", "-m32"):
+            test["options"]["CC_OPTIONS"] = {"value": flag}
+            with self.assertRaises(ValueError):
+                execution_arch(plan)
+
+    def test_elf_targets(self):
+        for machine, arch in [(62, "x86_64"), (183, "aarch64"), (243, "riscv64")]:
+            header = b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+            self.assertEqual(elf_arch(header), arch)
+        with self.assertRaises(ValueError):
+            elf_arch(b"\x7fELF\x01\x01")
 
     def test_grants(self):
         self.assertEqual([worker_limit(n, 80) for n in (1, 8, 18, 64, 128)], [1, 6, 14, 51, 102])

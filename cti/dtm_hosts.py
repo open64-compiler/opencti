@@ -2,47 +2,59 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 
+from .adapters.native_regression import Options
 from .backends.docker import DockerWorker, WorkerError
 from .dtm_pools import check, name
+from .worker_profiles import LINUX_ARCH as ARCH
 
 # These counters are the Linux engine's view. Docker Desktop reports its VM.
-PROBE = """
-import json, os, time
-def topology():
-    # Linux exposes the same sibling set for every hardware thread of a core.
-    available = os.sched_getaffinity(0)
-    groups = set()
-    for cpu in available:
-        with open("/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list" % cpu) as f:
-            siblings = f.read().strip()
-            if not siblings:
-                raise ValueError("Missing core topology")
-            groups.add(siblings)
-    return len(available), len(groups)
-cpus, cores = topology()
-def cpu():
-    with open('/proc/stat') as stream:
-        return list(map(int, stream.readline().split()[1:9]))
-start = cpu()
-time.sleep(.20)
-end = cpu()
-total = sum(end) - sum(start)
-with open('/proc/meminfo') as stream:
-    mem = {r[0][:-1]:int(r[1]) for r in map(str.split, stream)}
-fs = os.statvfs('/')
-print(json.dumps(dict(idle=100*(end[3]-start[3])//total,
-    memory_mib=mem['MemAvailable']//1024, disk_mib=fs.f_bavail*fs.f_frsize//1048576,
-    swap_used=100*(mem['SwapTotal']-mem['SwapFree'])//max(1,mem['SwapTotal']),
-    cpus=cpus, cores=cores)))
-"""
+PROBE = Path(__file__).with_name("dtm_probe.py").read_text()
 
-ARCH = {"linux/arm64": "aarch64", "linux/amd64": "x86_64"}
 DEFAULTS = {"min_idle": 0, "min_memory_mib": 128, "min_disk_mib": 64, "max_swap_used": 100}
+
+
+def execution_backend(config, system):
+    mode = config.get("backend", "auto")
+    check(mode in ("auto", "docker", "linux"), "Choose auto, docker or linux")
+    if mode == "auto":
+        # Only a provisioned, trusted Linux site can opt into process execution.
+        mode = "linux" if system == "linux" and config.get("linux_hosts") else "docker"
+    if mode == "linux" and system != "linux":
+        check(isinstance(config.get("linux_hosts"), dict) and config["linux_hosts"] and all(isinstance(h, dict) and h.get("ssh")
+              for h in config["linux_hosts"].values()), "Local macOS execution requires Docker")
+    return mode
+
+
+def execution_arch(plan):
+    """These managed units build and run natively. Never infer a target from spare capacity."""
+    arch = ARCH[plan["platform"]]
+    check(plan.get("regression_worker", {}).get("platform", plan["platform"]) == plan["platform"],
+          "Conflicting registered worker architecture")
+    check(not plan.get("compile_profile"), "Cross-build profiles need a separate compile-only provider")
+    for test in plan["tests"]:
+        options = Options(test)
+        check(options.value("CTI_TARGET_OS", "Linux") == "Linux"
+              and options.value("CTI_TARGET_ARCH", arch) == arch, "Plan target differs from worker architecture")
+        flags = options.flags() + options.tokens("LD_OPTIONS")
+        for frontend in {source["frontend"] for source in test.get("sources", [])} | {"CC"}:
+            flags.extend(options.tokens(frontend + "_OPTIONS"))
+        for index, flag in enumerate(flags):
+            if flag in ("--target", "-target"):
+                target = flags[index + 1] if index + 1 < len(flags) else ""
+            elif flag.startswith(("--target=", "-target=")):
+                target = flag.partition("=")[2]
+            else:
+                check(flag not in ("-m32", "-mx32", "-m16") and not flag.startswith("-mabi=ilp32"),
+                      "Unsupported 32-bit target for a native 64-bit worker")
+                continue
+            check(target.split("-")[0] == arch, "Compiler target differs from worker architecture")
+    return arch
 
 
 def thresholds(values):
@@ -115,8 +127,9 @@ class Engine(DockerWorker):
               and not (meta.get("Config") or {}).get("Volumes"), "Worker image mismatch")
         result = self.cli("run", "--rm", "--pull=never", "--network", "none", "--read-only",
                           "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit", "16",
-                          "--memory", "64m", "--entrypoint", "/usr/bin/python3", self.image, "-I", "-B", "-c", PROBE)
+                          "--memory", "128m", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=8m", "--entrypoint", "/usr/bin/python3", self.image, "-I", "-B", "-c", PROBE)
         sample = json.loads(result.stdout)
+        check(sample.pop("compiler_arch", None) == ARCH[self.platform], "GCC output architecture mismatch")
         check(set(sample) == {"idle", "memory_mib", "disk_mib", "swap_used", "cpus", "cores"}
               and 0 < sample["cores"] <= sample["cpus"]
               and all(type(x) is int and x >= 0 for x in sample.values())

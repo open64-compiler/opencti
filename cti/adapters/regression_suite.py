@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 
 from .regression_catalog import fail, path_name
-from ..worker_profiles import PLATFORMS
+from ..worker_profiles import LINUX_ARCH
 
 MANIFEST = "regression-suite.json"
 CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides", "pgo", "tools", "assembly"}
@@ -33,7 +33,7 @@ def registration(entries):
             path_name(value["unit"])
         worker = value["worker"]
         if (not isinstance(worker, dict) or not {"platform", "compiler"} <= set(worker) <= {"platform", "compiler", "core_mib"}
-                or not isinstance(worker["platform"], str) or worker["platform"] not in PLATFORMS):
+                or not isinstance(worker["platform"], str) or worker["platform"] not in LINUX_ARCH):
             raise ValueError("expected a Linux worker platform and image compiler")
         if "core_mib" in worker and (type(worker["core_mib"]) is not int or not 1 <= worker["core_mib"] <= 2):
             raise ValueError("core_mib must be 1 or 2")
@@ -98,7 +98,7 @@ def attach(catalog, manifest):
         test["regression_extension"] = case
         worker = manifest["worker"]
         for key, value in {"CC": worker["compiler"],
-                           "CTI_TARGET_ARCH": {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}[worker["platform"]]}.items():
+                           "CTI_TARGET_ARCH": LINUX_ARCH[worker["platform"]]}.items():
             test["options"][key] = {"value": value, "origin": MANIFEST}
 
 

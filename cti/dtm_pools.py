@@ -53,14 +53,16 @@ def bootstrap(xml, arch="aarch64"):
     except ElementTree.ParseError as exc:
         raise ValueError("Invalid managed site XML") from exc
     check(tree.tag == "dTM", "Expected a dTM site inventory")
-    profiles, pools = {}, {}
+    profiles, pools, architectures = {}, {}, {}
+    allowed = {arch} if isinstance(arch, str) else set(arch)
     for machine in tree.findall("machine"):
         host = name(machine.findtext("host"))
         cpus = int(machine.findtext("cpus", "0"))
         check(host not in profiles and 1 <= cpus <= 1024 and machine.findtext("os") == "Linux"
-              and machine.findtext("arch") == arch and "native" in [item.text for item in machine.findall("service")],
+              and machine.findtext("arch") in allowed and "native" in [item.text for item in machine.findall("service")],
               f"Require unique Linux {arch} workers with native service and 1–1024 CPUs")
         profiles[host] = cpus
+        architectures[host] = machine.findtext("arch")
     for pool in tree.findall("pool"):
         key = name(pool.findtext("name"))
         hosts = [name(item.text) for item in pool.findall("host")]
@@ -69,7 +71,7 @@ def bootstrap(xml, arch="aarch64"):
         pools[key] = hosts
     protected = sorted({"Default", *(user.findtext("mpool", "Default") for user in tree.findall("user"))})
     check(profiles and set(protected) <= pools.keys(), "Declare all default pools")
-    return {"site": sha256(xml).hexdigest(), "revision": 0, "profiles": profiles, "pools": pools,
+    return {"site": sha256(xml).hexdigest(), "revision": 0, "profiles": profiles, "architectures": architectures, "pools": pools,
             "protected": protected, "machines": {host: "disabled" for host in profiles},
             "grants": {}, "audit": {}}
 
@@ -117,6 +119,7 @@ class Inventory:
         initial = bootstrap(xml, arch)
         self.state = json.loads(self.path.read_bytes()) if self.path.exists() else initial
         check(self.state["site"] == initial["site"], "Site XML changed. Reconcile the inventory before restart.", 409)
+        self.state["architectures"] = initial["architectures"]
         self.actors = set(actors)
         users = {user.findtext("name"): user for user in ElementTree.fromstring(xml).findall("user")}
         policies = self.state.setdefault("policies", {})
@@ -152,7 +155,7 @@ class Inventory:
                     slots = 0
                 metrics = hosts.samples.get(host, {})
                 cores = metrics.get("cores", 1)
-                sample = f":{metrics.get('idle', 0)}:{metrics.get('at', 0) + 30}:{self.arch}"
+                sample = f":{metrics.get('idle', 0)}:{metrics.get('at', 0) + 30}:{state['architectures'][host]}"
             fields.append(f"{host}:{cores}:{slots}:{grant.get('expires', 0)}:{pools}:{grant.get('generation', 0)}{sample}")
         for actor in sorted(self.actors):
             check(self.command("LIMIT", actor, state["policies"][actor]["slots"]) == "OK", "User limit rejected")
@@ -280,12 +283,14 @@ class Inventory:
                 reason = self.fleet.hosts.blocked(host) or reason
             if self.fleet and host in self.fleet.faults:
                 reason = "worker unavailable"
-            machines[host] = {"mode": mode, "status": reason, "active": active,
+            machines[host] = {"arch": state["architectures"][host], "mode": mode, "status": reason, "active": active,
                               "available": slots - active if reason == "ready" else 0}
             if self.fleet:
                 machines[host]["load"] = self.fleet.hosts.samples.get(host)
+                machines[host]["processes"] = [e.pid for e in self.fleet.active.values()
+                                               if e.machine == host and hasattr(e, "host")]
                 machines[host]["containers"] = [e.id for e in self.fleet.idle[host]] + [
-                    e.id for e in self.fleet.active.values() if e.machine == host]
+                    e.id for e in self.fleet.active.values() if e.machine == host and not hasattr(e, "host")]
         return {**{key: state[key] for key in ("revision", "profiles", "pools", "grants")},
                 "capacity_percent": self.percent, "worker_limits": self.limits,
                 "machines": machines, "applied": self.applied, "sample": self.sample,

@@ -3,12 +3,12 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {load?:Load; status:string; mode:string; active:number; available:number; containers:string[]};
+type Machine = {arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
 type Grant = {slots:number; expires:number};
-type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container:string}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Job = {arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
-    platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
+    backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
     grants:Record<string,Grant>; jobs:Job[];
@@ -108,7 +108,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const permitted = pools.filter(([key])=>!own?.pools.length || own.pools.includes(key));
     const tasks = data?.jobs.flatMap(job=>Object.values(job.tasks)) ?? [];
     return <>
-        <div className="status"><p className="eyebrow">{data ? "Docker · "+data.actor+" · "+data.role+" · Java "+data.scheduler.slice(0,8)
+        <div className="status"><p className="eyebrow">{data ? (data.backend==="linux"?"Direct Linux":"Docker")+" · "+data.actor+" · "+data.role+" · Java "+data.scheduler.slice(0,8)
             +" · Applied "+data.applied+" of "+data.revision+" · Last probe "+when(data.sample) : "Connecting to the scheduler"}</p>
             <div className="actions"><button onClick={()=>setRefresh(refresh+1)}>Refresh</button><button onClick={logout}>Sign out</button></div></div>
         {error && <p className="error" role="alert">{error}</p>}
@@ -122,20 +122,20 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <div className="overview-stat changed"><strong>{tasks.filter(t=>t.state==="queued").length}</strong>Queued units</div>
         </div>
         <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform} · native regression</span></div>
-        <div className="table-scroll"><table><thead><tr>{["Machine","Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}<small>{load?.transport.toUpperCase()}</small></th>
-            <td>{m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
+            return <tr key={host}><th>{host}<small>{m.arch} · {load?.transport.toUpperCase()}</small></th>
+            <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
             <td>{load ? <>{load.idle}% CPU idle · {load.swap_used}% swap used<small>{when(load.at)}</small></> : "Unavailable"}</td>
             <td>{load ? load.memory_mib+" / "+load.disk_mib+" MiB" : "—"}</td>
-            <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+" engine cores" : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
+            <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
             <td>{m.active}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles on one Docker engine share that limit. Each machine shares its grant across all pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles on one host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>
@@ -147,7 +147,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 {["Grant slots","Change grant"].includes(action) && <>
                     <label>Worker slots {maxSlots ? "(1 to "+maxSlots+")" : "(none available)"}<input key={action+selected+maxSlots+"-"+data.revision} required type="number" name="slots"
                         min="1" max={maxSlots} defaultValue={action==="Grant slots"?maxSlots:Math.min(data.grants[selected]?.slots??maxSlots,maxSlots)}/>
-                        <small>{data.machines[selected]?.load?.cores??"Unknown"} engine cores · {data.capacity_percent}% worker limit</small></label>
+                        <small>{data.machines[selected]?.load?.cores??"Unknown"} detected cores · {data.capacity_percent}% worker limit</small></label>
                     <label>Expires locally (optional)<input type="datetime-local" name="expires"/></label></>}
                 <label className="wide">Reason<input required name="reason" maxLength={240}/></label>
                 <button className="primary" disabled={pending||!!error||data.applied!==data.revision}>Apply change</button>
@@ -189,7 +189,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
         {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
-            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · priority {job.priority??2} · {job.state}</h3>
+            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · priority {job.priority??2} · {job.state}</h3>
             {job.retry_of && <span>Retry of {job.retry_of}</span>}
             {job.retry_key && <span>Retried as {job.retry_key}</span>}
             {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
@@ -199,7 +199,8 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
             {["running","queued"].includes(job.state) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}
-                {t.endpoint && <span title={t.endpoint.container}> · Docker <code>{t.endpoint.container.slice(0,12)}</code></span>}
+                {t.endpoint?.process && <span title={t.endpoint.process}> · Linux PID <code>{t.endpoint.worker_pid}</code></span>}
+                {t.endpoint?.container && <span title={t.endpoint.container}> · Docker <code>{t.endpoint.container.slice(0,12)}</code></span>}
                 {" · "}{t.state} {t.attempts?.map(a=>a.tag).join(", ")}
                 {t.error && <span> · {t.error}</span>}
                 {t.transfer_sha256 && <span title={t.transfer_sha256}> · Evidence verified </span>}

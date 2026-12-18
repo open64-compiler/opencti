@@ -10,7 +10,8 @@ if os.getenv('DTM_TEST_RUNTIME'):
     sys.exit('Unset DTM_TEST_RUNTIME to qualify this checkout')
 
 from managed import check
-from cti.dtm_hosts import ARCH, Engine, Hosts
+from cti.dtm_hosts import Engine, Hosts
+from cti.worker_profiles import PLATFORMS
 from cti.backends.docker import DockerWorker
 
 
@@ -18,7 +19,7 @@ def preflight(config, scheduler, worker):
     if not isinstance(config, dict) or set(config) != {"ssh_hosts", "local_hosts", "platform"}:
         raise ValueError("Use a separate targets file with ssh_hosts, local_hosts and platform")
     platform = config["platform"]
-    if platform not in ARCH or not config["ssh_hosts"]:
+    if platform not in PLATFORMS or not config["ssh_hosts"]:
         raise ValueError("Require a supported Linux platform and at least one SSH worker")
     inventory = {"a": 1, "b": 1}
     hosts = Hosts(Engine(worker, platform=platform), config)

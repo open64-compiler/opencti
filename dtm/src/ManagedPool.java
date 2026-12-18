@@ -50,10 +50,12 @@ public final class ManagedPool {
          membership = new HashSet<>(Arrays.asList(f[4].split(",")));
          membership.remove("");
          arch = f.length == 9 ? f[8] : "aarch64";
-         PoolAdmin.require(arch.equals("aarch64") || arch.equals("x86_64"), "Invalid architecture");
+         PoolAdmin.require(arch.equals("aarch64") || arch.equals("x86_64") || arch.equals("riscv64"), "Invalid architecture");
          idle = f.length >= 8 ? Integer.parseInt(f[6]) : 100;
          freshUntil = f.length >= 8 ? Long.parseLong(f[7]) : Long.MAX_VALUE;
          PoolAdmin.require(idle >= 0 && idle <= 100 && freshUntil >= 0, "Invalid machine sample");
+         TestMachine old = TestMachine.get(host);
+         PoolAdmin.require(old == null || arch.equals(old.arch()), "Worker architecture changed");
          PoolAdmin.require(cpus > 0 && slots >= 0 && slots <= cpus && names.containsAll(membership), "Invalid worker profile");
       }
    }

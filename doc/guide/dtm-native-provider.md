@@ -50,7 +50,7 @@ The [fixed-fixture dTM pilot](dtm-native-pilot.md) remains available for testing
 
 ## Administer a managed local pool
 
-Managed pools support a local scheduler and one or more Docker engines. The controller keeps up to two idle workers per granted machine ready and starts additional containers on demand. Java chooses the machine for each unit. The controller checks the worker identity and runs all cases from that unit in a single-use container.
+Managed pools support direct Linux workers and Docker workers. See [automatic worker selection](#automatic-worker-selection-and-target-matching) and [direct Linux setup](#run-directly-on-linux). The following example uses Docker. The controller keeps up to two idle workers per granted machine ready and starts additional containers on demand. Java chooses the machine for each unit. The controller checks the worker identity and runs all cases from that unit in a single-use container.
 
 ```text
 React pool page or TM.py → authenticated Python API on the controller
@@ -112,19 +112,86 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --plan "$PLAN_ID" \
   --provider java-dtm --pool Default --dtm-port "$PORT" --run-key nightly-001
 ```
 
+### Automatic worker selection and target matching
+
+With `backend` omitted or set to `auto`, local macOS uses Docker. A Linux controller with provisioned `linux_hosts` uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use `"backend":"docker"` to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.
+
+Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
+
+| Plan platform | XML architecture | ELF machine |
+| --- | --- | --- |
+| `linux/amd64` | `x86_64` | 62 |
+| `linux/arm64` | `aarch64` | 183 |
+| `linux/riscv64` | `riscv64` | 243, direct Linux only |
+
+The controller checks the pinned platform, target options and eligible machines. Each host probe compiles a small C object with `/usr/bin/gcc` and checks its ELF machine type. The worker checks the linked binary before running it. Managed execution requires native little-endian 64-bit targets. Cross-compilation, emulation and CPU instruction-set extension matching are outside this path. Use the separate compile-only provider for cross-builds. Local execution was verified on ARM64. The Java tests use simulated x86-64 and RISC-V inventory.
+
+### Run directly on Linux
+
+Use dedicated, unprivileged accounts on trusted Linux hosts. Tests run with the worker account's filesystem and network access. Use only reviewed source, hooks and compiler options. Prefer an SSH worker account separate from the controller and restrict access to its credentials and store. Local direct workers share the controller's account. File size, address space and time limits apply per process. Use site controls for stronger resource and network isolation.
+
+Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
+
+```sh
+/usr/bin/python3 -I -B -u cti/dtm_process.py probe
+ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes builder-b \
+  /usr/bin/python3 -I -B -u /opt/opencti/cti/dtm_process.py probe
+```
+
+The probe prints `host_id`, `platform`, `toolchain`, `compiler_arch`, worker version and load. Compare the output to the intended machine. A minimal Linux installation without a stable machine ID uses the boot ID, which requires requalification after reboot. Keep one toolchain fingerprint per architecture. All hosts of that architecture must match it.
+
+From a source checkout, run `python3 -B validation/dtm-python-worker/direct.py` for a disposable local test with at least three visible cores. For two physical machines use a separate `targets.json` like the following, replacing all probe values. This acceptance exercises two machines of the same architecture and toolchain. The first is local and the second uses SSH. Use synchronized clocks.
+
+```json
+{
+  "platform": "linux/amd64",
+  "linux_toolchain": "<toolchain from the probe>",
+  "linux_hosts": {
+    "a": {"host_id": "<local host_id>"},
+    "b": {"host_id": "<remote host_id>", "ssh": "builder-b", "script": "/opt/opencti/cti/dtm_process.py"}
+  }
+}
+```
+
+```sh
+python3 -B validation/dtm-python-worker/direct.py --targets targets.json
+```
+
+The fixture requires two different host IDs and verifies concurrent units, evidence, cancellation, a deliberate comparison failure, a fresh run of the pinned plan and restart. It uses a temporary pool and results store. The acceptance command executes tests on the listed hosts.
+
+For ongoing use, first pin a reviewed native GCC regression packet whose `regression-suite.json` declares the worker platform and `/usr/bin/gcc`. Use the probe's fingerprint.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive "$PACKET" --linux-toolchain "$FINGERPRINT"
+```
+
+Create a new private pool root. Reuse the `site.xml` structure from the Docker example with host names `a` and `b` and their actual XML architectures. Start from the targets JSON above and add the following controller fields to `config.json`. Generate distinct tokens locally with `secrets.token_urlsafe(32)`. Use mode 0700 for the directory and 0600 for the file. Only list reviewed plan IDs. Restart the controller after changing the approval list.
+
+```json
+{
+  "admin": {"actor": "operator", "token": "<random admin secret>"},
+  "client": {"actor": "tester", "token": "<random client secret>"},
+  "approved_plans": ["<plan_id from TM.py>"]
+}
+```
+
+For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its profile. Pin a separate plan per target. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
+
+Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
+
 ### Size grants from physical cores
 
 In **dTM pools → Manage capacity**, select **Grant slots** for a new grant or **Change grant** to adjust an existing one. Enter a reason and apply. New grants default to **80% of available cores**, rounded down with a one-worker minimum. For example, 18 cores give 14 workers and 128 cores give 102. Existing smaller grants stay in place. Each slot runs one unit. Increasing capacity helps when multiple units are ready.
 
 The probe groups Linux hardware threads by their core sibling sets and uses the cores available to the worker. The Classic XML `<cpus>` value does not cap managed worker grants. On a local Mac the controller also reads `hw.physicalcpu` and uses the smaller of the host and Docker VM counts. A remote VM can report only the topology exposed by its hypervisor. Check that count against the hardware before granting capacity. Missing or stale topology blocks new placements.
 
-Profiles on one Docker engine share the budget. The form subtracts other unexpired grants, including reserved capacity on a disabled profile. Revoke unused grants. For example, after granting four workers on an 18-core engine, another profile on that engine can use ten. A separate 18-core machine has its own fourteen. Set `capacity_percent` in the private `config.json` to override 80 with an integer from 1 through 100. Restart after a configuration change. The controller limits total grants to 1,024 workers. This is an admission limit. Size grants for the memory, temporary files and CPU demand of the actual tests. A lower limit stops new placements until running work drains.
+Profiles on one Linux host or Docker engine share the budget. The form subtracts other unexpired grants, including reserved capacity on a disabled profile. Revoke unused grants. For example, after granting four workers on an 18-core engine, another profile on that engine can use ten. A separate 18-core machine has its own fourteen. Set `capacity_percent` in the private `config.json` to override 80 with an integer from 1 through 100. Restart after a configuration change. The controller limits total grants to 1,024 workers. This is an admission limit. Size grants for the memory, temporary files and CPU demand of the actual tests. A lower limit stops new placements until running work drains.
 
-The controller probes each engine about every ten seconds. The page reports core count, CPU idle percentage, available memory, free disk space and swap usage. Docker Desktop reports VM counters. The default `load` settings in `config.json` are `{"min_idle":0,"min_memory_mib":128,"min_disk_mib":64,"max_swap_used":100}`. Adjust them for the workload. Java favors idle machines and stops assignment when a probe fails, crosses a threshold or reaches 30 seconds old.
+The controller probes each host or engine about every ten seconds. The page reports core count, CPU idle percentage, available memory, free disk space and swap usage. Docker Desktop reports VM counters. The default `load` settings in `config.json` are `{"min_idle":0,"min_memory_mib":128,"min_disk_mib":64,"max_swap_used":100}`. Adjust them for the workload. Java favors idle machines and stops assignment when a probe fails, crosses a threshold or reaches 30 seconds old.
 
 ### Validate two physical machines
 
-Use the source checkout on a trusted controller and two authorized Docker engines. One can be local. Use synchronized clocks for the overlap test. The managed controller, scheduler, plans and worker images must agree on `linux/arm64` (XML `aarch64`) or `linux/amd64` (XML `x86_64`). Local verification covered ARM64. The earlier local dashboard pilot still requires ARM64.
+This procedure covers Docker. For direct workers use the [Linux procedure](#run-directly-on-linux). Use the source checkout on a trusted controller and two authorized Docker engines. One can be local. Use synchronized clocks for the overlap test. The managed controller, scheduler, plans and worker images must agree on `linux/arm64` (XML `aarch64`) or `linux/amd64` (XML `x86_64`). Local verification covered ARM64. The earlier local dashboard pilot still requires ARM64.
 
 1. Use existing SSH aliases with verified host keys, strict host checking, batch authentication and permission to use Docker. Access to a Docker engine is privileged. Use dedicated, trusted accounts. Keep credentials with the operator. No browser-supplied connection strings or remote Docker TCP listener are required.
 2. Rebuild the scheduler from this checkout because the managed protocol changed. Have the **same qualified GCC image ID** on the controller and both workers. The controller needs it for plan resolution and independent replay. Use a trusted registry or transfer a saved image with `docker image save` and `docker image load`. The worker needs Python 3, GCC, Bash, tar, cmp and diff. Use the full image IDs.

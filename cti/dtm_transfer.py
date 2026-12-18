@@ -12,6 +12,8 @@ from .store import atomic_write, canonical, sha256
 
 
 class UnitTransfer(NativeHarness):
+    managed_transfer = True
+
     def __init__(self, store, plan, directory, pipes, cancelled):
         super().__init__(store, plan)
         self.directory = directory
@@ -52,6 +54,7 @@ class UnitTransfer(NativeHarness):
     def run(self, run_key):
         host, task = self.bound["machine"], self.bound["identity"]
         check(task.split(":", 2)[2] == self.plan["units"][0] and self.bound["image"] == self.plan["image_id"]
+              and self.bound.get("linux_toolchain") == self.plan.get("linux_toolchain")
               and self.bound["program"] == sha256(WORKER_SOURCE.read_bytes()), "Invalid worker binding")
         self.send("unit", self.packet, identity=task, host=host)
         header, _ = self.receive()
@@ -74,11 +77,21 @@ class UnitTransfer(NativeHarness):
         if self.cancelled():
             self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "Cancelled"}, {}, None, recipe, harness)
             return
+        if "process" in self.bound:
+            # Resolve the adapter's container workspace into this assignment's private root.
+            root = "/tmp/opencti-dtm-" + self.bound["process"] + "/case"
+            def relocate(value):
+                return value.replace("/tmp/opencti/input", root + "/input").replace("/tmp/opencti/output", root + "/output")
+            recipe["environment"] = {key: relocate(value) for key, value in recipe["environment"].items()}
+            for phase in recipe["phases"]:
+                phase["argv"] = [[relocate(arg) for arg in command] for command in phase["argv"]]
         raw = canonical(recipe)
         digest = sha256(raw)
         phases = [phase["name"] for phase in recipe["phases"] if phase["argv"]]
-        dispatch = {"engine": self.bound["engine"], "scope": self.scope, "container_id": self.bound["container"],
+        dispatch = {"engine": self.bound["engine"], "scope": self.scope, "container_id": self.bound.get("container"),
                     "recipe_sha256": digest, "program_sha256": self.bound["program"]}
+        if "process" in self.bound:
+            dispatch["process"] = self.bound["process"]
         attempt = update(attempt, {"status": "running", "native_dispatch": dispatch,
                                    "native_progress": {"phases": phases, "events": []}})
         self.store.commit("native-dispatch:" + case, [attempt])

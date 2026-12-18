@@ -57,22 +57,24 @@ def receive():
     return header, data
 
 
-def serve():
+def serve(phase=None, host=None, **identity):
     # The controller supplies its installed phase implementation as a fixed
     # interpreter argument. No job-supplied Python module is imported.
-    import importlib.util
-    path = Path("/tmp/phase_worker.py")
-    path.write_text(sys.argv[1])
-    spec = importlib.util.spec_from_file_location("phase_worker", path)
-    phase = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(phase)
+    if phase is None:
+        import importlib.util
+        path = Path("/tmp/phase_worker.py")
+        path.write_text(sys.argv[1])
+        spec = importlib.util.spec_from_file_location("phase_worker", path)
+        phase = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(phase)
     phase.IN, phase.OUT = ROOT / "recipe", ROOT / "return"
-    host = socket.gethostname()
-    if platform.machine() not in {"aarch64", "x86_64"} or not all(shutil.which(tool) for tool in ("tar", "cmp", "diff", "bash")):
+    phase.INPUT, phase.WORK = INPUT, ROOT / "output/work"
+    host = host or socket.gethostname()
+    if platform.machine() not in {"aarch64", "x86_64", "riscv64"} or not all(shutil.which(tool) for tool in ("tar", "cmp", "diff", "bash")):
         raise ValueError("Missing native worker prerequisites")
     if CHANNEL:
         CHANNEL.mkdir(mode=0o700)
-    emit("ready", host=host, pid=os.getpid(), arch=platform.machine())
+    emit("ready", host=host, pid=os.getpid(), arch=platform.machine(), **identity)
     init, packet = receive()
     if init["kind"] != "unit" or init["host"] != host:
         raise ValueError("Wrong worker")
@@ -82,6 +84,19 @@ def serve():
     # Re-materialize the pinned input for every case. No mutable case
     # workspace is reused by the next case or by a subsequent assignment.
     original = phase.publish_progress
+    execute = phase.run_command
+
+    def native_command(step, stage, work, *args, **kwargs):
+        # Catch wrappers and late compiler options even on hosts with binfmt emulation.
+        if stage in ("run", "pgo-train") and step[0].startswith("./"):
+            with (work / step[0]).open("rb") as stream:
+                header = stream.read(20)
+            machine = {"x86_64": 62, "aarch64": 183, "riscv64": 243}[platform.machine()]
+            if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != machine:
+                raise ValueError("Refusing to execute a foreign binary")
+        return execute(step, stage, work, *args, **kwargs)
+
+    phase.run_command = native_command
 
     def progress(digest, events, name, state):
         original(digest, events, name, state)

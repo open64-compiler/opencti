@@ -50,10 +50,10 @@ The [initial Docker validation](../../validation/dtm-python-worker/container-res
 | --- | --- | --- | --- |
 | Java scheduling | TaskScheduler and UnitTask | Same sources in local pilot mode | Retained. Java chooses a machine and reserves a slot for each nonempty unit. Cases in a unit stay together. |
 | Multiple pools | Primary and fallback | Single loopback pool | Create, delete, share members, detach and refresh queued selection. CLI and API accept fallback. |
-| Independent machines | Site transport | One local engine | Controller targets pinned Docker engines over SSH, with local engines optional. Verify two physical machines separately. |
+| Independent machines | Site transport | One local engine | Local macOS uses Docker. Trusted Linux workers run Python directly or through Docker. Both paths support SSH. Verify two physical machines separately. |
 | Registration and admission | Dynamic machine controls | Fixed worker | Register an approved XML profile, enable, drain, disable, remove globally or detach a membership. |
 | Worker counts | Per-machine grants | 1–4 plan slots, default 2 | Grants default to 80% of detected cores per engine. Change counts in the admin page. Existing work drains on reduction. |
-| Load and eligibility | CPU, disk, swap, task load | Local availability | Java checks fresh health, idle, grant, architecture and service. Controller checks engine identity, image, cores, memory, disk and swap. |
+| Load and eligibility | CPU, disk, swap, task load | Local availability | Java checks fresh health, idle, grant, architecture and service. GCC probe output and linked ELF architecture are checked. Controller checks engine identity, image, cores, memory, disk and swap. |
 | Users and priorities | Site priorities and fairness | Limited | Named accounts, pool restrictions, priority ceilings, owner rotation, urgent priority and per-user concurrency across groups. |
 | Administration | Classic command protocol | No pool API | Signed Classic pool mutations and authenticated Python API plus React controls for capacity, policy and recovery. |
 | Execution | TM.pl, site drivers | Native Python harness | TM.py and Python workers run native regression with pinned GCC images. Remaining Classic drivers need qualification. |
@@ -61,7 +61,11 @@ The [initial Docker validation](../../validation/dtm-python-worker/container-res
 | Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, transfer retry, restart reconciliation and targeted retry after confirmed loss. Ambiguous starts block admission. |
 | Performance reservations | Dedicated Performance pool and locks | Unavailable | Open. Ordinary CPU grants only. |
 
-Remaining P2 work includes performance locks, additional Classic drivers, active scheduler handover and disconnected collection. Mixed architectures, B02, GPU execution and live deployment were outside this validation.
+Remaining P2 work includes performance locks, additional Classic drivers, active scheduler handover and disconnected collection. The Java mixed-pool test selected x86-64 over idle RISC-V, including fallback. Physical mixed-architecture validation, B02, GPU execution and live deployment remain open.
+
+## Direct Linux workflow
+
+Use [direct Linux setup](../guide/dtm-native-provider.md#run-directly-on-linux) to run the host JVM and approved Python workers without Docker. The controller matches the plan to machine architecture and a pinned native toolchain. One local or SSH process runs each unit in private scratch space. The same collector checks returned evidence. Re-execution uses the approved plan with a fresh run key. The direct path was exercised in a local Linux fixture without a Docker client or socket, including a separate OpenSSH loopback test.
 
 ## Verified Docker workflow
 

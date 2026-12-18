@@ -1,22 +1,24 @@
-"""Managed Java dTM with local or SSH Docker engines and staged Python workers."""
+"""Managed Java dTM with Docker or direct Linux workers."""
 from concurrent.futures import Future, ThreadPoolExecutor
 import fcntl
 import json
 import os
+import platform as system_platform
 from pathlib import Path
 import re
 import select
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 import time
 from uuid import uuid4
 
 from .api import APIError, Route, equal, header
-from .backends.docker import DockerWorker
+from .backends.docker import DockerWorker, LIMITS
 from .dtm_containers import Fleet
-from .dtm_hosts import ARCH
-from .worker_profiles import worker_for
+from .dtm_hosts import ARCH, execution_backend, execution_arch
+from .worker_profiles import LinuxProfile, worker_for
 from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
 from .dtm_worker import classic_results, stage_group, RECEIPT
 from .ingest import BINARY_LIMIT
@@ -98,7 +100,8 @@ def collect(store, work, job, tid):
             key = [CAMPAIGN, task["run_key"], attempt["test"], "original"]
             dispatch = latest(records, "attempt", key)["data"]["native_dispatch"]
             check(entry["host"] == task["machine"] and entry["recipe"] == dispatch["recipe_sha256"]
-                  and dispatch["container_id"] == task["endpoint"]["container"]
+                  and dispatch["container_id"] == task["endpoint"].get("container")
+                  and dispatch.get("process") == task["endpoint"].get("process")
                   and dispatch["engine"] == task["endpoint"]["engine"]
                   and dispatch["program_sha256"] == task["endpoint"]["program"], "Wrong worker or recipe")
             for filename, record in entry["files"].items():
@@ -166,15 +169,33 @@ class Managed:
                   and not path.stat().st_mode & 0o077, "Use a private pool directory and credentials")
         self.config = json.loads(credential_file.read_bytes())
         self.users = credentials(self.config)
-        platform = self.config.get("platform", "linux/arm64")
-        self.worker = DockerWorker(self.config.get("worker_image"), platform=platform)
-        scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
-        scheduler.verify_runtime()
+        local = {a: p for p, a in ARCH.items()}.get(system_platform.machine(), "linux/arm64")
+        platform = self.config.get("platform", local)
+        self.direct = execution_backend(self.config, sys.platform) == "linux"
+        if self.direct:
+            from .dtm_linux import LinuxFleet
+            check(self.config.get("linux_hosts"), "Configure trusted Linux worker hosts")
+            self.approved = self.config.get("approved_plans")
+            check(isinstance(self.approved, list) and all(isinstance(v, str) and SHA256.fullmatch(v)
+                                                         for v in self.approved), "List trusted Linux plan IDs")
+            tools = self.config.get("linux_toolchains", {platform: self.config.get("linux_toolchain")})
+            check(isinstance(tools, dict) and tools, "Specify a toolchain fingerprint per Linux architecture")
+            self.profiles = {p: LinuxProfile(t, p, LIMITS) for p, t in tools.items()}
+            self.worker = None
+        else:
+            check(self.config.get("worker_image") and self.config.get("scheduler_image"),
+                  "Configure pinned worker and scheduler images for Docker")
+            self.worker = DockerWorker(self.config.get("worker_image"), platform=platform)
+            self.profiles = {platform: self.worker}
+            scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
+            scheduler.verify_runtime()
         self.owner = (root / "controller.lock").open("a")
         fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         binding = root / "binding.json"
-        expected = {"store": sha256(str(store.root.resolve()).encode()), "worker": self.worker.image}
-        if self.config.get("ssh_hosts"):
+        expected = {"store": sha256(str(store.root.resolve()).encode()), "worker": None if self.direct else self.worker.image}
+        if self.direct:
+            expected.update(linux_hosts=sha256(canonical(self.config["linux_hosts"])), toolchains=tools)
+        elif self.config.get("ssh_hosts"):
             expected["ssh_hosts"] = sha256(canonical(self.config["ssh_hosts"]))
         if binding.exists():
             check(json.loads(binding.read_bytes()) == expected, "Pool spool belongs to another store or worker image")
@@ -194,15 +215,24 @@ class Managed:
             save(self.journal, self.jobs)
         self.error = None
         self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
-        self.fleet = Fleet(self.worker, self.generation, self.config)
+        self.fleet = (LinuxFleet(self.profiles, self.generation, self.config) if self.direct
+                      else Fleet(self.worker, self.generation, self.config))
+        self.classes = None
         with (root / "scheduler.log").open("ab") as log:
-            self.java = subprocess.Popen(["docker", "run", "--rm", "-i", "--pull=never", "--network", "none",
-                                          "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                                          "--entrypoint", "java", scheduler.image, "-cp", "/opt/opencti-dtm/classes",
-                                          "ManagedPool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+            if self.direct:
+                self.classes = TemporaryDirectory(prefix="scheduler-", dir=root)
+                sources = sorted((ROOT / "dtm/src").glob("*.java"))
+                subprocess.run(["javac", "-proc:none", "-d", self.classes.name, *sources], stdout=log,
+                               stderr=log, timeout=90, check=True)
+                command = ["java", "-cp", self.classes.name, "ManagedPool"]
+            else:
+                command = ["docker", "run", "--rm", "-i", "--pull=never", "--network", "none",
+                           "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                           "--entrypoint", "java", scheduler.image, "-cp", "/opt/opencti-dtm/classes", "ManagedPool"]
+            self.java = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
         try:
-            check(self.command("VERSION") == "MANAGED%2", "Rebuild the managed scheduler image")
-            self.inventory = Inventory(root, self.command, self.fleet, self.users, ARCH[platform],
+            check(self.command("VERSION") == "MANAGED%2", "Rebuild the managed scheduler")
+            self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
             for job in self.jobs.values():
                 if job["state"] == "unknown":
@@ -255,16 +285,21 @@ class Managed:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         endpoint = task["endpoint"]
                         engine = self.fleet.hosts.engine(task["machine"])
-                        check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
-                        found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
-                                               job["generation"], endpoint["container"])
-                        if found and found.state not in ("dead", "exited"):
-                            continue
+                        if self.direct:
+                            check(engine.expected["host_id"] == endpoint["engine"], "Reconnect the original Linux host")
+                            if not engine.stopped(endpoint["owner"]):
+                                continue
+                        else:
+                            check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
+                            found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
+                                                   job["generation"], endpoint["container"])
+                            if found and found.state not in ("dead", "exited"):
+                                continue
                         if (directory / "returned.json").exists():
                             task["state"] = "running"
                         else:
                             task.update(state="failed", retryable=True, error="Confirmed worker loss")
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     # A stopped container on a different engine proves nothing.
                     continue
         restore(self.store, self.root, job)
@@ -308,14 +343,22 @@ class Managed:
               "Pool outside user policy", 403)
         check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
         check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
+        if self.direct:
+            check(plan_id in self.approved, "Direct execution requires an operator-approved plan", 403)
         plan = retained_plan(self.store, plan_id)
-        check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == self.worker.image
-              and plan.get("platform") == self.worker.platform
+        profile = self.profiles.get(plan.get("platform"))
+        check(profile and plan.get("linux_toolchain") == getattr(profile, "toolchain", None),
+              "No configured worker for this platform and toolchain", 409)
+        check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == profile.image
               and all(t.get("driver", "regression") == "regression" for t in plan["tests"]),
               "Choose a pinned native regression plan matching this pool")
+        target = execution_arch(plan)
+        state = self.inventory.state
+        check(any(state["architectures"][h] == target for pool in selection.split("/") for h in state["pools"][pool]),
+              f"No {target} worker in the requested pools", 409)
         ticket = uuid4().hex
         work = self.root / ticket
-        reply = self.command("OPENGRP", actor, priority, selection, "Linux", ARCH[self.worker.platform], "null", 0,
+        reply = self.command("OPENGRP", actor, priority, selection, "Linux", target, "null", 0,
                              "scheduler.log", "native", "None", ticket, ticket, worker_for(plan).limits["cpus"])
         group = reply.split("%")[1]
         try:
@@ -327,7 +370,7 @@ class Managed:
         except Exception:
             self.command("DROP", ticket)
             raise
-        job = self.jobs[key] = {**body, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
+        job = self.jobs[key] = {**body, "arch": target, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
                                 "ticket": ticket, "tasks": tasks, "state": "unknown"}
         if parent:
             job.update(retry_of=parent["run_key"], attempt=parent.get("attempt", 1) + 1)
@@ -370,6 +413,7 @@ class Managed:
             if action == "START":
                 value, grant = value.split(":")
                 check(task["state"] == "queued" and value in self.inventory.state["profiles"], "Unexpected allocation")
+                check(self.inventory.state["architectures"][value] == job["arch"], "Wrong assignment architecture")
                 task["grant_generation"] = int(grant)
                 task.update(machine=value, state="running", started=time.time())
                 if job["state"] != "cancelling":
@@ -379,12 +423,14 @@ class Managed:
                 try:
                     endpoint = self.fleet.bind((ticket, tid), value, worker)
                 except (ValueError, OSError, subprocess.SubprocessError):
-                    task["error"] = "Assigned Docker worker unavailable"
+                    task["error"] = "Assigned worker unavailable"
                     failure = Future()
                     failure.set_result(-1)
                     self.executions[ticket, tid] = failure
                     continue
-                task["endpoint"] = {"container": endpoint.id, "worker_pid": endpoint.pid,
+                identity = ({"process": endpoint.id, "linux_toolchain": worker.toolchain} if self.direct
+                            else {"container": endpoint.id})
+                task["endpoint"] = {**identity, "worker_pid": endpoint.pid,
                                     "engine": endpoint.engine, "image": worker.image, "platform": worker.platform,
                                     "owner": endpoint.owner, "mailbox": endpoint.mailbox,
                                     "program": endpoint.program, "endpoint_sha256": endpoint.endpoint}
@@ -458,6 +504,8 @@ class Managed:
         self.java.stdout.close()
         self.pool.shutdown(wait=True)
         self.fleet.close()
+        if self.classes:
+            self.classes.cleanup()
         self.owner.close()
 
     def resolve(self, path, headers, policy):
@@ -486,7 +534,7 @@ class Managed:
                     raise
                 except (KeyError, TypeError, ValueError) as exc:
                     raise APIError(400, "dtm_invalid", "Invalid pool request or unavailable plan") from exc
-                except OSError as exc:
+                except (OSError, subprocess.SubprocessError) as exc:
                     raise APIError(503, "dtm_unavailable", "Check the scheduler and private spool") from exc
 
         def authorize(headers):
@@ -533,7 +581,9 @@ class Managed:
             return policies
         if route == "pools":
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
-                    "jobs": visible, "platform": self.worker.platform, "worker_image": self.worker.image}
+                    "backend": "linux" if self.direct else "docker",
+                    "jobs": visible, "platform": ", ".join(self.profiles),
+                    "worker_image": None if self.direct else self.worker.image}
         if route == "allocations":
             return visible
         if route.startswith("allocations/"):

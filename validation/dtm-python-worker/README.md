@@ -2,6 +2,10 @@
 
 Run from the repository root. The [worker guide](../../doc/guide/dtm-native-provider.md) describes the entry point. The [recovery plan](../../doc/audits/dtm-recovery-plan.md) compares Classic dTM, the earlier dashboard and the current managed Docker workflow.
 
+## Direct Linux and architecture checks
+
+Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-directly-on-linux) for unprivileged workers. Run `python3 -B validation/dtm-python-worker/direct.py` locally, or add `--targets targets.json` for two trusted Linux hosts. This executes real C units, verifies overlap and transferred evidence, cancels running work, repeats a failing comparison and checks restart. A standalone Linux controller needs a JDK. Docker is optional on Linux. The Java admission fixture also uses a simulated RISC-V host to verify x86-64 target exclusion and fallback.
+
 ## P1 checks and physical handoff
 
 Use the [two-machine procedure](../../doc/guide/dtm-native-provider.md#validate-two-physical-machines) to preflight your provisioned hosts. Run `site.py` without `--execute` first. It requires distinct pinned engines. The optional acceptance run uses its own temporary results store and does not inject faults. Confirm the engines reside on separate machines. See the [local P1 record](p1-result.json) for the scope of local verification.
