@@ -54,16 +54,16 @@ class FixtureServer:
             elif path == '/cti/links.json':
                 body, mime = (self.out / 'public/links.json').read_bytes(), 'application/json'
             elif path == '/cti/js/cti-sessions.js':
-                body, mime = (self.out / 'deployed/js/cti-sessions.js').read_bytes(), 'text/javascript'
+                body, mime = (self.out / 'deployed/www/js/cti-sessions.js').read_bytes(), 'text/javascript'
             elif path == '/cti/fixture-bundle.tar.gz':
                 body, mime = (self.out / 'portable-bundle.tar.gz').read_bytes(), 'application/gzip'
             elif path == '/cti/cgi-bin/cti-session-identity.cgi':
                 argv = ['docker', 'exec', '-e', 'CTI_SESSION_LINKS_FILE=/catalog/links.json', self.container,
-                        'python3', '/deployed/cgi-bin/cti-session-identity.cgi']
+                        'python3', '/deployed/www/cgi-bin/cti-session-identity.cgi']
             elif path.startswith('/cti/css/') or path.startswith('/cti/images/'):
                 if path not in ['/cti/css/homepages-v5.css', '/cti/images/plus.gif', '/cti/images/minus.gif']:
                     raise ValueError('Unknown fixture asset')
-                body = (self.out / 'deployed' / path.removeprefix('/cti/')).read_bytes()
+                body = (self.out / 'deployed/www' / path.removeprefix('/cti/')).read_bytes()
                 mime = 'text/css' if path.endswith('.css') else 'image/gif'
             elif path.startswith('/cti/cgi-bin/'):
                 name = path.rsplit('/', 1)[-1]
@@ -93,8 +93,9 @@ class FixtureServer:
                 argv = ['docker', 'exec', '-e', 'REQUEST_METHOD=GET', '-e', 'QUERY_STRING=' + url.query,
                         '-e', 'GATEWAY_INTERFACE=CGI/1.1', '-e', 'SERVER_NAME=127.0.0.1',
                         '-e', 'SERVER_PORT=' + str(self.http.server_port), '-e', 'HTTP_HOST=127.0.0.1:' + str(self.http.server_port),
-                        '-e', 'SCRIPT_NAME=' + path, '-e', 'CTI_SESSION_LINKS_URL=../links.json', self.container,
-                        'perl', '/tools/cgi_entry.pl', name]
+                        '-e', 'SCRIPT_NAME=' + path, '-e', 'CTI_SESSION_LINKS_URL=../links.json',
+                        '-e', 'CTI_LEGACY_ARTIFACT_ROOTS=/capture/original:/fixtures', self.container,
+                        'python3', '-B', '/deployed/www/cgi-bin/' + name]
             else:
                 status, body = 404, b'Unknown fixture path'
             if argv:
@@ -105,6 +106,8 @@ class FixtureServer:
                 if not separator:
                     body, status = data, 500
                 for header in headers.decode(errors='replace').splitlines():
+                    if header.lower().startswith('status:'):
+                        status = int(header.split()[1])
                     if header.lower().startswith('content-type:'):
                         mime = header.split(':', 1)[1].strip()
                 if result.returncode:

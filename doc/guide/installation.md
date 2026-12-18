@@ -126,3 +126,37 @@ The legacy log and options viewers use `lib/cti_artifact_cgi.py`. Set `CTI_LEGAC
 The legacy schedule, failure and known-failure pages, and `bin/www/update_cache.py`, use `lib/cti_dashboard_metadata.py` for week headings, failure abbreviations and annotation dates. Deploy it beside `lib/CTI_lib.pm`. Both the CGI service and any scheduled cache-refresh jobs need `python3` on PATH. See the [dashboard metadata checks](../../validation/dashboard-metadata/README.md) for the isolated comparison and rollback.
 
 For dTM worker definitions, native load monitors, Java rebuilding, and the web document root, continue with [distributed testing](distributed.md). For application dependencies, inspect the selected unit's `tmconfig`, `Src/Makefile.CTI`, and upstream installation notes.
+
+## Classic failure triage and operator actions
+
+Follow a log link from **Show failures**, then choose **Details** or a case name to inspect the saved environment, scripts, diagnostics, linked sources, masters and core names. The [Terminal adapter](debugging-sessions.md#enable-the-existing-cti-dashboard) can open the registered failure in a private workspace. File anchors stay on the case page. The original CGI URLs also serve dashboard links for uncaptured cases.
+
+Deploy the Python programs `get-log-file.cgi`, `chk_test_errors.cgi`, `rerun_test.cgi` and `remaster-test.cgi` together with the checkout's `lib`, `cti`, `tools`, `conf` and configured Classic installation. Keep the CGI service's existing authentication. Set `CTI_LEGACY_ARTIFACT_ROOTS` to the approved summary, work, options and source directories. For example, use `/srv/cti/logs:/srv/cti/work:/srv/cti/groups:/srv/cti/options`. Stage remote files or mount the necessary views before opening the page. GET requests do not start ClearCase views or fetch remote files. Linked artifacts must resolve within the configured directories. The 8 MiB file-viewer limit applies. A case preview shows up to 128 KiB per file, with a link to the full readable text.
+
+From the log, choose **Rerun** or **Remaster**, check individual cases or groups, and choose **Preview it !**. Preview shows the selected command or options without launching work, writing options or changing masters. Rerun creates a fresh `rerun.NUMBER.opt`, work directory, log and output alongside earlier attempts. Check the linked log for completion. Remaster uses the site's existing repository helper. The case page also has single-file remaster controls. These buttons submit immediately.
+
+### Enable actions on a trusted Classic site
+
+The pages allow inspection and preview by default. For a write, the web server must authenticate the operator, supply `REMOTE_USER` and forward the browser's `Origin` header. Set `CTI_CLASSIC_ACTIONS` to an absolute path to an administrator-managed JSON file outside the web tree and published artifact roots. Keep it read-only for the CGI account. Replace the illustrative digest below with the first field reported by `shasum -a 256 /srv/cti/logs/friday.log` after reviewing the completed campaign.
+
+```json
+{
+  "origin": "https://cti.example.org",
+  "logs": {
+    "/srv/cti/logs/friday.log": {
+      "sha256": "REPLACE_WITH_64_HEX_DIGITS",
+      "rerun": ["operator"],
+      "remaster": ["maintainer"],
+      "pools": ["Default:worker01"],
+      "views": ["review"],
+      "wrkroots": ["/srv/cti/review"]
+    }
+  }
+}
+```
+
+Each log has separate operator lists for reruns and baseline changes. Omit a list to disable that action. The optional `pools`, `views` and `wrkroots` authorize additional values beyond the recorded defaults. Keep the configured dTM, SSH, worker and repository accounts site-managed. The rerun worker needs the same absolute paths and group read access to the options file. Pool lookup uses the Classic dTM client. Remaster uses the configured dTM server and administrator from `DTM_CONF` or the Classic dTM configuration under `DTM_HOME`. For bulk remaster, enter your authenticated ID and a short plain-text comment.
+
+**Approve only trusted, stable campaign trees.** The digest binds the summary. It does not freeze mutable options, work files, masters or toolchains. Review those dependencies and preserve the original failure before allowing repository changes. The Classic worker still sources trusted options and runs `bin/TM.pl`. The repository helper is still `bin/www/remaster-test.pl`. Neither is included in the Perl-free native package.
+
+Reload any form open during cutover. HTTP 409 means the submitted summary revision is missing or stale. HTTP 403 means the site must check published roots, the approved digest, operator, origin and allowed settings. For a reused log slot, review the new campaign before updating its digest. After a transport error, check the worker or repository before resubmitting. See [isolated verification and rollback](../../validation/classic-triage/README.md).

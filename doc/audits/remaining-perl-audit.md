@@ -124,6 +124,13 @@ both annotation editors and the cross-schedule importer now use the Python
 cache and annotation rules. This leaves 15 Classic web administration
 implementations in Perl. The counts above describe the original audit.
 
+The [next P2 triage batch](../../validation/classic-triage/README.md) replaces
+the summary, case details, rerun and remaster CGI programs at their existing
+URLs. This reduces production Perl implementations from 107 to **103** and
+leaves **11 of 19** Classic web administration paths in Perl. The site worker
+and repository helper retain their separate execution responsibilities.
+[Deployment and operator permissions](../guide/installation.md#classic-failure-triage-and-operator-actions)
+
 The audit also found interpreter dependencies outside the Perl inventory.
 `configure.py` checks Classic Perl modules and configures shebang paths.
 The native catalog has a legacy-options admission path, and the

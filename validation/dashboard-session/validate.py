@@ -11,7 +11,7 @@ import sys
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 from cti_session.dashboard import Registry, main as dashboard_main
 from cti_session.capture import digest
 from cti_session.cli import main as session_main
@@ -44,15 +44,21 @@ def prepare(out):
 
 
 def render(out):
-    www = out/'www'
+    site = out/'site'
+    www = site/'www'
     shutil.copytree(ROOT/'www',www,ignore=shutil.ignore_patterns('session-links.json','captured-failures.html'))
+    for package in ('lib', 'cti', 'tools/cti_session', 'tools/cti_reservation'):
+        for source in (ROOT / package).rglob('*.py'):
+            target = site / source.relative_to(ROOT)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
     worker = Path(__file__).with_name('cgi_worker.py')
     shutil.copyfile(worker,out/'cgi_worker.py')
     image = json.loads((CAPTURE/'metadata/requirements.json').read_text())['image_id']
     name = 'cti-dashboard-render-' + uuid.uuid4().hex
     argv = ['docker','run','--rm','--name',name,'--pull=never','--network','none','--cpus','1',
             '--memory','1g','--cap-drop','ALL','--security-opt','no-new-privileges',
-            '--mount',f'type=bind,src={www},dst=/incoming-www,readonly',
+            '--mount',f'type=bind,src={site},dst=/incoming-site,readonly',
             '--mount',f'type=bind,src={CAPTURE},dst=/capture,readonly',
             '--mount',f'type=bind,src={out},dst=/output',
             '--entrypoint','/usr/bin/python3',image,'/output/cgi_worker.py']
