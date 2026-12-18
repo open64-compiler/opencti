@@ -50,7 +50,8 @@ class SshBackend:
                               plan["staging"], plan["reservation_id"], *args])
         try:
             process = subprocess.run(
-                ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                 "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
                  "--", self.host, command], input=data, capture_output=True, timeout=45,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -76,7 +77,7 @@ def check_baseline_inputs(baselines, inputs):
 
 
 def make_packet(source, inputs, entry, argv, artifacts, nvcc, *,
-                compiler_flags=None, expected_node=None, baseline_inputs=()):
+                compiler_flags=None, expected_node=None, baseline_inputs=(), workstation=None):
     if not 1 <= len(inputs) <= 128 or len(set(inputs)) != len(inputs):
         raise ValueError("select 1–128 distinct input files")
     if len(argv) > 32 or any(len(arg) > 1024 or "\0" in arg for arg in argv):
@@ -104,6 +105,9 @@ def make_packet(source, inputs, entry, argv, artifacts, nvcc, *,
         raise ValueError("the selected launcher must be executable")
     settings = {"entry": entry, "argv": argv, "artifacts": artifacts, "gpu_count": worker.PROFILE["gpu_count"],
                 "nvcc": absolute(nvcc), "target": worker.PROFILE["target"]}
+    if workstation is not None:
+        worker.check_workstation(workstation)
+        settings.update(workstation=workstation, gpu_count=1, target=workstation["target"])
     if compiler_flags is not None:
         settings["compiler_flags"] = worker.checked_compiler_flags(compiler_flags)
     if expected_node is not None:

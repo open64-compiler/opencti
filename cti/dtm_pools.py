@@ -283,7 +283,8 @@ class Inventory:
                 reason = self.fleet.hosts.blocked(host) or reason
             if self.fleet and host in self.fleet.faults:
                 reason = "worker unavailable"
-            machines[host] = {"arch": state["architectures"][host], "mode": mode, "status": reason, "active": active,
+            machines[host] = {"os": "Linux", "arch": state["architectures"][host], "service": "native",
+                              "device_type": "cpu", "mode": mode, "status": reason, "active": active,
                               "available": slots - active if reason == "ready" else 0}
             if self.fleet:
                 machines[host]["load"] = self.fleet.hosts.samples.get(host)

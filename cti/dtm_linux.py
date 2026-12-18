@@ -1,5 +1,6 @@
 """Trusted Linux processes on local or SSH hosts. No Docker daemon or shared mount."""
 from collections import defaultdict
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -13,13 +14,24 @@ from .dtm_hosts import ARCH, Hosts, thresholds
 from .dtm_pools import check, name
 from .dtm_process import version
 from .store import canonical, sha256
+from .worker_profiles import native_compiler_path
 
 
 class LinuxHost:
     def __init__(self, profile, config):
-        check(isinstance(config, dict) and set(config) in ({"host_id"}, {"host_id", "ssh", "script"})
+        check(isinstance(config, dict) and set(config) - {"compiler"} in ({"host_id"}, {"host_id", "ssh", "script"})
               and isinstance(config.get("host_id"), str) and re.fullmatch("[0-9a-f]{64}", config["host_id"]),
               "Specify a pinned Linux host ID and optional SSH alias and installed script")
+        compiler = config.get("compiler")
+        self.compiler_args = []
+        if compiler is not None:
+            check(isinstance(compiler, dict) and set(compiler) == {"path", "root", "toolchain"}
+                  and native_compiler_path(compiler["path"]) and native_compiler_path(compiler["root"])
+                  and Path(compiler["path"]).is_relative_to(compiler["root"])
+                  and compiler["root"] != "/", "Configure a compiler path, installation root and fingerprint")
+            profile = replace(profile, compiler=compiler["path"], toolchain=compiler["toolchain"])
+            self.compiler_args = [compiler["path"], compiler["root"]]
+        self.compiler = profile.compiler
         self.target = config.get("ssh")
         self.command = []
         script = str(Path(__file__).with_name("dtm_process.py"))
@@ -33,17 +45,23 @@ class LinuxHost:
         self.command += ["/usr/bin/python3", "-I", "-B", "-u", script]
         self.expected = dict(host_id=config["host_id"], toolchain=profile.toolchain,
                              platform=profile.platform, version=version())
+        if self.compiler_args:
+            self.expected["compiler"] = self.compiler
+
+    def matches(self, profile):
+        return (profile.platform == self.expected["platform"]
+                and profile.toolchain == self.expected["toolchain"] and profile.compiler == self.compiler)
 
     def call(self, action, owner=None):
         data = canonical(dict(owner=owner, host_id=self.expected["host_id"])) + b"\n"
-        return subprocess.run([*self.command, action], input=data, check=True, timeout=12,
+        return subprocess.run([*self.command, action, *self.compiler_args], input=data, check=True, timeout=30,
                               capture_output=True).stdout.strip()
 
     def sample(self):
         now = int(time.time())
         sample = json.loads(self.call("probe"))
         check(all(sample.pop(k) == v for k, v in self.expected.items()), "Linux worker fingerprint mismatch")
-        check(sample.pop("compiler_arch", None) == ARCH[self.expected["platform"]], "Wrong GCC output architecture")
+        check(sample.pop("compiler_arch", None) == ARCH[self.expected["platform"]], "Wrong compiler output architecture")
         check(set(sample) == {"idle", "memory_mib", "disk_mib", "swap_used", "cpus", "cores"}
               and all(type(v) is int and v >= 0 for v in sample.values())
               and 0 < sample["cores"] <= sample["cpus"] and max(sample["idle"], sample["swap_used"]) <= 100,
@@ -69,7 +87,18 @@ class LinuxHosts(Hosts):
         if not self.engines:
             self.engines = {name(h): LinuxHost(self.profiles[state["architectures"][h]], spec)
                             for h, spec in self.targets.items()}
+        previous = self.samples
         super().probe(state)
+        # A compiler-specific probe can fail while another profile on the same
+        # physical host remains healthy. Preserve its capacity identity, without
+        # admitting new work through the unavailable compiler profile.
+        for host in state["machines"]:
+            if host not in self.samples:
+                host_id = self.engines[host].expected["host_id"]
+                sample = previous.get(host) or next((s for s in self.samples.values()
+                                                     if s["engine"] == host_id), None)
+                if sample:
+                    self.samples[host] = {**sample, "at": 0, "reason": "stale health"}
 
     def engine(self, host):
         return self.engines[host]
@@ -79,20 +108,20 @@ class Process:
     mailbox = False
 
     def __init__(self, host, machine, profile):
-        check(profile.platform == host.expected["platform"] and profile.toolchain == host.expected["toolchain"],
+        check(host.matches(profile),
               "Java selected an incompatible Linux host")
         self.host, self.machine = host, machine
         self.engine = host.expected["host_id"]
         self.id = self.owner = uuid4().hex
         self.program = sha256(WORKER_SOURCE.read_bytes())
         self.endpoint = sha256(SOURCE.read_bytes())
-        self.process = subprocess.Popen([*host.command, "start"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.process = subprocess.Popen([*host.command, "start", *host.compiler_args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, bufsize=0)
         try:
             request = dict(identity=host.expected, owner=self.owner, machine=machine,
                            host_id=self.engine, limits=profile.limits, tools=profile.tools)
             self.process.stdin.write(canonical(request) + b"\n")
-            check(select.select([self.process.stdout], [], [], 15)[0], "Linux worker startup timed out")
+            check(select.select([self.process.stdout], [], [], 45)[0], "Linux worker startup timed out")
             hello = json.loads(self.process.stdout.readline(4096))
             check(hello["kind"] == "ready" and hello["host"] == machine and hello["process"] == self.id,
                   "Wrong direct worker assignment")

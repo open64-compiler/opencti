@@ -116,7 +116,7 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --plan "$PLAN_ID" \
 
 With `backend` omitted or set to `auto`, local macOS uses Docker. A Linux controller with provisioned `linux_hosts` uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use `"backend":"docker"` to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.
 
-Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
+Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports `os`, `arch`, `service` and `device_type: cpu` before dispatch. A GPU-equipped native Linux workstation can also execute approved CUDA applications through the managed GPU reservation provider. Each GPU application reserves one compatible GPU UUID and uses one slot from the same CPU grant as native regression units. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
 
 | Plan platform | XML architecture | ELF machine |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ The controller checks the pinned platform, target options and eligible machines.
 
 Use dedicated, unprivileged accounts on trusted Linux hosts. Tests run with the worker account's filesystem and network access. Use only reviewed source, hooks and compiler options. Prefer an SSH worker account separate from the controller and restrict access to its credentials and store. Local direct workers share the controller's account. File size, address space and time limits apply per process. Use site controls for stronger resource and network isolation.
 
-Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
+Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Additional native compilers can be registered as execution profiles. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
 
 ```sh
 /usr/bin/python3 -I -B -u cti/dtm_process.py probe
@@ -159,7 +159,7 @@ python3 -B validation/dtm-python-worker/direct.py --targets targets.json
 
 The fixture requires two different host IDs and verifies concurrent units, evidence, cancellation, a deliberate comparison failure, a fresh run of the pinned plan and restart. It uses a temporary pool and results store. The acceptance command executes tests on the listed hosts.
 
-For ongoing use, first pin a reviewed native GCC regression packet whose `regression-suite.json` declares the worker platform and `/usr/bin/gcc`. Use the probe's fingerprint.
+For ongoing use, first pin a reviewed native regression packet whose `regression-suite.json` declares the selected worker platform and compiler path. For the default GCC profile use `/usr/bin/gcc` and its probe fingerprint.
 
 ```sh
 python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive "$PACKET" --linux-toolchain "$FINGERPRINT"
@@ -175,9 +175,29 @@ Create a new private pool root. Reuse the `site.xml` structure from the Docker e
 }
 ```
 
-For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its profile. Pin a separate plan per target. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
+For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its default profile. Pin a separate plan per target and compiler. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
 
 Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
+
+### Inspect physical hardware and execution profiles
+
+The administrator's **Physical hardware and execution profiles** panel lists the registered CPU profiles grouped by their host identity and shows the currently observed CPU core count, pool grants, GPU devices, CUDA target, VRAM, utilization and driver. SSH probes use the already configured worker connection and verify its pinned identity through the regular worker health checks. Discovery runs independently of CPU admission. Unavailable or stale GPU observations are labeled. GPU utilization is telemetry, and GPU reservations are managed by the applicable provider.
+
+For a site that uses several execution profiles or wants recognizable physical host names, add a `physical_hosts` mapping to the private pool configuration. List each registered profile once. For a CUDA workstation, optionally provide the absolute `nvcc` executable path to query its version.
+
+```json
+{
+  "physical_hosts": {
+    "laptop": {"profiles": ["laptop-cpu"]},
+    "gpu-workstation": {
+      "profiles": ["gpu-workstation-cpu"],
+      "nvcc": "/opt/cuda/bin/nvcc"
+    }
+  }
+}
+```
+
+This metadata describes host capabilities. The hardware panel and its API data require administrator credentials. For GPU dispatch, configure a trusted direct Linux profile and enable GPU reservations as described below.
 
 ### Size grants from physical cores
 
@@ -217,6 +237,8 @@ python3 -B validation/dtm-python-worker/site.py --targets "$CHECK_DIR/targets.js
   --scheduler "$SCHEDULER_IMAGE" --worker "$QUALIFIED_GCC_IMAGE"
 ```
 
+If the remote image store reports a different ID for the same imported image, set `"image": "sha256:..."` on that SSH host entry to its full remote ID. The controller checks both pinned IDs, the runtime configuration and the ordered uncompressed filesystem layer digests. The plan and replay retain the controller's original image identity. Each assignment records the remote image ID when it differs.
+
 Preflight runs disposable load probes and checks engine identity, platform, image and health. It rejects a single engine reached by two names. For two remote workers use `"local_hosts":[]` and provide separate SSH entries for `a` and `b`. Once preflight succeeds, run the acceptance fixture on the authorized hosts.
 
 ```sh
@@ -251,6 +273,153 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
 **Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison. Active scheduler handover and offline collection after loss of worker storage remain outside this deployment.
+
+
+### Configure mixed CPU and GPU scheduling
+
+On a direct Linux SSH worker, add GPU staging to the private pool configuration. The machine name must match an existing native Linux execution profile already mapped under `physical_hosts`. Its `nvcc` setting identifies the installed CUDA compiler. Create the staging directory beforehand under the worker account with mode 700.
+
+```json
+{
+  "physical_hosts": {
+    "gpu-workstation": {
+      "profiles": ["gpu-workstation"],
+      "nvcc": "/home/shin/.local/opt/cuda-13.0.48/bin/nvcc"
+    }
+  },
+  "gpu_hosts": {
+    "gpu-workstation": {"staging": "/home/shin/opencti-gpu-jobs"}
+  },
+  "approved_gpu_plans": []
+}
+```
+
+Register each application after preparing its host-generated CUDA sources and reference data. The executable `run-cti-test.sh` must produce `compare.results`, which is empty on success. The application uses `NVCC`, `CUDA_VISIBLE_DEVICES` and `CTI_GPU_ARCH` on the workstation. The plan pins the complete input directory, worker version, test label, Linux platform, CUDA target, minimum GPU memory, optional exact model and queue-plus-execution deadline.
+
+```sh
+python3 -m cti.dtm_gpu --pool-root "$POOL" \
+    --source "$HOME/gpu_test/CUDA/ada/Src" --test "Ada GEMM" \
+    --target sm_89 --memory-mib 1024 --timeout 120 \
+    --artifact gemm-output.f32 --artifact kernel.sass
+```
+
+Add the printed plan ID to `approved_gpu_plans` and restart the controller. Only the administrator can register and approve application code. In **dTM pools**, choose a registered GPU application or enter a retained CPU plan ID. The application's hardware requirements determine the eligible workers. The ordinary Java dTM pool selection and priority apply to both job types.
+
+Test Manager uses the same command for either plan type.
+
+```sh
+OPENCTI_DTM_TOKEN="$CLIENT_TOKEN" python3 bin/TM.py --state-dir "$STATE" \
+    run --provider java-dtm --dtm-port "$PORT" --plan "$PLAN" \
+    --pool Default --run-key ada-gemm-001
+```
+
+The managed API accepts the same JSON request for CPU and GPU plans at `POST /v1/dtm/jobs` with `plan`, `run_key`, and optional `pool` and `priority`. Use `GET /v1/dtm/jobs`, `GET /v1/dtm/jobs/RUN_KEY` and `POST /v1/dtm/jobs/RUN_KEY/cancel` with an empty JSON body for list, status and cancellation. Authenticate with the pool client credential. Results link to the dashboard, with the pinned inputs, physical UUID, comparison output and verified artifact manifest retained in the state store.
+
+A GPU worker must have an enabled, fresh CPU grant, a matching CUDA target and sufficient GPU memory. If all eligible GPUs are claimed, the job waits in the durable dTM queue. Once a board is selected, Java admits the task to the CPU grant on that exact Linux worker. Both CPU and GPU jobs consume one CPU slot. The GPU board remains reserved through remote execution and collection. On the workstation a per-account UUID lock also coordinates standalone [workstation GPU runs](workstation-gpu.md). On controller restart, dTM reconnects to any journaled GPU attempt by its original reservation ID before admitting new work.
+
+The hardware panel shows whether GPU scheduling is enabled, the discovered boards and the dTM reservation for each UUID. The board lock governs cooperating workloads under the configured Linux account. Programs outside that reservation service and other Linux accounts can still access the same devices. The managed GPU provider runs one GPU application per plan on a single board. The H20 Slurm provider remains available for H20 allocations.
+
+
+### Select an installed native compiler
+
+A physical Linux host can expose several named execution profiles. Each profile has a pinned compiler identity, and all profiles with the same verified physical host ID share the detected core capacity limit. A CUDA reservation also consumes a slot from its selected CPU profile.
+
+Install a native Open64 distribution in a versioned installation directory under the worker account. The worker probe accepts the absolute compiler executable and installation root.
+
+```sh
+ssh "$HOST" /usr/bin/python3 -I -B -u "$WORKER_SCRIPT" probe
+ssh "$HOST" /usr/bin/python3 -I -B -u "$WORKER_SCRIPT" probe "$OPEN64_ROOT/bin/opencc" "$OPEN64_ROOT"
+```
+
+The first probe retains the established native GCC fingerprint. The second compiles a native object at O2 and fingerprints the compiler installation, including driver, phases, libraries and headers, and the host GCC/binutils toolchain. Use the measured fingerprint from each probe. Re-probe and approve new plans after installing a compiler revision.
+
+Register the two execution profiles in the private pool configuration. The same host ID and SSH alias identify the physical worker. Add both names to the site's XML inventory and appropriate named pools. The exact compiler path and toolchain fingerprint in each approved plan determine its eligible execution profiles.
+
+```json
+{
+  "backend": "linux",
+  "platform": "linux/amd64",
+  "linux_toolchain": "<GCC probe fingerprint>",
+  "linux_hosts": {
+    "workstation-gcc": {
+      "ssh": "gpu-workstation",
+      "host_id": "<verified Linux host ID>",
+      "script": "/home/shin/opencti-worker/dtm_process.py"
+    },
+    "workstation-open64": {
+      "ssh": "gpu-workstation",
+      "host_id": "<verified Linux host ID>",
+      "script": "/home/shin/opencti-worker/dtm_process.py",
+      "compiler": {
+        "path": "/home/shin/.local/opt/open64/bin/opencc",
+        "root": "/home/shin/.local/opt/open64",
+        "toolchain": "<Open64 probe fingerprint>"
+      }
+    }
+  },
+  "physical_hosts": {
+    "gpu-workstation": {
+      "profiles": ["workstation-gcc", "workstation-open64"],
+      "nvcc": "/home/shin/.local/opt/cuda-13.0.48/bin/nvcc"
+    }
+  },
+  "gpu_hosts": {
+    "workstation-open64": {"staging": "/home/shin/opencti-gpu-jobs"}
+  },
+  "approved_plans": [],
+  "approved_gpu_plans": []
+}
+```
+
+To use Open64 for a C regression suite, set the `regression-suite.json` worker compiler to the same installed absolute path and the platform to the matching Linux architecture. Preserve the selected test sources, options and expected comparisons. Pin the packet through Test Manager with that compiler's measured fingerprint.
+
+```sh
+python3 bin/TM.py --state-dir "$STATE" plan \
+  --archive "$OPEN64_PACKET" --linux-toolchain "$OPEN64_FINGERPRINT"
+```
+
+Approve the returned plan ID in the pool configuration and restart the controller. Choose the approved Open64 or GCC regression plan in **dTM pools**, or submit its ID using the ordinary `TM.py run --provider java-dtm` command. The UI displays the exact compiler path and toolchain identity for the execution profiles and the selected CPU plan. A plan targeting an unregistered compiler or incompatible pool is rejected before Java assignment. GPU application plans continue to select compatible CUDA devices and use the configured `nvcc` executable.
+
+
+### Configure a local OpenPy to workstation CUDA pipeline
+
+For a cross-compilation test, the local controller runs a pinned Linux/amd64 OpenPy compiler image to generate and retain CUDA. dTM reserves a compatible workstation GPU after generation completes. The workstation uses its registered NVCC compiler to build the executable and run the comparison. Optional Nsight Systems profiling reruns the verified application within the same GPU reservation and retains the trace report and kernel summary.
+
+The private pool configuration supplies the administrator's trusted source and compiler-image choices. Add an absolute `nsys` executable to the physical host entry to enable profiling. Example additions for Ada GEMM:
+
+```json
+{
+  "gpu_frontends": {
+    "openpy-ada": {
+      "image": "sha256:<local Linux amd64 image ID>",
+      "revision": "<Open64 source SHA>"
+    }
+  },
+  "gpu_pipeline_sources": {
+    "ada-gemm": {
+      "unit": "/home/operator/gpu_test/CUDA/ada",
+      "test": "Ada GEMM from Python",
+      "target": "sm_89",
+      "device": "rtx_5000_ada",
+      "memory_mib": 1024,
+      "frontend_timeout_seconds": 180,
+      "timeout_seconds": 150,
+      "frontend_inputs": ["pilot_gemm.py"],
+      "generated_cuda": "selected.cu",
+      "profile_entry": "gemm",
+      "artifacts": ["gemm-output.f32", "kernel.sass", "cubins.txt", "run.sha256"],
+      "evidence": ["selected.cu", "selected.B", "selected.T", "openpy.log", "whirl2c.log",
+                   "openpy.phase.t", "decision-journal.txt", "compiler.sha256"]
+    }
+  }
+}
+```
+
+In this example the `unit` directory is on the controller, so use the controller's actual absolute path. Its `Src/` directory supplies input Python, CUDA templates, the driver and executable comparison launcher. Its `compiler/compile.sh` generates CUDA under `/stage` in the pinned frontend image, receiving the CUDA target and device label as arguments. The pinned `compiler/bind-launch.py` updates the driver binding and input manifest using the retained phase trace. The controller captures the source and both scripts at registration. It executes them in the selected Docker image with networking disabled, a private writable output directory and a read-only recipe mount. The frontend container and its deadline are scoped to the dTM attempt.
+
+On **dTM pools**, an administrator can select the GPU application source, immutable OpenPy image, and correctness-only or Nsight Systems profiling. **Register GPU pipeline** pins the selected combination, adds it to the persistent approved plan registry, and selects its plan ID for submission. A client can then submit the approved plan from the same GPU application selector or through `TM.py run --provider java-dtm`. The admin hardware panel shows the configured NVCC and discovered Nsight Systems version. The ordinary job list shows the frontend image/revision, generation state, generated CUDA digest, and GPU allocation.
+
+The managed GPU queue applies the hardware requirements only after the frontend receipt and freshly generated CUDA packet have been verified. A failed, cancelled or timed-out frontend has no GPU reservation. Local generation can be recovered from its retained receipt after controller restart, and the original remote reservation is used once the GPU stage has started. The dashboard retains the pinned frontend inputs, OpenPy and Whirl2C logs, generated CUDA, comparison evidence, and when enabled `profile.nsys-rep` and `profile.csv`. GCC and Open64 native CPU profiles use their existing plan selection and CPU grants.
 
 ## Inspect or prune retained results
 

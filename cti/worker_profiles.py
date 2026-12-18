@@ -107,17 +107,24 @@ def regression_preflight(worker, profile, owner, tools=()):
             raise ValueError("Required registered regression tool is unavailable" + (f": {missing}" if missing else ""))
 
 
+def native_compiler_path(path):
+    return (isinstance(path, str) and re.fullmatch(r"/[A-Za-z0-9_./+-]+", path)
+            and str(PurePosixPath(path)) == path and ".." not in PurePosixPath(path).parts)
+
+
 @dataclass(frozen=True)
 class LinuxProfile:
     toolchain: str
     platform: str
     limits: dict
     tools: tuple = ()
+    compiler: str = "/usr/bin/gcc"
     image = None
 
     def __post_init__(self):
         if (self.platform not in LINUX_ARCH or not isinstance(self.toolchain, str)
-                or not re.fullmatch(r"[0-9a-f]{64}", self.toolchain)):
+                or not re.fullmatch(r"[0-9a-f]{64}", self.toolchain)
+                or not native_compiler_path(self.compiler)):
             raise ValueError("Use the Linux worker probe's platform and toolchain fingerprint")
 
 
@@ -137,5 +144,5 @@ def worker_for(plan, factory=DockerWorker):
         if plan["image_id"] is not None or "compile_profile" in plan:
             raise ValueError("Incompatible direct Linux profile")
         return LinuxProfile(plan["linux_toolchain"], options["platform"], options.get("limits", LIMITS),
-                            tuple(plan.get("linux_tools", ())))
+                            tuple(plan.get("linux_tools", ())), plan["regression_worker"]["compiler"])
     return factory(plan["image_id"], **options)

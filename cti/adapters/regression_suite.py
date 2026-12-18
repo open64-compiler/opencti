@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 
 from .regression_catalog import fail, path_name
-from ..worker_profiles import LINUX_ARCH
+from ..worker_profiles import LINUX_ARCH, native_compiler_path
 
 MANIFEST = "regression-suite.json"
 CASE_KEYS = {"pre_compile", "post_run", "auxiliary", "output_filters", "diagnostic", "allow_overrides", "pgo", "tools", "assembly"}
@@ -16,7 +16,7 @@ def image_path(path):
             and str(PurePosixPath(path)) == path and ".." not in PurePosixPath(path).parts)
 
 
-def registration(entries):
+def registration(entries, *, direct_linux=False):
     entry = entries[MANIFEST]
     try:
         if entry.data is None or len(entry.data) > 16384:
@@ -34,12 +34,13 @@ def registration(entries):
         worker = value["worker"]
         if (not isinstance(worker, dict) or not {"platform", "compiler"} <= set(worker) <= {"platform", "compiler", "core_mib"}
                 or not isinstance(worker["platform"], str) or worker["platform"] not in LINUX_ARCH):
-            raise ValueError("expected a Linux worker platform and image compiler")
+            raise ValueError("expected a Linux worker platform and compiler")
         if "core_mib" in worker and (type(worker["core_mib"]) is not int or not 1 <= worker["core_mib"] <= 2):
             raise ValueError("core_mib must be 1 or 2")
         compiler = worker["compiler"]
-        if not image_path(compiler):
-            raise ValueError("compiler must be a canonical executable path inside the image")
+        valid_compiler = native_compiler_path if direct_linux else image_path
+        if not valid_compiler(compiler):
+            raise ValueError("compiler must be a canonical executable path for the selected worker")
         cases = value["cases"]
         if not isinstance(cases, dict) or not cases:
             raise ValueError("expected at least one registered case")

@@ -34,6 +34,7 @@ FILES = (
     "dtm/conf/dTM_conf.xml", "dtm/bin/dtm.py", "dtm/bin/cleanup_by_day.py", "tools/cti_reservation/README.md",
     "doc/guide/adding-tests.md", "doc/guide/adding-tests.html",
     "doc/guide/dtm-native-provider.md", "doc/guide/dtm-native-provider.html",
+    "doc/guide/workstation-gpu.md", "doc/guide/workstation-gpu.html",
     "doc/guide/compiler-baselines.md", "doc/guide/compiler-baselines.html",
     "conf/TestLevelCustomizableOptions.conf", "conf/TestResultTypes.conf",
     "conf/SavedOptions.conf", "conf/UnsavedOptions.conf",

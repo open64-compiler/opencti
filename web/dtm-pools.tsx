@@ -3,15 +3,25 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
+type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
+type CPUPlan = {id:string; compiler:string; toolchain:string; platform:string; units:string[]; test_count:number};
+type Frontend = {image:string; revision?:string; profiler:string; state?:string; cuda_sha256?:string};
+type GPUPlan = {id:string; test:string; requirements:GPURequirements; frontend?:Frontend};
+type PipelineOptions = {sources:{id:string; test:string; target:string; memory_mib:number}[];
+    frontends:{id:string; image:string; revision?:string}[]; profilers:string[]};
+type GPUClaim = {run_key:string; machine:string; state:string};
+type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null; nsys?:string|null;
+    gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null; nsys_version?:string}};
 type Grant = {slots:number; expires:number};
-type Task = {retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Task = {gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Job = {gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
-    grants:Record<string,Grant>; jobs:Job[];
+    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[]; cpu_plans?:CPUPlan[]; pipeline_options?:PipelineOptions;
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
 };
 type Body = Record<string,unknown>;
@@ -31,6 +41,39 @@ async function request(token:string, route:string, body?:Body) {
     return envelope.data;
 }
 
+function Hardware({data}:{data:Snapshot}) {
+    return <section className="panel hardware-panel" aria-labelledby="hardware-heading">
+        <div className="panel-head"><h2 id="hardware-heading">Physical hardware and execution profiles</h2><span>Managed CPU capacity and discovered CUDA devices</span></div>
+        {(data.hardware??[]).map((host,index)=>{
+            const profiles=host.profiles.map(name=>({name,machine:data.machines[name]}));
+            const loads=profiles.map(p=>p.machine?.load).filter((load): load is Load=>!!load);
+            const cores=loads.length ? Math.max(...loads.map(load=>Math.min(load.cores,load.host_cores??load.cores))) : null;
+            const threads=loads.length ? Math.max(...loads.map(load=>load.cpus)) : null;
+            const devices=host.gpu.devices;
+            const state=host.gpu.state;
+            return <article className="hardware-host" key={host.label+index}>
+                <div className="hardware-title"><h3>{host.label}</h3><span>{profiles.find(p=>p.machine)?.machine.arch??"Architecture unavailable"} · {cores===null ? "Core count unavailable" : `${cores} physical cores · ${threads} logical CPUs`}</span></div>
+                <p className="hardware-identities">{host.identities.length ? <>{host.identity_type} {host.identities.map(id=><code key={id} title={id}>{id.slice(0,12)}</code>)}</> : "Host identity awaiting probe"}</p>
+                <div className="hardware-profiles" aria-label="CPU execution profiles">
+                    {profiles.map(({name,machine})=><div className="hardware-profile" key={name}>
+                        <strong>{name}</strong><span>Native CPU · {machine?.os??"Linux"} {machine?.arch??""} · {data.backend==="linux"?"Direct Linux":"Docker"}</span>
+                        {machine?.compiler && <small title={machine.linux_toolchain}><code>{machine.compiler}</code></small>}
+                        <span>{machine?.status??"Unregistered"} · {data.grants[name]?.slots??0} granted / {data.worker_limits[name]??0} limit · {machine?.active??0} active</span>
+                        <small>{Object.entries(data.pools).filter(([,members])=>members.includes(name)).map(([pool])=>pool).join(", ")||"No pool membership"}</small>
+                    </div>)}
+                </div>
+                <div className="hardware-title gpu-title"><h4>CUDA GPU capability</h4><span>{state==="pending" ? "Discovering devices" : state==="unavailable" ? "GPU inventory unavailable" : state==="no_devices" ? "No NVIDIA devices detected" : `${devices.length} detected ${devices.length===1?"GPU":"GPUs"}`}</span></div>
+                {!!devices.length && <>
+                    <p className="hardware-identities">{host.gpu.enabled ? "GPU reservations enabled · shared CPU slots" : "GPU reservations disabled"} · {host.gpu.toolkit ? `CUDA toolkit ${host.gpu.toolkit}` : "Toolkit version unavailable"}{host.nvcc && <small><code>{host.nvcc}</code></small>}{host.nsys && <small>Profiler <code>{host.nsys}</code> · {host.gpu.nsys_version??"Awaiting probe"}</small>}{host.gpu.at>0 && <small>Observed {when(host.gpu.observed_at??host.gpu.at)}{state==="unavailable" && " · last known devices"}</small>}</p>
+                    <div className="table-scroll"><table aria-label={`${host.label} GPU devices`}><thead><tr><th>Device / UUID</th><th>CUDA target</th><th>VRAM used / total</th><th>GPU utilization</th><th>Driver</th><th>Reservation</th></tr></thead>
+                        <tbody>{devices.map(gpu=><tr key={gpu.uuid}><th>{gpu.model}<small><code>{gpu.uuid}</code></small></th><td>{gpu.target}</td><td>{gpu.used_mib??"—"} / {gpu.memory_mib} MiB</td><td>{gpu.utilization===null?"—":`${gpu.utilization}%`}</td><td>{gpu.driver}</td><td>{data.gpu_claims?.[gpu.uuid] ? <>{data.gpu_claims[gpu.uuid].run_key}<small>{data.gpu_claims[gpu.uuid].state}</small></> : host.gpu.enabled && state==="detected" ? "Unclaimed" : "Unavailable"}</td></tr>)}</tbody></table></div>
+                </>}
+            </article>;
+        })}
+        {!data.hardware?.length && <p className="notice">No physical host inventory is available.</p>}
+    </section>;
+}
+
 const actions = ["Enable","Drain","Disable","Grant slots","Change grant","Revoke grant","Add member",
                  "Detach member","Create pool","Delete pool","Remove machine","Register machine"];
 
@@ -40,6 +83,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const [notice, setNotice] = useState("");
     const [pending, setPending] = useState(false);
     const [machine,setMachine] = useState("");
+    const [planId,setPlanId] = useState("");
     const [action, setAction] = useState(actions[0]);
     const [refresh, setRefresh] = useState(0);
     const [retry, setRetry] = useState<{path:string; body:Body}>();
@@ -65,7 +109,10 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         setNotice("");
         try {
             const result = await request(token,path,body);
-            setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
+            if (result.id && result.frontend) {
+                setPlanId(result.id);
+                setNotice("Registered cross-compilation plan "+result.id.slice(0,12));
+            } else setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
             setRetry(undefined);
         } catch (e) {
             setNotice(String(e));
@@ -121,12 +168,13 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <div className="overview-stat"><strong>{machines.reduce((n,[,m])=>n+m.active,0)}</strong>Running units</div>
             <div className="overview-stat changed"><strong>{tasks.filter(t=>t.state==="queued").length}</strong>Queued units</div>
         </div>
+        {data.role==="admin" && <Hardware data={data}/>}
         <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform} · native regression</span></div>
         <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}<small>{m.arch} · {load?.transport.toUpperCase()}</small></th>
+            return <tr key={host}><th>{host}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
             <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
@@ -135,7 +183,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
             <td>{m.active}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles on one host share that limit. Each machine shares its grant across all pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>
@@ -176,12 +224,31 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 </form>
             </details>)}
         </section>}
-        <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>Use a pinned plan from this store.</span></div>
+        {data.role==="admin" && data.pipeline_options && !!data.pipeline_options.sources.length && !!data.pipeline_options.frontends.length &&
+        <section className="panel">
+            <div className="panel-head"><h2>Configure GPU cross-compilation</h2><span>Local OpenPy → workstation NVCC → execution and optional profiling</span></div>
+            <form className="filters" onSubmit={e=>{e.preventDefault(); const form=new FormData(e.currentTarget);
+                void send("gpu-pipelines",{source:form.get("source"),frontend:form.get("frontend"),profiler:form.get("profiler")});}}>
+                <label className="wide">GPU application source<select name="source">{data.pipeline_options.sources.map(s=><option key={s.id} value={s.id}>{s.test} · {s.target} · {s.memory_mib} MiB</option>)}</select></label>
+                <label className="wide">OpenPy compiler image<select name="frontend">{data.pipeline_options.frontends.map(f=><option key={f.id} value={f.id}>{f.id} · {f.revision?.slice(0,8)??f.image.slice(7,19)}</option>)}</select></label>
+                <label>GPU profiler<select name="profiler">{data.pipeline_options.profilers.map(p=><option key={p} value={p}>{p==="nsys"?"Nsight Systems (CUDA trace)":"Correctness only"}</option>)}</select></label>
+                <button className="primary" disabled={pending||!!error}>Register GPU pipeline</button>
+            </form>
+        </section>}
+        <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>CPU and approved CUDA plans</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
             const priority=form.get("priority");
             void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
-            <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan"/></label>
+            {!!data.cpu_plans?.length && <label className="wide">Registered CPU regression plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
+                <option value="">Choose a CPU compiler and test plan</option>
+                {data.cpu_plans.map(p=><option key={p.id} value={p.id}>{p.compiler.split("/").pop()} · {p.units.join(", ")} · {p.test_count} tests · {p.id.slice(0,8)}</option>)}</select></label>}
+            {!!data.gpu_plans?.length && <label className="wide">Registered GPU application<select value={data.gpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
+                <option value="">Choose an application or enter a CPU plan ID</option>
+                {data.gpu_plans.map(p=><option key={p.id} value={p.id}>{p.test} · {p.requirements.target} · {p.requirements.memory_mib} MiB · {p.frontend ? "OpenPy → NVCC · "+p.frontend.profiler+" · " : ""}{p.id.slice(0,8)}</option>)}</select></label>}
+            <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan" value={planId} onChange={e=>setPlanId(e.target.value)}/></label>
+            {data.cpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Compiler <code>{p.compiler}</code> · {p.platform} · toolchain <code>{p.toolchain.slice(0,12)}</code></p>)}
+            {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s. {p.frontend && <span>Local OpenPy image <code>{p.frontend.revision?.slice(0,12)??p.frontend.image.slice(7,19)}</code> · remote NVCC · {p.frontend.profiler==="nsys"?"Nsight Systems":"Correctness only"}</span>}</p>)}
             <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
             <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
             <label>Run key<input required maxLength={64} name="run_key"/></label>
@@ -189,18 +256,24 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
         {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
-            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · priority {job.priority??2} · {job.state}</h3>
+            <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · {job.gpu_job ? "GPU" : "CPU"} · priority {job.priority??2} · {job.state}</h3>
             {job.retry_of && <span>Retry of {job.retry_of}</span>}
             {job.retry_key && <span>Retried as {job.retry_key}</span>}
             {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
                 <button disabled={pending} onClick={()=>{if(confirm("Retry only lost units from "+job.run_key+"?"))
                     void send("jobs/"+job.run_key+"/retry",{run_key:crypto.randomUUID()});}}>Retry lost units</button>}
-            {data.role==="admin" && ["incomplete","unknown"].includes(job.state) &&
+            {data.role==="admin" && !job.gpu_job && ["incomplete","unknown"].includes(job.state) &&
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
-            {["running","queued"].includes(job.state) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {(["running","queued"].includes(job.state) || (job.gpu_job && job.state==="unknown")) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {job.requirements?.device_type==="cpu" && job.requirements.compiler && <p>Compiler <code>{job.requirements.compiler}</code></p>}
+            {job.frontend && <p>OpenPy frontend · {job.frontend.state} · {job.frontend.revision?.slice(0,12)??job.frontend.image.slice(7,19)}
+                {job.frontend.cuda_sha256 && <> · CUDA <code>{job.frontend.cuda_sha256.slice(0,12)}</code></>} · NVCC · {job.frontend.profiler}</p>}
+            {job.queue_reason && <p>{job.queue_reason}</p>}
+            {job.gpu_job && job.state==="unknown" && <p>Reconnecting to the original GPU reservation.</p>}
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}
                 {t.endpoint?.process && <span title={t.endpoint.process}> · Linux PID <code>{t.endpoint.worker_pid}</code></span>}
                 {t.endpoint?.container && <span title={t.endpoint.container}> · Docker <code>{t.endpoint.container.slice(0,12)}</code></span>}
+                {t.gpu_uuid && <span title={t.gpu_uuid}> · GPU <code>{t.gpu_uuid.slice(0,17)}</code></span>}
                 {" · "}{t.state} {t.attempts?.map(a=>a.tag).join(", ")}
                 {t.error && <span> · {t.error}</span>}
                 {t.transfer_sha256 && <span title={t.transfer_sha256}> · Evidence verified </span>}

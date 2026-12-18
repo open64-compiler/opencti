@@ -16,6 +16,8 @@ try {
     await page.getByRole("button",{name:"Connect"}).click();
     await page.locator("select, [role=alert]").first().waitFor({timeout:8000});
     if (await page.getByRole("alert").count()) throw new Error(await page.getByRole("alert").innerText());
+    await page.getByRole("heading",{name:"Physical hardware and execution profiles"}).waitFor();
+    assert(await page.locator(".hardware-host").count()>0);
     for (const id of process.argv.slice(3)) {
         assert.equal(await page.getByTitle(id).innerText(), id.slice(0,12));
     }
