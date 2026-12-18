@@ -225,7 +225,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if regression_suite.MANIFEST in entries:
         if not native_only or resource_profile is not None:
             fail("incompatible_regression_suite", "Use native-only options and the registered regression worker")
-        qualification = regression_suite.registration(entries)
+        qualification = regression_suite.registration(entries, direct_linux=linux_toolchain is not None)
         if compile_profile is not None and (
                 any("assembly" not in case for case in qualification["cases"].values())
                 or any(qualification["worker"][key] != compile_profile[key] for key in ("compiler", "platform"))):
@@ -239,9 +239,8 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     worker_plan = {"image_id": image}
     if linux_toolchain is not None:
         if (image is not None or not native_only or not regression_only or not qualification
-                or compile_profile or qualification["worker"]["compiler"] != "/usr/bin/gcc"
-                or qualification["worker"].get("core_mib")):
-            fail("linux_profile", "Direct Linux workers require a registered native GCC regression suite")
+                or compile_profile or qualification["worker"].get("core_mib")):
+            fail("linux_profile", "Direct Linux workers require a registered native regression suite")
         worker_plan["linux_toolchain"] = linux_toolchain
     if worker_profile is not None:
         worker_plan["resources"] = worker_profile

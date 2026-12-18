@@ -3,21 +3,22 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
 type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
 type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
+type CPUPlan = {id:string; compiler:string; toolchain:string; platform:string; units:string[]; test_count:number};
 type GPUPlan = {id:string; test:string; requirements:GPURequirements};
 type GPUClaim = {run_key:string; machine:string; state:string};
 type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null;
     gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null}};
 type Grant = {slots:number; expires:number};
 type Task = {gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {gpu_job?:boolean; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Job = {gpu_job?:boolean; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Snapshot = {
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
-    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[];
+    grants:Record<string,Grant>; jobs:Job[]; hardware?:HardwareHost[]; gpu_claims?:Record<string,GPUClaim>; gpu_plans?:GPUPlan[]; cpu_plans?:CPUPlan[];
     recent:{actor:string; route:string; revision:number; request:{reason:string}}[];
 };
 type Body = Record<string,unknown>;
@@ -53,6 +54,7 @@ function Hardware({data}:{data:Snapshot}) {
                 <div className="hardware-profiles" aria-label="CPU execution profiles">
                     {profiles.map(({name,machine})=><div className="hardware-profile" key={name}>
                         <strong>{name}</strong><span>Native CPU · {machine?.os??"Linux"} {machine?.arch??""} · {data.backend==="linux"?"Direct Linux":"Docker"}</span>
+                        {machine?.compiler && <small title={machine.linux_toolchain}><code>{machine.compiler}</code></small>}
                         <span>{machine?.status??"Unregistered"} · {data.grants[name]?.slots??0} granted / {data.worker_limits[name]??0} limit · {machine?.active??0} active</span>
                         <small>{Object.entries(data.pools).filter(([,members])=>members.includes(name)).map(([pool])=>pool).join(", ")||"No pool membership"}</small>
                     </div>)}
@@ -166,7 +168,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small></th>
+            return <tr key={host}><th>{host}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
             <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
@@ -221,10 +223,14 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             const priority=form.get("priority");
             void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
+            {!!data.cpu_plans?.length && <label className="wide">Registered CPU regression plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
+                <option value="">Choose a CPU compiler and test plan</option>
+                {data.cpu_plans.map(p=><option key={p.id} value={p.id}>{p.compiler.split("/").pop()} · {p.units.join(", ")} · {p.test_count} tests · {p.id.slice(0,8)}</option>)}</select></label>}
             {!!data.gpu_plans?.length && <label className="wide">Registered GPU application<select value={data.gpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
                 <option value="">Choose an application or enter a CPU plan ID</option>
                 {data.gpu_plans.map(p=><option key={p.id} value={p.id}>{p.test} · {p.requirements.target} · {p.requirements.memory_mib} MiB · {p.id.slice(0,8)}</option>)}</select></label>}
             <label className="wide">Plan ID<input required pattern="[a-f0-9]{64}" name="plan" value={planId} onChange={e=>setPlanId(e.target.value)}/></label>
+            {data.cpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Compiler <code>{p.compiler}</code> · {p.platform} · toolchain <code>{p.toolchain.slice(0,12)}</code></p>)}
             {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s.</p>)}
             <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
             <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
@@ -242,6 +248,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             {data.role==="admin" && !job.gpu_job && ["incomplete","unknown"].includes(job.state) &&
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
             {(["running","queued"].includes(job.state) || (job.gpu_job && job.state==="unknown")) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {job.requirements?.device_type==="cpu" && job.requirements.compiler && <p>Compiler <code>{job.requirements.compiler}</code></p>}
             {job.queue_reason && <p>{job.queue_reason}</p>}
             {job.gpu_job && job.state==="unknown" && <p>Reconnecting to the original GPU reservation.</p>}
             <ul>{Object.values(job.tasks).map(t=><li key={t.unit}>{t.unit} · {t.machine??"Waiting for placement"}

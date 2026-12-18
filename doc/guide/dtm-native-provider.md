@@ -130,7 +130,7 @@ The controller checks the pinned platform, target options and eligible machines.
 
 Use dedicated, unprivileged accounts on trusted Linux hosts. Tests run with the worker account's filesystem and network access. Use only reviewed source, hooks and compiler options. Prefer an SSH worker account separate from the controller and restrict access to its credentials and store. Local direct workers share the controller's account. File size, address space and time limits apply per process. Use site controls for stronger resource and network isolation.
 
-Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
+Install the same OpenCTI version on each host. The controller needs Python 3, Git for a source checkout and a JDK with `javac` and `java` (tested with JDK 17). Workers need `/usr/bin/python3`, native GCC and binutils, Bash, tar, cmp and diff. Additional native compilers can be registered as execution profiles. Use a writable, executable `/tmp`. No shared workspace or Docker installation is required. Use preconfigured SSH aliases with verified host keys and batch access. Probe each authorized worker with its installed path.
 
 ```sh
 /usr/bin/python3 -I -B -u cti/dtm_process.py probe
@@ -159,7 +159,7 @@ python3 -B validation/dtm-python-worker/direct.py --targets targets.json
 
 The fixture requires two different host IDs and verifies concurrent units, evidence, cancellation, a deliberate comparison failure, a fresh run of the pinned plan and restart. It uses a temporary pool and results store. The acceptance command executes tests on the listed hosts.
 
-For ongoing use, first pin a reviewed native GCC regression packet whose `regression-suite.json` declares the worker platform and `/usr/bin/gcc`. Use the probe's fingerprint.
+For ongoing use, first pin a reviewed native regression packet whose `regression-suite.json` declares the selected worker platform and compiler path. For the default GCC profile use `/usr/bin/gcc` and its probe fingerprint.
 
 ```sh
 python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive "$PACKET" --linux-toolchain "$FINGERPRINT"
@@ -175,7 +175,7 @@ Create a new private pool root. Reuse the `site.xml` structure from the Docker e
 }
 ```
 
-For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its profile. Pin a separate plan per target. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
+For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its default profile. Pin a separate plan per target and compiler. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
 
 Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
 
@@ -318,6 +318,67 @@ The managed API accepts the same JSON request for CPU and GPU plans at `POST /v1
 A GPU worker must have an enabled, fresh CPU grant, a matching CUDA target and sufficient GPU memory. If all eligible GPUs are claimed, the job waits in the durable dTM queue. Once a board is selected, Java admits the task to the CPU grant on that exact Linux worker. Both CPU and GPU jobs consume one CPU slot. The GPU board remains reserved through remote execution and collection. On the workstation a per-account UUID lock also coordinates standalone [workstation GPU runs](workstation-gpu.md). On controller restart, dTM reconnects to any journaled GPU attempt by its original reservation ID before admitting new work.
 
 The hardware panel shows whether GPU scheduling is enabled, the discovered boards and the dTM reservation for each UUID. The board lock governs cooperating workloads under the configured Linux account. Programs outside that reservation service and other Linux accounts can still access the same devices. The managed GPU provider runs one GPU application per plan on a single board. The H20 Slurm provider remains available for H20 allocations.
+
+
+### Select an installed native compiler
+
+A physical Linux host can expose several named execution profiles. Each profile has a pinned compiler identity, and all profiles with the same verified physical host ID share the detected core capacity limit. A CUDA reservation also consumes a slot from its selected CPU profile.
+
+Install a native Open64 distribution in a versioned installation directory under the worker account. The worker probe accepts the absolute compiler executable and installation root.
+
+```sh
+ssh "$HOST" /usr/bin/python3 -I -B -u "$WORKER_SCRIPT" probe
+ssh "$HOST" /usr/bin/python3 -I -B -u "$WORKER_SCRIPT" probe "$OPEN64_ROOT/bin/opencc" "$OPEN64_ROOT"
+```
+
+The first probe retains the established native GCC fingerprint. The second compiles a native object at O2 and fingerprints the compiler installation, including driver, phases, libraries and headers, and the host GCC/binutils toolchain. Use the measured fingerprint from each probe. Re-probe and approve new plans after installing a compiler revision.
+
+Register the two execution profiles in the private pool configuration. The same host ID and SSH alias identify the physical worker. Add both names to the site's XML inventory and appropriate named pools. The exact compiler path and toolchain fingerprint in each approved plan determine its eligible execution profiles.
+
+```json
+{
+  "backend": "linux",
+  "platform": "linux/amd64",
+  "linux_toolchain": "<GCC probe fingerprint>",
+  "linux_hosts": {
+    "workstation-gcc": {
+      "ssh": "gpu-workstation",
+      "host_id": "<verified Linux host ID>",
+      "script": "/home/shin/opencti-worker/dtm_process.py"
+    },
+    "workstation-open64": {
+      "ssh": "gpu-workstation",
+      "host_id": "<verified Linux host ID>",
+      "script": "/home/shin/opencti-worker/dtm_process.py",
+      "compiler": {
+        "path": "/home/shin/.local/opt/open64/bin/opencc",
+        "root": "/home/shin/.local/opt/open64",
+        "toolchain": "<Open64 probe fingerprint>"
+      }
+    }
+  },
+  "physical_hosts": {
+    "gpu-workstation": {
+      "profiles": ["workstation-gcc", "workstation-open64"],
+      "nvcc": "/home/shin/.local/opt/cuda-13.0.48/bin/nvcc"
+    }
+  },
+  "gpu_hosts": {
+    "workstation-open64": {"staging": "/home/shin/opencti-gpu-jobs"}
+  },
+  "approved_plans": [],
+  "approved_gpu_plans": []
+}
+```
+
+To use Open64 for a C regression suite, set the `regression-suite.json` worker compiler to the same installed absolute path and the platform to the matching Linux architecture. Preserve the selected test sources, options and expected comparisons. Pin the packet through Test Manager with that compiler's measured fingerprint.
+
+```sh
+python3 bin/TM.py --state-dir "$STATE" plan \
+  --archive "$OPEN64_PACKET" --linux-toolchain "$OPEN64_FINGERPRINT"
+```
+
+Approve the returned plan ID in the pool configuration and restart the controller. Choose the approved Open64 or GCC regression plan in **dTM pools**, or submit its ID using the ordinary `TM.py run --provider java-dtm` command. The UI displays the exact compiler path and toolchain identity for the execution profiles and the selected CPU plan. A plan targeting an unregistered compiler or incompatible pool is rejected before Java assignment. GPU application plans continue to select compatible CUDA devices and use the configured `nvcc` executable.
 
 ## Inspect or prune retained results
 

@@ -174,6 +174,7 @@ class Managed:
         local = {a: p for p, a in ARCH.items()}.get(system_platform.machine(), "linux/arm64")
         platform = self.config.get("platform", local)
         self.direct = execution_backend(self.config, sys.platform) == "linux"
+        self.cpu_plans = []
         if self.direct:
             from .dtm_linux import LinuxFleet
             check(self.config.get("linux_hosts"), "Configure trusted Linux worker hosts")
@@ -183,6 +184,17 @@ class Managed:
             tools = self.config.get("linux_toolchains", {platform: self.config.get("linux_toolchain")})
             check(isinstance(tools, dict) and tools, "Specify a toolchain fingerprint per Linux architecture")
             self.profiles = {p: LinuxProfile(t, p, LIMITS) for p, t in tools.items()}
+            records = self.store.records()
+            for identifier in self.approved:
+                try:
+                    plan = retained_plan(self.store, identifier, records)
+                    if "linux_toolchain" in plan:
+                        worker = worker_for(plan)
+                        self.cpu_plans.append({"id": identifier, "compiler": worker.compiler,
+                                               "toolchain": worker.toolchain, "platform": worker.platform,
+                                               "units": plan["units"], "test_count": len(plan["tests"])})
+                except (ValueError, KeyError, TypeError):
+                    continue
             self.worker = None
         else:
             check(self.config.get("worker_image") and self.config.get("scheduler_image"),
@@ -373,19 +385,30 @@ class Managed:
             check(plan_id in self.approved, "Direct execution requires an operator-approved plan", 403)
         plan = retained_plan(self.store, plan_id)
         profile = self.profiles.get(plan.get("platform"))
-        check(profile and plan.get("linux_toolchain") == getattr(profile, "toolchain", None),
+        check(profile and (self.direct or plan.get("linux_toolchain") is None),
               "No configured worker for this platform and toolchain", 409)
         check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == profile.image
               and all(t.get("driver", "regression") == "regression" for t in plan["tests"]),
               "Choose a pinned native regression plan matching this pool")
         target = execution_arch(plan)
+        worker = worker_for(plan)
         state = self.inventory.state
+        placement = selection
+        if self.direct:
+            check(isinstance(worker, LinuxProfile), "Use an approved native Linux compiler plan", 409)
+            compatible = [h for h in state["profiles"] if state["architectures"][h] == target
+                          and self.fleet.hosts.engine(h).matches(worker)]
+            check(any(h in state["pools"][pool] for pool in selection.split("/") for h in compatible),
+                  "No compatible registered compiler in the requested pools", 409)
+            # Keep eligible configured profiles in the selection so Java can
+            # reevaluate membership changes without admitting the wrong compiler.
+            placement = "/".join(pool + ":" + ",".join(compatible) for pool in selection.split("/"))
         check(any(state["architectures"][h] == target for pool in selection.split("/") for h in state["pools"][pool]),
               f"No {target} worker in the requested pools", 409)
         ticket = uuid4().hex
         work = self.root / ticket
-        reply = self.command("OPENGRP", actor, priority, selection, "Linux", target, "null", 0,
-                             "scheduler.log", "native", "None", ticket, ticket, worker_for(plan).limits["cpus"])
+        reply = self.command("OPENGRP", actor, priority, placement, "Linux", target, "null", 0,
+                             "scheduler.log", "native", "None", ticket, ticket, worker.limits["cpus"])
         group = reply.split("%")[1]
         try:
             tasks = stage_group(self.store, plan_id, group, work, selected_units=units)["tasks"]
@@ -399,6 +422,8 @@ class Managed:
         job = self.jobs[key] = {**body, "arch": target, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
                                 "ticket": ticket, "tasks": tasks, "state": "unknown",
                                 "requirements": {"device_type": "cpu", "cpu_slots": 1, "platform": plan["platform"]}}
+        if self.direct:
+            job["requirements"].update(compiler=worker.compiler, linux_toolchain=worker.toolchain)
         if parent:
             job.update(retry_of=parent["run_key"], attempt=parent.get("attempt", 1) + 1)
             parent["retry_key"] = key
@@ -483,7 +508,7 @@ class Managed:
                     failure.set_result(-1)
                     self.executions[ticket, tid] = failure
                     continue
-                identity = ({"process": endpoint.id, "linux_toolchain": worker.toolchain} if self.direct
+                identity = ({"process": endpoint.id, "linux_toolchain": worker.toolchain, "compiler": worker.compiler} if self.direct
                             else {"container": endpoint.id})
                 task["endpoint"] = {**identity, "worker_pid": endpoint.pid,
                                     "engine": endpoint.engine, "image": worker.image, "platform": worker.platform,
@@ -662,6 +687,10 @@ class Managed:
             reserved = [claim["machine"] for claim in claims if claim["state"] == "queued"]
             return self.inventory.change(route, body, actor, busy + reserved, referenced)
         snapshot = self.inventory.snapshot(busy)
+        if self.direct:
+            for machine, spec in snapshot["machines"].items():
+                host = self.fleet.hosts.engine(machine)
+                spec.update(compiler=host.compiler, linux_toolchain=host.expected["toolchain"])
         if role != "admin":
             snapshot.pop("recent")
         policies = {a: self.inventory.state["policies"][a] for a in self.users if a == actor or role == "admin"}
@@ -675,7 +704,7 @@ class Managed:
                 snapshot["gpu_claims"] = self.gpu.claims()
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
                     "backend": "linux" if self.direct else "docker",
-                    "jobs": visible, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),
+                    "jobs": visible, "cpu_plans": self.cpu_plans, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),
                     "worker_image": None if self.direct else self.worker.image}
         if route == "allocations":
             return visible

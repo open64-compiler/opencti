@@ -13,11 +13,12 @@ def elf_arch(header):
     return {62: "x86_64", 183: "aarch64", 243: "riscv64"}.get(int.from_bytes(header[18:20], "little"))
 
 
-def compiler_arch():
+def compiler_arch(compiler="/usr/bin/gcc"):
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         obj = Path(root) / "probe.o"
-        subprocess.run(["/usr/bin/gcc", "-x", "c", "-c", "-", "-o", obj],
-                       input=b"int probe(void) { return 0; }", timeout=4, check=True)
+        source = Path(root) / "probe.c"
+        source.write_bytes(b"int probe(void) { return 0; }\n")
+        subprocess.run([compiler, "-O2", "-c", str(source), "-o", str(obj)], timeout=8, check=True)
         return elf_arch(obj.read_bytes()[:20])
 
 
@@ -34,7 +35,7 @@ def topology():
     return len(available), len(groups)
 
 
-def sample(path='/'):
+def sample(path='/', compiler='/usr/bin/gcc'):
     cpus, cores = topology()
     def cpu():
         with open('/proc/stat') as stream:
@@ -46,7 +47,7 @@ def sample(path='/'):
     with open('/proc/meminfo') as stream:
         mem = {r[0][:-1]:int(r[1]) for r in map(str.split, stream)}
     fs = os.statvfs(path)
-    return dict(compiler_arch=compiler_arch(), idle=100*(end[3]-start[3])//total,
+    return dict(compiler_arch=compiler_arch(compiler), idle=100*(end[3]-start[3])//total,
         memory_mib=mem['MemAvailable']//1024, disk_mib=fs.f_bavail*fs.f_frsize//1048576,
         swap_used=100*(mem['SwapTotal']-mem['SwapFree'])//max(1,mem['SwapTotal']),
         cpus=cpus, cores=cores)

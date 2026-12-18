@@ -33,21 +33,62 @@ def machine():
     return digest(value.encode())
 
 
-def identity():
+def file_hash(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            checksum.update(block)
+    return checksum.digest()
+
+
+def compiler_tree(root):
+    """Fingerprint the installed driver, compiler phases, headers and runtime libraries."""
+    checksum = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        relative = str(path.relative_to(root))
+        if path.is_symlink():
+            link = os.readlink(path)
+            checksum.update(json.dumps([relative, "link", link]).encode() + b"\n")
+            # An installed link may refer to a system library. Include that file too.
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root):
+                if not resolved.is_file():
+                    raise ValueError("Compiler links outside its installation must be regular files")
+                checksum.update(file_hash(resolved))
+        elif path.is_file():
+            checksum.update(json.dumps([relative, path.stat().st_mode & 0o777]).encode() + b"\n")
+            checksum.update(file_hash(path))
+        elif not path.is_dir():
+            raise ValueError("Unexpected special file in compiler installation")
+    return checksum.hexdigest()
+
+
+def identity(compiler="/usr/bin/gcc", installation=None):
     arch = {"x86_64": "amd64", "aarch64": "arm64", "riscv64": "riscv64"}[platform.machine()]
-    compiler = "/usr/bin/gcc"
-    for path in (compiler, "/usr/bin/tar", "/bin/bash", "/usr/bin/cmp", "/usr/bin/diff"):
+    gcc = "/usr/bin/gcc"
+    for path in (gcc, compiler, "/usr/bin/tar", "/bin/bash", "/usr/bin/cmp", "/usr/bin/diff"):
         if not os.access(path, os.X_OK):
             raise ValueError("Missing " + path)
-    target = subprocess.check_output([compiler, "-dumpmachine"], timeout=4).decode().strip()
+    target = subprocess.check_output([gcc, "-dumpmachine"], timeout=4).decode().strip()
     if target.split("-")[0] != platform.machine():
-        raise ValueError("Use a native GCC toolchain")
-    profile = [arch, target, digest(Path(compiler).read_bytes()), platform.libc_ver()]
+        raise ValueError("Use a native host toolchain")
+    # Preserve the existing GCC fingerprint for previously retained plans.
+    profile = [arch, target, digest(Path(gcc).read_bytes()), platform.libc_ver()]
     for tool in ("cc1", "as", "ld"):
-        path = subprocess.check_output([compiler, "-print-prog-name=" + tool], timeout=4).decode().strip()
+        path = subprocess.check_output([gcc, "-print-prog-name=" + tool], timeout=4).decode().strip()
         profile.append(digest((Path("/usr/bin") / path).read_bytes()))
-    return dict(host_id=machine(), toolchain=digest(json.dumps(profile).encode()),
-                platform="linux/" + arch, version=version())
+    info = dict(host_id=machine(), platform="linux/" + arch, version=version())
+    if installation is not None:
+        root = Path(installation).resolve(strict=True)
+        driver = Path(compiler).resolve(strict=True)
+        if root == Path("/") or not root.is_dir() or not driver.is_relative_to(root):
+            raise ValueError("Compiler must belong to its registered installation")
+        profile.extend([compiler, str(root), compiler_tree(root)])
+        info["compiler"] = compiler
+    elif compiler != gcc:
+        raise ValueError("Register the compiler installation")
+    info["toolchain"] = digest(json.dumps(profile).encode())
+    return info
 
 
 def interrupt(*_):
@@ -62,12 +103,15 @@ def main():
     os.environ.update(PATH="/usr/bin:/bin", LANG="C", LC_ALL="C")
     sys.path.insert(0, str(HERE))
     import dtm_probe
-    action, = sys.argv[1:]
+    action, *compiler_args = sys.argv[1:]
+    if compiler_args and len(compiler_args) != 2:
+        raise ValueError("Expected a compiler path and installation root")
+    compiler = compiler_args[0] if compiler_args else "/usr/bin/gcc"
     if action == "probe":
-        sample = dtm_probe.sample("/tmp")
+        sample = dtm_probe.sample("/tmp", compiler)
         if sample["compiler_arch"] != platform.machine():
-            raise ValueError("GCC emits objects for a different architecture")
-        print(json.dumps({**identity(), **sample}))
+            raise ValueError("Compiler emits objects for a different architecture")
+        print(json.dumps({**identity(*compiler_args), **sample}))
         return
     request = json.loads(sys.stdin.buffer.readline(65536))
     owner = request["owner"]
@@ -92,7 +136,7 @@ def main():
                 return
         # An unclean exit may leave descendants. Never infer a safe retry.
         raise ValueError("Inspect abandoned direct worker " + owner)
-    if action != "start" or request["identity"] != identity():
+    if action != "start" or request["identity"] != identity(*compiler_args):
         raise ValueError("Unexpected direct worker or toolchain")
     for tool in request["tools"]:
         if not Path(tool).is_absolute() or not Path(tool).is_file() or not os.access(tool, os.X_OK):
