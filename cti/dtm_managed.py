@@ -291,6 +291,7 @@ class Managed:
                                 continue
                         else:
                             check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
+                            check(engine.image == endpoint.get("worker_image", endpoint["image"]), "Reconnect the original worker image")
                             found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
                                                    job["generation"], endpoint["container"])
                             if found and found.state not in ("dead", "exited"):
@@ -434,6 +435,8 @@ class Managed:
                                     "engine": endpoint.engine, "image": worker.image, "platform": worker.platform,
                                     "owner": endpoint.owner, "mailbox": endpoint.mailbox,
                                     "program": endpoint.program, "endpoint_sha256": endpoint.endpoint}
+                if not self.direct and endpoint.worker.image != worker.image:
+                    task["endpoint"]["worker_image"] = endpoint.worker.image
                 save(self.journal, self.jobs)
                 binding = allocation(job, task)
                 count = sum(t["unit"] == task["unit"] for t in plan["tests"])

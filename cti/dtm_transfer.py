@@ -23,7 +23,9 @@ class UnitTransfer(NativeHarness):
         self.mailbox = pipes if isinstance(pipes, Mailbox) else None
         if self.mailbox:
             check(self.mailbox.identifier == self.bound["container"]
-                  and self.mailbox.engine.engine_id() == self.bound["engine"], "Wrong Docker engine")
+                  and self.mailbox.engine.engine_id() == self.bound["engine"]
+                  and self.mailbox.engine.image == self.bound.get("worker_image", self.bound["image"]),
+                  "Wrong Docker engine or worker image")
         else:
             self.source = os.fdopen(pipes[0], "rb", closefd=False)
             self.target = os.fdopen(pipes[1], "wb", closefd=False)

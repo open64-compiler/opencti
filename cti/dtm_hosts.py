@@ -9,7 +9,7 @@ import sys
 import time
 
 from .adapters.native_regression import Options
-from .backends.docker import DockerWorker, WorkerError
+from .backends.docker import DockerWorker, IMAGE_ID, WorkerError
 from .dtm_pools import check, name
 from .worker_profiles import LINUX_ARCH as ARCH
 
@@ -81,16 +81,21 @@ class Engine(DockerWorker):
     """Only dTM can opt in to an SSH engine. Ordinary DockerWorker stays local-only."""
 
     def __init__(self, image, target=None, limits=None, platform="linux/arm64"):
+        self.plan_image = image
         super().__init__(image, limits=limits, platform=platform)
         self.target = target
         self.prefix = ["docker"]
         if target is not None:
-            check(isinstance(target, dict) and set(target) == {"ssh", "engine"}
+            check(isinstance(target, dict) and {"ssh", "engine"} <= set(target) <= {"ssh", "engine", "image"}
                   and isinstance(target["ssh"], str)
                   and re.fullmatch(r"(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", target["ssh"])
                   and isinstance(target["engine"], str)
                   and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9:-]{15,127}", target["engine"]),
                   "Require an approved SSH alias and pinned Docker engine ID")
+            remote_image = target.get("image", image)
+            check(isinstance(remote_image, str) and IMAGE_ID.fullmatch(remote_image),
+                  "Require a pinned remote Docker image ID")
+            self.image = remote_image
             self.prefix += ["--host", "ssh://" + target["ssh"]]
 
     def cli(self, *args, timeout=8, missing=False, data=None):
@@ -117,14 +122,35 @@ class Engine(DockerWorker):
               "Unexpected Docker engine", 503)
         return engine
 
+    def image_metadata(self):
+        meta, = json.loads(self.cli("image", "inspect", self.image).stdout)
+        check(meta["Id"] == self.image and meta["Architecture"] == self.platform.split("/")[1] and meta["Os"] == "linux"
+              and not (meta.get("Config") or {}).get("Volumes"), "Worker image mismatch")
+        return meta
+
+    def verify_image(self):
+        metadata = self.image_metadata()
+        if self.image != self.plan_image:
+            # Engine image IDs may identify a manifest or its config. The
+            # operator pins both IDs, and the runtime config and ordered
+            # uncompressed layer digests must match across the trusted engines.
+            local = Engine(self.plan_image, platform=self.platform)
+            local.require_local()
+            expected = local.image_metadata()
+            rootfs = metadata.get("RootFS", {})
+            layers = rootfs.get("Layers")
+            check(isinstance(metadata.get("Config"), dict) and metadata["Config"] == expected.get("Config")
+                  and rootfs == expected.get("RootFS") and rootfs.get("Type") == "layers"
+                  and isinstance(layers, list) and layers
+                  and all(isinstance(layer, str) and IMAGE_ID.fullmatch(layer) for layer in layers),
+                  "Remote worker differs from the pinned plan image")
+
     def sample(self):
         at = int(time.time())
         engine = self.engine_id()
         check(self.cli("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}").stdout.strip() == self.platform.encode(),
               "Worker platform differs from the native Docker engine")
-        meta, = json.loads(self.cli("image", "inspect", self.image).stdout)
-        check(meta["Id"] == self.image and meta["Architecture"] == self.platform.split("/")[1] and meta["Os"] == "linux"
-              and not (meta.get("Config") or {}).get("Volumes"), "Worker image mismatch")
+        self.verify_image()
         result = self.cli("run", "--rm", "--pull=never", "--network", "none", "--read-only",
                           "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit", "16",
                           "--memory", "128m", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=8m", "--entrypoint", "/usr/bin/python3", self.image, "-I", "-B", "-c", PROBE)
@@ -160,7 +186,7 @@ class Hosts:
 
     def engine(self, host, limits=None):
         engine = self.engines.get(host, self.local)
-        return Engine(engine.image, engine.target, limits, self.platform) if limits else engine
+        return Engine(self.image, engine.target, limits, self.platform) if limits else engine
 
     def probe(self, state):
         if self.targets or self.local_hosts:

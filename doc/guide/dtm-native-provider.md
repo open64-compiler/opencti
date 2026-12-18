@@ -116,7 +116,7 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --plan "$PLAN_ID" \
 
 With `backend` omitted or set to `auto`, local macOS uses Docker. A Linux controller with provisioned `linux_hosts` uses direct Python processes and a host JVM. Docker-only configurations continue to use Docker on Linux. Use `"backend":"docker"` to require containers explicitly. A failed Docker probe never authorizes direct execution. A pool uses one backend. Use separate controller spools for the two execution environments.
 
-Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
+Java filters the primary and fallback pools by Linux OS, architecture, native service, minimum core count, health and grants. The managed native service schedules CPU regressions. Each machine entry describes an execution profile on its physical host. The inventory reports `os`, `arch`, `service` and `device_type: cpu` before dispatch. A GPU-equipped workstation can also execute GPU jobs through a configured GPU provider. Shared CPU and GPU resource accounting across providers requires further qualification. An x86-64 executable requires `x86_64`. An idle `riscv64` machine cannot substitute. The managed page shows machine and job architecture, with process IDs for direct workers and container IDs for Docker. A missing compatible architecture returns a conflict. A compatible machine that is busy or drained can leave the job queued.
 
 | Plan platform | XML architecture | ELF machine |
 | --- | --- | --- |
@@ -216,6 +216,8 @@ JSON
 python3 -B validation/dtm-python-worker/site.py --targets "$CHECK_DIR/targets.json" \
   --scheduler "$SCHEDULER_IMAGE" --worker "$QUALIFIED_GCC_IMAGE"
 ```
+
+If the remote image store reports a different ID for the same imported image, set `"image": "sha256:..."` on that SSH host entry to its full remote ID. The controller checks both pinned IDs, the runtime configuration and the ordered uncompressed filesystem layer digests. The plan and replay retain the controller's original image identity. Each assignment records the remote image ID when it differs.
 
 Preflight runs disposable load probes and checks engine identity, platform, image and health. It rejects a single engine reached by two names. For two remote workers use `"local_hosts":[]` and provide separate SSH entries for `a` and `b`. Once preflight succeeds, run the acceptance fixture on the authorized hosts.
 

@@ -40,7 +40,7 @@ def packet(platform="linux/arm64", physical=False, units=UNITS):
         if len(units) > 2:
             delay = b"sleep(8);"
         if physical:
-            delay = b"sleep(10);" if i else b"sleep(25);"
+            delay = b"sleep(10);" if i else b"sleep(18);"
         entries[base + "/Src/check.c"] = Entry(0o644, b"#include <stdio.h>\n#include <unistd.h>\n"
                                                  b"int main(void) {" + delay + b'puts("ok");return 0;}\n')
         entries[base + "/Masters/check.out"] = Entry(0o644, b"wrong\n" if i and len(units) == 2 else b"ok\n")
@@ -143,6 +143,7 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                 request("jobs", {"plan": plan, "run_key": "blocked", "priority": 9000}, extra, 403)
                 machines = request()["machines"]
                 for machine, m in machines.items():
+                    assert (m["os"], m["service"], m["device_type"]) == ("Linux", "native", "cpu")
                     assert m["load"]["transport"] == ("ssh" if machine in targets else "local")
                     assert m["load"]["memory_mib"] > 0
                     assert m["load"]["disk_mib"] > 0 and 0 <= m["load"]["idle"] <= 100
@@ -200,7 +201,7 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                 inspected = [json.loads(engines[h].cli("inspect", identifier).stdout)[0]
                              for h, identifier in ready.items()]
                 for info in inspected:
-                    assert info["State"]["Running"] and info["Image"] == worker
+                    assert info["State"]["Running"] and info["Image"] == engines[info["Config"]["Hostname"]].image
                     assert info["Id"] == ready[info["Config"]["Hostname"]]
                     assert info["HostConfig"]["NetworkMode"] == "none" and info["HostConfig"]["ReadonlyRootfs"]
                     assert not any(m["Type"] in {"bind", "volume"} for m in info["Mounts"])
@@ -210,6 +211,7 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                 else:
                     assert len({i["State"]["Pid"] for i in inspected}) == 2
                 report["distinct_engines"] = len(bound)
+                report["worker_images"] = {host: engine.image for host, engine in engines.items()}
                 report["resumable"] = resumable
                 report["loopback_ssh"] = bool(loopback)
                 report["load_counters"] = ["idle", "memory_mib", "disk_mib", "swap_used", "cpus", "cores"]

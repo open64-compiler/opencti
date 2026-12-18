@@ -109,6 +109,26 @@ class Admission(unittest.TestCase):
         with self.assertRaises(ValueError):
             hosts.probe({"profiles": {"a": 1, "b": 1}})
 
+    def test_remote_image_identity(self):
+        remote_id = "sha256:" + "b" * 64
+        target = dict(TARGET, image=remote_id)
+        engine = Engine(IMAGE, target, platform="linux/amd64")
+        self.assertEqual(engine.image, remote_id)
+        hosts = Hosts(Engine(IMAGE, platform="linux/amd64"), {"ssh_hosts": {"a": target}})
+        self.assertEqual(hosts.engine("a", LIMITS).plan_image, IMAGE)
+        with self.assertRaises(ValueError):
+            Engine(IMAGE, dict(TARGET, image="gcc:latest"))
+        config = {"Env": ["PATH=/usr/bin:/bin"]}
+        rootfs = {"Type": "layers", "Layers": ["sha256:" + "c" * 64]}
+        remote = {"Config": config, "RootFS": rootfs}
+        with patch.object(Engine, "require_local"), patch.object(Engine, "image_metadata", side_effect=[remote, remote]):
+            engine.verify_image()
+        for changed in (dict(remote, Config={"Env": ["PATH=/other"]}),
+                        dict(remote, RootFS={"Type": "layers", "Layers": ["sha256:" + "d" * 64]})):
+            with patch.object(Engine, "require_local"), patch.object(Engine, "image_metadata", side_effect=[remote, changed]):
+                with self.assertRaises(ValueError):
+                    engine.verify_image()
+
     def test_priority(self):
         data = dict(priority=9000, max_priority=9999, pools=["Default"], default_pool="Default", slots=102)
         self.assertEqual(policy(data, {"Default"}), data)
