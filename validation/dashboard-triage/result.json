@@ -1,0 +1,56 @@
+{
+  "worker_image": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+  "platform": "linux/arm64",
+  "perf": {
+    "test": "Perf/ex1",
+    "compiler": "g++ 13.3.0",
+    "tag": "DiffPgmOut",
+    "first_difference": [
+      1,
+      2
+    ],
+    "replays": [
+      {
+        "setup": 0,
+        "compile": 0,
+        "run": 1
+      },
+      {
+        "setup": 0,
+        "compile": 0,
+        "run": 1
+      }
+    ],
+    "both_diagnostics_match": true,
+    "full_log_verified": true,
+    "expected": "97",
+    "actual": "98",
+    "SPECIN": "test",
+    "SPECOUT": "train"
+  },
+  "compiler": {
+    "test": "Regression/Triage/compiler_error.c",
+    "compiler": "gcc 13.3.0",
+    "tag": "CompileErr",
+    "first_difference": null,
+    "replays": [
+      {
+        "compile": 1
+      },
+      {
+        "compile": 1
+      }
+    ],
+    "both_diagnostics_match": true,
+    "full_log_verified": true,
+    "command": "/usr/bin/gcc -O0 -c compiler_error.c",
+    "diagnostic": "compiler_error.c:1:2: error: #error OPENCTI_TRIAGE_COMPILER_ERROR"
+  },
+  "inspection_only_verified": true,
+  "distinct_workspaces": 6,
+  "terminal_sessions_verified": 2,
+  "original_evidence_unchanged": true,
+  "archive_sha256": "cf40528958e542319b69ae17e2eaf80dba555a71e579b35a3e165f6dd411451b",
+  "perl_free_install_verified": true,
+  "automatic_macos_window_tested": false
+}

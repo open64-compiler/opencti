@@ -120,7 +120,9 @@ def attempt_cell(attempt, catalog, prefix):
     title = escape(run["label"])
     if run.get("started_at"):
         title += " · " + escape(run["started_at"])
-    return f'<td><a href="{link}" title="{title}">{verdict}</a><small>{escape(run["label"])}</small></td>'
+    triage = (f' · <a href="{prefix}/triage?attempt={attempt["id"]}">Triage</a>'
+              if attempt["status"] == "failed" else "")
+    return f'<td><a href="{link}" title="{title}">{verdict}</a>{triage}<small>{escape(run["label"])}</small></td>'
 
 
 def render(template, sources, options, inventory, tests):

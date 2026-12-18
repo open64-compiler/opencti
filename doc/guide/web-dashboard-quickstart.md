@@ -6,7 +6,7 @@ Start with one known-passing test. Have a compiler build, the test source and de
 
 1. **Choose a worker and register the test.** For the standard Linux x86-64 example, [pin your image and resolve a native plan](#2-register-one-cpu-test-with-your-compiler). On Apple silicon, use a checkout or package with the Java dTM provider to [start the scheduler and register a qualified ARM64 plan](dtm-native-provider.md#start-the-scheduler). For a cross compiler with no target runtime available, [register a qualified compile-only plan](riscv-regression.md#compile-a-retained-case-locally). [H20 setup](#3-register-one-gpu-test-on-h20) is available when you need GPU execution.
 2. **Submit one case.** Open **Submit tests**, select the worker, compiler, and preset, and run **Check worker prerequisites** where available. Select the case and submit. If it stays disabled, read the reason shown beside it. A compile-only run verifies the configured compile checks. Target execution needs its own qualified worker.
-3. **Verify the result.** Open **View run in Run matrix**, then **Run progress** or **Results**. Confirm the case has a final verdict and the intended compiler and phase were exercised. For a replayable failure, choose **Open debugging session**.
+3. **Verify the result.** Open **View run in Run matrix**, then **Run progress** or **Results**. Confirm the case has a final verdict and the intended compiler and phase were exercised. For a failure, choose **Triage failure** to see the diagnostic and saved command.
 
 ### Bring in a suite
 
@@ -117,5 +117,9 @@ To compare a Local Docker or Java dTM submission against an approved reference c
 ## Watch a local run and reopen a failure
 
 Select several local tests on **Submit tests**, then open **Run progress** from the submission row. The page updates the counts and individual test rows from the saved run as verdicts are collected. You can reload or bookmark its URL to return to the same run. The view shows recorded attempt states such as **Queued**, **Running**, and **Failed**. Local Docker workers also report individual phases, including **Compile**, **Run**, and **Compare**. These updates are saved in the run journal, so opening the run URL in a new tab or browser restores the latest recorded phase. Final verdicts and debugging sessions become available after evidence collection.
+
+Choose **Triage failure** on a failed row, or **Triage** beside a failed result in **All tests**. Check the failing step, command, compiler and Git revision. For a comparison failure, start with the highlighted line and column in **Expected** and **Actual**. For a compiler error, start with the file and line in **Compiler diagnostic**. Open a full log to read past the preview.
+
+Choose **Replay in a fresh workspace** to try the saved steps through the original failure. Repeat it without clearing earlier outputs. Each replay shows its own exit codes and, when available, whether the diagnostic matches. **Open in Terminal** gives you a separate working copy for editing or debugging. If the page says **Inspection only**, check the reason and the missing items before trying to restore a capture. [How triage and replay work](debugging-sessions.md#triage-a-failure-in-the-local-dashboard)
 
 Once a failure's replay inputs are saved, choose **Open debugging session** from that test row. The dashboard opens a private Docker workspace while the remaining tests continue. If the server has `--open-replay-in-terminal` enabled on macOS, it can also open Terminal. Otherwise, use the attach command displayed on the page. **Attempt details** opens the existing dashboard view for the captured logs, baseline and replay bundle. [Debugging sessions](debugging-sessions.md)

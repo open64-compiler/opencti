@@ -56,13 +56,22 @@ def portable_sources(records):
             yield key, plan, roles
 
 
-def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None, dsl=False, capture_limit=BINARY_LIMIT):
+def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None, dsl=False, capture_limit=BINARY_LIMIT,
+                fresh_files=None):
     prefix = f"work/{unit}/"
     links = work_links(raw)
     entries = {name: data for name, data in archive_files(raw, links, max_bytes=capture_limit).items() if name.startswith(prefix) or name == "work/TMEnv"}
     saved_env = f"{prefix}{stem}.env"
     if saved_env not in entries:
         raise SessionError("The original Test Manager environment is unavailable")
+    if fresh_files is not None:
+        # Automatic replay starts from pristine staged inputs plus just the
+        # retained environment and recipes. Interactive sessions keep all files.
+        for name, digest in fresh_files.items():
+            if name in sources or prefix + name not in entries or sha256(entries[prefix + name]) != digest:
+                raise SessionError(f"Missing, conflicting or changed replay file: {name}")
+        entries = {prefix + name: entries[prefix + name] for name in fresh_files}
+        links.clear()
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as archive:
         modes = {item.name: item.mode & 0o777 for item in archive if item.name in entries}
     baseline_workfile = baseline_workfile or stem + ".out.master"
@@ -100,7 +109,7 @@ def work_packet(raw, unit, stem, sources, *, master=True, baseline_workfile=None
     return work.getvalue(), phases
 
 
-def payload(store, attempt_id, plan, roles):
+def payload(store, attempt_id, plan, roles, *, fresh_files=None):
     inputs = archive_entries(store.read_object(roles["inputs.tar"], max_bytes=BINARY_LIMIT), allow_links=True)
     baseline = store.read_object(roles["expected.out"], max_bytes=BINARY_LIMIT) if "expected.out" in roles else None
     native = "files" in plan
@@ -113,7 +122,7 @@ def payload(store, attempt_id, plan, roles):
             if entry.link is not None:
                 target = staged[link_destination(source, entry.link)]
                 entry = Entry(entry.mode, entry.data, posixpath.relpath(target, posixpath.dirname(destination) or "."))
-            if entry.data is not None:
+            if entry.data is not None or fresh_files is not None:
                 sources[destination] = entry
     else:
         unit, filename, source, master = test_paths(plan["test"])
@@ -127,7 +136,7 @@ def payload(store, attempt_id, plan, roles):
     dsl = plan.get("dsl")
     work, phases = work_packet(raw, unit, stem, sources, master=baseline is not None,
                                baseline_workfile=plan.get("baseline_workfile"), dsl=dsl is not None,
-                               capture_limit=capture_limit)
+                               capture_limit=capture_limit, fresh_files=fresh_files)
     blobs = {}
     trees = []
 
@@ -171,9 +180,9 @@ class Replay:
         self.store = store
         self.session_state = session_state
 
-    def bundle(self, identifier, source):
+    def bundle(self, identifier, source, *, fresh_files=None):
         try:
-            return payload(self.store, identifier, source[1], source[2])
+            return payload(self.store, identifier, source[1], source[2], fresh_files=fresh_files)
         except (KeyError, OSError, ValueError, SessionError, tarfile.TarError) as exc:
             raise APIError(HTTPStatus.CONFLICT, "replay_unavailable", str(exc)) from exc
 
@@ -182,17 +191,21 @@ class Replay:
         return Payload(data, "application/zip",
                        headers=(("Content-Disposition", 'attachment; filename="opencti-session.zip"'),))
 
-    def launch(self, identifier, source, *, open_terminal=False):
-        if self.session_state is None:
-            raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "Enable local Docker to open a browser session")
-        spec, data = self.bundle(identifier, source)
+    def prepare_session(self, data):
         try:
             engine = Sessions(self.session_state)
             receipt = engine.prepare(SimpleNamespace(bundle=data, capture=None, spec=None, test=None,
                                                      image_archive=None, inspection_only=False))
-            session = receipt["session_id"]
+            return engine, receipt
         except (OSError, ValueError, SessionError, KeyError, subprocess.SubprocessError) as exc:
             raise APIError(HTTPStatus.CONFLICT, "session_unavailable", str(exc)) from exc
+
+    def launch(self, identifier, source, *, open_terminal=False):
+        if self.session_state is None:
+            raise APIError(HTTPStatus.CONFLICT, "session_unavailable", "Enable local Docker to open a browser session")
+        spec, data = self.bundle(identifier, source)
+        engine, receipt = self.prepare_session(data)
+        session = receipt["session_id"]
         try:
             digest = sha256(data)
             record = row("session", [*source[0], session], {

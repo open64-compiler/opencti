@@ -331,17 +331,31 @@ class Sessions:
             print('Removed private session ' + session_id + '; original capture retained.')
         return 0
 
-    def phase(self, session_id, phase):
+    @contextmanager
+    def phase_command(self, session_id, phase, *, script=None):
+        """Hold the private session lock through execution of a saved phase."""
         with self.locked(session_id) as (directory, session):
             if phase not in session.get('phases', {}):
                 raise SessionError('This session does not have a captured ' + phase + ' recipe')
             if not load(directory / 'readiness.json')['replay_ready']:
                 raise SessionError('This session is available for inspection only')
-            container_id = self.running(directory, session)
             seconds = session.get("resources", {}).get("timeout_seconds", 30)
+            command = ['phase', phase]
+            if script is not None:
+                # Only automatic replay starts clean. Running one saved script
+                # must not repeat the interactive phase's cleanup between steps.
+                if script not in session['phases'][phase] or '/' in script:
+                    raise SessionError('Expected a captured script from the selected phase')
+                command = ['exec', '/bin/bash', '--', './' + script]
+                seconds = session.get("resources", {}).get("phase_timeout_seconds", seconds)
+            container_id = self.running(directory, session)
             argv = ['docker', 'exec', container_id, '/usr/bin/timeout', '--kill-after=2s', f'{seconds}s',
-                    '/usr/bin/python3', '/cti-launch/runtime.py', 'entry', 'phase', phase]
-            return subprocess.run(argv, timeout=seconds + 10).returncode
+                    '/usr/bin/python3', '/cti-launch/runtime.py', 'entry', *command]
+            yield argv, seconds + 10, container_id
+
+    def phase(self, session_id, phase):
+        with self.phase_command(session_id, phase) as (argv, timeout, _):
+            return subprocess.run(argv, timeout=timeout).returncode
 
     def export(self, session_id, output):
         with self.locked(session_id) as (directory, session):

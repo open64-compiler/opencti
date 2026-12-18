@@ -468,13 +468,14 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                                                          enable_launcher=launch_enabled))
             if subpath == "/baseline-comparison":
                 return Route(read=lambda: baseline_report(query, sources[index][1].store, f"/sources/{index}"))
-            if subpath == "/run-progress":
-                return Route(read=lambda: browser_page("run-progress.html", server.intent_policy if enable_replay else None))
+            if subpath in ("/run-progress", "/triage"):
+                return Route(read=lambda: browser_page(subpath[1:] + ".html", server.intent_policy if enable_replay else None))
             replay = re.fullmatch(r"/v1/attempts/([0-9a-f]{64})/h20-replay", subpath)
             if replay:
                 return Route(read=lambda: launcher.h20_replay_status(replay[1], RemoteGpu(sources[index][1]().store)))
-            route = sources[index][1]().resolve(subpath, query, headers)
-            if enable_replay and route and route.write and re.fullmatch(r"/v1/attempts/[0-9a-f]{64}/session", subpath):
+            route = sources[index][1]().resolve(subpath, query, headers, enable_replay=enable_replay)
+            if enable_replay and route and route.write and re.fullmatch(
+                    r"/v1/attempts/[0-9a-f]{64}/(?:session|triage-replay)", subpath):
                 return protect_write(route, sources[index][1].store)
             return Route(read=route.read) if route and route.read else None
         if launcher.demo:
@@ -498,7 +499,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
                     return route
                 store = launcher.store if launcher.demo and service is launcher else primary.store
                 return protect_write(route, store)
-        return protect_write(primary().resolve(path, query, headers), primary.store)
+        return protect_write(primary().resolve(path, query, headers, enable_replay=enable_replay), primary.store)
     static.update({
         "/dashboard.css": Route(read=lambda: Payload((ROOT / "web/dashboard.css").read_bytes(), "text/css")),
         "/admin/retention": Route(read=lambda: browser_page("retention.html", server.intent_policy,
@@ -506,6 +507,9 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
         "/retention.css": Route(read=lambda: Payload((ROOT / "web/retention.css").read_bytes(), "text/css")),
         "/retention.js": Route(read=lambda: Payload((ROOT / "web/retention.js").read_bytes(), "text/javascript")),
         "/dashboard.js": Route(read=lambda: Payload((ROOT / "web/dashboard.js").read_bytes(), "text/javascript")),
+        "/triage": Route(read=lambda: browser_page("triage.html", server.intent_policy)),
+        "/triage.js": Route(read=lambda: Payload((ROOT / "web/triage.js").read_bytes(), "text/javascript")),
+        "/triage.css": Route(read=lambda: Payload((ROOT / "web/triage.css").read_bytes(), "text/css")),
         "/run-progress": Route(read=lambda: browser_page("run-progress.html", server.intent_policy)),
         "/run-progress.js": Route(read=lambda: Payload((ROOT / "web/run-progress.js").read_bytes(), "text/javascript")),
         "/run-progress.css": Route(read=lambda: Payload((ROOT / "web/run-progress.css").read_bytes(), "text/css")),
