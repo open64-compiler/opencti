@@ -40,7 +40,7 @@ python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run -dryrun
 python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run
 ```
 
-Validation reports missing options, work directories, and logs. The launcher stops on a schedule read or parse error. Use only trusted site schedules because the Classic exporter evaluates their Perl code even in validation or dry-run mode. A dry run prints the command with \`test_setting\` in place of the run action and leaves the log directories alone.
+Validation reports missing options, work directories, and logs. The launcher stops on a schedule read or parse error. The Python exporter reads declarative Classic records, literal variables, arrays and the bounded option-list loops in the bundled schedules. Other executable site definitions use the retained trusted Perl reader even in validation or dry-run mode. Use only trusted Classic schedules. A dry run prints the command with \`test_setting\` in place of the run action and leaves the log directories alone.
 
 The scheduler filters records by day, view/work-root tag, and optional key. `-no_match` avoids requiring the current view/work-root tag to match a record. `-day mon` selects a day; `-key local` filters by key; `-ignore_days` bypasses the record's day constraint. A sibling `<schedule>.frozen` file prevents invocation. `-run` waits for the launched child commands. Launcher output is redirected to `<LOGNAME>.tmout`, separately from TM's summary log.
 
@@ -55,7 +55,7 @@ python3 "$CTI_HOME/bin/check_test_times.py" -s /srv/cti/daily.sched -day mon,tue
 python3 "$CTI_HOME/bin/show_regressions.py" -between /srv/cti/reference.sched -and /srv/cti/daily.sched -day mon
 \`\`\`
 
-The timing tool reads each log's first \`TIME_TAKEN\` record and reports the span from the earliest start to the latest finish per day. It accepts comma-separated paths and glob patterns in \`-s\`. The regression report matches log basenames across the two schedules and lists new failure keys. Add \`-refresh\` to rebuild the two daily Classic caches with the configured updater before comparing them.
+The timing tool reads each log's first \`TIME_TAKEN\` record and reports the span from the earliest start to the latest finish per day. It accepts comma-separated paths and glob patterns in \`-s\`. The regression report matches log basenames across the two schedules and lists new failure keys. Add \`-refresh\` to rebuild the two daily Classic caches with the configured updater before comparing them. Each publication keeps a backup of the previous cache.
 
 For Classic SPEC CPU2006, source the suite's \`shrc\` so \`runspec\` is on \`PATH\`, then generate an options file.
 
@@ -83,7 +83,7 @@ Start the dashboard with the exported file. Repeat `--classic-schedule NAME=PATH
 
 Open **Classic schedules** from the Run matrix or campaign dashboard. Choose a schedule and use **Display** to show older logs, setup gaps, compiler versions, run durations, the Actions column, or Classic row colors. You can bookmark the selected schedule and display settings. The matrix refreshes from the registered log files, which must be readable on the dashboard host. Run the export again and restart the dashboard when the schedule definition changes.
 
-The export command is the only new step that evaluates the trusted Perl schedule. The React view uses its JSON and the registered logs. When a Classic base URL is configured, options, summary logs, TM output, failure reports, and Start tests link to the existing Classic pages. [Isolated parity check](../../validation/classic-schedule/README.md)
+The Python exporter reads supported declarative schedules without Perl. Unsupported executable site schedules use the retained trusted Perl compatibility exporter. The React view uses the resulting JSON and registered logs. When a Classic base URL is configured, options, summary logs, TM output, failure reports, and Start tests link to the existing Classic pages. [Isolated parity check](../../validation/classic-schedule/README.md)
 
 ## View Classic failures in React
 

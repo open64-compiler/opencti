@@ -4,7 +4,6 @@
 """Compare Classic failure caches for two schedules on the same day."""
 
 import argparse
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -31,10 +30,8 @@ def main():
         sources = (args.between, args.other)
         files = [cache_path(source, args.day) for source in sources]
         if args.refresh:
-            for _, path in files:
-                path.unlink(missing_ok=True)
             for source, (home, _) in zip(sources, files):
-                subprocess.run([os.environ.get("CTI_PERL") or "perl", str(home / "bin/www/update_cache.pl"),
+                subprocess.run([str(home / "bin/www/update_cache.py"), "--replace",
                                 "-day", args.day, "-sched", str(source.absolute())],
                                stdout=subprocess.PIPE, check=True)
         for _, path in files:

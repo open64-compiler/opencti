@@ -254,10 +254,9 @@ COMPARE_REPLAY
   # Site comparators can consume other files in their working directory.
   # The two stock wrappers only read the supplied output and master.
   if ($path !~ /^\Q$stock\E\/(?:outDiff|errDiff)\.(?:pl|py)$/) {
-    my $perl = shell_literal(getEnvVar("CTI_PERL") || $^X);
-    my $stager = shell_literal("$stock/stageCompareWorkspace.pl");
+    my $stager = shell_literal("$stock/stageCompareWorkspace.py");
     print SCRIPT "    compare_cwd=\"\$compare_dir/workspace\"\n";
-    print SCRIPT "    if ! $perl $stager . \"\$compare_cwd\" || ! cp \"\$FILE\" \"\$compare_cwd/\$compare_file\"; then\n";
+    print SCRIPT "    if ! $stager . \"\$compare_cwd\" || ! cp \"\$FILE\" \"\$compare_cwd/\$compare_file\"; then\n";
     print SCRIPT "        compare_failure 'Cannot prepare private comparator workspace' CompareInternalError\n";
     print SCRIPT "    fi\n";
   }

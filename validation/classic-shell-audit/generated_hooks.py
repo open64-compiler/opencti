@@ -271,7 +271,7 @@ generateMetaScript("probe", "fixture", {}, @steps);
     hook_list = shlex.join([hooks["run"], hooks["second"]])
     env = {**os.environ, "CTI_HOME": str(home), "CTI_PERL": str(interpreter),
            "CTI_SHELL": "/bin/sh", "CTI_TOOLDIR": "/bin", "TIME_LIMIT": "1",
-           "LIMIT": f"/bin/bash {home}/Scripts/limit -q -p", "CTI_COLLECT_DATA": "false"}
+           "LIMIT": f"{home}/Scripts/limit.py -q -p", "CTI_COLLECT_DATA": "false"}
     subprocess.run(["perl", "-I", str(home / "Scripts/drivers/lib"), "-MgenerateMetaScript",
                     "-e", perl, hook_list, unit, test], cwd=root, env=env, check=True, timeout=15)
     result = subprocess.run([root / "probe.sh"], cwd=root, env=env, capture_output=True, text=True, timeout=15)

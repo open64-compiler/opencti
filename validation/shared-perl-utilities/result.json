@@ -1,0 +1,49 @@
+{
+  "oracle_revision": "e01d3ecaef7f95f0d3b9e29eae6ab95a69a74231",
+  "disposition": {
+    "reviewed": 9,
+    "python_primary": 9,
+    "perl_implementations_removed": 6,
+    "perl_compatibility_retained": [
+      "Scripts/real_hardware_scripts/dan_limit.pl",
+      "tools/export-classic-schedule.pl",
+      "bin/www/update_cache.pl"
+    ],
+    "remaining_production_perl": 111
+  },
+  "arm64": {
+    "archived_parity_groups": [
+      "stage",
+      "reporting",
+      "limiters",
+      "build",
+      "schedule_and_cache"
+    ],
+    "classic_comparison_fixture_groups": 23,
+    "classic_reporting_fixture_groups": 9,
+    "auxiliary_order_and_saved_replay": true,
+    "auxiliary_missing_and_compile_failure_preserved": true,
+    "application_perf_ex1": true,
+    "remote_mock_scenarios": 19,
+    "cross_host_exit_and_file_limit_checks": true,
+    "raw_benchmark_status_log_parity": true,
+    "snapshot_originals_preserved": true,
+    "static_schedule_and_cache_export_without_perl": true,
+    "legacy_dynamic_schedule_fallback": true,
+    "large_diagnostic_cache_parity": true
+  },
+  "macos": {
+    "operator_tests_passed": 21,
+    "linux_only_test_skipped": true,
+    "classic_metadata_byte_identical_pages": 7,
+    "calendar_cases": 4,
+    "known_failure_and_cache_refresh_parity": true,
+    "artifact_view_size_and_root_boundaries": true
+  },
+  "native": {
+    "b11_b13_passed": true,
+    "fresh_session_replayed": true,
+    "original_evidence_preserved": true
+  },
+  "b02": "user_verification_computer"
+}

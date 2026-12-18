@@ -90,6 +90,8 @@ Whitespace separates baseline qualifier names and master search locations. Repea
 
 ## Classic comparison and saved replay
 
+The alternate comparison workspace stager uses `stageCompareWorkspace.py`. It creates private copies of saved regular files and in-tree dependencies, preserves executable bits, and leaves linked evidence targets untouched. The Python auxiliary builder is selected automatically for `TEST_AUXMODDIR`. Existing options that select the former stock auxiliary hook name resolve to the Python entry point.
+
 New Classic deployments select `errDiff.py` and `outDiff.py` in the default configuration. The historical stock comparator names `errDiff.pl`, `outDiff.pl`, `diffCompare.pl` and the three `HPT/hpt*Diff*.pl` names still resolve to their corresponding Python executables when selected by existing options. The resolver recognizes only the stock installation paths. Custom absolute comparator paths retain their existing meaning. Existing sealed evidence continues using its recorded commands and original image; pinned compatibility images can still provide their original Perl comparators.
 
 
@@ -104,6 +106,8 @@ Run a saved `.compare-err.sh` or `.compare-out.sh` in a writable copy of the tes
 Each filter reads a disposable input copy. A failed filter keeps the original output, raw capture, earlier stages, and partial filter output. A missing master records `NoMasterErr` or `NoMasterOut`. A comparator can exit successfully with no stdout for a match or with a single Classic verdict tag for a difference. Tool failures and malformed replies retain diagnostics and report `CompareInternalError`. Previously generated recipes retain the behavior of the version that created them.
 
 ## Classic campaign paths and post-processing
+
+New Classic options use `Scripts/limit.py`, which preserves the attached `-m`, `-s`, `-f`, `-p`, `-P`, signal and exit-status flags. `Scripts/limit` forwards old shell recipe invocations to Python. Use `Scripts/killtree.py` for standalone process-tree signalling or preview. Saved scripts that directly invoke a retired Perl implementation can use their original pinned worker image.
 
 Classic `TM.pl run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before cleanup. This preserves both the previous workspace and the log directory when it matches the previous `.clean` path. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
 

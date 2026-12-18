@@ -217,7 +217,7 @@ if ($DTM_HOME)
 $TM               = qq($CTI_HOME/bin/TM.pl);
 $AddTestTool      = qq($CTI_HOME/bin/www/addtest.pl);
 $Tm_schedule      = qq($CTI_HOME/bin/tm-schedule.py);
-$Update_cache     = qq($CTI_HOME/bin/www/update_cache.pl);
+$Update_cache     = qq($CTI_HOME/bin/www/update_cache.py);
 $CTI_default_conf = qq($CTI_HOME/conf/default.conf);
 $Bk               = '&nbsp;';
 $User_ID          = scalar getpwuid($<);

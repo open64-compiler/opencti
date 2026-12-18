@@ -25,7 +25,7 @@ def family(path):
     if path.parts[:2] == ("Scripts", "drivers"):
         return "Classic test drivers"
     if (path.parts[:2] == ("bin", "www") or path.parts[0] in {"lib", "www"}
-            or path == Path("tools/export-classic-schedule")):
+            or path in {Path("tools/export-classic-schedule"), Path("tools/export-classic-schedule.pl")}):
         return "Classic web and metadata"
     if path.parts[0] == "dtm":
         return "Classic scheduler and workers"

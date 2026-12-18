@@ -21,18 +21,5 @@
 #
 # ====================================================================
 
-# The underlying limit.pl script only works with particular versions
-# of perl.  Unfortunately, we do not have consistent paths on our
-# machines, so we implement this hideous search process (which,
-# incidentally, does not seem to work if we do it in perl -- exec-ing
-# a "good" perl from a "bad" perl elicits the "bad" signal behavior).
-
-perl_script=$(dirname "$0")/limit.pl
-
-for perl_path in /usr/local/bin/perl /usr/bin/perl /opt/perl/bin/perl /app/perl; do
-    if [ -x "$perl_path" ] && "$perl_path" "$perl_script" -version; then
-        exec "$perl_path" "$perl_script" "$@"
-    fi
-done
-printf '%s: No suitable version of perl available\n' "${0##*/}" >&2
-exit 143
+# Keep the historical shell entry point for saved site recipes.
+exec "$(dirname "$0")/limit.py" "$@"

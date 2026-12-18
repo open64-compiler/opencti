@@ -88,7 +88,7 @@ def limiter(root):
     root.mkdir()
     tool = root / "copied limiter 'site'"
     tool.mkdir()
-    for name in ("limit", "limit.pl", "killtree.pl"):
+    for name in ("limit", "limit.py", "killtree.py"):
         shutil.copy2(ROOT / "Scripts" / name, tool)
     command = root / "program with spaces"
     executable(command, """#!/usr/bin/python3

@@ -35,7 +35,7 @@ def fixture(root, env, epoch):
     (site / page).write_bytes(subprocess.check_output(["git", "show", f"{BASE}:{page}"], cwd=ROOT))
     exporter = site / "tools/export-classic-schedule"
     exporter.parent.mkdir()
-    shutil.copy2(ROOT / "tools/export-classic-schedule", exporter)
+    shutil.copy2(ROOT / "tools/export-classic-schedule.pl", exporter)
     cases = REFERENCE["fixtures"](root, epoch)
     work = cases / "alpha/fri/work"
     unit = work / "Regression/Reference"

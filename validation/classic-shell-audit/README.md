@@ -62,7 +62,10 @@ docker run --rm --pull=never --network none --read-only \
   --mount "type=bind,source=$root/Scripts/saveOpt2Env,target=/opt/cti/Scripts/saveOpt2Env,readonly" \
   --mount "type=bind,source=$root/Scripts/tmUtilities.pl,target=/opt/cti/Scripts/tmUtilities.pl,readonly" \
   --mount "type=bind,source=$root/Scripts/limit,target=/opt/cti/Scripts/limit,readonly" \
-  --mount "type=bind,source=$root/Scripts/limit.pl,target=/opt/cti/Scripts/limit.pl,readonly" \
+  --mount "type=bind,source=$root/Scripts/limit.py,target=/opt/cti/Scripts/limit.py,readonly" \
+  --mount "type=bind,source=$root/Scripts/killtree.py,target=/opt/cti/Scripts/killtree.py,readonly" \
+  --mount "type=bind,source=$root/bin/gmake,target=/opt/cti/bin/gmake,readonly" \
+  --mount "type=bind,source=$root/Scripts/real_hardware_scripts,target=/opt/cti/Scripts/real_hardware_scripts,readonly" \
   --mount "type=bind,source=$root/bin/TM.pl,target=/opt/cti/bin/TM.pl,readonly" \
   --mount "type=bind,source=$root/bin/genTestLog,target=/opt/cti/bin/genTestLog,readonly" \
   --mount "type=bind,source=$root/bin/filepp,target=/opt/cti/bin/filepp,readonly" \
@@ -449,7 +452,7 @@ options:
 - `Scripts/saveOpt2Env` at `/opt/cti/Scripts/saveOpt2Env`
 - `Scripts/tmUtilities.pl` at `/opt/cti/Scripts/tmUtilities.pl`
 - `Scripts/limit` at `/opt/cti/Scripts/limit`
-- `Scripts/limit.pl` at `/opt/cti/Scripts/limit.pl`
+- `Scripts/limit.py` and `Scripts/killtree.py` at the corresponding `/opt/cti/Scripts/` paths
 
 Pass `-B /src/validation/classic-shell-audit/options_limit_cross_host.py --classic-home /opt/cti`
 as the final arguments. The fixture exercises real TM option loading,
