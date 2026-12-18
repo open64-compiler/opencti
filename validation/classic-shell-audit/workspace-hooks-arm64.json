@@ -9,6 +9,7 @@
     "compression",
     "boundary"
   ],
+  "configured_python_post_run_hooks": true,
   "nested_writable_mount_same_device": true,
   "nested_writable_mount_preserved": true
 }

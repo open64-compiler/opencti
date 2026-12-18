@@ -37,7 +37,6 @@ Scripts/utils/check_dotSfile.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/check_dotoutfiles.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/check_negative_tests-edg.sh	site-confirmation	external-language-harnesses
 Scripts/utils/check_negative_tests.sh	site-confirmation	external-language-harnesses
-Scripts/utils/cleanupFlowCollectHook.sh	site-confirmation	workspace-hooks
 Scripts/utils/codegen/codegenDotzRunHook.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/codegen/invokeCodegenDotzScript.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/collector.sh	site-confirmation	other-filters-and-harnesses
@@ -47,7 +46,6 @@ Scripts/utils/findDotcmFiles.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/findDotzFiles.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/findrw_toolsh_new.sh	site-confirmation	external-language-harnesses
 Scripts/utils/flowLocationHook.sh	site-confirmation	profiling-and-application
-Scripts/utils/gzipSomeFiles.sh	site-confirmation	workspace-hooks
 Scripts/utils/ir2c_hook.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/ldst2ErrFilter.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/linkToABIHarness.sh	site-confirmation	external-language-harnesses
@@ -67,7 +65,6 @@ Scripts/utils/options_test/mycompare.sh	site-confirmation	options-fixtures
 Scripts/utils/options_test/script_invoker.sh	site-confirmation	options-fixtures
 Scripts/utils/perennialRunHook.sh	site-confirmation	external-language-harnesses
 Scripts/utils/perenresultscheck.sh	site-confirmation	external-language-harnesses
-Scripts/utils/removeDotOsHook.sh	site-confirmation	workspace-hooks
 Scripts/utils/rts_invoker.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/runGdbSimWrapper.sh	site-confirmation	other-filters-and-harnesses
 Scripts/utils/spec2004/spec2004_workdir_setup_hook.sh	site-confirmation	profiling-and-application

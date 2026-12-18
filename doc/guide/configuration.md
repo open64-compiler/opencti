@@ -160,10 +160,16 @@ When dTM uses worker scratch, the hooks read `enumfile.<id>` from the original c
 
 | Hook | Operation on a passing workspace |
 | --- | --- |
-| `cleanupFlowCollectHook.sh` | Moves regular `run/flow.data*` files into the existing `run/00000001` before pruning the other visible scratch entries. Existing profiles, links, and core files are protected. A missing profile or conflicting destination leaves the scratch in place. |
-| `removeDotOsHook.sh` | With `REAL_HARDWARE_REMOVE_DOTOS=TRUE`, grants group access to directories under `run`. With `CLEAN=FALSE` it also removes regular `.o` and `.mod` files. Set `CTI_SAVE_MODS=true` to keep the modules. |
-| `gzipSomeFiles.sh` | Compresses regular `all.s` and `all.list` files at the unit root. Existing archives stay in place. The original is removed after the new archive is published. |
+| `cleanupFlowCollectHook.py` | Moves regular `run/flow.data*` files into the existing `run/00000001` before pruning the other visible scratch entries. Existing profiles, links, and core files are protected. A missing profile or conflicting destination leaves the scratch in place. |
+| `removeDotOsHook.py` | With `REAL_HARDWARE_REMOVE_DOTOS=TRUE`, grants group access to directories under `run`. With `CLEAN=FALSE` it also removes regular `.o` and `.mod` files. Set `CTI_SAVE_MODS=true` to keep the modules. |
+| `gzipSomeFiles.py` | Compresses regular `all.s` and `all.list` files at the unit root. Existing archives stay in place. The original is removed after the new archive is published. |
 
-In Classic site options, change the historical `gzipAllDotSHook.sh` entry in `POST_RUN_HOOKS` to `gzipSomeFiles.sh`. Keep its position in the hook list.
+In Classic site options, replace the historical `cleanupFlowCollectHook.sh`, `removeDotOsHook.sh`, and `gzipSomeFiles.sh` names in `POST_RUN_HOOKS` with the corresponding Python filenames in the table. Change an older `gzipAllDotSHook.sh` selection to `gzipSomeFiles.py`. Preserve the order of the hooks. The list contains executable hook filenames under `Scripts/utils`, for example:
+
+```sh
+POST_RUN_HOOKS="removeDotOsHook.py gzipSomeFiles.py cleanupFlowCollectHook.py"
+```
+
+Each Python hook receives the unit name, workspace and optional hook report path directly from Classic. Install Python 3 on the worker and keep `classic_workspace_hooks.py` beside the hook entry points.
 
 The hooks leave symlink targets, shared hard-linked files, and nested mounts alone. When you invoke a hook by hand with a real unit workspace and without Classic result messages, put the exact `SuccessExec` verdict in the unit's `<name>.result` file to enable cleanup. [Isolated verification](../../validation/classic-shell-audit/README.md)

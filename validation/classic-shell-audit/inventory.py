@@ -10,9 +10,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-CLEANUP = {"Scripts/utils/cleanupFlowCollectHook.sh",
-           "Scripts/utils/removeDotOsHook.sh",
-           "Scripts/utils/gzipSomeFiles.sh"}
 LAUNCHERS = {"bin/inview.sh", "dtm/bin/inview.sh", "dtm/bin/osarch_exec.sh",
              "Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh"}
 RUNTIME_DIRS = ("Scripts", "bin", "conf", "cti", "cti_groups", "cti_perf", "cti_regression",
@@ -47,8 +44,6 @@ def syntax(file, shell):
 
 
 def family(name):
-    if name in CLEANUP:
-        return "1-host-or-workspace-cleanup"
     if name in LAUNCHERS:
         return "1-worker-launch"
     if name == "validation/h20-pilot/run-cti-test.sh":
