@@ -10,6 +10,7 @@ import shlex
 import subprocess
 from urllib.parse import quote, urlencode
 
+from cti.classic_links import producer_urls
 from cti.classic_details import child_parts, within
 from lib.classic_case_page import case_layout
 from lib.classic_data import classic_environment
@@ -186,7 +187,10 @@ def rerun(log, params, env, tests, rule):
     response = remote(env, host, env["CTI_USER"], launch)
     note = (f"Original log: {log.path}\nOptions file: {opt}\nLog file: {result}\n"
             f"Work dir: {work}\nTM output: {out}\n")
-    url = "get-log-file.cgi?" + urlencode({"log": result})
+    try:
+        url, = producer_urls(os.environ["OPENCTI_NATIVE_URL"], os.environ["OPENCTI_SCHEDULE"], "log", str(result))
+    except (KeyError, ValueError):
+        url = "get-log-file.cgi?" + urlencode({"log": result})
     return response, note, f'<a href="{escape(url)}">Open rerun log</a>'
 
 

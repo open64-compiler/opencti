@@ -487,6 +487,8 @@ The combined stock unit run enumerates both IDs but shares `sample` work basenam
 
 ## FT18 dashboard and standalone debugging access
 
+This historical experiment exercises the retired browser and identity adapter. Use the [FT18 revision](https://github.com/open64-compiler/opencti/commit/4bdb506c2d4a440711a556224fac74b231c36cb1) in a disposable directory for its original sources and verifier. Git stores the executable bit only. In a fresh archive, confirm the file hashes in `earlier-evidence-before.json` before restoring its recorded read-only modes in the disposable copy. The [current caller test](../../classic-web-cutover/README.md) uses private server-side bindings.
+
 FT18 uses exact copies of the current read-only legacy CGI pages/adapter and the unchanged session CLI. The synthetic `run-002` capture and its pinned cached original Linux ARM64 image are required. The loopback fixture, capture copy, registry, session stores and portable kit are isolated under a fresh output. No global URL-handler install/selection or original-framework change is performed.
 
 ```sh

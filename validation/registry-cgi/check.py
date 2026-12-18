@@ -1,4 +1,4 @@
-"""Compare the Python CGI output with the Perl pages in a disposable deployment."""
+"""Compare the native registry with both archived renderers in a disposable deployment."""
 
 import argparse
 from html import unescape
@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 from cti.registries import registry
 
 PAGES = ("describe-cti-options.cgi", "describe-test-results.cgi")
+LAST_CGI = "1ec1e0d0320a37194ef395a0c76064ae468156ed"
 BASE = "2b9071863eaa4c92ec01fd582dbd4c95cc0cb69d"
 
 
@@ -67,10 +68,12 @@ def main():
                     shutil.copy2(source, new / part / source.name)
                     if source.suffix != ".py":
                         (old / part / source.name).write_bytes(git_file(args.baseline, source.relative_to(ROOT)))
+        (new / "lib/cti_registry_cgi.py").write_bytes(git_file(LAST_CGI, "lib/cti_registry_cgi.py"))
         for page in PAGES:
             relative = Path("www/cgi-bin") / page
             (old / relative).write_bytes(git_file(args.baseline, relative))
-            shutil.copy2(ROOT / relative, new / relative)
+            (new / relative).write_bytes(git_file(LAST_CGI, relative))
+            (new / relative).chmod(0o755)
 
         common = {key: value for key, value in os.environ.items() if key not in {"CTI_HOME", "DTM_HOME"}}
         stock = [cgi(old / "www/cgi-bin" / name, root, {**common, "CTI_HOME": str(old), "DTM_HOME": ""}, "perl")[1]

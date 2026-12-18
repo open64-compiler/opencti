@@ -187,7 +187,8 @@ function App() {
     useEffect(() => {
         if (!valid) return;
         const controller = new AbortController();
-        request<CaseDetails>(`/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}`, controller.signal)
+        const guard = query.get("live") === "1" ? "?live=1" : "";
+        request<CaseDetails>(`/v1/classic-details/${encodeURIComponent(schedule)}/${identifier}${guard}`, controller.signal)
             .then(value => {if (!controller.signal.aborted) setData(value);})
             .catch(err => {if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load the saved failure.");});
         return () => controller.abort();

@@ -17,6 +17,8 @@ The generated legacy page is served as `cgi-bin/dashboard.html` because the brow
 
 ## Reproduce
 
+This is a historical test of the retired browser adapter. To repeat the original experiment, extract the source at commit [20fc6fe](https://github.com/open64-compiler/opencti/commit/20fc6fece13f7a051560f3a377d1a8ca045f8a69) into a disposable directory and use that version of the instructions and tests. For current Terminal binding and live-slot checks, use the [native caller suite](../classic-web-cutover/README.md).
+
 Prerequisites: macOS, Python 3.9+, Docker with the retained native FT09 image, `osacompile`/`codesign`, an ordinary browser and permission for the local handler to open Terminal. The unchanged FT09 capture and its large retained runtime are separate inputs. Run from the repository root:
 
 ```sh

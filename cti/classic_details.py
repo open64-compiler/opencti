@@ -544,9 +544,9 @@ class ClassicDetails:
                              r"(?:/artifacts/([0-9]{1,3})(/download)?|(/baseline-promotion))?", path)
         if not match or match[1] not in self.paths:
             return None
-        if query:
-            raise APIError(400, "invalid_classic_details_request", "This route accepts only registered case and artifact identifiers.")
         name, identifier, index, download, promote = match.groups()
+        if query and (query != "live=1" or index is not None or promote):
+            raise APIError(400, "invalid_classic_details_request", "This route accepts only registered case and artifact identifiers.")
         pack = self.paths[name]
 
         if promote:
@@ -560,7 +560,10 @@ class ClassicDetails:
             record = self.captured_case(name, identifier)
             if index is not None:
                 return self.artifact(pack, record, int(index), bool(download))
-            return self.view(name, identifier, pack, record)
+            data = self.view(name, identifier, pack, record)
+            if query and not data["current_log"]:
+                raise APIError(409, "classic_case_stale", "The original log changed. Refresh the failure listing and link index.")
+            return data
 
         return Route(read=read)
 

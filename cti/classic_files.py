@@ -237,6 +237,11 @@ class ClassicFiles:
             links["options"] = self.href(name, "options", options)
         digest = sha256(raw).hexdigest()
         base = self.failures.schedules.classic_url
+        # Moving the reader must not strand the operator's live TM forms.
+        # Never infer a Classic writer from a native-only definition or producer URL.
+        if (base and item.role == "log" and self.schedules[name]["schema"] == "opencti.classic-schedule/v1"):
+            for action, handler in (("rerun", "rerun_test.cgi"), ("remaster", "remaster-test.cgi")):
+                links[action] = base.rstrip("/") + "/cgi-bin/" + handler + "?" + urlencode({"log": item.path})
         bindings = self.failures.bindings()
         messages = {}
         if name in self.failures.paths:

@@ -5,7 +5,7 @@ type Artifact = {
     name: string; role: string; download: string; tail_limited: boolean;
     metadata: {mode: string; size: number; modified: string} | null;
     preview: {head: string; tail: string; binary: boolean; truncated: boolean};
-    links: {options?: string; tmout?: string; harness?: string; report?: string};
+    links: {options?: string; tmout?: string; rerun?: string; remaster?: string; harness?: string; report?: string};
     tests: {test: string; result: string; detail?: string; saved?: string; terminal?: string; passed?: boolean; diagnostic?: string}[];
     test_count: number; page: number; page_size: number;
 };
@@ -68,12 +68,15 @@ function App() {
     const [data, setData] = useState<Artifact | null>(null);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-    const [find, setFind] = useState("");
-    const [lines, setLines] = useState("300");
+    const initialFind = (query.get("find") ?? "").slice(0, 256);
+    const limit = query.get("lines") ?? "300";
+    const initialLines = /^(all|[0-9]{1,7})$/.test(limit) ? limit : "300";
+    const [find, setFind] = useState(initialFind);
+    const [lines, setLines] = useState(initialLines);
     const [includes, setIncludes] = useState(false);
     const [basic, setBasic] = useState(false);
     const [interval, setIntervalSeconds] = useState("0");
-    const [request, setRequest] = useState({find: "", lines: "300", includes: "0", mode: "literal", page: "0", refresh: 0});
+    const [request, setRequest] = useState({find: initialFind, lines: initialLines, includes: "0", mode: "literal", page: "0", refresh: 0});
 
     function selectEvent(id: string) {
         setFind(id);
@@ -123,6 +126,8 @@ function App() {
                     {data.role === "options" && <a href="/registries#options">Option reference</a>}
                     {data.links.options && <a href={data.links.options}>Options file</a>}
                     {data.links.tmout && <a href={data.links.tmout}>TM output</a>}
+                    {data.links.rerun && <a href={data.links.rerun}>Classic rerun form</a>}
+                    {data.links.remaster && <a href={data.links.remaster}>Classic remaster form</a>}
                     <a href={data.download} download>Download original</a>
                 </nav>
             </div>

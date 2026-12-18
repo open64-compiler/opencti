@@ -157,9 +157,10 @@ sub display_page
         (my $options_abbrev = $options) =~ s|.*/||;
         my $td_atr  = make_td_atr $test->{CELLCOLOR};
         
-        my $td      = qq(<td $td_atr><a href="./get-options-file.cgi?file=$options);
-        $td        .= qq(&view=$tag) unless $tag =~ /\//; # it's a WRKROOT
-        $td        .= qq(">$options_abbrev</a><br>$tag</td>);
+        my $old = "./get-options-file.cgi?file=$options";
+        $old .= "&view=$tag" unless $tag =~ /\//;
+        my $options_url = CTI_lib::reader_href("options", $options, $old);
+        my $td = qq(<td $td_atr><a href="$options_url">$options_abbrev</a><br>$tag</td>);
 
         my $mark_day    = $test->last_run_day($logday); # determine the mark day
         my $first_today = 1;
@@ -208,7 +209,8 @@ sub display_page
             my ($sts, $n_tests, $n_passes, $n_fails) = $test->get_status($day, $a_time);
 
             $td      .= qq(<td $td_atr align=center>);
-            $td      .= qq(<a href="./get-log-file.cgi?log=$logname">);
+            my $summary = CTI_lib::reader_href("log", $logname, "./get-log-file.cgi?log=$logname");
+            $td      .= qq(<a href="$summary">);
             my $d_day = ucfirst($day);
 
             my $time_stamp = '';
@@ -255,7 +257,8 @@ sub display_page
         }
         $tot_tests[$i] = 0 unless $tot_tests[$i]; $tot_fails[$i] = 0 unless $tot_fails[$i]; # to fix a subtle bug
 
-        $td .= qq(<td $td_atr><a href=\"./get-file.cgi?file=$tmout&view=$test->{VIEW}\">TM log</a></td>); #)
+        my $tm_url = CTI_lib::reader_href("tmout", $tmout, "./get-file.cgi?file=$tmout&view=$test->{VIEW}");
+        $td .= qq(<td $td_atr><a href="$tm_url">TM log</a></td>); #)
         $td .= "<td $td_atr>$test->{ACTIONS}</td>" if exists $test->{ACTIONS} && $show_actions;
         push @tds, $td;
     }
@@ -276,7 +279,8 @@ sub display_page
     print qq(&old_log=$show_old_log) if $show_old_log;
     print qq(">Show failures</a></td>\n);
 
-    print qq(<td nowrap><a href="./get-file.cgi?file=$schedule">Schedule file</a></td>\n);
+    my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "./get-file.cgi?file=$schedule");
+    print qq(<td nowrap><a href="$schedule_url">Schedule file</a></td>\n);
     print qq(<td nowrap><a href="./start_tests.cgi?sched=$schedule">Start tests</a></td>\n);
 
     my %hide_show     = (

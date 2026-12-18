@@ -25,6 +25,20 @@ The [artifact check](../artifact-cgi/result.json) compares registered build and 
 
 The [navigation test](../classic-native-navigation/result.json) opens a generated rerun header and checks its options and TM output downloads. The [ARM64 replay test](../classic-shell-audit/runtime-replay-arm64.json) generates two real core dumps. It verifies that ordinary capture stores neither dump through a linked marker or renamed log and that explicit core capture saves both byte for byte.
 
+## Remaining P1 callers
+
+Run the current web build and the following check from a complete checkout with the same browser and Perl prerequisites as navigation. The PHP container runs offline. The check lints the page and executes its link functions in isolation, leaving the live scheduler untouched.
+
+```sh
+docker pull php:8.3-cli-alpine
+python3 -B validation/classic-web-cutover/readers.py > /tmp/opencti-readers.json
+diff -u validation/classic-web-cutover/callers.json /tmp/opencti-readers.json
+```
+
+The [caller evidence](callers.json) covers six actual Classic pages, server-side Terminal binding, reused summaries, the two reference destinations, the original rerun and remaster forms, and PHP links with filename aliases, literal filters and line limits. The fixture opens a browser on loopback. It checks the registered Terminal URI without launching the Mac application. Use the [site guide](../../doc/guide/scheduling.md#connect-classic-pages-to-registered-react-views) to enable the links.
+
+## Installed package
+
 Test the installed launcher on loopback with a private state directory. This check needs only Python, Git history for the build and local files. It verifies the release contents, initializes a schedule, downloads the registered build pair and triage log, expands a local include, loads the site reference and checks that 1,001 matching annotations survive a one-row display limit. It also checks the archive objects and download routes with core capture off and on, the two rerun output conventions, and rejection of linked companions, ambiguous parents and stale summary slots.
 
 ```sh

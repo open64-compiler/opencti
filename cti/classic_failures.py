@@ -363,14 +363,13 @@ def page_data(name, schedule, data, filters, classic_url, bindings, now, editabl
                           "update_all_known_failures", day=first_day, file=failure_cache("known_failures"), sched=schedule_path),
                       "known_import": editor(mode="import") if editable else classic(
                           "show-failures", sched=schedule_path, import_known_failures=1),
-                      "registry": classic("describe-test-results") or "/registries#results"},
+                      "registry": "/registries#results"},
             "as_of": datetime.fromtimestamp(now).astimezone().isoformat()}
 
 
 class ClassicFailures:
-    def __init__(self, registrations, catalog, schedules, checkout, link_origin=None, site_registry=False):
+    def __init__(self, registrations, catalog, schedules, checkout, link_origin=None):
         self.link_origin = link_origin or schedules.classic_url
-        self.site_registry = site_registry
         self.paths = {}
         self.editor = None
         self.details = None
@@ -425,8 +424,6 @@ class ClassicFailures:
                 filters.update(known_failures=True, only_known_failures=True)
             result = page_data(name, schedule, data, filters, self.schedules.classic_url, bindings, int(time()), editable,
                                self.details.href if self.details else None, self.files.href if self.files else None)
-            if self.site_registry:
-                result["links"]["registry"] = "/registries#results"
             if filters["ascii"]:
                 lines = [line for row in result["rows"] for line in [
                     f'{row["options"]}, {row["tag"]}',

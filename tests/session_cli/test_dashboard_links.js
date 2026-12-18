@@ -1,6 +1,12 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {binding, decorate} = require('../../www/js/cti-sessions.js');
+// The browser adapter has retired. Exercise the original fixture only from its pinned history.
+const {execFileSync} = require('node:child_process');
+const legacy = {exports: {}};
+const source = execFileSync('git', ['show', '20fc6fece13f7a051560f3a377d1a8ca045f8a69:www/js/cti-sessions.js'],
+                            {cwd: __dirname, encoding: 'utf8'});
+require('node:vm').runInNewContext(source, {module: legacy, URL});
+const {binding, decorate} = legacy.exports;
 const id = 'a'.repeat(64);
 const catalog = {schema:'cti-dashboard-links/v1', failures:[{id, dashboard_url:'https://host/cti/',log:'/logs/run+1.log',test:'unit/case.c',log_sha256:'b'.repeat(64)}]};
 const verified={schema:'cti-dashboard-identities/v1',matches:{[id]:'b'.repeat(64)}};

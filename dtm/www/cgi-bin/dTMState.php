@@ -125,6 +125,41 @@ if ( isset($_GET[bgqueue]) ) {
 }
 
 #------------------------------------------
+// Native dashboard destinations are looked up by the full registered identity.
+// A remote scheduler path may be an explicit alias for a staged laptop copy.
+function ctiReader($role, $path, $classic, $filter = null, $lines = null)
+{
+    static $links = null;
+    if ($links === null) {
+        $links = array();
+        $index = getenv('OPENCTI_NAVIGATION_FILE');
+        if ($index && is_readable($index)) {
+            $data = json_decode(file_get_contents($index), true);
+            if (isset($data['schema'], $data['links']) && $data['schema'] === 'opencti.classic-navigation/v1'
+                && is_array($data['links'])) {
+                $links = $data['links'];
+            }
+        }
+    }
+    $key = hash('sha256', $role . "\0" . $path . "\0");
+    $url = isset($links[$key]) ? $links[$key] : '';
+    if (is_string($url) && preg_match('~\Ahttps?://[^\s<>"\'\\\\]+\z~', $url)) {
+        if ($filter !== null) $url .= '&find=' . rawurlencode($filter) . '&lines=all';
+        if ($lines !== null) $url .= '&lines=' . intval($lines);
+    } else {
+        $url = $classic;
+        if ($filter !== null) $url .= '&fi=' . rawurlencode($filter) . '#end';
+        if ($lines !== null) $url .= '&last=' . intval($lines);
+    }
+    return htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+}
+
+function ctiDtmLog($path, $filter = null, $lines = null)
+{
+    global $web_root_cti;
+    return ctiReader('file', $path, $web_root_cti . '/cgi-bin/get-file.cgi?file=' . rawurlencode($path), $filter, $lines);
+}
+
 function timeHHMM($minutes)
 {
    if ($minutes <= 0)
@@ -573,7 +608,7 @@ function perfMachineTable($perfMachineList,$pattern,$archFilter,$poolName,$machi
          #
          # machine name box
          #
-         $machLog = $logURL . "lock." . $mname . ".log&last=50";
+         $machLog = ctiDtmLog($logURL . "lock." . $mname . ".log", null, 50);
          if ( $cCount == 0 ) {
              if ( $i != 0 ) {
                 echo "</TR>\n";
@@ -903,11 +938,15 @@ function userTaskTable($user,$userTasks,$nonShadowCount,$log_url, $serverlog)
 	
          echo "<TR><TD $align><TABLE $space=0><TBODY><TR>\n";
          echo "<TD $align><font $style size=-1 >\n";
-	 echo     "Job: <a href=$web_root_cti/cgi-bin/get-options-file.cgi?file=$jobname&view=$view>$jobname</a> ($stime)";
+	 $jobUrl = ctiReader('options', $jobname, "$web_root_cti/cgi-bin/get-options-file.cgi?file=" .
+             rawurlencode($jobname) . '&view=' . rawurlencode($view));
+         $summaryUrl = ctiReader('log', $log, "$web_root_cti/cgi-bin/get-log-file.cgi?log=" . rawurlencode($log));
+         $groupUrl = ctiDtmLog($log_url . $serverlog, " $gid:");
+         echo 'Job: <a href="' . $jobUrl . '">' . htmlspecialchars($jobname, ENT_QUOTES, 'UTF-8') . "</a> ($stime)";
          echo "</font></TD></TR><TR><TD $align><font $style size=-1>\n";
-	 echo     "Log: <a href=$web_root_cti/cgi-bin/get-log-file.cgi?log=$log>$log</a>"; 
+	 echo 'Log: <a href="' . $summaryUrl . '">' . htmlspecialchars($log, ENT_QUOTES, 'UTF-8') . '</a>';
 	 echo "</font></TD></TR><TR><TD $align><font $style size=-1>\n";
-         echo     "Group=<a href=$log_url$serverlog&fi=%20$gid:>$gid</a>, ";
+         echo "Group=<a href=\"$groupUrl\">$gid</a>, ";
          echo     "View=$view, Pool=$pool, ";
          echo     "Priority=$priority &nbsp;&nbsp;<$refswitch&user=$usr";
          echo     "&cancel=$gid:-1&dumpUser=$user$bg>Cancel!</a>";
@@ -1228,8 +1267,8 @@ error_reporting(1);
 # Main code starts here. Begin to query dTM server
 #
 #------------------------------------------
-$fp = fsockopen($dtmhost,$port,&$errno,&$errstr,20);
-$fpaux = fsockopen($dtmhost,$auxPort,&$errno,&$errstr,20);
+$fp = fsockopen($dtmhost,$port,$errno,$errstr,20);
+$fpaux = fsockopen($dtmhost,$auxPort,$errno,$errstr,20);
 
 if ( !$fp && !$fpaux )
 {
@@ -1386,7 +1425,7 @@ echo date("D M j G:i:s T Y");
 
 <?php
 
-$logURL = "$web_root_cti/cgi-bin/get-file.cgi?file=$dtmHome/log/";
+$logURL = "$dtmHome/log/";
 
 $menu = new Menu();
 
@@ -1398,7 +1437,7 @@ if ( $userCount == 1 && strlen($users[0]) == 0 ) {
 }
 else {
    for ( $u = 0; $u < count($users); $u++ ) {
-      $menu->addLink2($users[$u],"$url?dumpUser=$users[$u]" . $server, "log", "$logURL$serverLog&fi=$users[$u]#end");
+      $menu->addLink2($users[$u],"$url?dumpUser=$users[$u]" . $server, "log", ctiDtmLog($logURL . $serverLog, $users[$u]));
    }
 }
 
@@ -1427,8 +1466,8 @@ if ($defaultPoolURL) {
 $menu->addHeader("<B>Admin");
 $menu->addLink("Pool Summary","$url?dumpPool=null" . $server);
 $menu->addLink("FAQ","$web_root_cti/doc/dtm_faq.html");
-$menu->addLink("Server Log", $logURL . "$serverLog&last=200");
-$menu->addLink("Error Log",  $logURL . "$serverErrorLog&last=200");
+$menu->addLink("Server Log", ctiDtmLog($logURL . $serverLog, null, 200));
+$menu->addLink("Error Log",  ctiDtmLog($logURL . $serverErrorLog, null, 200));
 
 $menu->addHeader("<B>Color code");
 $menu->addColorCode("Running task",$jobcolor->light_blue);

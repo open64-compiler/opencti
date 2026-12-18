@@ -18,6 +18,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
 from cti.classic_links import producer_urls
+from cti.classic_navigation import link_key
 
 BUILD = runpy.run_path(str(ROOT / "validation/perl-free/build_release.py"))
 SMOKE = runpy.run_path(str(ROOT / "validation/native-release-cutover/check.py"))
@@ -166,6 +167,23 @@ def exercise(root, archive):
     call([sys.executable, "-B", "-m", "cti.classic_refresh", "--definition", definition, "--schedule", schedule,
           "--output", failures, "--artifact-root", logs], release, env)
     identifier = capture_checks(root, release, env, schedule, failures, unit)
+    # Generate the same index a site deploys, from the freshly installed package.
+    origin = "https://dashboard.test"
+    command = [sys.executable, "-B", "-m", "cti.classic_navigation", "--base", origin,
+               "--classic-schedule", f"demo={schedule}", "--classic-failures", f"demo={failures}",
+               "--classic-details", f"demo={root / 'default'}", "--classic-artifact-root", logs,
+               "--classic-file", f"demo={triage}", "--alias", "/worker/server.log=" + triage.name]
+    raw = call(command, release, env).decode()
+    routes = json.loads(raw)["links"]
+    assert str(root) not in raw and "/worker/" not in raw
+    assert routes[link_key("registry", "results")] == origin + "/registries#results"
+    assert routes[link_key("registry", "options")] == origin + "/registries#options"
+    assert routes[link_key("case", log, "Regression/Demo/demo.c")].endswith("case=" + identifier + "&live=1")
+    assert routes[link_key("file", "/worker/server.log")] == routes[link_key("file", triage)]
+    for bad in ("javascript:alert(1)", "https://user@invalid", "https://site.test?token=secret"):
+        invalid = command.copy()
+        invalid[invalid.index(origin)] = bad
+        assert subprocess.run(invalid, cwd=release, env=env, capture_output=True).returncode != 0
     # Exercise the grouped report beyond the matrix display limit.
     data = json.loads(failures.read_bytes())
     data["buckets"][0]["known"] = [{"test": f"Regression/Demo/{i}.c", "type": "CompileErr", "code": "CF",
@@ -179,7 +197,7 @@ def exercise(root, archive):
                                    "--classic-details", f"demo={root / 'default'}",
                                    "--classic-build", f"demo=Demo={logs}", "--classic-option-var", f"CTI_GROUPS={logs}",
                                    "--classic-registry-dir", release / "conf", "--classic-link-origin", "https://site.test",
-                                   "--classic-triage-log", f"demo={triage}"],
+                                   "--classic-file", f"demo={triage}", "--classic-triage-log", f"demo={triage}"],
                                   cwd=root, env=env, stdout=output, stderr=output)
     try:
         for _ in range(200):
@@ -199,7 +217,13 @@ def exercise(root, archive):
             return body
 
         details = "/v1/classic-details/demo/" + identifier
-        items = json.loads(get(details))["data"]["artifacts"]
+        items = json.loads(get(details + "?live=1"))["data"]["artifacts"]
+        for role, path, expected in (("file", "/worker/server.log", payload), ("log", log, log.read_bytes()),
+                                     ("options", logs / "test.opt", (logs / "test.opt").read_bytes()),
+                                     ("log", rerun, rerun.read_bytes())):
+            key, = parse_qs(urlsplit(routes[link_key(role, path)]).query)["file"]
+            assert get("/v1/classic-files/demo/" + key + "/download") == expected
+        assert request(port, "GET", details + "/artifacts/0/download?live=1")[0] == 400
         for index, item in enumerate(items):
             if item["status"] == "core_excluded":
                 assert item["preview"] is None and item["download"] is None and item["sha256"] is None
@@ -219,8 +243,11 @@ def exercise(root, archive):
         assert "1001 CF    shared diagnostic" in get("/v1/classic-failures/demo/groups?ascii=1&limit=1").decode()
         assert "shared diagnostic" not in get("/v1/classic-failures/demo/groups?ascii=1&filterout=CF").decode()
         check_rerun(port, get, log, rerun, failures)
+        assert request(port, "GET", details + "?live=1")[0] == 409
+        assert json.loads(get(details))["data"]["current_log"] is False
         assert request(port, "GET", "/cgi-bin/get-build-log.cgi")[0] == 404
-        assert request(port, "GET", "/cgi-bin/bucketize.cgi")[0] == 404
+        for handler in ("bucketize", "describe-test-results", "describe-cti-options", "cti-session-identity"):
+            assert request(port, "GET", "/cgi-bin/" + handler + ".cgi")[0] == 404
         assert request(port, "GET", "/cgi-bin/get-triage-log-file.cgi")[0] == 404
     finally:
         if server.poll() is None:
@@ -231,6 +258,7 @@ def exercise(root, archive):
             "core_aliases_and_renamed_dumps_excluded": True, "explicit_case_core_only": True,
             "pinned_rerun_header_options_and_both_output_formats": True, "stale_and_ambiguous_links_blocked": True,
             "installed_build_pair_and_nested_options": True, "installed_site_registry": True,
+            "installed_navigation_export_and_live_case_guard": True, "retired_p1_routes_absent": True,
             "native_schedule_refresh": True, "installed_launcher_triage_download": True,
             "grouped_rows_with_matrix_limit_one": 1001, "excluded_code_omitted": True,
             "retired_routes_return_404": True, "original_log_unchanged": True}

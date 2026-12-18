@@ -69,7 +69,7 @@ raise SystemExit(cache_main(Path(__file__).resolve().parents[2], epoch=int(os.en
     updater.chmod(0o755)
     new = (location / "lib/CTI_lib.pm").read_bytes()
     old = subprocess.check_output(["git", "show", f"{BASE}:lib/CTI_lib.pm"], cwd=ROOT)
-    changed = ("www/cgi-bin/show-failures.cgi", "www/cgi-bin/update_known_failures.cgi",
+    changed = ("www/cgi-bin/show-schedule.cgi", "www/cgi-bin/show-failures.cgi", "www/cgi-bin/update_known_failures.cgi",
                "www/cgi-bin/update_all_known_failures.cgi")
     previous = {name: subprocess.check_output(["git", "show", f"{BASE}:{name}"], cwd=ROOT) for name in changed}
     current = {name: (location / name).read_bytes() for name in changed}
@@ -249,7 +249,8 @@ def main():
                 expected, actual = (EditorFields(run[1][name]).fields for run in observations)
                 assert expected and sorted(expected) == sorted(actual), (name, expected, actual)
                 continue
-            assert before[1][name] == after[1][name], (name, before[1][name], after[1][name])
+            expected = before[1][name].replace('href="./describe-test-results.cgi"', 'href="/registries#results"')
+            assert expected == after[1][name], (name, expected, after[1][name])
         assert before[2:] == after[2:], (before[2:], after[2:])
         rejected = subprocess.run(["perl", "-I" + str(deploy / "lib"), "-MCTI_lib", "-e",
                                    'CTI_lib::get_prevdate("noday")'], env=env, cwd=deploy,
@@ -257,7 +258,8 @@ def main():
         assert rejected.returncode and "Unknown weekday" in rejected.stderr
     print(json.dumps({"perl_baseline": BASE, "checked_calendars": list(before[0]),
                       "failure_labels": len(before[0]["reference"]["codes"]),
-                      "byte_identical_read_pages": [name for name in before[1] if name not in editors],
+                      "normalized_registry_link": "/registries#results",
+                      "otherwise_byte_identical_read_pages": [name for name in before[1] if name not in editors],
                       "editor_test_selections": editors,
                       "single_and_bulk_known_failure_cache_parity": True, "cache_refresh_parity": True,
                       "invalid_weekday_rejected": True,

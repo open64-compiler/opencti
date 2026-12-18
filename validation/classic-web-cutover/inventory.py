@@ -10,7 +10,8 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "b97e255c5dc6db646eadbf06b37ecb17e2ff37d1"
-RETIRED = {"bucketize.cgi", "get-build-log.cgi", "get-triage-log-file.cgi", "awk_show_failures.sh", "awk_show_failures_group.sh"}
+P1_RETIRED = {"describe-cti-options.cgi", "describe-test-results.cgi", "cti-session-identity.cgi"}
+RETIRED = P1_RETIRED | {"bucketize.cgi", "get-build-log.cgi", "get-triage-log-file.cgi", "awk_show_failures.sh", "awk_show_failures_group.sh"}
 EXCLUDED = {".github", "validation", "tests", "doc", "output", "skills"}
 REFERENCE = re.compile(rb"(?<![\w.-])([\w-]+\.cgi|awk_show_failures(?:_group)?\.sh)(?![\w.-])")
 # These functions build a CGI URL from a literal stem, sometimes on the next line.
@@ -73,7 +74,11 @@ def main():
         expected = {"www/cgi-bin/bucketize.cgi"} if name in helpers else set()
         if name == "get-build-log.cgi":
             expected = {"Scripts/utils/docVarTestPostRunHook.pl"}
-        assert before[name] == expected, name
+        if name in P1_RETIRED:
+            expected = {"cti-session-identity.cgi": {"www/js/cti-sessions.js"},
+                        "describe-test-results.cgi": {"cti/classic_failures.py", "www/cgi-bin/show-failures.cgi"},
+                        "describe-cti-options.cgi": {"www/cgi-bin/addtest.cgi"}}[name]
+        assert before[name] == expected, (name, before[name])
     print("endpoint\tinterpreter\tstatus\treferences_before\treferences_now")
     for endpoint in sorted(old):
         path, engine = old[endpoint]

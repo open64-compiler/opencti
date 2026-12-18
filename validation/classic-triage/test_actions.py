@@ -147,9 +147,15 @@ print("alpha:available:aarch64:node:true:true")
 
     def test_distinct_reruns_and_saved_overrides_cannot_reset_the_original(self):
         for pool in ("alpha", "alpha:fixture-host"):
+            if pool == "alpha:fixture-host":
+                self.env.update(OPENCTI_NATIVE_URL="https://dashboard.example.org", OPENCTI_SCHEDULE="demo")
             output = self.request(RERUN, {**self.fields, "dtm_pool": pool, "dir": "/forged"})
             self.assertIn("Rerun submitted", output)
-            self.assertIn("get-log-file.cgi?", output)
+            if pool == "alpha":
+                self.assertIn("get-log-file.cgi?", output)
+            else:
+                self.assertIn("https://dashboard.example.org/classic-file?schedule=demo&amp;file=", output)
+                self.assertNotIn("get-log-file.cgi?", output)
         self.assertEqual([call[:3] for call in self.calls()],
                          [["-l", "runner", "available"], ["-l", "runner", "fixture-host"]])
         for *_, command in self.calls():

@@ -178,7 +178,7 @@ def make_server(port, state_dir=None, session_config=None, docker_config=None, a
     schedules = ClassicSchedules(classic_schedules, ROOT, legacy_url)
     registries = {key: registry(key, conf=classic_registry_dir) for key in ("options", "results")}
     failures = ClassicFailures(classic_failures, classic_failure_links, schedules, ROOT,
-                               legacy_dashboard_url(classic_link_origin), classic_registry_dir is not None)
+                               legacy_dashboard_url(classic_link_origin))
     details = ClassicDetails(classic_details, failures, ROOT) if classic_details else None
     failures.details = details
     if classic_artifact_roots and not schedules.schedules:

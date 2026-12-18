@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from cti.classic_details import log_header
 from lib.classic_failure_cgi import form
+from lib.classic_navigation import terminal
 from lib.cti_artifact_cgi import read_artifact_bytes, roots_from_env
 
 
@@ -56,13 +57,9 @@ def load_log(path):
     return Summary(name, info, roots, text, header, cases, sha256(raw).hexdigest())
 
 
-def page(title, body, *, adapter=False):
-    catalog = os.environ.get("CTI_SESSION_LINKS_URL")
-    script = ""
-    if adapter and catalog:
-        script = f'<script defer src="../js/cti-sessions.js" data-catalog="{escape(catalog)}"></script>'
+def page(title, body):
     return (f'<!doctype html><html><head><meta charset="utf-8"><title>{escape(title)}</title>'
-            f'<link rel="stylesheet" href="../css/homepages-v5.css">{script}</head>'
+            f'<link rel="stylesheet" href="../css/homepages-v5.css"></head>'
             f'<body>{body}</body></html>')
 
 
@@ -86,15 +83,17 @@ def dispatch(root, action):
             return ["Status: 303 See Other", "Location: " + url], ""
         return classic_triage_actions.submit(root, action, log, params)
     if action == "log":
-        return [], page("show log files", classic_log_page.render(log, params), adapter=True)
+        return [], page("show log files", classic_log_page.render(log, params))
     if action == "case":
         test = params.get("arg", "")
         if test not in log.cases:
             params["arg"] = test.replace(" ", "+")
         title, body = "show files", classic_case_page.render(log, params)
+        if target := terminal(log.path, params["arg"]):
+            body = f'<p><a href="{target}">Open preserved failure in Terminal</a></p>' + body
     else:
         title, body = "CTI " + action, classic_action_forms.render(log, action, params)
-    return [], page(title, body, adapter=action == "case")
+    return [], page(title, body)
 
 
 def main(root, action):
