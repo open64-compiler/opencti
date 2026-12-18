@@ -8,6 +8,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ def age(path):
     os.utime(path, (moment, moment), follow_symlinks=False)
 
 
-def host_cleanup(root, sweeper):
+def host_cleanup(root, command):
     scratch = root / "fake host tmp"
     scratch.mkdir(parents=True)
     dtm = scratch / "dTM"
@@ -83,7 +84,7 @@ def host_cleanup(root, sweeper):
         for item in (loose, link, live):
             age(item)
         # Use an explicit scratch root for every invocation.
-        dry = run([sweeper, "-dryrun", "-cutoff=1", "-cleandir=" + str(scratch)])
+        dry = run([*command, "-dryrun", "-cutoff=1", "-cleandir=" + str(scratch)])
         assert dry.returncode == 0 and loose.is_file() and expired.is_dir(), (dry.stdout, dry.stderr)
         assert "./loose" in dry.stdout and "./dTM/" not in dry.stdout, dry.stdout
         assert marker.is_symlink() and error_log.is_symlink()
@@ -93,14 +94,14 @@ def host_cleanup(root, sweeper):
         if alternate_case.is_dir():
             protected_roots.append(alternate_case)
         for directory in protected_roots:
-            result = run([sweeper, "-cutoff=1", "-cleandir=" + str(directory)])
+            result = run([*command, "-cutoff=1", "-cleandir=" + str(directory)])
             assert result.returncode == 0 and not (directory / ".ctitmpcleanmarker").exists(), result
         assert (paths[0] / "captured-test.log").is_file()
         assert not (paths[0] / ".ctitmpcleanmarker").exists()
         assert not (outside / "expired-empty/.ctitmpcleanmarker").exists()
 
-        invalid = run([sweeper, "-cutoff=bad", "-cleandir=" + str(scratch)])
-        empty = run([sweeper, "-cleandir=", "-cutoff=1"], cwd=scratch)
+        invalid = run([*command, "-cutoff=bad", "-cleandir=" + str(scratch)])
+        empty = run([*command, "-cleandir=", "-cutoff=1"], cwd=scratch)
         assert invalid.returncode == empty.returncode == 2 and loose.is_file()
 
         blocked = root / "blocked report"
@@ -109,7 +110,7 @@ def host_cleanup(root, sweeper):
         sentinel = blocked / "old file"
         sentinel.write_text("retain until a report can be recorded")
         age(sentinel)
-        failed = run([sweeper, "-cutoff=1", "-cleandir=" + str(blocked)])
+        failed = run([*command, "-cutoff=1", "-cleandir=" + str(blocked)])
         assert failed.returncode == 1 and sentinel.is_file()
 
         readonly = root / "unwritable report root"
@@ -123,7 +124,7 @@ def host_cleanup(root, sweeper):
         readonly.chmod(0o555)
         try:
             assert not os.access(readonly, os.W_OK), "use an unprivileged fixture user"
-            failed = run([sweeper, "-cutoff=1", "-cleandir=" + str(readonly)])
+            failed = run([*command, "-cutoff=1", "-cleandir=" + str(readonly)])
             assert failed.returncode == 1, failed
             assert retained.read_text() == "earlier evidence", failed
             assert marker_before.read_text() == "prior completed sweep"
@@ -131,7 +132,7 @@ def host_cleanup(root, sweeper):
         finally:
             readonly.chmod(0o755)
 
-        result = run([sweeper, "-cutoff=1", "-cleandir=" + str(scratch)])
+        result = run([*command, "-cutoff=1", "-cleandir=" + str(scratch)])
         assert result.returncode == 0, result.stderr
         assert not list(scratch.glob(".ctitmpclean-report.*"))
         assert marker.read_text().startswith("cleaned at:")
@@ -276,12 +277,13 @@ esac
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="opencti-shell-audit-", dir="/tmp") as work:
         folder = Path(work).resolve()
-        cleanup = host_cleanup(folder / "python", ROOT / "bin/CTItmpclean.py")
-        assert cleanup == host_cleanup(folder / "shell", ROOT / "bin/CTItmpclean.sh")
+        sweeper = ROOT / "bin/CTItmpclean.py"
+        cleanup = host_cleanup(folder / "python", [sweeper])
+        assert cleanup == host_cleanup(folder / "interpreter", [sys.executable, sweeper])
         alias = folder / "site cleanup"
-        alias.symlink_to(ROOT / "bin/CTItmpclean.sh")
-        assert cleanup == host_cleanup(folder / "alias", alias)
-        cleanup["python_and_historical_entry_points_match"] = True
+        alias.symlink_to(sweeper)
+        assert cleanup == host_cleanup(folder / "alias", [alias])
+        cleanup["python_and_symlink_entry_points_match"] = True
         print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
                           "host_cleanup": cleanup,
                           "clearcase_launch": clearcase_launch(folder),

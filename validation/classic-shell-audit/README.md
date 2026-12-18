@@ -6,7 +6,7 @@ Run the Python operator parity suite on loopback and disposable results stores. 
 python3 -B validation/python-operator-tools/check.py
 ```
 
-Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks both the Python sweeper and its historical shell entry point. The fixtures cover top-level and nested dTM protection, roots inside dTM, case-insensitive aliases when the filesystem supports them, unchanged preview reports, the completed-day cutoff, and a read-only report root with a writable child.
+Use the existing Linux ARM64 legacy fixture for the shell syntax inventory and runtime checks. These commands run with a read-only source mount, private temporary storage, no external network, and a non-root user. The characterization invokes the host sweeper only with an explicit disposable scratch root. It checks the Python sweeper as an executable, through the Python interpreter, and through a site-style symlink. The fixtures cover top-level and nested dTM protection, roots inside dTM, case-insensitive aliases when the filesystem supports them, unchanged preview reports, the completed-day cutoff, and a read-only report root with a writable child.
 
 ```sh
 shell_syntax_capture=$(mktemp)
@@ -31,7 +31,7 @@ The [audit](../../doc/audits/classic-shell-audit.md) gives the cutover prioritie
 
 ## Classic SSH and real-hardware recipes
 
-Run the mock-worker scenarios in the same container. The test invokes the Python SSH adapter and its historical shell entry point, checks literal arguments and client status for binary and executable-text clients, then generates and executes the saved performance recipe, uses the checked-in Perf/ex1 run and comparison helpers, and exercises the Classic Perl limiter. Its SSH, copy, and lock-service executables are local stubs. The mock maps worker operations to a private directory and records calls and lock state there.
+Run the mock-worker scenarios in the same container. The test invokes the Python SSH adapter directly, through the interpreter, and through a site-style symlink, checks literal arguments and client status for binary and executable-text clients, then generates and executes the saved performance recipe, uses the checked-in Perf/ex1 run and comparison helpers, and exercises the Classic Perl limiter. Its SSH, copy, and lock-service executables are local stubs. The mock maps worker operations to a private directory and records calls and lock state there.
 
 ~~~sh
 docker run --rm --pull=never --network none --read-only \
@@ -600,8 +600,8 @@ the stock compiler extension map and all languages. Omitting
 `Src/struct_split_regression.sh` produced identical case-to-source mappings for
 all six cases. The shipped Classic Add tests command sent both a source
 and a master to an offline mock SVN client with the old ClearCase wrapper
-absent. The B13 fixture checks both retired paths and the retained compatibility
-sources. The gzip and selector retirement checks compare the archived alias and\nwrapper against their canonical replacements in disposable campaign workspaces\nand on loopback TCP fixtures. Deployment checks use the
+absent. The B13 fixture checks its retired paths and retained compatibility
+sources, including the Python host sweeper and SSH adapter. The gzip and selector retirement checks compare the archived alias and\nwrapper against their canonical replacements in disposable campaign workspaces\nand on loopback TCP fixtures. Deployment checks use the
 [closeout handoff](../../doc/audits/classic-shell-audit.md#site-handoff-and-rollback).
 
 The host and worker caller audit exercised the archived positional UTM launcher
