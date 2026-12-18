@@ -5,11 +5,41 @@ import socket
 import sys
 import time
 
-from cti.classic_annotations import Context, mapped_import, records
+from cti.classic_annotations import digest, mapped_import, records
+from lib.classic_annotation_logs import ClassicContext, log_revision
 from lib.classic_data import DAYS, classic_environment, read_cache, read_schedule, schedule_payload
-from lib.classic_exports import cache_directory, failure_snapshot, locked_cache, publish_cache
+from lib.classic_exports import cache_directory, failure_snapshot, locked_cache, publish_cache, publish_import
 from lib.cti_dashboard_metadata import week
 from lib.cti_artifact_cgi import roots_from_env
+
+
+def form_revision(ctx):
+    # A diagnostic or comment can expand the edit across buckets. Bind the
+    # editor to those cache records and to the summaries in its own selection.
+    logs = {entry["log"] for entry in ctx.daily.values()}
+    return digest([ctx.schedule, ctx.index, ctx.day, sorted(ctx.include), sorted(ctx.exclude),
+                   ctx.snapshot["annotations"], ctx.all_daily, {log: log_revision(log) for log in logs}])
+
+
+def bucket_index(rows, scope, day, previous, legacy):
+    # CGI.pm used literal '+' in report URLs and passed the decoded spaces
+    # through its hidden fields. Prefer exact names, including real spaces.
+    candidates = {}
+    for index, row in enumerate(rows):
+        expected = {"opt": row["options"], "view": row["view"]}
+        if day:
+            expected["log"] = row["logs"][day]
+        if previous and scope.get("prev_log"):
+            expected["prev_log"] = row["logs"][previous]
+        if all(value == scope.get(key, "") for key, value in expected.items()):
+            return index
+        if legacy and all(value.replace("+", " ") == scope.get(key, "") for key, value in expected.items()):
+            candidates[tuple(expected.items())] = index
+    if len(candidates) != 1:
+        raise ValueError("The selected options, view or log do not uniquely match this schedule.")
+    fields, index = candidates.popitem()
+    scope.update(fields)  # Redirect to the canonical, correctly encoded URL.
+    return index
 
 
 class Campaign:
@@ -29,7 +59,7 @@ class Campaign:
             raise ValueError("The schedule must specify an absolute cache directory.")
         self.cache = directory / "errors.known_failures.cache"
 
-    def context(self, scope, *, bulk):
+    def context(self, scope, *, bulk, legacy=False):
         day = scope.get("day") or None
         previous = scope.get("prev_day") or day
         index = None
@@ -39,31 +69,35 @@ class Campaign:
         else:
             if Path(scope["cache_dir"]) != self.cache.parent:
                 raise ValueError("The cache directory does not match the schedule.")
-            for i, row in enumerate(self.data["rows"]):
-                if (row["options"], row["view"]) != (scope["opt"], scope.get("view", "")):
-                    continue
-                if day and row["logs"][day] != scope.get("log"):
-                    continue
-                if previous and scope.get("prev_log") and row["logs"][previous] != scope["prev_log"]:
-                    continue
-                index = i
-                break
-            if index is None:
-                raise ValueError("The selected options, view or log do not match this schedule.")
+            index = bucket_index(self.data["rows"], scope, day, previous, legacy)
         days = {day, previous} - {None}
-        snapshot = failure_snapshot(self.schedule, self.path, self.environment, editable=True, days=days)
+        snapshot = failure_snapshot(self.schedule, self.path, self.environment, editable=True,
+                                    days=days, read_logs=False)
         include, exclude = (set(scope.get(key, "").split(",")) - {""} for key in ("filterin", "filterout"))
-        return Context(self.data, snapshot, records(snapshot["annotations"]), (index, day, include, exclude))
+        return ClassicContext(self.data, snapshot, records(snapshot["annotations"]), (index, day, include, exclude))
 
-    def edit(self, scope, fields, *, bulk):
+    def edit(self, scope, fields, *, bulk, legacy=False):
         with locked_cache(self.cache):
-            ctx = self.context(scope, bulk=bulk)
+            # Daily refresh uses a different lock. Detect a concurrent swap
+            # while verifying the summaries, including a reclassification.
+            daily = self.cache.with_name(f"errors.{scope['day']}.cache") if scope.get("day") else None
+            generation = log_revision(daily) if daily else None
+            ctx = self.context(scope, bulk=bulk, legacy=legacy)
+            if not legacy and fields.get("revision") != [form_revision(ctx)]:
+                raise StaleForm("This editor is out of date. Reload the page and review the selection.")
             result = ctx.annotations.copy()
             action = operation(ctx, fields)
             if action["operation"] == "add":
                 ctx.add(action, week(time.time())["prior"][ctx.day], result)
             else:
                 ctx.delete(action, result)
+            # Already-open CGI.pm forms have no revision. Accept a new note,
+            # but never let one remove, replace or expand into other notes.
+            if legacy and (action["mode"] != "selected" or any(
+                    result.get(key) is not item for key, item in ctx.annotations.items())):
+                raise StaleForm("Reload this older form to change or expand annotations.")
+            if daily and log_revision(daily) != generation:
+                raise StaleForm("The daily cache changed during verification. Reload the editor.")
             # Only change the selected entries. Preserve site-specific fields,
             # unknown records and the distinction between missing and empty messages.
             raw = read_cache(self.cache)
@@ -86,6 +120,10 @@ class Campaign:
                 bucket[name] = record
             # Ordinary edits must not consume the seven import rollback slots.
             publish_cache(self.cache, raw)
+
+
+class StaleForm(ValueError):
+    """The operator saw a different set of annotations or failures."""
 
 
 def operation(ctx, fields):
@@ -134,6 +172,25 @@ def operation(ctx, fields):
     return {"operation": "delete", "mode": mode, "selected": list(selected)}
 
 
+def import_entries(data):
+    """Check the entire input before mapping or replacing any destination."""
+    for log, bucket in data.items():
+        if log == "TIME_STAMP" and isinstance(bucket, str):
+            continue
+        if not isinstance(log, str) or not log.strip() or not isinstance(bucket, dict):
+            raise ValueError("Invalid source annotation bucket.")
+        for name, raw in bucket.items():
+            if not isinstance(name, str) or not name.strip() or not isinstance(raw, dict):
+                raise ValueError("Invalid source annotation record.")
+            kind = raw.get("ERR_TYPE")
+            if not isinstance(kind, str) or not kind.strip():
+                raise ValueError(f"Missing failure type for {name}.")
+            for field in ("ERR_MSG", "ERR_COMM", "ERR_COMM_DATE"):
+                if raw.get(field) is not None and not isinstance(raw[field], str):
+                    raise ValueError(f"Invalid {field} for {name}.")
+            yield {"log": log, "test": name, "type": kind, "raw": raw}
+
+
 def import_known(root, source, destination):
     env = classic_environment(root)
     host = socket.gethostname().lower()
@@ -142,13 +199,9 @@ def import_known(root, source, destination):
         raise ValueError("Run this import on the configured Classic web server.")
     origin = Campaign(source, env)
     target = Campaign(destination, env)
-    if (origin.cache.resolve() == target.cache.resolve() or origin.cache.is_symlink()
-            or not origin.cache.is_file()):
+    if origin.cache.is_symlink() or not origin.cache.is_file():
         raise ValueError("Use a distinct source cache without symbolic links.")
-    original = read_cache(origin.cache)
-    entries = records({"log": log, "test": test, "type": raw.get("ERR_TYPE"), "raw": raw}
-                      for log, bucket in original.items() if isinstance(bucket, dict)
-                      for test, raw in bucket.items() if isinstance(raw, dict))
+    entries = records(import_entries(read_cache(origin.cache)))
     day = DAYS[time.localtime(time.time()).tm_wday]
     # The shared mapper rejects multiple logs for a basename. Reject the
     # inverse ambiguity too, before the mapper can collapse entries by log.
@@ -166,9 +219,7 @@ def import_known(root, source, destination):
     result = {}
     for (log, test), item in mapped.items():
         result.setdefault(log, {})[test] = item["raw"]
-    with locked_cache(target.cache):
-        read_cache(target.cache)  # Refuse to overwrite unrecognized executable data.
-        publish_cache(target.cache, result, generations=7)
+    publish_import(origin.cache, target.cache, result)
     return len(mapped), skipped
 
 

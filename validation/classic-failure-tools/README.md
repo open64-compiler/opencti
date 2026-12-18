@@ -54,3 +54,21 @@ consumers. This batch covers the declarative schedule and cache subset.
 Pattern matching uses Python regular expressions. The internal `STATUS`
 record is excluded from bulk selection. Dynamic site schedules, production
 access controls and live B02 verification remain outside these fixtures.
+
+## Review regressions
+
+The first command runs these regressions before the parity and Docker checks.
+To run just the regressions with individual test names, use
+`PYTHONPATH=. python3 -B -m unittest discover -s validation/classic-failure-tools -v`.
+
+| Fixture | What would fail the check |
+| --- | --- |
+| [Import publication](test_import_safety.py) | Treating two names for one file as independent caches, losing a backup on seven failed retries, rotating through an obstructed slot, losing rollback history after a rename failure, or reporting a committed import as failed on cleanup |
+| [Editor and import validation](test_editor_safety.py) | Duplicate cross-day controls, removing the wrong log, accepting stale edits, replacing a cache from malformed input, or losing a literal plus sign or a non-ASCII comment |
+| [Summary verification](test_annotation_logs.py) | Reading unrelated summaries, imposing the web preview limit on Classic edits, skipping checks for expanded matches, or accepting a changed or linked summary |
+| [Alternate cache reports](test_cache_override.py) | Editing, refreshing or pruning a snapshot through the report, changing live files when viewing a snapshot, or disabling actions on the configured cache |
+
+The case-alias CLI test runs on a case-insensitive filesystem. A directory
+alias test runs on either filesystem. The failure injections cover ordinary
+I/O exceptions during staging and publication. They do not simulate a power
+loss or a second filesystem failure during rollback.

@@ -30,6 +30,7 @@ use TestInfo;
 use Storable;
 use CGI::Pretty qw/:standard/;
 use CGI::Carp qw(fatalsToBrowser set_message);
+use Cwd qw(abs_path);
 use Data::Dumper;
 use File::Copy;
 use strict;
@@ -205,7 +206,24 @@ sub display_page
   (my $schedule_name = $schedule) =~ s|.*/||;
   my $cache_dir = "$CTI_lib::CTI_HOME/data/${schedule_name}..cache_dir"; # the default cache directory
   $cache_dir = $SCHED_Cache_dir if $SCHED_Cache_dir; # override with the one specified on schedule file if any
-  $cache_dir = $q->param('cache_dir') if $q->param('cache_dir'); # override with the one specified on browser invocation if any
+  # Refresh and import tools always target the schedule's own cache. An
+  # alternate directory is a snapshot, so leave both caches and logs alone.
+  my $override = $q->param('cache_dir');
+  my $read_only = 0;
+  if (defined $override) {
+    my $configured = abs_path($cache_dir);
+    my $requested = length($override) ? abs_path($override) : undef;
+    if (length($override) && $override ne $cache_dir &&
+        !(defined $configured && defined $requested && $configured eq $requested)) {
+      $read_only = 1;
+      $cache_dir = $override;
+      print qq(<p><strong>Read-only report.</strong> This cache directory differs from the schedule's cache. );
+      print qq(Remove the cache_dir override to refresh, edit or import known failures.</p>);
+    } else {
+      # CGI.pm includes the current query in the import form action.
+      $q->delete('cache_dir');
+    }
+  }
 
   my $filterout_kf = grep($_ eq 'KF', @filterout);
   $filterout_kf = $SCHED_filterout_KF if $SCHED_filterout_KF;
@@ -233,7 +251,7 @@ sub display_page
   my @weekdates = CTI_lib::get_week_dates();              # current_day + 7 last days
   my $anything_ran_today = 0;
   if (anything_ran_on($today)) {
-    remove_old_logfiles($today);
+    remove_old_logfiles($today) unless $read_only;
     pop @weekdates; # show the current day
     $anything_ran_today = 1;
     }
@@ -281,19 +299,13 @@ sub display_page
   for my $date (@weekdates)
     { my $day = $weekdays{$date};
       my $cache_file = "$cache_dir/errors.$day.cache";
-      if(-e $cache_file)
-	{ my $r_hash = CTI_lib::retrieve_cache($cache_file);
-          if ($day ne $Known_failures && (! exists $r_hash->{TIME_STAMP} || $r_hash->{TIME_STAMP} ne $date))
-            { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day;
-              $r_hash = CTI_lib::retrieve_cache($cache_file);
-            }
-          $weeklogs{$day} = $r_hash;
+      my $data = CTI_lib::retrieve_cache($cache_file);
+      if (!$read_only && $day ne $Known_failures &&
+          (!defined $data->{TIME_STAMP} || $data->{TIME_STAMP} ne $date))
+        { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day;
+          $data = CTI_lib::retrieve_cache($cache_file);
         }
-      else
-        { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day unless $day eq $Known_failures;
-          my $r_hash = CTI_lib::retrieve_cache($cache_file);
-          $weeklogs{$day} = $r_hash;
-        }
+      $weeklogs{$day} = $data || {};
     } # print "<pre>", Dumper($weeklogs{fri}), "</pre>"; exit;
 
   # read the known failures cache regardless of known_failures option; need it to filter out the kf if requested
@@ -343,7 +355,7 @@ sub display_page
           my $cache_changes = 0;
 
           if($day eq $Known_failures) # this column has to be built it differently
-             { $td .= display_known_failures($bucket, $cache_dir, $schedule, $limit, \%{$weeklogs{$day}}, \@filterin, \@filterout);
+             { $td .= display_known_failures($bucket, $cache_dir, $schedule, $limit, \%{$weeklogs{$day}}, \@filterin, \@filterout, $read_only);
                if($q->param("only_$Known_failures"))
                  { $td .= qq(</td>);
                    last;
@@ -363,11 +375,11 @@ sub display_page
               $n_fails-- if $weeklogs{$day}->{$log}->{STATUS}; # due to 'STATUS'
 
               $a_time = 0 if $show_old_log;
-              my @status = $bucket->get_status($day, $a_time);
-              my @cache_status = (0, 0, 0, 0, 0);
+              my @cache_status = $read_only ? ($Status{setup}, 0, 0, 0) : (0, 0, 0, 0, 0);
               @cache_status = @{$weeklogs{$day}->{$log}->{STATUS}} if exists $weeklogs{$day}->{$log}->{STATUS};
+              my @status = $read_only ? @cache_status : $bucket->get_status($day, $a_time);
               my $debug = qq(<br>[@status]<br>[@cache_status]) if $q->param('debug');
-              if("@status" ne "@cache_status") # refresh cache if there is a status mismatch (this kind of
+              if(!$read_only && "@status" ne "@cache_status") # refresh cache if there is a status mismatch (this kind of
                                                # arrays comparison it's OK only for this kind of case !)
                 { my $work_dir = $bucket->get_workdir($day);
                   CTI_lib::update_cache_bucket($a_time, $log, $work_dir, \%{$weeklogs{$day}}, $show_old_log);
@@ -483,7 +495,7 @@ sub display_page
 
               if(($sts ne $Status{outdate}) || ($sts eq $Status{pass}))
 		{ $td .= qq([ $n_fails / $n_k_fails / $n_pass / $n_tests ]$time_stamp</td>);
-                  if ($n_fails || $n_k_fails)
+                  if (!$read_only && ($n_fails || $n_k_fails))
                      { $td .= qq(<td align="right"><a href="./update_known_failures.cgi);
                        $td .= '?' . failure_query(day => $day, opt => $bucket->{OPTIONS}, view => $bucket->{VIEW},
                                                   log => $log, cache_dir => $cache_dir, sched => $schedule);
@@ -574,7 +586,7 @@ sub display_page
   #my $myself = $q->url();
   my $full_url = $q->self_url;
   print qq(<td>);
-  if($q->param('import_known_failures'))
+  if(!$read_only && $q->param('import_known_failures'))
     { print $q->start_multipart_form(-name=>'import');
       print $q->hidden('to_schedule', $schedule);
       print $q->submit('doit', 'Import known failures'), ' from ';
@@ -582,7 +594,7 @@ sub display_page
       # print $q->textfield('from_schedule', '', 80, 80),
       print $q->end_form;
     }
-  else
+  elsif (!$read_only)
     { print qq(<a href="$full_url&import_known_failures=1">Import known failures</a>);
     }
   print qq(</td></tr>);
@@ -608,7 +620,7 @@ sub display_page
   print qq(<table border="1">\n);
   print qq(<tr>$th</tr>\n);
   for my $td (@tds) { print qq(<tr valign="top">$td</tr>\n); }
-  print qq(<tr>$tf</tr>\n);
+  print qq(<tr>$tf</tr>\n) unless $read_only;
   print qq(</table>);
 
   display_failcodes($known_failures);
@@ -641,8 +653,16 @@ sub display_failcodes
   print $fc;
 }
 #------------------------------------------
-sub display_known_failures # display_known_failures($test, $cache_dir, $schedule, $limit, \%{$weeklogs{$day}});
-{ my ($test, $cache_dir, $schedule, $limit, $data, $fi, $fo) = @_;
+# This report still declares ISO-8859-1. Keep the original character count
+# for truncation, then escape each comment for HTML text or an attribute.
+sub comment_html
+{ my $text = CGI::escapeHTML(shift);
+  $text =~ s/([^\x00-\x7f])/sprintf("&#%d;", ord($1))/ge;
+  return $text;
+}
+
+sub display_known_failures
+{ my ($test, $cache_dir, $schedule, $limit, $data, $fi, $fo, $read_only) = @_;
   my ($td, $count, $found_it) = ('', 0, 0);
 
   my %log_ref;
@@ -720,34 +740,13 @@ sub display_known_failures # display_known_failures($test, $cache_dir, $schedule
       # 9999 is a standin for "infinity"; having an "infinite" max rather than
       #    turning off the size clamping behavior entirely makes the code simpler.
       my $commmax = ($dofullknownfailures ? 9999 : 25);
-      my $comm = $hoh{$key}{ERR_COMM} || $Bk;
+      my $comment = $hoh{$key}{ERR_COMM} || '';
+      my $comm = length($comment) ? comment_html($comment) : $Bk;
       push @Ascii_report, "$Failcodes{$err_type} --- $fail --- $comm";
 
-      # Condition to check on rquix CRs.  We only look up the first one per comment.
-      my ($gotoCR, $gotoCRpos) = (undef, undef);
-
-      if (defined $gotoCR)
+      if (length $comment > $commmax)
       {
-         my $shortcomm = $comm;
-         if (length $comm > $commmax)
-         {
-             if ($gotoCRpos)
-             {
-                 # CR id does not begin the comment.  Put it in front
-                 # of the comment and leave the two characters "CR"
-                 # behind.  This ensures that when we truncate the
-                 # comment we still have the full CR id.
-                 $shortcomm =~ s|$gotoCR|CR|;
-                 $shortcomm = "$gotoCR $shortcomm";
-             }
-             $shortcomm = substr($shortcomm,0,$commmax);
-         }
-         if (length $comm > $commmax) { $comm = qq(<i><acronym title="$comm">$shortcomm</acronym></i>); }
-         else                         { $comm = $shortcomm; }
-      }
-      elsif ( length $comm > $commmax )
-      {
-         my $shortcomm = substr($comm,0,$commmax);
+         my $shortcomm = comment_html(substr($comment, 0, $commmax));
          $comm = qq(<i><acronym title="$comm">$shortcomm</acronym></i>);
       }
 
@@ -765,7 +764,7 @@ sub display_known_failures # display_known_failures($test, $cache_dir, $schedule
   if ($count < keys %hoh) { $td .= qq(<tr><td>[ ) . (keys %hoh) . qq( ]); }
   else                    { $td .= qq(<tr><td>$Bk); }
 
-  if (keys %hoh)
+  if (!$read_only && keys %hoh)
    { $td .= qq(</td><td align="right"><a href="./update_known_failures.cgi); #)
      $td .= '?' . failure_query(opt => $test->{OPTIONS}, view => $test->{VIEW}, cache_dir => $cache_dir, sched => $schedule);
      $td .= '&' . failure_query(filterin => join(',', @$fi)) if @$fi;
@@ -773,6 +772,7 @@ sub display_known_failures # display_known_failures($test, $cache_dir, $schedule
      $td .= qq(">ukf</a></td></tr>);
 
    }
+  elsif ($read_only) { $td .= qq(</td></tr>); }
 
   $td .= qq(<tr><td>$Bk</td></tr>) unless $found_it;
   $td .= qq(</table>);
@@ -797,7 +797,7 @@ sub form_customize
       [ td($td_atr, ["$Bk$Bk <b>customize=1</b>",                    "$Bk -to get the list of customizable options (this page)"]),
         td($td_atr, ["$Bk$Bk <b>sched={/a/schedule/file}</b>",       "$Bk -to specify a schedule file"]),
         td($td_atr, ["$Bk$Bk <b>limit={n}</b>",                      "$Bk -to specify a limit for the number of failures displayed on cells, default is 12"]),
-        td($td_atr, ["$Bk$Bk <b>cache_dir={/a/cache/directory}</b>", "$Bk -to specify a cache directory to be used"]),
+        td($td_atr, ["$Bk$Bk <b>cache_dir={/a/cache/directory}</b>", "$Bk -to view a different cache directory in read-only mode"]),
         td($td_atr, ["$Bk$Bk <b>$Known_failures=1</b>",              "$Bk -to display \'$Known_failures\' column  "]),
         td($td_atr, ["$Bk$Bk <b>filterout={code_1},{code_2},...</b>","$Bk -to filter out all failures having the error code equal with {code_1} or {code_2} or ...;<br>$Bk$Bk-as a special case {code_i}=<b>KF</b> will filter out all the known failures"]),
         td($td_atr, ["$Bk$Bk <b>filterin={code_1},{code_2},...</b>", "$Bk -to display only the failures having the error code equal with {code_1} or {code_2} or ..."]),
@@ -830,6 +830,14 @@ sub form_customize
 #------------------------------------------
 sub post_form
 { my $q = shift;
+
+  # Older import forms can still have an override in the action URL. Import
+  # accepts only schedule names and has no way to target a different cache.
+  if (defined $q->url_param('cache_dir') || defined $q->param('cache_dir')) {
+    print $q->header(-status => '400 Bad Request', -type => 'text/plain');
+    print "Cache overrides are read-only. Reopen the report without cache_dir to import known failures.\n";
+    return;
+  }
 
   $| = 1;
   my $from_schedule = $q->param('from_schedule') or die 'Fill in a schedule file name from where to import the list of known failures !';

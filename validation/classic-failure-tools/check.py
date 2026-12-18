@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import unittest
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,11 +128,17 @@ def extra_checks(site, env, cases, target, source, cache, options):
     assert "ck_delete_" + PREFIX + "C.c" in known and "comm_" not in known
     selected = [f"{cases / bucket / 'fri/summary.log'},{PREFIX}D.c" for bucket in ("alpha", "beta")]
     bulk = {"file": cache, "sched": target, "day": "fri", "comments": "Both", "add": "Add", "day_failures": selected}
+    def revision(page, params):
+        return REF["EditorFields"](REF["request"](site, env, page, params)).hidden["revision"]
+
+    bulk["revision"] = revision(BULK, bulk)
     assert submit(bulk, page=BULK).startswith("Status: 302")
     assert sum(row[-2] == "Both" for row in ANNOTATIONS["read_classic"](site, env, cache, cases)) == 2
     assert backup.read_bytes() == before_edit
 
     before = cache.read_bytes()
+    bulk["revision"] = revision(BULK, bulk)
+    add["revision"] = revision(EDIT, options)
     outside = cases.parent / "external.sched"
     shutil.copy2(target, outside)
     dynamic = cases / "dynamic.sched"
@@ -144,7 +151,7 @@ def extra_checks(site, env, cases, target, source, cache, options):
     log = options["log"]
     saved_log = log.read_bytes()
     log.write_text("# no failures\n")
-    assert submit(add).startswith("Status: 400")
+    assert submit(add).startswith("Status: 409")
     log.write_bytes(saved_log)
     assert cache.read_bytes() == before
     saved = cache.with_name("private original")
@@ -187,6 +194,10 @@ def extra_checks(site, env, cases, target, source, cache, options):
 
 
 def main():
+    suite = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_*.py")
+    regressions = unittest.TextTestRunner().run(suite)
+    if not regressions.wasSuccessful() or not regressions.testsRun:
+        raise SystemExit(1)
     epoch = json.loads((REF["REFERENCE"] / "clock.json").read_text())["reference_epoch"]
     with TemporaryDirectory(prefix="cti-p2-") as folder:
         root = Path(folder).resolve()
@@ -227,7 +238,10 @@ def main():
         names = sorted({Path(test).name for log, test in links[1] if log == str(alpha)})
         results = replay(names)
         assert all(sha256(path.read_bytes()).hexdigest() == digest for path, digest in hashes.items())
-        print(json.dumps({"perl_baseline": BASE, "matched_edits": list(edits[0]),
+        print(json.dumps({"perl_baseline": BASE,
+                          "review_regressions_passed": regressions.testsRun - len(regressions.skipped),
+                          "review_regressions_skipped": [test.id() for test, _ in regressions.skipped],
+                          "matched_edits": list(edits[0]),
                           "matched_refresh": ["outdated", "forced"], "matched_detail_links": len(links[1]),
                           "literal_import_and_backups": True, "report_link_with_literal_plus_and_ampersand": True,
                           "multipart_and_repeated_selections": True,

@@ -267,6 +267,14 @@ def perl_literal(value):
     if value is None:
         return "undef"
     if isinstance(value, str):
+        if any(ord(ch) > 255 or ch == "\r" for ch in value):
+            # Keep the file byte-compatible with Classic Latin-1 caches.
+            # Perl and Reader.double_string both decode these literals.
+            # Never interpolate $, @, backslashes or quotes from comments.
+            return '"' + "".join(
+                f"\\x{{{ord(ch):x}}}" if ord(ch) > 255 or ch in '\r\\$@"' else ch
+                for ch in value
+            ) + '"'
         return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
     if isinstance(value, (int, float)):
         return str(value)

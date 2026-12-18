@@ -36,7 +36,7 @@ def cache_directory(schedule, path, environment):
                 Path(environment["CTI_HOME"]) / "data" / (path.name + "..cache_dir"))
 
 
-def failure_snapshot(schedule, path, environment, editable, *, days=DAYS):
+def failure_snapshot(schedule, path, environment, editable, *, days=DAYS, read_logs=True):
     cache_dir = cache_directory(schedule, path, environment)
     caches = {day: read_cache(cache_dir / f"errors.{day}.cache") for day in days}
     known = read_cache(cache_dir / "errors.known_failures.cache")
@@ -71,7 +71,7 @@ def failure_snapshot(schedule, path, environment, editable, *, days=DAYS):
                 entry["known"] = matched
                 entries.append(entry)
             digest, reruns = None, []
-            if Path(log).is_file():
+            if read_logs and Path(log).is_file():
                 raw = Path(log).read_bytes()
                 digest = sha256(raw).hexdigest()
                 work = log_header(raw.decode("latin-1")).get("TEST_WORK_DIR")
@@ -173,33 +173,74 @@ def log_bucket(log, work, epoch, force):
     return data
 
 
+def _cache_exists(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"Expected a single-link regular cache file: {path}")
+    return True
+
+
+def _commit_import(path, staged, backup, generations):
+    # Validate every slot before moving anything. Keep the oldest generation
+    # until the live rename succeeds, so even a late failure is reversible.
+    slots = [path.with_name(f"{path.name}.bak{i}") for i in range(1, generations + 1)]
+    retired = backup.with_name(backup.name + ".oldest")
+    moves = [(backup, slots[0])]
+    moves.extend((old, new) for old, new in zip(slots, slots[1:] + [retired]) if _cache_exists(old))
+    undo = []
+    try:
+        for old, new in reversed(moves):
+            old.replace(new)
+            undo.append((new, old))
+        staged.replace(path)
+    except BaseException:
+        for new, old in reversed(undo):
+            new.replace(old)
+        raise
+    try:
+        retired.unlink(missing_ok=True)
+    except OSError as exc:
+        # The live rename is the commit point. Reporting a failed import
+        # now would invite another retry and consume a second backup.
+        print(f"Import succeeded. Could not remove retired backup {retired}: {exc}", file=sys.stderr)
+
+
 def publish_cache(path, data, *, generations=0):
     raw = ("$Cache_data = " + perl_literal(data) + ";\n").encode("latin-1")
-    if path.is_file():
-        # Preserve the previous content in its own backup before replacing
-        # the derived cache. Never truncate a linked target.
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + f".{os.getpid()}.",
-                                         delete=False) as output, path.open("rb") as source:
-            shutil.copyfileobj(source, output)
-            os.fchmod(output.fileno(), stat.S_IMODE(path.stat().st_mode) & 0o777)
-        if generations:
-            # Rotate copies only. Readers never see a missing live cache.
-            for number in range(generations, 1, -1):
-                older = path.with_name(f"{path.name}.bak{number - 1}")
-                if older.is_file():
-                    older.replace(path.with_name(f"{path.name}.bak{number}"))
-            Path(output.name).replace(path.with_name(path.name + ".bak1"))
-    mode = stat.S_IMODE(path.stat().st_mode) & 0o777 if path.is_file() and not path.is_symlink() else 0o664
+    exists = _cache_exists(path)
+    mode = stat.S_IMODE(path.stat().st_mode) & 0o777 if exists else 0o664
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".cti-cache.", delete=False) as target:
         temporary = Path(target.name)
+        backup = None
         try:
             target.write(raw)
             target.flush()
             os.fchmod(target.fileno(), mode)
+            if generations:
+                os.fsync(target.fileno())
             target.close()
-            temporary.replace(path)
+            if exists:
+                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + f".{os.getpid()}.",
+                                                 delete=False) as output:
+                    backup = Path(output.name)
+                    with path.open("rb") as source:
+                        shutil.copyfileobj(source, output)
+                    os.fchmod(output.fileno(), mode)
+                    if generations:
+                        output.flush()
+                        os.fsync(output.fileno())
+            if generations and backup:
+                _commit_import(path, temporary, backup, generations)
+            else:
+                temporary.replace(path)
+                backup = None  # Keep the independent backup for ordinary edits.
         finally:
             temporary.unlink(missing_ok=True)
+            if backup:
+                backup.unlink(missing_ok=True)
 
 
 def open_cache_lock(path):
@@ -227,9 +268,17 @@ def locked_cache(cache):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("Cache lock must be a regular file with a single link")
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if cache.is_symlink() or (cache.exists() and (not cache.is_file() or cache.stat().st_nlink != 1)):
-            raise ValueError("Expected an unlinked regular cache file")
+        _cache_exists(cache)
         yield
+
+
+def publish_import(source_cache, destination_cache, data):
+    with locked_cache(destination_cache):
+        if (not _cache_exists(source_cache) or
+                (destination_cache.exists() and source_cache.samefile(destination_cache))):
+            raise ValueError("Use a distinct source cache without symbolic links.")
+        read_cache(destination_cache)  # Refuse to overwrite executable data.
+        publish_cache(destination_cache, data, generations=7)
 
 
 def update_cache(path, root, day=None, selected=None, force=False, epoch=None, replace=False):
