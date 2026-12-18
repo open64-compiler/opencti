@@ -112,8 +112,29 @@ def host_cleanup(root, sweeper):
         failed = run([sweeper, "-cutoff=1", "-cleandir=" + str(blocked)])
         assert failed.returncode == 1 and sentinel.is_file()
 
+        readonly = root / "unwritable report root"
+        child = readonly / "writable child"
+        child.mkdir(parents=True)
+        retained = child / "aged.log"
+        retained.write_text("earlier evidence")
+        age(retained)
+        marker_before = readonly / ".ctitmpcleanmarker"
+        marker_before.write_text("prior completed sweep")
+        readonly.chmod(0o555)
+        try:
+            assert not os.access(readonly, os.W_OK), "use an unprivileged fixture user"
+            failed = run([sweeper, "-cutoff=1", "-cleandir=" + str(readonly)])
+            assert failed.returncode == 1, failed
+            assert retained.read_text() == "earlier evidence", failed
+            assert marker_before.read_text() == "prior completed sweep"
+            assert not list(readonly.glob(".ctitmpclean-report.*"))
+        finally:
+            readonly.chmod(0o755)
+
         result = run([sweeper, "-cutoff=1", "-cleandir=" + str(scratch)])
         assert result.returncode == 0, result.stderr
+        assert not list(scratch.glob(".ctitmpclean-report.*"))
+        assert marker.read_text().startswith("cleaned at:")
         observed = {
             "top_level_and_nested_dtm_evidence_preserved": all(
                 (directory / "captured-test.log").read_text() == "synthetic evidence"
@@ -126,6 +147,7 @@ def host_cleanup(root, sweeper):
             "dry_run_preserves_existing_reports": preview_report.read_text() == "previous preview evidence",
             "whole_day_age_boundary_preserved": under_cutoff.is_file() and not over_cutoff.exists(),
             "invalid_options_and_blocked_reports_preserve_scratch": True,
+            "unwritable_report_root_preserves_aged_child": True,
             "explicit_dtm_roots_skipped": True,
             "dry_run_shows_only_unprotected_removals": True,
             "old_regular_file_deleted": not loose.exists(),

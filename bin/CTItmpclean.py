@@ -4,6 +4,7 @@
 """Sweep aged host scratch while preserving Classic dTM workspaces."""
 
 import argparse
+from contextlib import ExitStack, contextmanager
 import errno
 import os
 from pathlib import Path
@@ -48,13 +49,13 @@ def inside_dtm(path):
     return False
 
 
-def publish_report(root_fd, name, text):
+@contextmanager
+def reserve_report(root_fd):
     temporary = ".ctitmpclean-report." + uuid4().hex
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=root_fd)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as stream:
-            stream.write(text)
-        os.replace(temporary, name, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+            yield temporary, stream
     finally:
         try:
             os.unlink(temporary, dir_fd=root_fd)
@@ -113,29 +114,42 @@ def clean(directory, cutoff, *, dry_run, trace):
                     errors.append(f"{relative}: {error.strerror}\n")
 
     try:
-        if not dry_run:
-            for name in REPORTS:
+        with ExitStack() as reports:
+            if not dry_run:
+                for name in REPORTS:
+                    try:
+                        existing = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(existing.st_mode):
+                        raise ValueError(f"report path is a directory: {path / name}")
+                # Reserve both reports and establish access to their destinations
+                # before any removal. The completion marker is absent during a sweep.
+                error_name, error_log = reports.enter_context(reserve_report(root_fd))
+                marker_name, completion = reports.enter_context(reserve_report(root_fd))
+                os.replace(error_name, ERROR_LOG, src_dir_fd=root_fd, dst_dir_fd=root_fd)
                 try:
-                    existing = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                    os.unlink(MARKER, dir_fd=root_fd)
                 except FileNotFoundError:
-                    continue
-                if stat.S_ISDIR(existing.st_mode):
-                    raise ValueError(f"report path is a directory: {path / name}")
-        if trace:
-            print(f"Scanning {path}", file=sys.stderr)
-        sweep(root_fd, ".")
-        report = "".join(errors)
-        marker = f"cleaned at: {time.strftime('%a %b %d %H:%M:%S %Z %Y')}\n"
-        if dry_run:
-            print(f"Contents of {directory / (ERROR_LOG + '.dryrun')}:")
-            print(report, end="")
-            print(f"Contents of {directory / (MARKER + '.dryrun')}:")
-            print(marker, end="")
-        else:
-            publish_report(root_fd, ERROR_LOG, report)
-            if not errors:
-                publish_report(root_fd, MARKER, marker)
-        return not errors
+                    pass
+            if trace:
+                print(f"Scanning {path}", file=sys.stderr)
+            sweep(root_fd, ".")
+            report = "".join(errors)
+            marker = f"cleaned at: {time.strftime('%a %b %d %H:%M:%S %Z %Y')}\n"
+            if dry_run:
+                print(f"Contents of {directory / (ERROR_LOG + '.dryrun')}:")
+                print(report, end="")
+                print(f"Contents of {directory / (MARKER + '.dryrun')}:")
+                print(marker, end="")
+            else:
+                error_log.write(report)
+                error_log.flush()
+                if not errors:
+                    completion.write(marker)
+                    completion.flush()
+                    os.replace(marker_name, MARKER, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+            return not errors
     finally:
         os.close(root_fd)
 

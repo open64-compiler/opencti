@@ -187,7 +187,19 @@ def verify_wrapper(root):
             assert result.returncode == 2, result
     missing = run([RSH, "mock-worker", program], local, {**env, "CTI_SSH": str(root / "missing ssh")})
     assert missing.returncode == 127, missing
-    assert len((root / "events.jsonl").read_text().splitlines()) == 3
+    client = Path(env["CTI_SSH"]).with_name("text client")
+    client.write_text(f'exec {shlex.quote(env["CTI_SSH"])} "$@"\n')
+    client.chmod(0o755)
+    fallback = root / "fallback clients"
+    fallback.mkdir()
+    executable(fallback / client.name, "exit 99\n")
+    search = os.pathsep.join((str(client.parent), str(fallback), env["PATH"]))
+    for launcher in (RSH, RSH_COMPAT):
+        for configured in (str(client), client.name):
+            result = run([launcher, "mock-worker", program, *args], local,
+                         {**env, "PATH": search, "CTI_SSH": configured})
+            assert (result.returncode, result.stdout, result.stderr) == (7, "\0".join([*args, ""]), ""), result
+    assert len((root / "events.jsonl").read_text().splitlines()) == 7
 
 
 def verify_recipe(root, scenario, expected_status, expected_workspaces):
@@ -324,6 +336,7 @@ def main():
             verify_recipe(root / name, name, status, remaining)
     print(json.dumps({"platform": f"{os.uname().sysname}/{os.uname().machine}",
                       "ssh_argument_round_trip": True, "python_and_historical_entry_points_match": True,
+                      "executable_text_ssh_client_preserved": True,
                       "scenarios": list(cases)}, indent=2))
     return 0
 

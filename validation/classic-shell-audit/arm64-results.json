@@ -9,6 +9,7 @@
     "dry_run_preserves_existing_reports": true,
     "whole_day_age_boundary_preserved": true,
     "invalid_options_and_blocked_reports_preserve_scratch": true,
+    "unwritable_report_root_preserves_aged_child": true,
     "explicit_dtm_roots_skipped": true,
     "dry_run_shows_only_unprotected_removals": true,
     "old_regular_file_deleted": true,
