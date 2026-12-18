@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from cti import classic_details as details
 from lib.classic_log_page import link, preview_count
+from lib.classic_navigation import destination
 from lib.cti_artifact_cgi import MAX_BYTES, artifact_fd
 
 
@@ -110,7 +111,7 @@ def preview(path, roots, count, limit):
             head, tail = os.pread(fd, size, 0), b""
     if b"\0" in head or b"\0" in tail:
         return "<p>Binary file. Preview unavailable.</p>", size
-    view = link("get-file.cgi", "View full file", file=target)
+    view = link("get-file.cgi", "View full file", native=destination("file", target), file=target)
     if not size and split:
         return f"{view} (preview limit reached)", 0
     if count:
@@ -171,8 +172,9 @@ def render(log, params):
     master_dir = next((target.parent for target in targets.values() if target.parent), "")
     view = log.header.get("VIEW", "")
     options = log.header.get("OPTIONS_FILE", "")
-    bucket = link("get-options-file.cgi", options, file=options, view=view) if options else ""
-    summary = link("get-log-file.cgi", log.path, log=log.path)
+    bucket = link("get-options-file.cgi", options, native=destination("options", options),
+                  file=options, view=view) if options else ""
+    summary = link("get-log-file.cgi", log.path, native=destination("log", log.path), log=log.path)
     if directory.is_dir():
         cores, limited = details.core_files(directory, stem)
         listing = "Core files: " + escape(" ".join(sorted(cores))) if cores else "No core dumped."

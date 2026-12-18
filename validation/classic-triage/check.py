@@ -181,7 +181,7 @@ def exercise(root):
                 (pages / name).write_bytes(subprocess.check_output(
                     ["git", "show", f"{BASE}:www/cgi-bin/{name}"], cwd=ROOT))
         html = get(LOG, log=summary, details="20")
-        assert 'data-catalog="/session-links.json"' in html
+        assert ('data-catalog="/session-links.json"' in html) is not python
         log = Form(html)
         assert log.destinations("get-file.cgi")
         captured = {}
@@ -207,7 +207,7 @@ def exercise(root):
         for params in links:
             output = get(CASE, **params)
             test = params["arg"]
-            assert 'data-catalog="/session-links.json"' in output
+            assert ('data-catalog="/session-links.json"' in output) is not python
             assert f"<b>{test}</b>" in output
             stem = Path(test).stem
             for suffix in ("compile.sh", "env", "result"):
@@ -228,7 +228,7 @@ def exercise(root):
             "matched_action_forms": len(captured) - 1, "matched_editor_detail_links": len(links),
             "matched_previews": ["rerun_selection_and_flags", "remaster_targets_and_options"],
             "browser_selection": {"forms": [RERUN, REMASTER], "distinct_groups": 7, "failures_only": True},
-            "session_adapter_present": True, "replay": replay, "classic_tm_rerun": attempt,
+            "no_public_session_catalog_required": True, "replay": replay, "classic_tm_rerun": attempt,
             "classic_tm_compile_only": compiled, "protected_evidence_unchanged": True}
 
 

@@ -49,6 +49,7 @@ my $scm        = 'SVN';
 my $Show_tmconfig = 'show all test customizable variables';
 my $Show_all      = 'show all the environment variables';
 
+my $options_help = CTI_lib::reader_href("registry", "options", "/registries#options");
 my $Options = "$CTI_lib::CTI_HOME/conf/TestLevelCustomizableOptions.conf";
 
 my $method  = $ENV{REQUEST_METHOD} || '';
@@ -164,7 +165,7 @@ sub get_form
   ++$n_opts;
   $full_url =~ s/vars=\d+/vars=$n_opts/;
   $add_vars .= qq( <a href="$full_url"> more</a> ]:);
-  $add_vars .= qq(<br>[ <a href="describe-cti-options.cgi">variable=value</a> ]);
+  $add_vars .= qq(<br>[ <a href="$options_help">variable=value</a> ]);
 
   my $custom_email    = $q->param('mail')       || $email_id_ck;
   my $custom_target   = $q->param('target')     || '';
@@ -339,7 +340,7 @@ sub form_customize
         td($td_atr, ["$Bk$Bk <b>show_tmconfig=1</b>",       "$Bk -to display all the existent test level customizable options (as being defined at /{CTI_HOME}/conf/TestLevelCustomizableOptions.conf and picked from /{CTI_HOME}/conf/default.conf and all subsequent tmconfig files)"]),
         td($td_atr, ["$Bk$Bk <b>show_all_vars=1</b>",       "$Bk -to display, along with the existent test level customizable options, all other environment variables"]),
         td($td_atr, ["$Bk$Bk <b>width={n}</b>",             "$Bk -to specify the form width, default is 60"]),
-        td($td_atr, ["$Bk$Bk <b>option=value</b>",          "$Bk -to specify a default value for a <a href=\"describe-cti-options.cgi\">test level customizable option</a>"]),
+        td($td_atr, ["$Bk$Bk <b>option=value</b>",          "$Bk -to specify a default value for a <a href=\"$options_help\">test level customizable option</a>"]),
         td($td_atr, ["$Bk$Bk <b>cct=1</b>",                 "$Bk -to display the cycle count test radio buttons;"]),
       ]
      )

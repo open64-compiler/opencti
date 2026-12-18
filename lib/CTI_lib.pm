@@ -169,6 +169,7 @@ use Fcntl qw/:flock/;
 use Socket;
 use POSIX qw(uname strftime);
 use JSON::PP qw(decode_json);
+use Digest::SHA qw(sha256_hex);
 
 my $dashboard_metadata = dirname(abs_path(__FILE__)) . '/cti_dashboard_metadata.py';
 my ($dashboard_week_epoch, $dashboard_week);
@@ -293,6 +294,55 @@ sub load_definitions
 }
 
 #------------------------------------------------------------------------
+# Resolve only destinations exported by the native dashboard. Classic CGI runs
+# once per request; share one index and one live identity check across all rows.
+my ($native_links, $native_terminals);
+sub reader_key {
+    my @parts = @_;
+    utf8::encode($_) for grep { utf8::is_utf8($_) } @parts;
+    return sha256_hex(join("\0", @parts));
+}
+
+sub reader_href {
+    my ($role, $path, $fallback, $test) = @_;
+    if (!defined $native_links) {
+        $native_links = {};
+        if (my $file = $ENV{OPENCTI_NAVIGATION_FILE}) {
+            if (open(my $in, '<:raw', $file)) {
+                local $/;
+                my $data = eval { decode_json(<$in>) };
+                close($in);
+                $native_links = $data->{links} if ref($data) eq 'HASH'
+                  && ($data->{schema} || '') eq 'opencti.classic-navigation/v1' && ref($data->{links}) eq 'HASH';
+            }
+        }
+    }
+    my $key = reader_key($role, $path, defined($test) ? $test : '');
+    my $url = $native_links->{$key};
+    return $fallback unless defined($url) && !ref($url) && $url =~ m{^https?://[^\s<>"'\\]+\z};
+    $url =~ s/&/&amp;/g;
+    return $url;
+}
+
+sub case_anchor {
+    my ($log, $test, $fallback) = @_;
+    my $url = reader_href('case', $log, $fallback, $test);
+    if (!defined $native_terminals) {
+        $native_terminals = {};
+        my $helper = dirname($dashboard_metadata) . '/classic_navigation.py';
+        if ($ENV{CTI_SESSION_LINKS_FILE} && $ENV{OPENCTI_LINK_ORIGIN} && open(my $in, '-|', 'python3', '-I', $helper)) {
+            local $/;
+            my $links = eval { decode_json(<$in>) };
+            $native_terminals = $links if close($in) && ref($links) eq 'HASH';
+        }
+    }
+    my $terminal = $native_terminals->{reader_key("case", $log, $test)};
+    my $label = CGI::escapeHTML($test);
+    return qq(<a href="$terminal">$label</a> <a href="$url">[details]</a>)
+        if defined($terminal) && $terminal =~ m{\Aopencti-session://failure/[0-9a-f]{64}\z};
+    return qq(<a href="$url">$label</a>);
+}
+
 sub read_dashboard_metadata
 {
     open(my $child, '-|', 'python3', $dashboard_metadata, @_)
@@ -1150,7 +1200,8 @@ sub render_log_file
         }
       elsif($line =~ /# OPTIONS_FILE--> (.*)$/)
         { $opt = $1;
-          $line =~ s|$opt|<a href="get-options-file.cgi?file=$opt\&view=$view">$opt</a>|;
+          my $url = reader_href("options", $opt, "get-options-file.cgi?file=$opt&view=$view");
+          $line =~ s|\Q$opt\E|<a href="$url">$opt</a>|;
         }
       elsif ( $line =~ /^# TOTAL TESTS=(\d*),\s*PASS=(\d*),\s*FAIL=(\d*)/ ) # TOTAL TESTS=10,  PASS=6,  FAIL=4
         { $line .= $Bk x 5 . qq(<input type="checkbox" onclick="checkAllCheckboxes(this.form, this)"> check/uncheck all failures);
@@ -1211,6 +1262,7 @@ sub render_log_file
       elsif($line =~ /(\S+)/)
         { $err = $1;
           $is_failure++;
+          my $anchor = case_anchor($log, $err, "chk_test_errors.cgi?details=1000&log=$log&arg=$err");
           $html .= $q->checkbox("ck_$failcodes{$group}_$err", $checked, '', ''); 
 
           if(($show ne 'all') && ($is_failure == $show))
@@ -1218,22 +1270,22 @@ sub render_log_file
               $html .= qq| ; use '<a href="$full_url&show=all">show=all</a>' to get all the|;
               $html .= qq| error messages ... this may take quite a while ! ]\n|;
               $html .= qq|<pre style="background-color: #FFFFFF; border-width: 0pt"><code>|;
-              $line =~ s|$err|<a href="chk_test_errors.cgi?details=1000&log=$log&arg=$err">$err</a>|;
+              $line =~ s|\Q$err\E|$anchor|;
               $html .= "$line\n";
               next;
             }
           elsif(($show ne 'all') && ($is_failure > $show))
-            { $line =~ s|$err|<a href="chk_test_errors.cgi?details=1000&log=$log&arg=$err">$err</a>|;
+            { $line =~ s|\Q$err\E|$anchor|;
               $html .= "$line\n";
               next;
             }
           my $err_msg = get_err_message("$dir/$err", $group);
           if($err_msg)
             { $err_msg =~ s|\"||g; #"#sanitize the error message;
-              $line =~ s|$err|<b><acronym title="$err_msg"><a href="chk_test_errors.cgi?details=1000&log=$log&arg=$err">$err</a></acronym></b>|;
+              $line =~ s|\Q$err\E|<b><acronym title="$err_msg">$anchor</acronym></b>|;
             }
           else
-            { $line =~ s|$err|<a href="chk_test_errors.cgi?details=1000&log=$log&arg=$err">$err</a>|;
+            { $line =~ s|\Q$err\E|$anchor|;
             }
         }
 

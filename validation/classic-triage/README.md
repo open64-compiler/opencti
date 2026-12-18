@@ -50,7 +50,10 @@ The [action tests](test_actions.py) record SSH arguments for batch, single
 and alternate remaster. They submit the controls rendered for custom output
 and diagnostic suffixes with separate master directories, check a missing
 master and reject ambiguous or unavailable actions. They check dTM host selection, stale revisions,
-changed work paths, reused filenames and failure responses. No live dTM, SSH,
+changed work paths, reused filenames and failure responses. The rerun test
+follows the live log link from the submission response before refresh, checks
+that the native API rejects the unregistered file and reads the same output
+through the dashboard link after refreshing the export. No live dTM, SSH,
 mail, ClearCase, repository writes or B02 hardware are required. Site-specific
 SCM behavior, external mail delivery and live handoffs remain deployment checks.
 

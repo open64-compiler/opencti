@@ -230,6 +230,52 @@ Refresh the Classic failure snapshot after a rerun. Open the rerun summary from 
 
 The case list is independent of the text filter. It shows failures first and includes recorded passes, 100 cases per page. For matching failure snapshots it shows the diagnostic. Expand **Saved files and changes** for the captured side files, or use **Details** for evidence, replay, rerun review and eligible baseline actions. The dashboard hides stale live actions after a log slot changes.
 
+### Connect Classic pages to registered React views
+
+Use this during a staged migration. The original schedule, failure list, annotation editor and dTM monitor can open the same registered readers as the React dashboard. The link index is private server configuration. The browser receives an opaque file or saved case ID. The dashboard still checks the registration and approved roots on every request.
+
+Start the dashboard with the schedule, failure export and captured details you want to publish. Use the browser-visible dashboard URL when generating the index. In this example the operator has copied a dTM log to a private staging directory. The alias connects the scheduler's original filename to the staged copy. It does not transfer files.
+
+```sh
+./start-dashboard \
+  --classic-schedule local=/private/cti/schedule.json \
+  --classic-failures local=/private/cti/failures.json \
+  --classic-details local=/private/cti/details \
+  --classic-artifact-root /private/cti/results \
+  --classic-artifact-root /private/cti/options \
+  --classic-file local=/private/cti/results/server.log \
+  --classic-registry-dir /private/cti/conf
+```
+
+In another terminal, run the following from the matching checkout or installed release. Use one index per schedule and deployment. Match the registrations above, including each root and staged file. Omit the optional file and alias together if the scheduler is not in use.
+
+```sh
+umask 077
+index=/private/cti/native-links.json
+tmp=$(mktemp "$index.XXXXXX") || exit 1
+python3 -m cti.classic_navigation \
+  --base https://dashboard.example.org \
+  --classic-schedule local=/private/cti/schedule.json \
+  --classic-failures local=/private/cti/failures.json \
+  --classic-details local=/private/cti/details \
+  --classic-artifact-root /private/cti/results \
+  --classic-artifact-root /private/cti/options \
+  --classic-file local=/private/cti/results/server.log \
+  --alias /opt/dtm/log/server.log=server.log > "$tmp" &&
+  mv "$tmp" "$index"
+```
+
+Give only the appropriate site services read access to the published file. Set `OPENCTI_NAVIGATION_FILE` to its absolute path in the Classic and dTM web service environments. Keep it outside the public web tree. Regenerate and atomically replace it after changing registrations, capturing failures or refreshing reruns. A failed export leaves the previous index intact.
+
+- Open a schedule row and follow its options, summary and TM output. Check the daily cache, known failures, saved details and rerun links on the failure page. A live case link refuses a reused log slot. An immutable bookmark opened from the saved archive still identifies its original attempt.
+- Add tests and Show failures use `/registries#options` and `/registries#results`. Without an index, serve the native reference page, APIs and assets on the same origin or configure a reverse proxy. A separate dashboard host requires an index.
+- Register each staged dTM server, error or machine lock log. Aliases match the entire path. User and group links apply a literal filter. Machine logs show the last 50 lines and server logs the last 200.
+- For new summary headers, Classic rerun submissions and build reports, configure `OPENCTI_NATIVE_URL` and `OPENCTI_SCHEDULE` in the producer environment. To keep access to the existing rerun and remaster forms for a Classic schedule export, set `--legacy-dashboard-url` on the dashboard. Existing authorization checks still apply.
+- After submitting a Classic rerun, choose **Open live rerun log** as soon as the worker starts writing the file. This link works without a dashboard registration. A configured producer also offers **Open in dashboard after refresh**. Use that link once the failure export includes the rerun. If the dashboard reports an unregistered file, use the live link while waiting for the next refresh. You do not need to resubmit the test.
+- [Register Terminal access](debugging-sessions.md#enable-the-existing-cti-dashboard) separately. The navigation index contains no Terminal registrations.
+
+For an unregistered file, uncaptured case or Classic action, keep the access-controlled Classic deployment and its narrowly scoped artifact roots. Unset `OPENCTI_NAVIGATION_FILE` to roll back registered file and case links. The two reference pages and the identity CGI have retired. Remove stale public catalogs and CGI copies when deploying a clean tree. Sites that need the previously deployed endpoints can keep the PR #110 tree during cutover.
+
 ### Register build output and site files
 
 Use the same schedule name on the producer and dashboard. For a Classic producer, set `OPENCTI_NATIVE_URL` to the dashboard base URL reachable by readers and `OPENCTI_SCHEDULE` to the schedule ID, here `local`. Make the source checkout's `cti/classic_links.py` and Python 3 available to the producer. The document-variation hook emits two links identified by schedule and unit. Stage regular copies of `docVarGdbTest.err` and `report` together. Their directory can move without changing these links. Summary header links use the exact registered absolute log path. A producer without native settings uses the general Classic file reader for builds and the Classic summary reader for logs.

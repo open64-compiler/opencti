@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from lib.classic_navigation import destination
 from lib.classic_data import DAYS, classic_environment, perl_truth
 from lib.classic_exports import update_cache
 from lib.classic_known_failures import Campaign, StaleForm, form_revision
@@ -84,14 +85,16 @@ def bulk_form(ctx):
 
 
 def case_link(entry):
-    url = "./chk_test_errors.cgi?" + urlencode({"log": entry["log"], "arg": entry["test"]})
+    url = destination("case", entry["log"], entry["test"]) or (
+        "./chk_test_errors.cgi?" + urlencode({"log": entry["log"], "arg": entry["test"]}))
     return (f'<a href="{escape(url)}" title="{escape(entry["message"])}">{escape(entry["test"])}</a> '
             f'<abbr title="{escape(entry["type"])}">{escape(entry["code"] or "")}</abbr>')
 
 
 def bucket_form(ctx, scope):
     option = scope["opt"]
-    url = "./get-options-file.cgi?" + urlencode({"file": option, "view": scope.get("view", "")})
+    url = destination("options", option) or (
+        "./get-options-file.cgi?" + urlencode({"file": option, "view": scope.get("view", "")}))
     yield f'<p><a href="{escape(url)}">{escape(Path(option).name)}</a> {escape(scope.get("view", ""))}</p>'
     yield """<h2>Known failures</h2>
 <p>Deletion here covers all days for a checked test in this bucket, including filtered records.

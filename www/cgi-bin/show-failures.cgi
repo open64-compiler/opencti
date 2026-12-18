@@ -193,12 +193,6 @@ sub display_page
 			-script => $CTI_lib::Usage_javascript,
                         -style=>{-src=>'../css/homepages-v5.css'},
                       );
-  # Opt-in native triage links; all existing case links remain the default.
-  if ($ENV{CTI_SESSION_LINKS_URL}) {
-    print '<script defer src="../js/cti-sessions.js" data-catalog="' .
-      CGI::escapeHTML($ENV{CTI_SESSION_LINKS_URL}) . '"></script>';
-  }
-
   unless (my $return = do $schedule) # read the schedule file; check for errors
     { if($@) { die "couldn't parse $schedule: $@"; }
     }
@@ -271,16 +265,20 @@ sub display_page
       # $date = (split / /, $date)[0] if $show_old_log; # 8-(
       my $dd = $date;
       $dd = ucfirst($day) if $show_old_log;
+      my $old = "./get-options-file.cgi?day=$day&file=$cache_dir/errors.$day.cache&sched=$schedule";
+      my $cache_url = $day eq $Known_failures
+          ? CTI_lib::reader_href("known-cache", "$cache_dir/errors.$day.cache", $old)
+          : CTI_lib::reader_href("daily-cache", "$cache_dir/errors.$day.cache", $old);
 
       if($day eq $Known_failures)
-	{ $th .= qq(<td $th_atr><a href="./get-options-file.cgi?day=$day&file=$cache_dir/errors.${day}.cache&sched=$schedule"><b>$dd</b></a></td>\n);
+	{ $th .= qq(<td $th_atr><a href="$cache_url"><b>$dd</b></a></td>\n);
 
           $tf .= qq(<td $th_atr><a href="./update_all_known_failures.cgi?);
           $tf .= failure_query(day => $weekdays{$weekdates[1]}, file => "$cache_dir/errors.${day}.cache", sched => $schedule);
           $tf .= qq(">$dd</a></td>\n);
         }
       else
-        { $th .= qq(<td $th_atr><a href="./get-options-file.cgi?day=$day&file=$cache_dir/errors.${day}.cache&sched=$schedule">);
+        { $th .= qq(<td $th_atr><a href="$cache_url">);
           $th .= qq(<b>$dd</b></a><br>[ unknown failures / known failures / passes / total ]);
 
           $th .= "<br>" . CTI_lib::get_attr_from_test_schedule('COMPILER_VERSION', $day, @Test_Schedule) if $show_version;
@@ -338,9 +336,10 @@ sub display_page
       my $tag = $bucket->{VIEW};
       $tag = $bucket->{WRKROOT} if defined $bucket->{WRKROOT} && $bucket->{WRKROOT};
       
-      my $td = qq(<td $td_atr><a href="./get-options-file.cgi?file=$bucket->{OPTIONS});
-      $td .= qq(&view=$tag) unless $tag =~ /\//; # it's a WRKROOT
-      $td .= qq(">$opt_name</a> <table cellspacing="0" cellpadding="0" border="0" width="100%">
+      my $old = "./get-options-file.cgi?file=$bucket->{OPTIONS}";
+      $old .= "&view=$tag" unless $tag =~ /\//;
+      my $options_url = CTI_lib::reader_href("options", $bucket->{OPTIONS}, $old);
+      my $td = qq(<td $td_atr><a href="$options_url">$opt_name</a> <table cellspacing="0" cellpadding="0" border="0" width="100%">
                             <tr><td align="left">$tag</td></tr><tr><td align="left"><i>$keywords</i></td></tr>
                             </table></td>\n);
       push @Ascii_report, qq($opt_name, $tag);
@@ -444,15 +443,16 @@ sub display_page
                                     ($weeklogs{$prev_day}->{$prev_log}->{$test})->{ERR_TYPE} eq $weeklogs{$day}->{$log}->{$test}->{ERR_TYPE};
                            }
 		    }
+                  my $anchor = CTI_lib::case_anchor($log, $test, "./chk_test_errors.cgi?details=$ND&log=$log&arg=$test");
                   # display the test name
                   my $err_msg = $weeklogs{$day}->{$log}->{$test}->{ERR_MSG} if defined $weeklogs{$day}->{$log}->{$test}->{ERR_MSG};
                   $inner_td .= qq(<b>) if $err_msg;
                   if($err_msg)
                        { $err_msg =~ s|\"||g; # sanitize the error message
                          $inner_td .= qq(<acronym title="$err_msg">); #"
-                         $inner_td .= qq(<a href="./chk_test_errors.cgi?details=$ND&log=$log&arg=$test">$test</a></acronym></td>);
+                         $inner_td .= qq($anchor</acronym></td>);
 		       }
-                  else { $inner_td .= qq(<a href="./chk_test_errors.cgi?details=$ND&log=$log&arg=$test">$test</a></td>); }
+                  else { $inner_td .= qq($anchor</td>); }
                   $inner_td .= qq(</b>) if $err_msg;
 
                   # display the code failure if any
@@ -484,7 +484,8 @@ sub display_page
               $td .= "@sort_inner_tds";
 
               # display the log file and the update known failures (ukf) links
-              $td .= qq(<tr><td><acronym title="$opt_name / $bucket->{VIEW} / $date"><a href="./get-log-file.cgi?log=$log"><b><font color=$Status2color{$sts}>);
+              my $summary = CTI_lib::reader_href("log", $log, "./get-log-file.cgi?log=$log");
+              $td .= qq(<tr><td><acronym title="$opt_name / $bucket->{VIEW} / $date"><a href="$summary"><b><font color=$Status2color{$sts}>);
               my $time_stamp = '';
               $time_stamp = ' - ' . CTI_lib::get_time_log($log) if $show_old_log;
 
@@ -517,7 +518,8 @@ sub display_page
                           my @reruns = glob "$dir/rerun.*.log";
                           for my $rerun_log (@reruns)
                               { (my $rerun_name = $rerun_log) =~ s|.*/||;
-                                $td .= qq(</tr><tr><td align="right"><a href="./get-log-file.cgi?log=$rerun_log"> $rerun_name </a></td>);
+                                my $rerun_href = CTI_lib::reader_href("log", $rerun_log, "./get-log-file.cgi?log=$rerun_log");
+                                $td .= qq(</tr><tr><td align="right"><a href="$rerun_href"> $rerun_name </a></td>);
                               }
                           last;
                         }
@@ -578,9 +580,11 @@ sub display_page
   print qq(&old_log=OK) if $show_old_log;
   print qq(">Show schedule</a></td>);
 
-  print qq(<td><a href="get-file.cgi?file=$schedule">Schedule file</a></td>);
+  my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "get-file.cgi?file=$schedule");
+  print qq(<td><a href="$schedule_url">Schedule file</a></td>);
   my $ukf_log = "$cache_dir/errors.known_failures.cache.log";
-  print qq(<td><a href="get-file.cgi?file=$ukf_log">Update known failures log file</a></td>) if -e $ukf_log && $known_failures;
+  my $ukf_url = CTI_lib::reader_href("file", $ukf_log, "get-file.cgi?file=$ukf_log");
+  print qq(<td><a href="$ukf_url">Update known failures log file</a></td>) if -e $ukf_log && $known_failures;
 
 
   #my $myself = $q->url();
@@ -649,7 +653,8 @@ sub display_failcodes
   $fc .= qq[    <li>'$Unknown_tag' = indicate a failure which hasn't been added to the list of known failures (actually known error
                      messages OR known test&code failures)</li>] if $kf_flag; #] #'
   $fc .= qq(    <li>'<b>bold_test_name</b>' = error message available</li>);
-  $fc .= qq(    <li>all the CTI test <a href="./describe-test-results.cgi">result types</a></li></ul>);
+  my $reference = CTI_lib::reader_href("registry", "results", "/registries#results");
+  $fc .= qq(    <li>all the CTI test <a href="$reference">result types</a></li></ul>);
   print $fc;
 }
 #------------------------------------------

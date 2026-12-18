@@ -1,6 +1,6 @@
 # Legacy dashboard registry migration
 
-The legacy Add test and Show failures pages link to `www/cgi-bin/describe-cti-options.cgi` and `www/cgi-bin/describe-test-results.cgi`. Both URLs now use Python and read the same registries as the native dashboard. The two handlers no longer load `lib/CTI_lib.pm` or initialize dTM. The data still lives in `conf/`, including the saved and unsaved options lists.
+Classic Add tests and Show failures link to the native registry at `/registries#options` and `/registries#results`. Both CGI readers have retired. The parity check takes its Python CGI reference from the last deployed tree in Git and the original Perl pages from their historical revision. The four registry files still live in `conf/`. See [site setup](../../doc/guide/scheduling.md#connect-classic-pages-to-registered-react-views).
 
 The registry now declares `APP_LANG` under the name used by the application drivers. The result page treats an empty properties column as `n/a` and omits the extra `@` previously appended to those log labels. The parser also accepts historical three-column result entries. Page values are rendered as text.
 

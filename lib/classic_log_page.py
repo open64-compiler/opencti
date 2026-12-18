@@ -10,11 +10,14 @@ from urllib.parse import urlencode
 
 from cti.classic_details import PREVIEW_LINES, PREVIEW_LIMIT, child_parts, within
 from cti.classic_refresh import diagnostic as lookup_diagnostic, directory_files
+from lib.classic_navigation import destination, terminal
 from lib.cti_artifact_cgi import MAX_BYTES, artifact_fd, read_artifact
 
 
-def link(url, description, **params):
-    if params:
+def link(url, description, *, native=None, **params):
+    if native:
+        url = native
+    elif params:
         url += "?" + urlencode(params)
     return f'<a href="{escape(url)}">{escape(str(description))}</a>'
 
@@ -56,7 +59,8 @@ def header_line(log, line):
         name, value = setting.groups()
         prefix = escape(line[:setting.start(2)])
         if name == "OPTIONS_FILE":
-            return prefix + link("get-options-file.cgi", value, file=value, view=log.header.get("VIEW", ""))
+            return prefix + link("get-options-file.cgi", value, native=destination("options", value),
+                                 file=value, view=log.header.get("VIEW", ""))
         work = work_directory(log)
         if work and Path(value) == work:
             return prefix + link(work.as_uri(), value)
@@ -94,7 +98,11 @@ def change_note(log, test):
 
 
 def case_link(log, test, inspect, *, report_changes=False):
-    anchor = link("chk_test_errors.cgi", test, details=PREVIEW_LINES, log=log.path, arg=test)
+    target = terminal(log.path, test)
+    anchor = link("chk_test_errors.cgi", "[details]" if target else test, native=destination("case", log.path, test),
+                  details=PREVIEW_LINES, log=log.path, arg=test)
+    if target:
+        anchor = link(target, test) + " " + anchor
     message = diagnostic(log, test) if inspect else ""
     if not message:
         return anchor
@@ -120,7 +128,7 @@ def navigation(log, params, expanded):
     except OSError:
         available = False
     if available:
-        links.append(link("get-file.cgi", "TM output", file=output))
+        links.append(link("get-file.cgi", "TM output", native=destination("tmout", output), file=output))
     return "<p><b>" + "&nbsp;&nbsp;&nbsp;".join(links) + "</b></p>"
 
 
@@ -168,7 +176,8 @@ def render(log, params):
                     row += f'</code></pre><div style="margin-left: 40px">{details}</div><pre><code>'
         remaining -= len(row.encode())
         if remaining < 0:
-            body.write("[Display limit reached. " + link("get-file.cgi", "Open the log", file=log.path) + "]")
+            body.write("[Display limit reached. " + link("get-file.cgi", "Open the log",
+                                                          native=destination("log", log.path), file=log.path) + "]")
             break
         body.write(row)
     body.write("</code></pre>")

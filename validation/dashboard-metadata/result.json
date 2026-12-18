@@ -7,7 +7,8 @@
     "dst_backward"
   ],
   "failure_labels": 50,
-  "byte_identical_read_pages": [
+  "normalized_registry_link": "/registries#results",
+  "otherwise_byte_identical_read_pages": [
     "schedule",
     "failures",
     "filtered_failures",

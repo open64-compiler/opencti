@@ -48,8 +48,8 @@ Configure these existing settings for each deployment:
 | Legacy web host/root and CTI installation path | Organization's deployment copy, using `configure.py` and its generated configuration | Site-owned web hostname, root and server filesystem layout; shipped placeholders are intentionally unconfigured |
 | `register --dashboard-url` | Developer's Mac | Browser-visible dashboard base URL, including the deployment prefix and trailing slash; behind a reverse proxy, use the externally visible origin/path |
 | `register --log` and `--test` | Developer's Mac | Exact log query value and failed-case name produced by that deployment; the log path identifies a server-side log, not a file that must exist at the same location on the Mac |
-| `CTI_SESSION_LINKS_URL` | CGI environment on the web service | Browser-visible, same-origin URL of the organization's user-scoped exported catalog |
-| `CTI_SESSION_LINKS_FILE` | CGI environment on the web service | Absolute path to that same catalog in the web service's filesystem namespace; for a containerized web service, use the path visible inside its container |
+| `OPENCTI_LINK_ORIGIN` | Classic web service | Exact trusted browser-visible dashboard base URL, including its deployment path |
+| `CTI_SESSION_LINKS_FILE` | Classic web service | Private absolute filename of the user-scoped exported catalog in the service's filesystem |
 | `--registry`, `--session-state`, `--image-archive` | Developer's Mac | Local registration, private session storage and retained image locations; keep these separate from server deployment paths and original evidence |
 
 The CGI environment settings are provided through the organization's web-server or service configuration. They are not new `configure.py` prompts. Exported catalogs contain site-specific run identities and Mac-specific registration IDs; distribute them through the organization's existing deployment process and access controls. A shared service must select a catalog/configuration for the intended user. This adapter does not implement an automatic multi-user enrollment or catalog-selection service.
@@ -63,21 +63,23 @@ Bind the exact dashboard deployment, original run-log query value and case name 
   --log /export/original/summary.log \
   --dashboard-url https://cti.example/cti/
 
-./tools/cti-dashboard export --output www/session-links.json
+./tools/cti-dashboard export --output /private/cti/session-links.json
 ```
 
 The FT09 and FT01–FT03 importers recover the original summary-log digest from the captured archive. Other layouts or portable specifications must supply `--log-sha256` from the **original captured run log**, not a current file at a reused path. An explicit digest cannot override a different summary log found in the capture. The source log must remain available to the dashboard for identity checking; an archived capture can still be opened through the local page when the server log is gone.
 
-Deploy the three modified pages, `www/js/cti-sessions.js`, the new Python CGI `www/cgi-bin/cti-session-identity.cgi` and the exported catalog. Give the CGI process these deployment-specific environment settings, for example through its web-server configuration:
+Keep the exported catalog outside the public web tree. The React service accepts `--classic-failure-links /private/cti/session-links.json --classic-link-origin https://cti.example/cti/` alongside the registered schedule and failures. On the remaining Classic pages set these service environment variables for the intended user.
 
 ```text
-CTI_SESSION_LINKS_URL=/cti/session-links.json
-CTI_SESSION_LINKS_FILE=/absolute/deployed/cti/www/session-links.json
+OPENCTI_LINK_ORIGIN=https://cti.example/cti/
+CTI_SESSION_LINKS_FILE=/private/cti/session-links.json
 ```
 
-The web service needs Python 3 and read access to the catalog and the registered logs. Serve the catalog under the existing dashboard's access controls. It includes dashboard log/test identities, their digests and opaque registration IDs; it excludes native capture paths, commands and private session contents. A shared deployment needs a user-scoped catalog/configuration because registrations belong to a particular Mac. Exporting a catalog does not enroll another person's Mac.
+The Classic service needs Python 3 and read access to the catalog and logs. Install the matching Python modules, Classic pages and CTI library together. The Python helper verifies the configured origin, exact case, failed status and original summary digest on each request. A missing, changed or ambiguous registration withholds Terminal access. The failure name opens Terminal for a verified binding. **[details]** remains available for inspection. A saved React bookmark checks its immutable summary independently of live slot reuse.
 
-The browser verifies the deployment origin/path, log query and test name, and asks the read-only identity CGI to confirm the log's SHA-256 against the captured run. A missing or replaced log withholds the Terminal link. The identity CGI reads only log paths from the administrator-configured catalog; request parameters cannot select files or run commands. Missing configuration, catalog, identity response or JavaScript leaves the original artifact navigation available. The adapter handles the legacy CGI's plus-sign decoding and rejects duplicate log/test query parameters and ambiguous catalog bindings.
+The Classic failure list can open a verified capture in Terminal even when its summary exceeds the 8 MiB viewer limit. The service streams the entire summary to check the SHA-256 digest and the failed case. A linked or changing summary cannot authorize a session. The limit on viewing the file in the browser stays in place.
+
+The former browser adapter, public catalog URL and identity CGI are retired. Remove `CTI_SESSION_LINKS_URL`, published copies of the catalog, `www/js/cti-sessions.js` and `www/cgi-bin/cti-session-identity.cgi` from existing deployments. See [Classic navigation](scheduling.md#connect-classic-pages-to-registered-react-views) for routing registered details into React.
 
 ### Registration lifecycle and rollback
 
@@ -90,7 +92,7 @@ Unregistering revokes the link without deleting evidence or existing debugging s
 
 For portable captures use `register --spec PATH`; `--test` can supply the dashboard identity without being passed to the CLI's spec opener. `--image-archive` and explicit `--inspection-only` are fixed local registration choices, not URL parameters. A capture requiring external authorization cannot be registered as replay-ready by silently creating credentials.
 
-Unset `CTI_SESSION_LINKS_URL` to disable the dashboard adapter; the three CGI pages return to their original navigation. Removing the generated catalog/page does not affect captures or sessions. The installer refuses to overwrite an existing application. For an updated checkout, moved checkout or new registry, install to a new app path with `install --app "$HOME/Applications/OpenCTI Sessions-v2.app"`; it explicitly selects that installation as the URL handler. Old applications can then be removed normally. The handler does not install a daemon or expose a network listener.
+Unset `CTI_SESSION_LINKS_FILE` to disable the Classic Terminal handoff. Remove `--classic-failure-links` to disable it on the React dashboard. Removing the generated catalog/page does not affect captures or sessions. The installer refuses to overwrite an existing application. For an updated checkout, moved checkout or new registry, install to a new app path with `install --app "$HOME/Applications/OpenCTI Sessions-v2.app"`; it explicitly selects that installation as the URL handler. Old applications can then be removed normally. The handler does not install a daemon or expose a network listener.
 
 The native app uses Apple's [URL type declarations](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html) and [Launch Services URL-handler selection](https://developer.apple.com/documentation/coreservices/1447760-lssetdefaulthandlerforurlscheme).
 
