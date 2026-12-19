@@ -345,7 +345,9 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                     report["lost_worker"] = {"unit": UNITS[0], "attempt": 2, "retried_cases": 1,
                                              "sibling_preserved": True, "duplicate_retry_rejected": True}
                     change("machines/b/drain")
-                change("capacity-grants/a/renew", slots=1, expires=int(time.time()) + 2)
+                # The physical fixture refreshes both engines over SSH before
+                # the renewal. Allow time for those remote probes.
+                change("capacity-grants/a/renew", slots=1, expires=int(time.time()) + (15 if deployment else 2))
                 wait_for("machines/a", lambda m: m["status"] == "expired" and not m["containers"])
                 change("capacity-grants/a/revoke")
                 if not deployment and os.getenv("DTM_TEST_PACKAGE"):
