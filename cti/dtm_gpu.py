@@ -230,6 +230,8 @@ class GpuScheduler:
         inventory = self.m.inventory
         claimed = self.claims()
         for pool, machine in self.eligible(job):
+            if machine in self.m.reservations.blocked:
+                continue
             state = inventory.state
             reading = self.m.fleet.hosts.samples.get(machine, {})
             if (state["machines"].get(machine) != "enabled" or not state["grants"].get(machine)

@@ -76,6 +76,8 @@ def main(argv=None):
         target = command.add_mutually_exclusive_group(required=command is plan_cmd)
         target.add_argument("--image", help="local Docker image ID")
         target.add_argument("--linux-toolchain", help="direct Linux dTM worker probe fingerprint")
+        command.add_argument("--wrapper-platform", choices=["linux/amd64", "linux/arm64"],
+                             help="pin Docker application.pl and script-driver.pl units for managed dTM")
         command.add_argument("-px", "--early", action="append", default=[], metavar="NAME=VALUE",
                              help="override defaults before loading packet options")
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
@@ -86,6 +88,10 @@ def main(argv=None):
     if args.action != "stage-dtm" and not args.archive and (args.image or args.linux_toolchain or args.early or args.set):
         run_cmd.error("--image, --linux-toolchain, --early and --set require --archive")
 
+    if args.action != "stage-dtm" and args.wrapper_platform and (
+            not args.archive or not args.image or (args.action == "run" and args.provider != "java-dtm")):
+        parser.error("--wrapper-platform needs --archive and --image and runs with --provider java-dtm")
+
     try:
         store = Store(args.state_dir)
         if args.action == "stage-dtm":
@@ -95,7 +101,8 @@ def main(argv=None):
         if args.archive:
             _, policy = load_config(args.config)
             plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
-                                native_only=True, regression_only=True, resource_policy=policy,
+                                native_only=True, regression_only=not args.wrapper_platform,
+                                wrapper_platform=args.wrapper_platform, resource_policy=policy,
                                 linux_toolchain=args.linux_toolchain)
         elif args.action == "run" and args.provider == "java-dtm":
             # The managed controller validates pinned CPU and approved GPU plans.

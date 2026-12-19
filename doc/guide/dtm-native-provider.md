@@ -71,7 +71,7 @@ React pool page or TM.py → authenticated Python API on the controller
 
 The scheduler and worker containers have networking disabled. The controller uses private pipes for local workers and Docker over SSH for remote workers. Workers use a read-only root and private temporary storage. They receive no bind mounts, store access, credentials or Docker socket. SSH runs on the controller outside the containers. The example below starts locally. See the two-machine procedure below for SSH deployment.
 
-Build the scheduler image above from updated sources. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
+Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 3 adds host holds and live task restoration. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
 
 ```sh
 umask 077
@@ -257,7 +257,7 @@ In `config.json` the `admin` and `client` entries are required. Add named client
 
 ### Managed API and recovery
 
-Non-browser clients send a bearer credential. All paths below are relative to `/v1/dtm/`. Mutations use JSON. Every administrative change includes the current integer `revision`, a unique `operation` string and a nonempty `reason`. For example, send `{"operation":"grant-a","revision":0,"reason":"nightly","machine":"builder-a","slots":1,"expires":0}` to `capacity-grants`. Repeating the identical request returns its recorded receipt. Reuse with different parameters or a stale revision returns 409. For an uncertain acknowledgement, retry the identical operation.
+Non-browser clients send a bearer credential. All paths below are relative to `/v1/dtm/`. Mutations use JSON. Every inventory or policy change includes the current integer `revision`, a unique `operation` string and a nonempty `reason`. For example, send `{"operation":"grant-a","revision":0,"reason":"nightly","machine":"builder-a","slots":1,"expires":0}` to `capacity-grants`. Repeating the identical request returns its recorded receipt. Reuse with different parameters or a stale revision returns 409. For an uncertain acknowledgement, retry the identical operation.
 
 | Method and route | Purpose |
 | --- | --- |
@@ -267,13 +267,50 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 | POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Use Unix expiry seconds. Omit `slots` on creation to use the current core budget. Supply it on renewal. |
 | GET `policies`, POST `policies/ACTOR` | Clients can read their own policy. Admins can set `priority`, `max_priority`, `default_pool`, `pools` and `slots` with the standard revision, operation and reason. |
 | POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool` and `priority`. Inspect or cancel with an empty JSON object. |
+| GET `reservations`, POST `reservations`, POST `reservations/OP/release` | Inspect, request or release an exclusive machine. Owners see their own requests. Administrators see all requests. |
+| POST `scheduler/handover` | An administrator supplies the current scheduler ID and a reason to replace the managed JVM. |
 | POST `jobs/KEY/reconcile` | Admins can recheck interrupted jobs using an empty JSON object. |
 | POST `jobs/KEY/retry` | The owner or admin supplies a fresh `run_key` to retry only confirmed lost units. Repeating that key returns the same retry. |
 
 Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
-**Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison. Active scheduler handover and offline collection after loss of worker storage remain outside this deployment.
+**Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison.
+### Reserve a host for a benchmark
 
+Declare a `Performance` pool in the initial XML, for example `<pool><name>Performance</name><host>builder-a</host></pool>`. The importer keeps it separate from ordinary job placement. On an existing inventory, set `"performance_hosts": ["builder-a"]` in the private controller configuration at restart to override that list. Keep the host enabled with an ordinary pool membership and a valid grant. Group all profiles of the same physical machine as described under [hardware inventory](#inspect-physical-hardware-and-execution-profiles).
+
+In **Performance reservations**, choose a host, wait limit, duration and reason. The API accepts the following JSON at `POST reservations`.
+
+```json
+{"operation":"bench-42","machine":"builder-a","wait_seconds":300,"duration_seconds":600,"reason":"Measure compile time"}
+```
+
+Each interval must be 1–86400 seconds. Repeating the request returns its current state. The account must have access to the machine through its pool policy. The first waiting request blocks new placements across the host's profiles while prior claims drain. A GPU claim already queued for its CPU slot can finish first. Start the external benchmark only when the request is **active**. All managed jobs, including the owner's, wait on that host. The lease ends at the earlier of the requested duration or the grant expiry. Stop the benchmark by then. The scheduler controls its own admissions only and cannot terminate an external benchmark.
+
+The owner or an administrator can choose **Release** or send `{}` to `POST reservations/bench-42/release` while waiting or active. Requests survive controller restarts. Use one scheduler for each host. The managed FIFO queue and Java admission holds operate independently from Classic socket locks.
+
+### Run application and script units
+
+Use an image containing the required native toolchain and GNU Make for applications. In the captured unit configuration, `UNIT_DRIVER=application.pl` selects the Python adapter for Makefile compile and validate targets. `UNIT_DRIVER=script-driver.pl` selects the script adapter. Include an executable collection hook under `dependencies/` and a local invoker such as `./invoke` under the unit's `Src/` directory. The collection hook lists one case per line. Keep helpers and expected outputs inside the packet. These driver names select Python recipes. No Perl interpreter is required.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
+  --image "$QUALIFIED_GCC_IMAGE" --wrapper-platform linux/arm64
+```
+
+Use the matching platform, `linux/arm64` or `linux/amd64`. Submit the printed plan ID through **Submit tests** or the managed CLI. Keep wrapper units separate from regression packets. The managed wrapper path requires Docker. Direct Linux CPU execution continues to accept approved regression plans.
+
+### Replace the running scheduler
+
+An administrator can open **Scheduler handover**, enter a reason and select **Replace scheduler**. For the API, read the `scheduler` value from `GET pools` and send `{"scheduler":"CURRENT_ID","reason":"Maintenance"}` to `POST scheduler/handover`. Retry the identical request after a lost response. A successful handover reports the new scheduler ID and the number of groups restored.
+
+The controller pauses admission, restores inventory, host holds, pending groups and live assignments in the replacement JVM, then resumes scheduling. Existing worker processes and evidence transfers continue. A failed restoration returns control to the old JVM. Finish cancellations and reconcile uncertain starts first. This operation requires a running controller and a responsive old JVM. For a controller crash use the restart procedure above.
+
+### Collect after a Docker connection outage
+
+Set `"offline_seconds": 300` in the controller configuration to allow a temporary break in the Docker connection. The default is zero. Positive values up to 3600 select detached workers for local and SSH Docker execution. The controller stages the input, every case recipe and the end marker in one numbered request. After staging, the worker can finish the entire unit while disconnected. It retains numbered responses in private temporary storage. The collector retries the same request and response offset, checks the original engine, allocation, case and file digests, and imports each verified unit once.
+
+Keep the controller and worker running. The full request must fit within 16 MiB and all outstanding evidence must fit in the worker's temporary filesystem. Reconnect within the configured window. Cancellation delivery requires connectivity. Loss of the container, storage or controller process can require reconciliation and explicit retry. No offline window is available for direct Linux execution.
 
 ### Configure mixed CPU and GPU scheduling
 

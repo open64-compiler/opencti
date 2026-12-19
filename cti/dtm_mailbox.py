@@ -15,7 +15,7 @@ seq, offset, digest = sys.argv[1:]
 directory = pathlib.Path("/tmp/dtm-channel")
 target = directory / (seq + ".in")
 data = sys.stdin.buffer.read()
-if data:
+if data and not target.exists():
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("incomplete command")
     with tempfile.NamedTemporaryFile(dir=directory) as tmp:
@@ -29,10 +29,11 @@ if digest != "-" and hashlib.sha256(target.read_bytes()).hexdigest() != digest:
     raise ValueError("conflicting command")
 until = time.monotonic() + 1
 index = int(offset)
-while True:
+sent = 0
+while sent < 8 * 1024 * 1024:
     item = directory / (seq + "." + str(index) + ".out")
     if item.exists():
-        sys.stdout.buffer.write(item.read_bytes())
+        sent += sys.stdout.buffer.write(item.read_bytes())
         index += 1
     elif index > int(offset) or time.monotonic() >= until:
         break
@@ -45,6 +46,9 @@ class Mailbox:
     def __init__(self, engine, identifier):
         self.engine, self.identifier = engine, identifier
         self.seq = self.offset = self.reconnects = 0
+        self.offline_seconds = 0
+        self.cancelled = None
+        self.expected_engine = None
         self.digest = "-"
         self.pending = b""
         self.batch = io.BytesIO()
@@ -56,10 +60,18 @@ class Mailbox:
         self.digest, self.pending = sha256(request), request
 
     def receive(self, limit):
-        for attempt in range(3):
+        deadline = None
+        attempt = 0
+        while True:
             try:
                 header = self.batch.readline(65536)
                 while not header:
+                    if self.offline_seconds and attempt:
+                        check(self.engine.engine_id() == self.expected_engine, "Docker engine changed during reconnect")
+                    if self.cancelled and self.cancelled():
+                        # Retry a cancellation that could not reach a disconnected worker.
+                        self.engine.cli("exec", self.identifier, "/usr/bin/touch", "/tmp/dtm-cancel")
+                        self.cancelled = None
                     data = self.engine.cli("exec", "-i", self.identifier, "/usr/bin/python3", "-I", "-B",
                                            "-c", EXCHANGE, str(self.seq), str(self.offset), self.digest,
                                            data=self.pending, timeout=12).stdout
@@ -76,9 +88,14 @@ class Mailbox:
                     raise WorkerError("transfer", "Incomplete response")
                 self.offset += 1
                 return fields, body
-            except (WorkerError, json.JSONDecodeError, UnicodeDecodeError):
-                if attempt == 2:
+            except (WorkerError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                if self.offline_seconds and getattr(exc, "code", None) == "docker_disconnected":
+                    deadline = deadline or time.monotonic() + self.offline_seconds
+                    if time.monotonic() >= deadline:
+                        raise
+                elif attempt >= 2:
                     raise
                 self.batch = io.BytesIO()
                 self.reconnects += 1
-                time.sleep(.2 * (attempt + 1))
+                attempt += 1
+                time.sleep(min(2, .2 * attempt))

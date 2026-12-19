@@ -17,7 +17,10 @@ type HardwareHost = {label:string; profiles:string[]; identity_type:string; iden
 type Grant = {slots:number; expires:number};
 type Task = {gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
 type Job = {gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Reservation = {operation:string; owner:string; machine:string; profiles:string[]; reason:string;
+    state:string; deadline:number; expires?:number; ended?:number};
 type Snapshot = {
+    performance_hosts:string[]; reservations:Reservation[]; offline_seconds:number;
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
     machines:Record<string,Machine>; pools:Record<string,string[]>; profiles:Record<string,number>;
@@ -112,6 +115,10 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             if (result.id && result.frontend) {
                 setPlanId(result.id);
                 setNotice("Registered cross-compilation plan "+result.id.slice(0,12));
+            } else if (path==="scheduler/handover") {
+                setNotice("Replaced Java scheduler · "+result.groups+" groups restored");
+            } else if (path.startsWith("reservations")) {
+                setNotice("Reservation on "+result.machine+" · "+result.state);
             } else setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
             setRetry(undefined);
         } catch (e) {
@@ -169,7 +176,43 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <div className="overview-stat changed"><strong>{tasks.filter(t=>t.state==="queued").length}</strong>Queued units</div>
         </div>
         {data.role==="admin" && <Hardware data={data}/>}
-        <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform} · native regression</span></div>
+        {data.role==="admin" && <section className="panel">
+            <details><summary>Scheduler handover</summary>
+                <p>Replace the Java scheduler and restore its queue. Running units keep their current workers.</p>
+                <form className="filters" onSubmit={e=>{
+                    e.preventDefault();
+                    void send("scheduler/handover",{scheduler:data.scheduler,reason:new FormData(e.currentTarget).get("reason")});
+                }}>
+                    <label>Handover reason<input required maxLength={240} name="reason"/></label>
+                    <button disabled={pending||!!error}>Replace scheduler</button>
+                </form>
+            </details>
+        </section>}
+        {(!!data.performance_hosts.length || !!data.reservations.length) && <section className="panel">
+            <div className="panel-head"><h2>Performance reservations</h2><span>Exclusive access across all profiles on the host</span></div>
+            <p>Wait for active status before benchmarking. The scheduler pauses new assignments until release or expiry.</p>
+            {!!data.performance_hosts.length && <form className="filters" onSubmit={e=>{
+                e.preventDefault();
+                const form=new FormData(e.currentTarget);
+                void send("reservations",{operation:crypto.randomUUID(),machine:form.get("host"),reason:form.get("reason"),
+                    wait_seconds:Number(form.get("wait")),duration_seconds:Number(form.get("duration"))});
+            }}>
+                <label>Performance host<select name="host">{data.performance_hosts.map(h=><option key={h}>{h}</option>)}</select></label>
+                <label>Wait limit (seconds)<input name="wait" required type="number" min="1" max="86400" defaultValue="300"/></label>
+                <label>Duration (seconds)<input name="duration" required type="number" min="1" max="86400" defaultValue="600"/></label>
+                <label>Reservation reason<input required name="reason" maxLength={240}/></label>
+                <button disabled={pending||!!error}>Reserve host</button>
+            </form>}
+            {!!data.reservations.length && <div className="table-scroll"><table aria-label="Performance reservations">
+                <thead><tr>{["Host and profiles","Owner","Reason","State","Deadline or end","Action"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+                <tbody>{data.reservations.slice().reverse().map(r=><tr key={r.operation}>
+                    <th>{r.machine}<small>{r.profiles.join(", ")}</small></th><td>{r.owner}</td><td>{r.reason}</td>
+                    <td>{r.state}</td><td>{when(r.ended??r.expires??r.deadline)}</td>
+                    <td>{!r.ended && <button disabled={pending||!!error} onClick={()=>send("reservations/"+r.operation+"/release",{})}>Release</button>}</td>
+                </tr>)}</tbody>
+            </table></div>}
+        </section>}
+        <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform}{data.offline_seconds>0 && " · Offline window "+data.offline_seconds+"s"}</span></div>
         <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];

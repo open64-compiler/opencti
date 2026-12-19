@@ -64,15 +64,19 @@ def bootstrap(xml, arch="aarch64"):
         profiles[host] = cpus
         architectures[host] = machine.findtext("arch")
     for pool in tree.findall("pool"):
-        key = name(pool.findtext("name"))
+        key = pool.findtext("name")
+        if key != "Performance":
+            name(key)
         hosts = [name(item.text) for item in pool.findall("host")]
         check(key not in pools and len(hosts) == len(set(hosts)) and set(hosts) <= profiles.keys(),
               "Invalid pool or membership")
         pools[key] = hosts
+    # Exclusive hosts are never selectable as an ordinary scheduling pool.
+    performance = pools.pop("Performance", [])
     protected = sorted({"Default", *(user.findtext("mpool", "Default") for user in tree.findall("user"))})
     check(profiles and set(protected) <= pools.keys(), "Declare all default pools")
     return {"site": sha256(xml).hexdigest(), "revision": 0, "profiles": profiles, "architectures": architectures, "pools": pools,
-            "protected": protected, "machines": {host: "disabled" for host in profiles},
+            "performance": performance, "protected": protected, "machines": {host: "disabled" for host in profiles},
             "grants": {}, "audit": {}}
 
 

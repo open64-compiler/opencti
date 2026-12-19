@@ -5,7 +5,7 @@ import os
 from .dtm_mailbox import Mailbox
 from .dtm_pools import check, save
 from .ingest import BINARY_LIMIT
-from .native_harness import NativeHarness, WORKER_SOURCE, latest, observation, update
+from .native_harness import NativeHarness, WORKER_SOURCE, get_run, latest, observation, update
 from .records import identity
 from .snapshots import read_regular
 from .store import atomic_write, canonical, sha256
@@ -30,10 +30,35 @@ class UnitTransfer(NativeHarness):
             self.source = os.fdopen(pipes[0], "rb", closefd=False)
             self.target = os.fdopen(pipes[1], "wb", closefd=False)
         self.transfers = []
+        self.offline = self.bound.get("offline_seconds", 0)
+
+    def stage_batch(self, run_key, task, host):
+        """One atomic request lets the worker run all cases without another round trip."""
+        check(self.mailbox is not None, "Offline execution requires a detached worker")
+        run = get_run(self.store.records(), run_key)
+        check(run["data"]["state"] == "planned", "Refusing to redispatch a started unit")
+        frames = [self.frame("unit", self.packet, identity=task, host=host, offline_seconds=self.offline)]
+        for test, recipe in self.case_recipes():
+            case = identity("attempt", [*run["key"], test["id"], "original"])
+            frames.append(self.frame("case", canonical(recipe), case=case, driver=test.get("driver", "regression"),
+                                     timeout=self.worker.limits["timeout_seconds"]))
+        frames.append(self.frame("end"))
+        check(sum(map(len, frames)) <= 16 * 1024 * 1024, "Offline unit exceeds the 16 MiB staging limit")
+        self.staged = [sha256(frame) for frame in frames[:0:-1]]
+        self.mailbox.offline_seconds = self.offline
+        self.mailbox.cancelled = self.cancelled
+        self.mailbox.expected_engine = self.bound["engine"]
+        self.mailbox.send(b"".join(frames))
+
+    def frame(self, kind, data=b"", **fields):
+        header = dict(kind=kind, size=len(data), digest=sha256(data), binding=self.binding, **fields)
+        return canonical(header) + b"\n" + data
 
     def send(self, kind, data=b"", **fields):
-        header = dict(kind=kind, size=len(data), digest=sha256(data), binding=self.binding, **fields)
-        frame = canonical(header) + b"\n" + data
+        frame = self.frame(kind, data, **fields)
+        if self.offline:
+            check(self.staged and self.staged.pop() == sha256(frame), "Staged case differs from plan")
+            return
         if self.mailbox:
             self.mailbox.send(frame)
             return
@@ -60,7 +85,10 @@ class UnitTransfer(NativeHarness):
               and ("linux_toolchain" not in self.plan or self.bound.get("compiler", "/usr/bin/gcc")
                    == self.plan["regression_worker"]["compiler"])
               and self.bound["program"] == sha256(WORKER_SOURCE.read_bytes()), "Invalid worker binding")
-        self.send("unit", self.packet, identity=task, host=host)
+        if self.offline:
+            self.stage_batch(run_key, task, host)
+        else:
+            self.send("unit", self.packet, identity=task, host=host)
         header, _ = self.receive()
         check(header["kind"] == "accepted" and header["packet"] == self.plan["inputs_sha256"]
               and header["host"] == host and header["identity"] == task, "Staging acknowledgement mismatch")
@@ -70,6 +98,8 @@ class UnitTransfer(NativeHarness):
         check(header["kind"] == "finished", "Missing worker completion")
         manifest = {"binding": self.binding, "input": self.plan["inputs_sha256"], "cases": self.transfers}
         if self.mailbox:
+            if self.offline:
+                check(not self.staged, "Incomplete offline unit")
             manifest["reconnects"] = self.mailbox.reconnects
         save(self.directory / "transfer.json", manifest)
         return {**result, "transfer_sha256": sha256(canonical(manifest))}
@@ -78,7 +108,7 @@ class UnitTransfer(NativeHarness):
         case = identity("attempt", key)
         attempt = latest(self.store.records(), "attempt", key)
         check(attempt["data"]["status"] == "planned", "Refusing to redispatch an existing attempt")
-        if self.cancelled():
+        if self.cancelled() and not self.offline:
             self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "Cancelled"}, {}, None, recipe, harness)
             return
         if "process" in self.bound:
@@ -100,7 +130,7 @@ class UnitTransfer(NativeHarness):
                                    "native_progress": {"phases": phases, "events": []}})
         self.store.commit("native-dispatch:" + case, [attempt])
         output = self.workspace(case) / "output"
-        self.send("case", raw, case=case, timeout=self.worker.limits["timeout_seconds"])
+        self.send("case", raw, case=case, driver=harness, timeout=self.worker.limits["timeout_seconds"])
         expected = {f"{phase['name']}.{i}.{stream}" for phase in recipe["phases"]
                     for i in range(len(phase["argv"])) for stream in ("stdout", "stderr")}
         expected.update({"trace.json", "result.json", "evidence.tar"})

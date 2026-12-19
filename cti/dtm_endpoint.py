@@ -17,6 +17,7 @@ INPUT = ROOT / "input"
 CANCEL = Path("/tmp/dtm-cancel")
 CHANNEL = Path("/tmp/dtm-channel") if sys.argv[2:] == ["mailbox"] else None
 sequence = offset = 0
+batch = None
 
 
 def emit(kind, data=b"", **fields):
@@ -34,9 +35,11 @@ def emit(kind, data=b"", **fields):
 
 
 def receive():
-    global sequence, offset
+    global sequence, offset, batch
     stream = sys.stdin.buffer
-    if CHANNEL:
+    if batch is not None:
+        stream = batch
+    elif CHANNEL:
         # A subsequent request acknowledges all frames of the previous one.
         signal.alarm(300)
         request = CHANNEL / f"{sequence+1}.in"
@@ -54,6 +57,10 @@ def receive():
     data = stream.read(size)
     if len(data) != size or hashlib.sha256(data).hexdigest() != header["digest"]:
         raise ValueError("Corrupt input")
+    if header.get("offline_seconds"):
+        if not CHANNEL or sequence != 1 or batch is not None or header["kind"] != "unit" or not 1 <= header["offline_seconds"] <= 3600:
+            raise ValueError("Invalid offline unit")
+        batch = stream
     return header, data
 
 
@@ -91,6 +98,8 @@ def serve(phase=None, host=None, **identity):
         if stage in ("run", "pgo-train") and step[0].startswith("./"):
             with (work / step[0]).open("rb") as stream:
                 header = stream.read(20)
+            if message.get("driver") == "script" and header.startswith(b"#!"):
+                return execute(step, stage, work, *args, **kwargs)
             machine = {"x86_64": 62, "aarch64": 183, "riscv64": 243}[platform.machine()]
             if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != machine:
                 raise ValueError("Refusing to execute a foreign binary")
@@ -112,11 +121,12 @@ def serve(phase=None, host=None, **identity):
             emit("finished", binding=binding)
             if CHANNEL:
                 # The controller removes this exact container after publication.
-                time.sleep(60)
+                time.sleep(60 + init.get("offline_seconds", 0))
             return
         recipe = json.loads(data)
         case = message["case"]
-        if message["kind"] != "case" or recipe["unit"] != unit:
+        nested = message.get("driver") == "script" and recipe["unit"].startswith(unit + "/")
+        if message["kind"] != "case" or (recipe["unit"] != unit and not nested):
             raise ValueError("Wrong unit")
         signal.alarm(message["timeout"])
         if ROOT.exists():

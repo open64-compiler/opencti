@@ -16,6 +16,21 @@ public final class ManagedPool {
    private static final Map<String,CompletableFuture<Integer>> running = new ConcurrentHashMap<>();
    private static final Queue<String> events = new ConcurrentLinkedQueue<>();
    private static long applied = -1;
+   private static Set<String> held = new HashSet<>();
+
+   // Atomically prevent new placements and report outstanding work, including
+   // assignments whose START event has not reached the controller yet.
+   private static String hold(String[] f) {
+      synchronized (Pool.class) {
+         Set<String> requested = new HashSet<>(Arrays.asList(f).subList(1, f.length));
+         PoolAdmin.require(grants.keySet().containsAll(requested), "Unknown reservation host");
+         StringJoiner busy = new StringJoiner(",");
+         for (String host : requested)
+            if (TestMachine.get(host).hasTask()) busy.add(host);
+         held = requested;
+         return "HELD%" + busy;
+      }
+   }
    private static final Map<String,Integer> limits = new HashMap<>();
    private static final Map<String,Integer> used = new HashMap<>();
 
@@ -64,7 +79,7 @@ public final class ManagedPool {
    static boolean admits(TestMachine machine, int busy, int threshold) {
       Grant grant = grants.get(machine.name());
       long now = System.currentTimeMillis()/1000;
-      return grant != null && busy < grant.slots && now < healthUntil
+      return grant != null && !held.contains(machine.name()) && busy < grant.slots && now < healthUntil
          && now < grant.freshUntil && grant.idle >= threshold
          && (grant.until == 0 || now < grant.until);
    }
@@ -131,8 +146,11 @@ public final class ManagedPool {
    static void dispatch(UnitTask task, TestMachine machine) {
       String key = task.group().jobname() + "%" + task.idString();
       CompletableFuture<Integer> completion = new CompletableFuture<>();
-      running.put(key, completion);
-      events.add("START%" + key + "%" + machine.name() + ":" + task.grantGeneration);
+      CompletableFuture<Integer> restored = running.putIfAbsent(key, completion);
+      if (restored == null)
+         events.add("START%" + key + "%" + machine.name() + ":" + task.grantGeneration);
+      else
+         completion = restored; // Rejoin a live worker without another START.
       try {
          int status = completion.join();
          events.add("FINISH%" + key + "%" + status);
@@ -143,7 +161,12 @@ public final class ManagedPool {
 
    private static String command(String[] f) throws Exception {
       switch (f[0]) {
-      case "VERSION": return "MANAGED%2";
+      case "VERSION": return "MANAGED%3";
+      case "HOLD": return hold(f);
+      case "COUNTER":
+         PoolAdmin.require(healthUntil == 0 && jobs.isEmpty(), "Restore counter before groups");
+         TaskGroup.restoreCounter(Integer.parseInt(f[1]));
+         return "OK";
       case "LIMIT":
          int limit = Integer.parseInt(f[2]);
          PoolAdmin.require(limit >= 1 && limit <= 1024, "Invalid user limit");
@@ -157,14 +180,17 @@ public final class ManagedPool {
          StringJoiner batch = new StringJoiner("|");
          for (String event; (event = events.poll()) != null; ) batch.add(event);
          return "EVENTS%" + batch;
+      case "RESTORE":
       case "OPENGRP":
-         PoolAdmin.require(f.length == 14 && !jobs.containsKey(f[12]), "Invalid group");
+         boolean restoring = f[0].equals("RESTORE");
+         PoolAdmin.require(f.length == (restoring ? 15 : 14) && !jobs.containsKey(f[12]), "Invalid group");
          int priority = Integer.parseInt(f[2]);
          PoolAdmin.require(priority >= 0 && priority <= 9999, "Invalid priority");
          User user = User.get(f[1]);
          if (user == null) user = new User(f[1], priority, Pool.get("Default"));
          Connection stream = new Connection(Writer.nullWriter());
-         TaskGroup group = new TaskGroup(stream, new Vector<String>(Arrays.asList(f).subList(1,14)), user);
+         TaskGroup group = new TaskGroup(stream, new Vector<String>(Arrays.asList(f).subList(1,14)), user,
+                                         restoring ? Integer.parseInt(f[14]) : 0);
          jobs.put(f[12], group);
          return "GRPOPEN%" + group.id();
       case "RUN":
@@ -172,6 +198,21 @@ public final class ManagedPool {
          UnitTask task = new UnitTask(Integer.parseInt(f[2]), open, f[3], open.conn());
          open.submitPendingTask(task);
          return "ACCEPT%" + task.idString();
+      case "REJOIN": {
+         TaskGroup existing = jobs.get(f[1]);
+         UnitTask attached = existing.findTask(Integer.parseInt(f[2]));
+         TestMachine machine = TestMachine.get(f[3]);
+         String key = f[1] + "%" + attached.idString();
+         synchronized (Pool.class) {
+            PoolAdmin.require(healthUntil == 0 && machine != null && !running.containsKey(key),
+                              "Rejoin requires a stopped scheduler");
+            running.put(key, new CompletableFuture<Integer>());
+            TaskAssignment assignment = new TaskAssignment(attached, machine);
+            attached.grantGeneration = Long.parseLong(f[4]);
+            assignment.launch();
+         }
+         return "OK";
+      }
       case "CLSGRP":
          TaskGroup queued = jobs.get(f[1]);
          PoolAdmin.require(queued.hasPendingTask() && !TaskScheduler.theQueue.contains(queued), "Invalid close");
