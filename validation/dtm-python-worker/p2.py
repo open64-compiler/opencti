@@ -209,6 +209,18 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
                 assert cancelled["totals"] is None and any(a["status"] == "cancelled"
                        for t in cancelled["tasks"].values() for a in t.get("attempts", [])), cancelled
                 print("PASS cancellation after rejoining two active workers", flush=True)
+                env = {**os.environ, "OPENCTI_DTM_TOKEN": client, "OPENCTI_DTM_PORT": str(port)}
+                get = [sys.executable, "-B", ROOT / "dtm/bin/getlock.py", "b,a", "-locktime", "1",
+                       "-waittime", "1", "-info", "Classic client", "--operation", "classic-benchmark"]
+                release = [sys.executable, "-B", ROOT / "dtm/bin/releaselock.py", "a"]
+                assert subprocess.check_output(get, env=env).strip() == b"a"
+                row = json.loads(subprocess.check_output([*get, "-reserve"], env=env))
+                assert row["state"] == "active" and row["owner"] == "tester" and row["duration_seconds"] == 60
+                assert request("machines/b")["available"] == 0
+                assert subprocess.run(release, env={**env, "OPENCTI_DTM_TOKEN": extra}, capture_output=True).returncode
+                assert subprocess.check_output(release, env=env).strip() == b"Machine released: a"
+                assert request("reservations")[-1]["state"] == "released"
+                print("PASS Classic lock clients and managed queue share one reservation", flush=True)
                 assert reserve("restart")["state"] == "active"
             finally:
                 server.shutdown()

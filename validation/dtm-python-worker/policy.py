@@ -179,6 +179,38 @@ class Admission(unittest.TestCase):
             leases.change("reservations/perf/release", {}, "user", False)
             controller.command.assert_called_with("HOLD")
 
+    def test_recovery_never_sends_another_unit(self):
+        from cti.dtm_linux import LinuxMailbox
+        from cti.store import sha256
+        host = Mock(expected={"host_id": "a"*64, "toolchain": "b"*64})
+        owner = "1"*32
+        binding = dict(process=owner, owner=owner, engine="a"*64, linux_toolchain="b"*64, offline_seconds=10)
+        box = LinuxMailbox(host, owner)
+        box.validate(binding)
+        for key in ("process", "owner", "engine", "linux_toolchain", "offline_seconds"):
+            with self.assertRaises(ValueError):
+                box.validate({**binding, key: None})
+        box.collect_only = True
+        box.send(b"expected batch")
+        box.exchange(False)
+        host.call.assert_called_once_with("exchange", owner, offset=0, digest=sha256(b"expected batch"), payload=b"")
+
+    def test_recovery_rejects_missing_or_changed_batch(self):
+        from io import BytesIO
+        from cti.dtm_process import exchange, digest
+        with TemporaryDirectory() as directory, patch("sys.stdin", buffer=BytesIO()):
+            root = Path(directory)
+            (root / "channel").mkdir()
+            target = root / "channel/1.in"
+            request = dict(offset=0, digest=digest(b"expected batch"))
+            with self.assertRaises(ValueError):
+                exchange(root, request)
+            self.assertFalse(target.exists())
+            target.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                exchange(root, request)
+            self.assertEqual(target.read_bytes(), b"changed")
+
     def test_priority(self):
         data = dict(priority=9000, max_priority=9999, pools=["Default"], default_pool="Default", slots=102)
         self.assertEqual(policy(data, {"Default"}), data)

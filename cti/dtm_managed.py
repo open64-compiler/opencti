@@ -36,22 +36,30 @@ ROOT = Path(__file__).resolve().parents[1]
 TERMINAL = {"completed", "incomplete", "cancelled", "unknown", "failed"}
 
 
-def launch(work, task, binding, endpoint, timeout):
+def launch(work, task, binding, endpoint, timeout, *, recover=False):
     """Only the installed entry point receives the fixed Java assignment."""
     directory = work / "units" / task
     args = [sys.executable, "-B", str(ROOT / "dtm/bin/dtm_runUTM.py"),
             "-id=" + binding["identity"], "-w=" + str(work)]
-    save(directory / "allocation.json", binding)
-    save(work / "TMmsgs" / ("dTMcmdline." + task), args)
-    if endpoint.mailbox:
-        result = subprocess.run([*args, "--unit-mailbox"], input=canonical(endpoint.worker.target),
+    if recover:
+        check(binding.get("offline_seconds") and json.loads(read_regular(directory / "allocation.json")) == binding,
+              "Original allocation required for collection")
+        args.append("--collect-only")
+        target = endpoint.config if "process" in binding else endpoint.target
+    else:
+        save(directory / "allocation.json", binding)
+        save(work / "TMmsgs" / ("dTMcmdline." + task), args)
+        if endpoint.mailbox:
+            target = endpoint.host.config if "process" in binding else endpoint.worker.target
+    if recover or endpoint.mailbox:
+        result = subprocess.run([*args, "--unit-mailbox"], input=canonical(target),
                                 timeout=timeout, capture_output=True, cwd=directory)
     else:
         pipes = (endpoint.process.stdout.fileno(), endpoint.process.stdin.fileno())
         result = subprocess.run([*args, "--unit-pipes", *map(str, pipes)], pass_fds=pipes,
                                 timeout=timeout, capture_output=True, cwd=directory)
     (directory / "dispatch.log").write_bytes(result.stdout + result.stderr)
-    if endpoint.process and result.returncode in (0, 5) and endpoint.process.wait(timeout=10) != 0:
+    if not recover and endpoint.process and result.returncode in (0, 5) and endpoint.process.wait(timeout=10) != 0:
         return -1
     lines = result.stdout.splitlines()
     markers = [line for line in lines if line.startswith(b"%%RTN%% ")]
@@ -140,11 +148,11 @@ def finalize(job):
                      sum(a["status"] == "failed" for a in items)] if complete else None
 
 
-def restore(store, root, job):
+def restore(store, root, job, *, deferred=()):
     """Reconcile confirmed returns after a controller interruption. Never infer a start."""
     work = root / job["ticket"]
     for tid, task in job["tasks"].items():
-        if task["state"] != "running":
+        if task["state"] != "running" or tid in deferred:
             continue
         try:
             returned = json.loads(read_regular(work / "units" / tid / "returned.json"))
@@ -177,8 +185,8 @@ class Managed:
         platform = self.config.get("platform", local)
         self.direct = execution_backend(self.config, sys.platform) == "linux"
         self.offline = self.config.get("offline_seconds", 0)
-        check(type(self.offline) is int and 0 <= self.offline <= 3600 and not (self.direct and self.offline),
-              "Use a 0–3600 second offline window with Docker")
+        check(type(self.offline) is int and 0 <= self.offline <= 3600,
+              "Use a 0–3600 second offline window")
         self.cpu_plans = []
         if self.direct:
             from .dtm_linux import LinuxFleet
@@ -223,6 +231,8 @@ class Managed:
         self.generation = uuid4().hex
         self.lock, self.stop = Lock(), Event()
         self.jobs, self.executions, self.cleanup_after = {}, {}, {}
+        self.recoveries = {}
+        self.recheck = {}
         self.journal = root / "jobs.json"
         if self.journal.exists():
             self.jobs = json.loads(self.journal.read_bytes())
@@ -242,6 +252,9 @@ class Managed:
                             job.update(group=None, state=state, generation=self.generation)
                             job["tasks"] = {"1": {"unit": task["unit"],
                                                  "state": "cancelled" if job["state"] == "cancelled" else "queued"}}
+                    elif any(t["state"] == "running" and t.get("endpoint", {}).get("offline_seconds")
+                             for t in job["tasks"].values()):
+                        job["state"] = "unknown"
                     else:
                         restore(store, root, job)
             save(self.journal, self.jobs)
@@ -324,6 +337,7 @@ class Managed:
         check(job["generation"] != self.generation or job["state"] != "unknown",
               "Restart the scheduler before reconciling an uncertain group", 409)
         work = self.root / job["ticket"]
+        deferred = set()
         for tid, task in job["tasks"].items():
             directory = work / "units" / tid
             if task["state"] == "queued":
@@ -331,30 +345,56 @@ class Managed:
                 task.update(state="failed", retryable=True, error="Queue interrupted before dispatch")
             elif task["state"] == "running" or (task["state"] == "failed" and
                                                   (directory / "returned.json").exists()):
+                key = (job["ticket"], tid)
+                endpoint = task.get("endpoint", {})
+                offline = endpoint.get("offline_seconds")
+                if offline:
+                    deferred.add(tid)
                 try:
                     with (directory / "dispatch.lock").open("a") as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        endpoint = task["endpoint"]
                         engine = self.fleet.hosts.engine(task["machine"])
                         if self.direct:
                             check(engine.expected["host_id"] == endpoint["engine"], "Reconnect the original Linux host")
-                            if not engine.stopped(endpoint["owner"]):
-                                continue
+                            live = not engine.stopped(endpoint["owner"])
                         else:
                             check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
                             check(engine.image == endpoint.get("worker_image", endpoint["image"]), "Reconnect the original worker image")
                             found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
                                                    job["generation"], endpoint["container"])
-                            if found and found.state not in ("dead", "exited"):
+                            live = found and found.state not in ("dead", "exited")
+                        returned = (directory / "returned.json").exists()
+                        if offline and not returned and (live or (directory / "receipt.json").exists()):
+                            # Re-read only. No START, no unit payload, no new worker.
+                            if key not in self.recoveries:
+                                self.recoveries[key] = self.pool.submit(
+                                    launch, work, tid, allocation(job, task), engine, offline + 60, recover=True)
+                            continue
+                        if live:
+                            if not offline or not returned:
                                 continue
-                        if (directory / "returned.json").exists():
+                            # Confirm the original journal before releasing retained remote output.
+                            task["dispatch"] = json.loads(read_regular(directory / "returned.json"))["dispatch"]
+                            check(task["dispatch"] in (0, 5), "Unverified return")
+                            collect(self.store, work, job, tid)
+                            if self.direct:
+                                from .dtm_linux import release
+                                release(engine, endpoint["owner"])
+                            else:
+                                engine.cli("rm", "--force", found.id, missing=True)
+                        deferred.discard(tid)
+                        if returned:
                             task["state"] = "running"
                         else:
                             task.update(state="failed", retryable=True, error="Confirmed worker loss")
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     # A stopped container on a different engine proves nothing.
                     continue
-        restore(self.store, self.root, job)
+        restore(self.store, self.root, job, deferred=deferred)
+        if deferred:
+            self.recheck[job["run_key"]] = time.monotonic() + 3
+        else:
+            self.recheck.pop(job["run_key"], None)
         if job.get("cancel_requested") and job["state"] != "unknown":
             job["state"] = "cancelled"
         save(self.journal, self.jobs)
@@ -405,8 +445,7 @@ class Managed:
         check(profile and (self.direct or plan.get("linux_toolchain") is None),
               "No configured worker for this platform and toolchain", 409)
         check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == profile.image
-              and all(t.get("driver", "regression") in ({"regression"} if self.direct else
-                       {"regression", "application", "script"}) for t in plan["tests"]),
+              and all(t.get("driver", "regression") in {"regression", "application", "script"} for t in plan["tests"]),
               "Choose a native plan compatible with this worker backend")
         target = execution_arch(plan)
         worker = worker_for(plan)
@@ -414,6 +453,9 @@ class Managed:
         placement = selection
         if self.direct:
             check(isinstance(worker, LinuxProfile), "Use an approved native Linux compiler plan", 409)
+            drivers = {"application", "script"} if plan.get("linux_wrapper") else {"regression"}
+            check(all(t.get("driver", "regression") in drivers for t in plan["tests"]),
+                  "Use an approved direct Linux driver", 409)
             compatible = [h for h in state["profiles"] if state["architectures"][h] == target
                           and self.fleet.hosts.engine(h).matches(worker)]
             check(any(h in state["pools"][pool] for pool in selection.split("/") for h in compatible),
@@ -489,12 +531,21 @@ class Managed:
                     try:
                         endpoint.cancel()
                     except WorkerError as exc:
-                        if exc.code != "docker_disconnected":
+                        if exc.code not in ("docker_disconnected", "linux_disconnected"):
                             raise
 
         return job
 
     def tick(self):
+        for key, future in list(self.recoveries.items()):
+            if future.done():
+                del self.recoveries[key]
+        for run_key, after in list(self.recheck.items()):
+            if time.monotonic() >= after:
+                job = self.jobs[run_key]
+                self.reconcile(job)
+                if job["state"] != "unknown":
+                    self.probe()
         self.reservations.tick()
         if time.time() - self.inventory.sample > 10:
             self.probe()

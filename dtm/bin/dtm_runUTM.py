@@ -102,7 +102,10 @@ def main():
     parser.add_argument("-w", type=Path, required=True)
     parser.add_argument("--unit-pipes", type=int, nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--unit-mailbox", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--collect-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.collect_only and not args.unit_mailbox:
+        parser.error("Collection requires a detached assignment")
     print(f"PID {os.getpid()}", flush=True)
     stop = Event()
     for name in ("SIGINT", "SIGQUIT", "SIGABRT", "SIGTERM"):
@@ -127,9 +130,18 @@ def main():
                 from cti.dtm_mailbox import Mailbox
                 from cti.snapshots import read_regular
                 allocation = json.loads(read_regular(args.w / "units" / task / "allocation.json"))
-                engine = Engine(allocation["image"], json.loads(sys.stdin.buffer.readline(2048)),
-                                platform=allocation["platform"])
-                channel = Mailbox(engine, allocation["container"])
+                target = json.loads(sys.stdin.buffer.readline(16384))
+                if "process" in allocation:
+                    from cti.dtm_linux import LinuxHost, LinuxMailbox
+                    from cti.worker_profiles import LinuxProfile, LIMITS
+                    profile = LinuxProfile(allocation["linux_toolchain"], allocation["platform"], LIMITS)
+                    channel = LinuxMailbox(LinuxHost(profile, target), allocation["process"])
+                else:
+                    engine = Engine(allocation["image"], target, platform=allocation["platform"])
+                    channel = Mailbox(engine, allocation["container"])
+                if args.collect_only and not allocation.get("offline_seconds"):
+                    raise ValueError("Only staged batches can resume collection")
+                channel.collect_only = args.collect_only
                 code = worker(args.w, group, task, unit, stop, log, pipes=channel)
             elif args.unit_pipes:
                 if not native or min(args.unit_pipes) < 3:

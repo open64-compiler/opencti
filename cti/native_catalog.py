@@ -237,17 +237,19 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     platform = (compile_profile or (qualification or {}).get("worker") or {}).get("platform")
     worker_profile = resource_policy.effective(platform=platform, explicit=resource_profile)
     if wrapper_platform:
-        if not native_only or qualification or compile_profile or linux_toolchain or resource_profile:
-            fail("wrapper_profile", "Use a Docker image and a native application or script packet")
+        if not native_only or qualification or compile_profile or resource_profile:
+            fail("wrapper_profile", "Use a native application or script packet")
         from .backends.docker import LIMITS
         worker_profile = resource_policy.effective(platform=wrapper_platform) or {
             **LIMITS, "platform": wrapper_platform, "phase_timeout_seconds": 25,
             "file_mib": 8, "tmpfs_mib": 64, "capture_mib": 8}
     worker_plan = {"image_id": image}
     if linux_toolchain is not None:
-        if (image is not None or not native_only or not regression_only or not qualification
-                or compile_profile or qualification["worker"].get("core_mib")):
-            fail("linux_profile", "Direct Linux workers require a registered native regression suite")
+        if (image is not None or not native_only or compile_profile or
+                not wrapper_platform and (not regression_only or not qualification or qualification["worker"].get("core_mib"))):
+            fail("linux_profile", "Register a native regression suite or specify a wrapper platform")
+        if wrapper_platform:
+            worker_plan["linux_wrapper"] = True
         worker_plan["linux_toolchain"] = linux_toolchain
     if worker_profile is not None:
         worker_plan["resources"] = worker_profile
@@ -283,6 +285,21 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     effective.update(after)
 
     def collect(unit, options):
+        if linux_toolchain and wrapper_platform:
+            # Resolve membership without executing any packet code on the submitter.
+            opts = Options({"id": unit, "options": options})
+            tests = opts.value("TESTS").split()
+            if not tests or len(tests) > 256 or len(set(tests)) != len(tests):
+                fail("linux_script_selection", f"{unit}: pin the script case names in TESTS")
+            selection = {"tests": sorted(tests), "source": "TESTS"}
+            collector = opts.value("SCRIPT_TEST_COLLECTION_HOOK")
+            if collector:
+                hook, = helper(collector, unit, native_only=True)
+                entry = entries.get(hook.removeprefix(INPUT_ROOT + "/"))
+                if not entry or entry.link or not entry.mode & 0o111:
+                    fail("collector_unavailable", f"{unit}: capture an executable script collection hook")
+                selection["verify_hook"] = hook
+            return selection
         return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)
@@ -316,9 +333,12 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
             recipe = build_recipe(test, entries, native_only=True)
             tools.update(recipe.get("tools", []))
         if linux_toolchain is not None:
-            # A host fingerprint replaces Docker image preflight. Check tools on placement.
-            if any(test.get("driver", "regression") != "regression" for test in catalog["tests"]):
-                fail("linux_profile", "Only regression units can use direct Linux workers")
+            allowed = {"application", "script"} if wrapper_platform else {"regression"}
+            for test in catalog["tests"]:
+                if test.get("driver", "regression") not in allowed:
+                    fail("linux_profile", "Keep regression and wrapper packets separate")
+                if test.get("driver") == "application":
+                    tools.add("/usr/bin/make")
         elif compile_profile is not None:
             build_preflight(worker, compile_profile, uuid.uuid4().hex)
         elif qualification is not None:
@@ -336,7 +356,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
             application_preflight(worker, uuid.uuid4().hex)
         else:
             worker.preflight(uuid.uuid4().hex, native_only=True)
-    if any(test.get("driver") == "application" for test in catalog["tests"]):
+    if linux_toolchain is None and any(test.get("driver") == "application" for test in catalog["tests"]):
         code, _, state = worker.run(uuid.uuid4().hex, "make-probe", ["/usr/bin/make" if native_only else "/usr/bin/gmake", "--version"], [], timeout=5)
         if state != "exited" or code != 0:
             fail("application_make_unavailable", "The pinned application worker must provide GNU Make")
@@ -347,6 +367,13 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     if linux_toolchain is not None:
         plan["linux_toolchain"] = linux_toolchain
         plan["linux_tools"] = sorted(tools)
+        if wrapper_platform:
+            plan["linux_wrapper"] = True
+            compilers = {Options(t).value("CC", "/usr/bin/gcc") for t in catalog["tests"]}
+            if len(compilers) != 1:
+                fail("linux_profile", "Choose a single registered compiler for this wrapper plan")
+            plan["linux_compiler"] = compilers.pop()
+            worker_for({**plan, "resources": worker_profile})
     if qualification is not None:
         plan.update(regression_worker=qualification["worker"], platform=qualification["worker"]["platform"])
     if compile_profile is not None:

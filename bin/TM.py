@@ -77,7 +77,7 @@ def main(argv=None):
         target.add_argument("--image", help="local Docker image ID")
         target.add_argument("--linux-toolchain", help="direct Linux dTM worker probe fingerprint")
         command.add_argument("--wrapper-platform", choices=["linux/amd64", "linux/arm64"],
-                             help="pin Docker application.pl and script-driver.pl units for managed dTM")
+                             help="pin application.pl and script-driver.pl units for managed dTM")
         command.add_argument("-px", "--early", action="append", default=[], metavar="NAME=VALUE",
                              help="override defaults before loading packet options")
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
@@ -89,8 +89,8 @@ def main(argv=None):
         run_cmd.error("--image, --linux-toolchain, --early and --set require --archive")
 
     if args.action != "stage-dtm" and args.wrapper_platform and (
-            not args.archive or not args.image or (args.action == "run" and args.provider != "java-dtm")):
-        parser.error("--wrapper-platform needs --archive and --image and runs with --provider java-dtm")
+            not args.archive or (args.action == "run" and args.provider != "java-dtm")):
+        parser.error("--wrapper-platform needs --archive with --image or --linux-toolchain and runs with --provider java-dtm")
 
     try:
         store = Store(args.state_dir)

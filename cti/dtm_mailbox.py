@@ -1,4 +1,4 @@
-"""Recover a dropped Docker exec response without running its case twice."""
+"""Recover an interrupted worker exchange without running its case twice."""
 import io
 import json
 import time
@@ -51,13 +51,29 @@ class Mailbox:
         self.expected_engine = None
         self.digest = "-"
         self.pending = b""
+        self.collect_only = False
         self.batch = io.BytesIO()
 
     def send(self, request):
         check(not self.batch.read(1), "Unconsumed worker evidence")
         self.seq += 1
         self.offset = 0
-        self.digest, self.pending = sha256(request), request
+        self.digest, self.pending = sha256(request), b"" if self.collect_only else request
+
+    def validate(self, bound):
+        check(self.identifier == bound["container"] and self.engine.engine_id() == bound["engine"]
+              and self.engine.image == bound.get("worker_image", bound["image"]),
+              "Wrong Docker engine or worker image")
+
+    def exchange(self, reconnect):
+        if reconnect:
+            check(self.engine.engine_id() == self.expected_engine, "Docker engine changed during reconnect")
+        if self.cancelled and self.cancelled():
+            self.engine.cli("exec", self.identifier, "/usr/bin/touch", "/tmp/dtm-cancel")
+            self.cancelled = None
+        return self.engine.cli("exec", "-i", self.identifier, "/usr/bin/python3", "-I", "-B",
+                               "-c", EXCHANGE, str(self.seq), str(self.offset), self.digest,
+                               data=self.pending, timeout=12).stdout
 
     def receive(self, limit):
         deadline = None
@@ -66,15 +82,7 @@ class Mailbox:
             try:
                 header = self.batch.readline(65536)
                 while not header:
-                    if self.offline_seconds and attempt:
-                        check(self.engine.engine_id() == self.expected_engine, "Docker engine changed during reconnect")
-                    if self.cancelled and self.cancelled():
-                        # Retry a cancellation that could not reach a disconnected worker.
-                        self.engine.cli("exec", self.identifier, "/usr/bin/touch", "/tmp/dtm-cancel")
-                        self.cancelled = None
-                    data = self.engine.cli("exec", "-i", self.identifier, "/usr/bin/python3", "-I", "-B",
-                                           "-c", EXCHANGE, str(self.seq), str(self.offset), self.digest,
-                                           data=self.pending, timeout=12).stdout
+                    data = self.exchange(bool(self.offline_seconds and attempt))
                     self.pending = b""
                     self.batch = io.BytesIO(data)
                     header = self.batch.readline(65536)
@@ -89,7 +97,7 @@ class Mailbox:
                 self.offset += 1
                 return fields, body
             except (WorkerError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-                if self.offline_seconds and getattr(exc, "code", None) == "docker_disconnected":
+                if self.offline_seconds and getattr(exc, "code", None) in ("docker_disconnected", "linux_disconnected"):
                     deadline = deadline or time.monotonic() + self.offline_seconds
                     if time.monotonic() >= deadline:
                         raise

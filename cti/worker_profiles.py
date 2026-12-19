@@ -143,6 +143,8 @@ def worker_for(plan, factory=DockerWorker):
     if "linux_toolchain" in plan:
         if plan["image_id"] is not None or "compile_profile" in plan:
             raise ValueError("Incompatible direct Linux profile")
+        compiler = (plan.get("linux_compiler", "/usr/bin/gcc") if plan.get("linux_wrapper")
+                    else plan["regression_worker"]["compiler"])
         return LinuxProfile(plan["linux_toolchain"], options["platform"], options.get("limits", LIMITS),
-                            tuple(plan.get("linux_tools", ())), plan["regression_worker"]["compiler"])
+                            tuple(plan.get("linux_tools", ())), compiler)
     return factory(plan["image_id"], **options)

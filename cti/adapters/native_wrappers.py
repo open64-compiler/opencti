@@ -4,7 +4,21 @@ from pathlib import PurePosixPath
 
 from .native_regression import Options, helper, output_comparison, stage
 from .regression_catalog import fail, path_name, stem_of
-from ..snapshots import OUTPUT_ROOT
+from ..snapshots import INPUT_ROOT, OUTPUT_ROOT
+
+
+# Run under the normal bounded setup phase on the approved worker. Keep the
+# collector's output out of the script's comparison stream.
+VERIFY_COLLECTION = """
+import subprocess, sys, tempfile
+hook, source, *expected = sys.argv[1:]
+with tempfile.TemporaryFile() as out:
+    subprocess.run([hook, source], cwd=source, stdout=out, check=True)
+    out.seek(0)
+    data = out.read(8193)
+    if len(data) > 8192 or sorted(data.decode().split()) != expected:
+        raise SystemExit("Script collector disagrees with pinned TESTS")
+"""
 
 
 def tree_files(entries, unit, subdir=None):
@@ -95,6 +109,12 @@ def script_recipe(test, entries, *, native_only=False):
     output = stem + '.' + path_name(opts.value('OUTPUT_MASTER_SUFFIX', 'out'))
     mode = 'checked' if opts.yes('RUN_TESTS_CHECK_EXIT') else 'unchecked'
     phases = [stage('run', [[*command, name]], opts.timeout(), mode, output=output, failure='ScriptTestFailure')]
+    selection = test.get('collection', {})
+    if selection.get('verify_hook'):
+        source = f'{INPUT_ROOT}/groups/{unit}/Src'
+        verify = ['/usr/bin/python3', '-I', '-B', '-c', VERIFY_COLLECTION,
+                  selection['verify_hook'], source, *selection['tests']]
+        phases.insert(0, stage('setup', [verify], min(8, opts.timeout())))
     baseline = {}
     if opts.yes('OUTPUT_COMPARE', True):
         phases.append(output_comparison(test, entries, opts, output, stem, opts.timeout(), baseline, native_only=native_only))

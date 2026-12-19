@@ -18,6 +18,8 @@ CANCEL = Path("/tmp/dtm-cancel")
 CHANNEL = Path("/tmp/dtm-channel") if sys.argv[2:] == ["mailbox"] else None
 sequence = offset = 0
 batch = None
+RELEASE = None
+CHANNEL_LIMIT = None
 
 
 def emit(kind, data=b"", **fields):
@@ -25,6 +27,11 @@ def emit(kind, data=b"", **fields):
     global offset
     frame = json.dumps(header).encode() + b"\n" + data
     if CHANNEL:
+        global CHANNEL_LIMIT
+        if CHANNEL_LIMIT is not None:
+            CHANNEL_LIMIT -= len(frame)
+            if CHANNEL_LIMIT < 0:
+                raise ValueError("Detached response budget exceeded")
         temp = CHANNEL / "sending"
         temp.write_bytes(frame)
         temp.replace(CHANNEL / f"{sequence}.{offset}.out")
@@ -44,6 +51,8 @@ def receive():
         signal.alarm(300)
         request = CHANNEL / f"{sequence+1}.in"
         while not request.exists():
+            if RELEASE and RELEASE.exists():
+                raise InterruptedError("Released before staging")
             time.sleep(.025)
         signal.alarm(0)
         for old in CHANNEL.glob(f"{sequence}.*"):
@@ -120,8 +129,14 @@ def serve(phase=None, host=None, **identity):
         if message["kind"] == "end":
             emit("finished", binding=binding)
             if CHANNEL:
-                # The controller removes this exact container after publication.
-                time.sleep(60 + init.get("offline_seconds", 0))
+                retention = 60 + init.get("offline_seconds", 0)
+                if RELEASE:
+                    (RELEASE.parent / "finished").touch()
+                    until = time.monotonic() + retention
+                    while not RELEASE.exists() and time.monotonic() < until:
+                        time.sleep(.1)
+                else:
+                    time.sleep(retention)
             return
         recipe = json.loads(data)
         case = message["case"]

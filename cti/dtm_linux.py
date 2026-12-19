@@ -10,6 +10,8 @@ import time
 from uuid import uuid4
 
 from .dtm_containers import Fleet, SOURCE, WORKER_SOURCE
+from .backends.docker import WorkerError
+from .dtm_mailbox import Mailbox
 from .dtm_hosts import ARCH, Hosts, thresholds
 from .dtm_pools import check, name
 from .dtm_process import version
@@ -22,6 +24,7 @@ class LinuxHost:
         check(isinstance(config, dict) and set(config) - {"compiler"} in ({"host_id"}, {"host_id", "ssh", "script"})
               and isinstance(config.get("host_id"), str) and re.fullmatch("[0-9a-f]{64}", config["host_id"]),
               "Specify a pinned Linux host ID and optional SSH alias and installed script")
+        self.config = config
         compiler = config.get("compiler")
         self.compiler_args = []
         if compiler is not None:
@@ -52,10 +55,10 @@ class LinuxHost:
         return (profile.platform == self.expected["platform"]
                 and profile.toolchain == self.expected["toolchain"] and profile.compiler == self.compiler)
 
-    def call(self, action, owner=None):
-        data = canonical(dict(owner=owner, host_id=self.expected["host_id"])) + b"\n"
+    def call(self, action, owner=None, *, payload=b"", **fields):
+        data = canonical(dict(owner=owner, host_id=self.expected["host_id"], **fields)) + b"\n" + payload
         return subprocess.run([*self.command, action, *self.compiler_args], input=data, check=True, timeout=30,
-                              capture_output=True).stdout.strip()
+                              capture_output=True).stdout
 
     def sample(self):
         now = int(time.time())
@@ -69,7 +72,7 @@ class LinuxHost:
         return {**sample, "at": now, "engine": self.expected["host_id"]}
 
     def stopped(self, owner):
-        return self.call("status", owner) == b"stopped"
+        return self.call("status", owner).strip() == b"stopped"
 
 
 class LinuxHosts(Hosts):
@@ -104,10 +107,27 @@ class LinuxHosts(Hosts):
         return self.engines[host]
 
 
-class Process:
-    mailbox = False
+class LinuxMailbox(Mailbox):
+    def validate(self, bound):
+        check(self.identifier == bound["process"] == bound["owner"] and self.engine.expected["host_id"] == bound["engine"]
+              and self.engine.expected["toolchain"] == bound["linux_toolchain"] and bound.get("offline_seconds"),
+              "Wrong detached Linux worker")
 
-    def __init__(self, host, machine, profile):
+    def exchange(self, reconnect):
+        check(self.seq == 1, "Expected one complete Linux unit")
+        try:
+            if self.cancelled and self.cancelled():
+                self.engine.call("cancel", self.identifier)
+                self.cancelled = None
+            return self.engine.call("exchange", self.identifier, offset=self.offset, digest=self.digest,
+                                    payload=self.pending)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise WorkerError("linux_disconnected", "Detached worker unavailable") from exc
+
+
+class Process:
+
+    def __init__(self, host, machine, profile, mailbox=False):
         check(host.matches(profile),
               "Java selected an incompatible Linux host")
         self.host, self.machine = host, machine
@@ -115,6 +135,16 @@ class Process:
         self.id = self.owner = uuid4().hex
         self.program = sha256(WORKER_SOURCE.read_bytes())
         self.endpoint = sha256(SOURCE.read_bytes())
+        self.mailbox = mailbox
+        if mailbox:
+            self.process = None
+            raw = host.call("detach", self.owner, identity=host.expected, machine=machine,
+                            limits=profile.limits, tools=profile.tools)
+            hello = json.loads(raw)
+            check(hello["kind"] == "ready" and hello["host"] == machine and hello["process"] == self.id,
+                  "Wrong detached worker assignment")
+            self.pid = hello["pid"]
+            return
         self.process = subprocess.Popen([*host.command, "start", *host.compiler_args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, bufsize=0)
         try:
@@ -134,10 +164,18 @@ class Process:
             raise
 
     def cancel(self):
-        if self.process.poll() is None:
-            self.host.call("cancel", self.owner)
+        if self.mailbox or self.process.poll() is None:
+            try:
+                self.host.call("cancel", self.owner)
+            except (OSError, subprocess.SubprocessError) as exc:
+                if self.mailbox:
+                    raise WorkerError("linux_disconnected", "Cancellation awaiting reconnect") from exc
+                raise
 
     def close(self):
+        if self.mailbox:
+            release(self.host, self.owner)
+            return
         self.process.stdin.close()
         try:
             status = self.process.wait(timeout=2)
@@ -149,9 +187,20 @@ class Process:
             check(self.host.stopped(self.owner), "Waiting for Linux worker stop confirmation", 503)
 
 
+def release(host, owner):
+    if host.call("release", owner).strip() == b"stopped":
+        return
+    for _ in range(10):
+        time.sleep(.1)
+        if host.stopped(owner):
+            return
+    raise ValueError("Waiting for detached Linux worker stop confirmation")
+
+
 class LinuxFleet(Fleet):
     def __init__(self, worker, generation, config):
         self.hosts = LinuxHosts(worker, config)
+        self.hosts.mailbox = False
         self.worker, self.generation = worker, generation
         self.idle = defaultdict(list)
         self.active = {}
@@ -162,6 +211,6 @@ class LinuxFleet(Fleet):
         return 0
 
     def bind(self, key, host, worker):
-        endpoint = Process(self.hosts.engine(host), host, worker)
+        endpoint = Process(self.hosts.engine(host), host, worker, self.hosts.mailbox)
         self.active[key] = endpoint
         return endpoint

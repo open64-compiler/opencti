@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 
@@ -95,6 +96,60 @@ def interrupt(*_):
     raise TimeoutError("Direct unit interrupted")
 
 
+def exchange(root, request):
+    """Stage one complete unit atomically. Subsequent reads use the same owner and digest."""
+    channel = root / "channel"
+    offset, expected = request["offset"], request["digest"]
+    if type(offset) is not int or not 0 <= offset < 1000000 or not re.fullmatch("[0-9a-f]{64}", expected):
+        raise ValueError("Invalid response offset or batch digest")
+    target = channel / "1.in"
+    data = sys.stdin.buffer.read((16 << 20) + 1)
+    if data:
+        if len(data) > 16 << 20 or digest(data) != expected:
+            raise ValueError("Invalid unit batch")
+        if not target.exists():
+            with tempfile.NamedTemporaryFile(dir=channel) as tmp:
+                tmp.write(data)
+                tmp.flush()
+                try:
+                    os.link(tmp.name, target)
+                except FileExistsError:
+                    pass
+    if not target.is_file() or target.is_symlink() or file_hash(target).hex() != expected:
+        raise ValueError("Missing or conflicting unit batch")
+    until, sent = time.monotonic() + 1, 0
+    while sent < 8 << 20:
+        frame = channel / f"1.{offset}.out"
+        if frame.is_file() and not frame.is_symlink():
+            sent += sys.stdout.buffer.write(frame.read_bytes())
+            offset += 1
+        elif sent or time.monotonic() >= until:
+            break
+        else:
+            time.sleep(.025)
+
+
+def detached(root, endpoint):
+    # SSH only owns the bootstrap process. The child holds the worker lock
+    # and keeps its private directory until acknowledgement or expiry.
+    endpoint.CHANNEL = root / "channel"
+    pid = os.fork()
+    if pid:
+        hello = endpoint.CHANNEL / "0.0.out"
+        until = time.monotonic() + 10
+        while not hello.exists():
+            if time.monotonic() > until or os.waitpid(pid, os.WNOHANG)[0]:
+                raise ValueError("Detached worker did not become ready")
+            time.sleep(.025)
+        sys.stdout.buffer.write(hello.read_bytes())
+        return False
+    os.setsid()
+    with open(os.devnull, "r+b") as null:
+        for fd in (0, 1, 2):
+            os.dup2(null.fileno(), fd)
+    return True
+
+
 def main():
     if sys.platform != "linux" or os.geteuid() == 0:
         raise ValueError("Direct dTM requires an unprivileged Linux account")
@@ -118,7 +173,7 @@ def main():
     if not re.fullmatch("[0-9a-f]{32}", owner) or request["host_id"] != machine():
         raise ValueError("Wrong worker allocation")
     root = Path("/tmp") / ("opencti-dtm-" + owner)
-    if action in ("cancel", "status"):
+    if action in ("cancel", "status", "exchange", "release"):
         try:
             metadata = root.lstat()
         except FileNotFoundError:
@@ -130,13 +185,18 @@ def main():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                if action == "cancel":
+                if action == "exchange":
+                    exchange(root, request)
+                    return
+                if action in ("cancel", "release"):
                     (root / "cancel").touch()
-                print("running")
+                if action == "release":
+                    (root / "release").touch()
+                print("finished" if (root / "finished").exists() else "running")
                 return
         # An unclean exit may leave descendants. Never infer a safe retry.
         raise ValueError("Inspect abandoned direct worker " + owner)
-    if action != "start" or request["identity"] != identity(*compiler_args):
+    if action not in ("start", "detach") or request["identity"] != identity(*compiler_args):
         raise ValueError("Unexpected direct worker or toolchain")
     for tool in request["tools"]:
         if not Path(tool).is_absolute() or not Path(tool).is_file() or not os.access(tool, os.X_OK):
@@ -145,9 +205,15 @@ def main():
     import phase_worker as phase
     import shutil
     root.mkdir(mode=0o700)
+    cleanup = True
     try:
         with (root / "lock").open("xb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if action == "detach":
+                cleanup = False
+                if not detached(root, endpoint):
+                    return
+                cleanup = True
             os.chdir(root)
             os.environ.update(HOME=str(root), TMPDIR=str(root))
             tempfile.tempdir = str(root)
@@ -163,12 +229,17 @@ def main():
             endpoint.ROOT = root / "case"
             endpoint.INPUT = endpoint.ROOT / "input"
             endpoint.CANCEL = root / "cancel"
+            if action == "detach":
+                signal.signal(signal.SIGHUP, signal.SIG_IGN)
+                endpoint.RELEASE = root / "release"
+                endpoint.CHANNEL_LIMIT = limits.get("tmpfs_mib", 64) << 20
             signal.alarm(60)
             endpoint.serve(phase, request["machine"], process=owner)
     finally:
         signal.alarm(0)
         os.chdir("/")
-        shutil.rmtree(root)
+        if cleanup:
+            shutil.rmtree(root)
 
 
 if __name__ == "__main__":
