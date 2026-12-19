@@ -92,6 +92,7 @@ public class TestMachine implements Comparable
                       String workdir,
                       Vector services)
     {
+        PoolAdmin.checkAuthority(host);
         theName = host;
         theOS = osys;
         theArch = arch;
@@ -124,6 +125,7 @@ public class TestMachine implements Comparable
 
     public TestMachine(String host, TestMachine sameasMach)
     {
+        PoolAdmin.checkAuthority(host);
         theName = host;
         theOS = sameasMach.theOS;
         theArch = sameasMach.theArch;

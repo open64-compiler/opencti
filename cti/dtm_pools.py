@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 import re
 import time
 from xml.etree import ElementTree
@@ -44,6 +45,39 @@ def worker_limits(state, samples, percent):
                        and samples.get(h, {}).get("engine") == sample["engine"])
         limits[host] = max(0, worker_limit(cores, percent) - reserved)
     return limits
+
+
+def host_authority(config, profiles):
+    """Validate the same optional scheduler partition as Classic PoolAdmin."""
+    if "host_authority_file" not in config:
+        return {}
+    path = config["host_authority_file"]
+    check(isinstance(path, str) and Path(path).is_absolute() and Path(path).is_file(),
+          "Expected absolute host authority file")
+    owners = {}
+    for line in Path(path).read_text(encoding="ascii").splitlines():
+        fields = line.partition("#")[0].split()
+        if not fields:
+            continue
+        check(len(fields) >= 2 and fields[0] in ("classic", "managed"), "Expected scheduler and host aliases")
+        for host in fields[1:]:
+            check(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}", host), "Invalid host alias")
+            alias = host.rstrip(".").lower()
+            check(alias not in owners, f"Duplicate host authority alias: {alias}")
+            owners[alias] = (fields[0], fields[1].rstrip(".").lower())
+    groups = {}
+    for host in profiles:
+        scheduler, group = owners.get(host.rstrip(".").lower(), (None, None))
+        check(scheduler == "managed", f"Host not assigned to managed dTM: {host}")
+        for key in ("linux_hosts", "ssh_hosts"):
+            targets = config.get(key, {})
+            check(isinstance(targets, dict) and isinstance(targets.get(host, {}), dict), "Invalid host configuration")
+            ssh = targets.get(host, {}).get("ssh")
+            if ssh is not None:
+                check(isinstance(ssh, str) and owners.get(ssh.rsplit("@", 1)[-1].rstrip(".").lower()) == ("managed", group),
+                      f"Declare the SSH alias alongside its managed profile: {host}")
+        groups[host] = group
+    return groups
 
 
 def bootstrap(xml, arch="aarch64"):

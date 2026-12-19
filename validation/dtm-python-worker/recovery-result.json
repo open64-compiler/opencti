@@ -1,0 +1,176 @@
+{
+  "base": "ee5fe948b5373f0a315f56f6fee412f35e7aced0",
+  "scope": "Local Docker, one engine, separate single-use worker containers. No physical Linux, SSH or GPU qualification.",
+  "scheduler": "sha256:173ba30790b78af68b2f634f96cd49cf106341f2c7804017973c80686479068a",
+  "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+  "host_authority": {
+    "classic_startup_conflict_rejected": true,
+    "duplicate_alias_rejected": true,
+    "classic_signed_registration_restricted": true,
+    "managed_admin_only_mapping": true
+  },
+  "browser": [
+    "host assignment",
+    "manual default",
+    "retry selection",
+    "queue restoration selection",
+    "reservations",
+    "handover"
+  ],
+  "focused_tests": 66,
+  "pipe_retry": {
+    "attempts": 2,
+    "retried_cases": 1,
+    "sibling_preserved": true,
+    "totals": [
+      2,
+      1,
+      1
+    ],
+    "owner_checked": true,
+    "duplicate_retry_rejected": true,
+    "limit": {
+      "state": "incomplete",
+      "attempts": 3
+    },
+    "withdraw": {
+      "state": "cancelled",
+      "attempts": 2
+    }
+  },
+  "packaged_mailbox_retry": {
+    "attempts": 2,
+    "retried_cases": 1,
+    "sibling_preserved": true,
+    "totals": [
+      2,
+      1,
+      1
+    ],
+    "owner_checked": true,
+    "duplicate_retry_rejected": true
+  },
+  "campaign_preserved_after_restart": true,
+  "controller_loss": {
+    "finished_without_controller": true,
+    "original_assignment_recovered": true,
+    "duplicate_restart_unchanged": true,
+    "worker_release_confirmed": true,
+    "totals": [
+      4,
+      4,
+      0
+    ],
+    "transfer_sha256": "4f4a46cdee798f7858da408c1daf33ff45ee1812222009a011b6aab8a39cc724"
+  },
+  "docker": {
+    "distinct_engines": 1,
+    "isolation": {
+      "pids": [
+        29695,
+        29763
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "overlap_ms": 2073,
+    "cases": [
+      {
+        "host": "a",
+        "started_ns": 1797660062860706668,
+        "ended_ns": 1797660069937695463,
+        "attempt": "a3d7ce4b37e68b179c52b32b90222321b6cfa0cbab55c29fee4ac030fc6dbcfa",
+        "evidence": {
+          "sha256": "3c1da1d58fd4f12a89d4440f85bf4cc8dbb8dec39d3494e2ca6326c04bf56419",
+          "size": 102400
+        },
+        "unit": "Regression/First",
+        "verdict": "SuccessExec"
+      },
+      {
+        "host": "b",
+        "started_ns": 1797660062860853043,
+        "ended_ns": 1797660064934363085,
+        "attempt": "74748c8bb382a71d35882d578028025417ebc2239e6bad98c2b664389439a3ec",
+        "evidence": {
+          "sha256": "9367ff8cb8e673be4baf5d9d862922704a4869051e36f498b12f619daff87eae",
+          "size": 102400
+        },
+        "unit": "Regression/Second",
+        "verdict": "DiffPgmOut"
+      }
+    ],
+    "cancellation": {
+      "running": "d969a9d0b8ca7222afd905ce245ee8d6f041602b32e971877333edbff600a8aa",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    },
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  },
+  "packaged_plans": 7,
+  "SuccessExec": 87,
+  "packets": [
+    {
+      "packet": "lno-inputs.tar",
+      "cases": 2,
+      "machines": [
+        "a"
+      ]
+    },
+    {
+      "packet": "regression-fe-c-compile-gcc-inputs.tar",
+      "cases": 2,
+      "machines": [
+        "b"
+      ]
+    },
+    {
+      "packet": "regression-lno-case1-gcc-inputs.tar",
+      "cases": 1,
+      "machines": [
+        "a"
+      ]
+    },
+    {
+      "packet": "regression-sync-remaining-gcc-inputs.tar",
+      "cases": 71,
+      "machines": [
+        "b"
+      ]
+    },
+    {
+      "packet": "regression-wopt-compile-gcc-inputs.tar",
+      "cases": 1,
+      "machines": [
+        "a"
+      ]
+    },
+    {
+      "packet": "sync-add-fetch-inputs.tar",
+      "cases": 5,
+      "machines": [
+        "a"
+      ]
+    },
+    {
+      "packet": "sync-fetch-add-inputs.tar",
+      "cases": 5,
+      "machines": [
+        "a"
+      ]
+    }
+  ]
+}

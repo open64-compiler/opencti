@@ -43,14 +43,20 @@ def pool_run(args, plan):
     payload = {"run_key": key, "plan": plan["id"]}
     if args.pool is not None:
         payload["pool"] = args.pool
+    if args.retry_lost:
+        payload["retry_lost"] = True
     if args.resume_unstarted:
         payload["resume_unstarted"] = True
     if args.priority is not None:
         payload["priority"] = args.priority
     job = request("POST", "", payload)
-    while job["state"] in {"queued", "running", "cancelling"}:
+    path = "/" + key
+    if args.retry_lost:
+        path += "/campaign"
+        job = request("GET", path)
+    while job["state"] in {"queued", "running", "cancelling", "retrying"}:
         time.sleep(.5)
-        job = request("GET", "/" + key)
+        job = request("GET", path)
     return job
 
 
@@ -69,6 +75,8 @@ def main(argv=None):
     stage.add_argument("--work-dir", required=True, type=Path, help="new absolute campaign directory")
     run_cmd = actions.add_parser("run", help="run a packet or a saved plan and publish its results")
     run_cmd.add_argument("--provider", choices=["local", "java-dtm"], default="local")
+    run_cmd.add_argument("--retry-lost", action="store_true",
+                         help="retry confirmed CPU worker loss up to twice and report combined results")
     run_cmd.add_argument("--resume-unstarted", action="store_true",
                          help="restore verified queued CPU units after a managed controller restart")
     run_cmd.add_argument("--priority", type=int, help="managed priority within the user policy")
@@ -89,6 +97,8 @@ def main(argv=None):
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
                              help="override packet options after loading them")
     args = parser.parse_args(argv)
+    if args.action == "run" and args.retry_lost and args.provider != "java-dtm":
+        parser.error("--retry-lost requires --provider java-dtm")
     if args.action == "run" and args.resume_unstarted and args.provider != "java-dtm":
         parser.error("--resume-unstarted requires --provider java-dtm")
     if args.action != "stage-dtm" and args.archive and not (args.image or args.linux_toolchain):

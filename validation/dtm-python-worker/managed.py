@@ -57,6 +57,7 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
     admin, client = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     extra = secrets.token_urlsafe(32)
     resumable = bool(os.getenv("DTM_TEST_RESUMABLE") or deployment or loopback)
+    auto = not deployment and not loopback and bool(os.getenv("DTM_TEST_RETRY"))
     faults = not deployment and bool(os.getenv("DTM_TEST_FAULTS"))
     if faults:
         assert resumable
@@ -119,6 +120,12 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                     assert request()["revision"] == revision and request()["scheduler"] != generation
                     assert request("jobs/test") == final
                     assert request("policies", token=extra)["second"]["slots"] == 1
+                    if auto:
+                        assert request("jobs/automatic/campaign", token=client) == combined
+                        for key in ("limit", "withdraw"):
+                            after = request("jobs/" + key + "/campaign")
+                            expected = report["automatic_retry"][key]
+                            assert after["state"] == expected["state"] and len(after["jobs"]) == expected["attempts"]
                     if faults:
                         assert request("jobs/retry")["totals"] == [1, 1, 0]
                         pending = request("jobs/unstarted")
@@ -320,15 +327,18 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                 evidence.write_bytes(source)
                 report["integrity"] = {"corrupt_receipt_rejected": True, "corrupt_archive_rejected": True,
                                        "duplicate_import_unchanged": True}
-                if faults:
-                    change("machines/b/enable")
-                    request("jobs", dict(queued, run_key="loss"), client)
-                    interrupted = wait_for("jobs/loss", running_executable)
+                def kill_fixture(interrupted):
                     victim = interrupted["tasks"]["1"]["endpoint"]
                     info, = json.loads(subprocess.check_output(["docker", "inspect", victim["container"]]))
                     assert info["Name"] == "/opencti-dtm-unit-" + victim["owner"]
                     assert info["Config"]["Labels"]["org.opencti.local-store"] == interrupted["generation"]
                     subprocess.run(["docker", "kill", victim["container"]], check=True, capture_output=True)
+
+                if faults:
+                    change("machines/b/enable")
+                    request("jobs", dict(queued, run_key="loss"), client)
+                    interrupted = wait_for("jobs/loss", running_executable)
+                    kill_fixture(interrupted)
                     lost = wait_for("jobs/loss", lambda j: j["state"] == "incomplete")
                     assert lost["tasks"]["1"]["retryable"] and lost["tasks"]["2"]["state"] == "completed"
                     request("jobs/test/retry", {"run_key": "unneeded"}, client, 409)
@@ -344,6 +354,55 @@ def check(root, scheduler, worker, *, loopback=None, deployment=None):
                     assert request("jobs/loss")["tasks"]["2"] == lost["tasks"]["2"]
                     report["lost_worker"] = {"unit": UNITS[0], "attempt": 2, "retried_cases": 1,
                                              "sibling_preserved": True, "duplicate_retry_rejected": True}
+                    change("machines/b/drain")
+                if auto:
+                    change("machines/b/enable")
+                    request("jobs", dict(queued, run_key="automatic", retry_lost=True), client)
+                    interrupted = wait_for("jobs/automatic", running_executable)
+                    kill_fixture(interrupted)
+
+                    def recovered_campaign(snapshot):
+                        state = snapshot["campaigns"]["automatic"]["state"]
+                        if state in ("incomplete", "unknown"):
+                            raise AssertionError(request("jobs/automatic/campaign"))
+                        return state == "completed"
+
+                    wait_for("pools", recovered_campaign)
+                    original = request("jobs/automatic")
+                    combined = request("jobs/automatic/campaign", token=client)
+                    request("jobs/automatic/campaign", token=extra, status=404)
+                    request("jobs/automatic/retry", {"run_key": "duplicate"}, client, 409)
+                    assert original["tasks"]["1"]["worker_lost"] and original["tasks"]["2"]["state"] == "completed"
+                    assert combined["totals"] == [2, 1, 1] and len(combined["jobs"]) == 2
+                    retry = request("jobs/" + original["retry_key"])
+                    assert list(retry["tasks"]) == ["1"] and retry["totals"] == [1, 1, 0]
+                    for key in ("run_key", "endpoint"):
+                        assert retry["tasks"]["1"][key] != original["tasks"]["1"][key]
+                    assert combined["units"][UNITS[1]] == dict(original["tasks"]["2"], job="automatic")
+                    repeated = subprocess.run([*command[:-1], "automatic", "--retry-lost"], capture_output=True,
+                                              timeout=15, env={**os.environ, "OPENCTI_DTM_TOKEN": client})
+                    assert repeated.returncode == 1 and json.loads(repeated.stdout) == combined, repeated
+                    report["automatic_retry"] = {"attempts": len(combined["jobs"]), "retried_cases": 1,
+                                                 "sibling_preserved": True, "totals": combined["totals"],
+                                                 "owner_checked": True, "duplicate_retry_rejected": True}
+
+                    for root_key, count, expected in (("limit", 3, "incomplete"), ("withdraw", 2, "cancelled")):
+                        request("jobs", dict(queued, run_key=root_key, retry_lost=True), client)
+                        for attempt in range(1, count + 1):
+                            summary = wait_for("pools", lambda p: len(p["campaigns"][root_key]["jobs"]) == attempt)
+                            last = summary["campaigns"][root_key]["jobs"][-1]
+                            running = wait_for("jobs/" + last, running_executable)
+                            assert running.get("attempt", 1) == attempt
+                            if expected == "cancelled" and attempt == count:
+                                request("jobs/" + root_key + "/cancel", {}, client)
+                            else:
+                                kill_fixture(running)
+                        wait_for("pools", lambda p: p["campaigns"][root_key]["state"] == expected)
+                        stopped = request("jobs/" + root_key + "/campaign")
+                        assert len(stopped["jobs"]) == count and stopped["totals"] is None
+                        assert stopped["completed_units"] == 1
+                        request("jobs/" + last + "/retry", {"run_key": "excess"}, client, 409)
+                        report["automatic_retry"][root_key] = {"state": stopped["state"], "attempts": count}
                     change("machines/b/drain")
                 # The physical fixture refreshes both engines over SSH before
                 # the renewal. Allow time for those remote probes.

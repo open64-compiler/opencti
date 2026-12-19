@@ -266,15 +266,29 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 | POST `machines`, `machines/HOST/enable`, `machines/HOST/drain`, `machines/HOST/disable`, `machines/HOST/remove` | Register an approved `machine` or change admission. |
 | POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Use Unix expiry seconds. Omit `slots` on creation to use the current core budget. Supply it on renewal. |
 | GET `policies`, POST `policies/ACTOR` | Clients can read their own policy. Admins can set `priority`, `max_priority`, `default_pool`, `pools` and `slots` with the standard revision, operation and reason. |
-| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool`, `priority` and CPU flag `resume_unstarted`. Read status with GET. Cancel with an empty JSON object. |
+| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool`, `priority` and CPU options `resume_unstarted` and `retry_lost`. Read an individual attempt with GET. Cancel with an empty JSON object. |
 | GET `reservations`, POST `reservations`, POST `reservations/OP/release` | Inspect, request or release an exclusive machine. Owners see their own requests. Administrators see all requests. |
 | POST `scheduler/handover` | An administrator supplies the current scheduler ID and a reason to replace the managed JVM. |
 | POST `jobs/KEY/reconcile` | Admins can recheck interrupted jobs using an empty JSON object. |
+| GET `jobs/KEY/campaign` | Use the original CPU run key to see combined status, totals and the latest assignment per unit. The owner and administrators can read it. |
 | POST `jobs/KEY/retry` | The owner or admin supplies a fresh `run_key` to retry only confirmed lost units. Repeating that key returns the same retry. |
 
 Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. By default, confirmed unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
 **Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison.
+
+### Retry a lost CPU worker
+
+Use this only for repeat-safe work. The original program might have run before the worker disappeared. In the submission form, set `On confirmed worker loss` to `Retry repeat-safe units`. The API option is `"retry_lost":true`. The default is manual recovery. An equivalent submission uses the managed CLI.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" run --provider java-dtm \
+  --plan "$PLAN_ID" --dtm-port "$PORT" --run-key worker-check --retry-lost
+```
+
+The controller waits for siblings to finish. Every unfinished unit must have a confirmed stopped worker on the original host and a matching interrupted dispatch. A disconnect alone is insufficient. A cancellation, returned case, partial output, conflicting allocation or uncertain start prevents automatic retry. The controller checks the current owner, pool, plan, compiler, architecture and priority policy before requesting fresh assignments. No unit gets more than three attempts including the original. GPU jobs use separate recovery.
+
+The original run key follows automatic retries for cancellation. The `Campaign` line on the original job links to the latest attempt. The CLI with `--retry-lost` reads `GET jobs/worker-check/campaign`. The response lists `jobs` in order, maps `units` to their latest assignments and reports `completed_units` and `unit_count`. Only a complete campaign has `totals` in test, pass, fail order. A completed comparison failure counts once even when another unit needs a retry. Read each `jobs/KEY` for the original receipts and errors. If the CLI disconnects, repeat the same submission with the same run key and flags.
 
 ### Restore queued CPU units after restart
 
@@ -285,9 +299,24 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --provider java-dtm \
   --plan "$PLAN_ID" --dtm-port "$PORT" --run-key queue-check --resume-unstarted
 ```
 
-After a restart the controller checks the original group manifest, task identity and staged store for every queued unit. A dispatch marker, mismatched assignment or missing evidence blocks restoration. Running units must first return verified results. Confirmed worker loss, a withdrawn permission or a changed plan approval requires manual review. Existing holds and current capacity, pool, compiler, architecture and priority limits still apply.
+After a restart the controller checks the original group manifest, task identity and staged store for every queued unit. A dispatch marker, mismatched assignment or missing evidence blocks restoration. Running units must first return verified results. When a running unit is lost and other units are still queued at restart, review them together. A withdrawn permission or a changed plan approval also requires review. Existing holds and current capacity, pool, compiler, architecture and priority limits still apply.
 
 The controller returns the remaining units to Java under the same run key, ticket and task identities. Completed siblings keep their original receipts and count toward the final totals. Inspect `queue_restores` in the job response or on the pool page. While a detached assignment is unresolved, **Cancel queued recovery** withdraws the pending work. The controller still reconciles the detached assignment. GPU jobs retain their separate device recovery path.
+
+### Assign hosts to one scheduler
+
+Use one scheduler per physical host. When Classic and managed dTM coexist, point Classic `DTM_HOST_AUTHORITY_FILE` and managed `config.json` field `host_authority_file` at absolute paths to the same operator-controlled ASCII inventory. Both settings are optional. Rebuild Classic with these changes before enabling the check. For example, use `"host_authority_file":"/etc/opencti/dtm-hosts"` with this file.
+
+```text
+# One physical host per line
+classic legacy-a legacy-a.example
+managed builder-a builder-a.example gcc-a clang-a
+managed builder-b bench-b
+```
+
+The first name after the scheduler identifies the host. Include every XML profile, performance profile and SSH host alias on its host's line. Omit the username in `account@host`. Names are case insensitive and trailing dots are ignored. Unlisted profiles, duplicate names and profiles assigned to the other scheduler are rejected. The Classic check also covers signed dynamic registrations. Administrators see each managed profile's host under **Machine capacity**. Managed reservations cover all aliases on a line in addition to detected hardware groups.
+
+The file assigns ownership at startup. The daemons keep their own queues and do not exchange live leases. Missing aliases, differing files or a controller without this check can still allow conflicting assignments. Drain the affected hosts, release reservations and stop both controllers before changing ownership. Reconcile the managed inventory when changing site XML. Restart both with matching lists.
 
 ### Reserve a host for a benchmark
 
@@ -387,7 +416,7 @@ Set `"offline_seconds": 300` in the private controller configuration. Zero keeps
 
 Reconnect within the window. The full request is limited to 16 MiB. Leave enough temporary space for the packet, work files and evidence. The direct response budget uses the plan's temporary filesystem limit. Cancellation can only reach the worker after connectivity returns. Use the original store, private spool and host configuration if the controller needs to restart.
 
-On restart, a surviving detached assignment can return evidence even when its collector also died. The replacement collector reads the existing batch by digest, checks the original allocation and case receipts, then imports the verified result. It never sends another unit payload. Admission stays paused while a start is uncertain. Check **Reconcile** if the original host is unavailable. Keep the spool for investigation if evidence conflicts. After confirmed worker loss use **Retry lost units** with a fresh key. Loss of both worker evidence and the controller journal cannot be repaired from a task ID.
+On restart, a surviving detached assignment can return evidence even when its collector also died. The replacement collector reads the existing batch by digest, checks the original allocation and case receipts, then imports the verified result. It never sends another unit payload. Admission stays paused while a start is uncertain. Check **Reconcile** if the original host is unavailable. Keep the spool for investigation if evidence conflicts. For manual recovery after confirmed worker loss, use **Retry lost units** with a fresh key. Loss of both worker evidence and the controller journal cannot be repaired from a task ID.
 
 ### Configure mixed CPU and GPU scheduling
 

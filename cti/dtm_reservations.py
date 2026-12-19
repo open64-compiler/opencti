@@ -37,6 +37,8 @@ class Reservations:
         for h in m.inventory.state["profiles"]:
             spec = m.config.get("linux_hosts" if m.direct else "ssh_hosts", {}).get(h, {})
             keys = {("id", spec.get("host_id") or spec.get("engine") or "local")}
+            if "host_authority_file" in m.config:
+                keys.add(("authority", m.authority[h]))
             if h in m.hardware.members:
                 keys.add(("physical", m.hardware.members[h]))
             if h in samples:

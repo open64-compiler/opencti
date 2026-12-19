@@ -16,10 +16,13 @@ type HardwareHost = {label:string; profiles:string[]; identity_type:string; iden
     gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null; nsys_version?:string}};
 type Grant = {slots:number; expires:number};
 type Task = {gpu_result?:unknown; identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {resume_pending?:boolean; resume_unstarted?:boolean; queue_restores?:number; ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Job = {retry_lost?:boolean; retry_pending?:boolean; retry_error?:string; cancel_requested?:boolean; resume_pending?:boolean; resume_unstarted?:boolean; queue_restores?:number; ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Reservation = {source_machine?:string; gpu_uuid?:string; priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
     state:string; deadline:number; expires?:number; ended?:number};
+type Campaign = {state:string; totals:number[]|null; jobs:string[]; completed_units:number; unit_count:number};
 type Snapshot = {
+    host_authority?:Record<string,string>;
+    campaigns:Record<string,Campaign>;
     reservation_mail_enabled?:boolean; performance_hosts:string[]; reservations:Reservation[]; offline_seconds:number;
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
     capacity_percent:number; worker_limits:Record<string,number>;
@@ -42,6 +45,13 @@ async function request(token:string, route:string, body?:Body) {
     const envelope = await response.json();
     if (!response.ok) throw new Error(envelope.error.message);
     return envelope.data;
+}
+
+function CampaignStatus({campaign}:{campaign:Campaign}) {
+    const {state, totals, jobs, completed_units, unit_count} = campaign;
+    return <p>Campaign {state} · {completed_units}/{unit_count} units completed
+        {totals && <> · {totals[0]} tests · {totals[1]} passed · {totals[2]} failed</>}
+        {" · "}<a href={"#job-"+jobs[jobs.length-1]}>Attempt {jobs.length}</a></p>;
 }
 
 function Hardware({data}:{data:Snapshot}) {
@@ -245,7 +255,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
+            return <tr key={host}><th>{host}{data.host_authority?.[host] && <small>Managed host · {data.host_authority[host]}</small>}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
             <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
@@ -309,7 +319,8 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>CPU and approved CUDA plans</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
             const priority=form.get("priority");
-            void send("jobs",{...(form.get("recovery")==="resume" ? {resume_unstarted:true} : {}),plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
+            void send("jobs",{...(form.get("loss")==="retry" ? {retry_lost:true} : {}),
+                ...(form.get("recovery")==="resume" ? {resume_unstarted:true} : {}),plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
             {!!data.cpu_plans?.length && <label className="wide">Registered CPU plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
                 <option value="">Choose a CPU compiler and test plan</option>
@@ -326,23 +337,30 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 <option value="manual">Retry manually</option>
                 <option value="resume">Restore unstarted CPU units</option>
             </select></label>}
+            {!data.gpu_plans?.some(p=>p.id===planId) && <label>On confirmed worker loss<select name="loss">
+                <option value="manual">Retry manually</option>
+                <option value="retry">Retry repeat-safe units · up to 3 attempts</option>
+            </select></label>}
             <label>Run key<input required maxLength={64} name="run_key"/></label>
             <button className="primary" disabled={pending||!!error}>Queue plan</button>
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
-        {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
+        {data.jobs.slice().reverse().map(job=><div id={"job-"+job.run_key} key={job.run_key} className="detail-body">
             <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · {job.gpu_job ? "GPU" : "CPU"} · priority {job.priority??2} · {job.state}</h3>
             {job.resume_unstarted && <span>Restore unstarted units · {job.queue_restores??0} queue restorations</span>}
-            {job.state==="unknown" && job.resume_pending &&
+            {job.retry_lost && <span>Retry confirmed losses · attempt {job.attempt??1} of 3</span>}
+            {job.retry_error && <span role="alert">Automatic retry stopped · {job.retry_error}</span>}
+            {!job.cancel_requested && (job.retry_pending || (job.state==="unknown" && (job.resume_pending || job.retry_lost))) &&
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/cancel",{})}>Cancel queued recovery</button>}
             {job.retry_of && <span>Retry of {job.retry_of}</span>}
             {job.retry_key && <span>Retried as {job.retry_key}</span>}
-            {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
+            {job.state==="incomplete" && !job.retry_pending && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&
                 <button disabled={pending} onClick={()=>{if(confirm("Retry only lost units from "+job.run_key+"?"))
                     void send("jobs/"+job.run_key+"/retry",{run_key:crypto.randomUUID()});}}>Retry lost units</button>}
-            {data.role==="admin" && !job.gpu_job && ["incomplete","unknown"].includes(job.state) &&
+            {data.role==="admin" && !job.gpu_job && !job.retry_key && !job.retry_pending && ["incomplete","unknown"].includes(job.state) &&
                 <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/reconcile",{})}>Reconcile</button>}
             {(["running","queued"].includes(job.state) || (job.gpu_job && job.state==="unknown")) && <button disabled={pending} onClick={()=>{if(confirm("Cancel "+job.run_key+"?")) void send("jobs/"+job.run_key+"/cancel",{});}}>Cancel job</button>}</div>
+            {data.campaigns[job.run_key] && <CampaignStatus campaign={data.campaigns[job.run_key]}/>}
             {job.requirements?.device_type==="cpu" && job.requirements.compiler && <p>Compiler <code>{job.requirements.compiler}</code></p>}
             {job.frontend && <p>OpenPy frontend · {job.frontend.state} · {job.frontend.revision?.slice(0,12)??job.frontend.image.slice(7,19)}
                 {job.frontend.cuda_sha256 && <> · CUDA <code>{job.frontend.cuda_sha256.slice(0,12)}</code></>} · NVCC · {job.frontend.profiler}</p>}
