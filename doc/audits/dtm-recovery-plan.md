@@ -1,6 +1,6 @@
 # Restore multi-server dTM while retiring Perl
 
-The [current feature comparison](#recovery-progress-on-18-december-2026) includes PR #123 and the subsequent local task reservation and queue recovery checks. The design sections describe the original [OpenCTI baseline](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3).
+The [current feature comparison](#recovery-progress-on-18-december-2026) covers master through PR #124 and the local host ownership and worker recovery checks. The design sections describe the original [OpenCTI baseline](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3).
 
 ## Decision
 
@@ -45,7 +45,7 @@ The current [bridge worker](https://github.com/open64-compiler/opencti/blob/4b26
 
 The [P1 checks](../../validation/dtm-python-worker/p1-result.json) and [P2 checks](../../validation/dtm-python-worker/p2-result.json) established the local baseline. [PR #120's physical qualification](../../validation/dtm-python-worker/physical-mixed-qualification.md) records overlapping Docker units on two x86-64 computers, rejection of unsupported targets, and 87 passing Open64 cases on the native workstation. The three-architecture scheduler inventory was simulated. Both physical computers were x86-64.
 
-| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM after PR #123 and local recovery |
+| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM after PR #124 and local recovery |
 | --- | --- | --- | --- |
 | Java scheduling | TaskScheduler and UnitTask | Same sources in local pilot mode | Retained. Java chooses a machine and reserves a slot for each nonempty unit. Cases in a unit stay together. |
 | Multiple pools | Primary and fallback | Single loopback pool | Create, delete, share members, detach and refresh queued selection. CLI and API accept fallback. |
@@ -59,6 +59,8 @@ The [P1 checks](../../validation/dtm-python-worker/p1-result.json) and [P2 check
 | Execution | TM.pl and site drivers | Native Python harness | TM.py and Python workers run native regression. Docker and approved direct Linux workers also run Makefile applications and captured scripts. Direct Linux pins a literal list or discovers cases with an explicitly reviewed collector. Workers check the list again. |
 | Transfer and replay | Shared directories and logs | Local native capture and replay | Private pipes or numbered Docker exchanges. Docker and direct Linux workers can finish a staged unit during a bounded outage. Verify assignments, recipes and digests before import. Replay comparison failures in a fresh container. |
 | Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, restart reconciliation, selective retry, planned JVM replacement and recovery of detached results after a controller crash. Opt-in restoration preserves unstarted CPU units. Uncertain starts block admission. |
+| Retry and reporting | Java retries process errors | Per-run results | Manual by default. For repeat-safe CPU jobs, opt in to retry verified worker loss. Follow up to three linked attempts in one campaign with one contribution per unit. |
+| Scheduler ownership | Site administrator assigns hosts | Local only | Optional shared host list keeps Classic and managed profiles on separate machines and groups aliases for managed reservations. |
 | Performance reservations | Performance pool and locks | Unavailable | The UI, API and opt-in Classic Python commands share priorities, FIFO ties, timeouts and ownership. CPU and GPU tasks can request exclusive use on the current physical host or reserve an idle host of the same architecture. Optional email goes through a private outbox. |
 
 ### P2 acceptance and remaining gaps
@@ -67,9 +69,12 @@ The [reservation checks](../../validation/dtm-python-worker/README.md#managed-re
 
 | Earlier gap | Current implementation and evidence | Still outside the check |
 | --- | --- | --- |
-| Performance queues | The Classic Python clients, page and API use one managed queue. Tests covered policy ceilings, ties, candidate hosts, non-preemption, restart and profile aliases. | A standalone Classic Java socket daemon has its own queue. Give each host one scheduling authority. |
+| Performance queues | The Classic Python clients, page and API use one managed queue. Tests covered policy ceilings, ties, candidate hosts, non-preemption, restart and profile aliases. | A standalone Classic Java socket daemon has its own queue. Both schedulers must use the same host list to enforce their assignments. |
 | Running task locks | Protocol 5 checks the live source task and target occupancy. Tests covered mismatched tickets, shared slots, incompatible targets, circular waits, competing device claims and release. | Cross-host placement used simulated Java inventory and GPU claims used test data. Physical Linux, CUDA and SSH verification of these changes remains with the operator. An authenticated controller client requests the lock. |
-| Unstarted CPU work | CPU submissions can opt into restoration under the original job identity. A local controller crash test recovered the running unit before starting its queued sibling. Repeated restart preserved all four script cases. | Manual retry remains the default. Missing or conflicting staging evidence blocks restoration. Confirmed worker loss needs an explicit retry. |
+| Unstarted CPU work | CPU submissions can opt into restoration under the original job identity. A local controller crash test recovered the running unit before starting its queued sibling. Repeated restart preserved all four script cases. | Manual retry remains the default. Missing or conflicting staging evidence blocks restoration. Queue restoration and retry after worker loss are separate choices. |
+| Interrupted CPU execution | The [local retry test](../../validation/dtm-python-worker/recovery-result.json) stopped a running Docker worker. A new assignment ran one unit. The other unit kept its original comparison failure. The CLI reported one pass and one failure, including after a repeat request. Restart preserved the combined result. Repeated loss stopped at three attempts. Cancelling the original key stopped a replacement worker. | Use only for repeat-safe jobs. Ambiguous starts, partial evidence, disconnected hosts and cancellations require reconciliation or review. Physical Linux and SSH remain operator checks. |
+| Shared hosts | The [host ownership file](../guide/dtm-native-provider.md#assign-hosts-to-one-scheduler) rejects conflicting startup inventories and unauthorized Classic registration. The managed page shows the assigned host. | Static partition only. List every alias, keep the files identical and drain before changing ownership. Independent daemons do not exchange live locks. |
+| Inactive tasks | Managed assignments keep their slots during benchmark reservations. Java verifies the running task and fences the target host. | Classic can mark a running task inactive. A managed reservation does not suspend its worker or free the source slot. |
 | Reservation mail | Tested private notices for configured accounts, a failed submission, retry and suppression of repeat delivery with a temporary local mail sink. | A site must enable recipients and arrange delivery. No live email was sent. |
 | Direct application and script drivers | Verified Makefile setup, compile and validate, plus two script cases discovered from a reviewed archive in an isolated Linux container. Unreviewed discovery, an incorrect digest and mismatched case lists failed. | The collector runs as the submitter. Site hooks and compiler installations need individual review. |
 | Interrupted SSH | Physical native Linux and Docker SSH workers both finished their two-case batches while fixture exchanges were unavailable. Reconnection verified original evidence and released each worker. In the physical two-engine pool, the independent laptop unit completed during the workstation outage. | Site SSH disconnect policies and remote retention limits vary. |
@@ -85,6 +90,8 @@ Use [direct Linux setup](../guide/dtm-native-provider.md#run-directly-on-linux) 
 ```mermaid
 flowchart TD
     UI["React dashboard or TM.py"] --> API["Authenticated Python API"]
+    Ownership["Optional host list"] -->|managed profiles| API
+    Ownership -->|separate Classic hosts| Classic["Classic Java server"]
     Admin["Administrator"] -->|memberships, grants and user policies| API
     API -->|check source assignment and hold target profiles| Scheduler
     Journal["Private spool · assignments, reservations and receipts"] -->|reconcile first, restore opted-in queued units| API
@@ -99,6 +106,9 @@ flowchart TD
     A -->|streams, trace and archives| Verify["Python verifier"]
     B -->|retained replies after reconnect| Verify
     API -.->|cancel active assignment| Host
+    Verify -->|confirmed worker loss and no result| Retry["Opt-in CPU retry · at most two replacements"]
+    Retry -->|new assignment for the lost unit| API
+    Journal -->|latest assignment per original unit| Summary["Campaign totals → TM.py and React"]
     Verify -->|verified receipt| Store["Results store → Run matrix"]
     Store -->|captured inputs, baseline and recipe| Replay["Fresh private Docker replay"]
 ```

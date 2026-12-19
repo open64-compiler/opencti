@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from .api import APIError, Route, equal, header
 from .backends.docker import DockerWorker, LIMITS, WorkerError
+from .dtm_campaign import campaign, interrupted_unit, schedule_retry
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
 from .dtm_hardware import HardwareInventory
@@ -23,7 +24,7 @@ from .dtm_gpu import GpuScheduler
 from .dtm_handover import handover, restore_group, shutdown
 from .dtm_reservations import Reservations
 from .worker_profiles import LinuxProfile, worker_for
-from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
+from .dtm_pools import Inventory, MAX_SLOTS, bootstrap, check, credentials, host_authority, name, save
 from .dtm_worker import ASSIGNMENT, GROUP, RECEIPT, classic_results, stage_group
 from .ingest import BINARY_LIMIT
 from .native_catalog import CAMPAIGN, retained_plan, NATIVE_OPTIONS
@@ -217,6 +218,10 @@ class Managed:
             self.profiles = {platform: self.worker}
             scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
             scheduler.verify_runtime()
+        self.authority = {}
+        if "host_authority_file" in self.config:
+            profiles = bootstrap((root / "site.xml").read_bytes(), {ARCH[p] for p in self.profiles})["profiles"]
+            self.authority = host_authority(self.config, profiles)
         self.owner = (root / "controller.lock").open("a")
         fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         binding = root / "binding.json"
@@ -260,6 +265,7 @@ class Managed:
                         job["state"] = "unknown"
                     else:
                         restore(store, root, job)
+                        schedule_retry(job)
             save(self.journal, self.jobs)
         self.error = None
         self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
@@ -454,6 +460,8 @@ class Managed:
                             task["state"] = "running"
                         else:
                             task.update(state="failed", retryable=True, error="Confirmed worker loss")
+                            if job.get("retry_lost") and interrupted_unit(directory, allocation(job, task), task):
+                                task["worker_lost"] = True
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     # A stopped container on a different engine proves nothing.
                     continue
@@ -471,10 +479,11 @@ class Managed:
             self.recheck.pop(job["run_key"], None)
         if job.get("cancel_requested") and job["state"] != "unknown":
             job["state"] = "cancelled"
+        schedule_retry(job)
         save(self.journal, self.jobs)
         return job
 
-    def retry(self, job, body):
+    def retry(self, job, body, *, automatic=False):
         check(set(body) == {"run_key"}, "Provide a new retry run key")
         check(job["state"] == "incomplete" and not job.get("cancel_requested"), "Job cannot be retried", 409)
         units = {t["unit"] for t in job["tasks"].values() if t.get("retryable") and t["state"] == "failed"}
@@ -484,9 +493,56 @@ class Managed:
             check(previous["run_key"] == body["run_key"], "This job already has a retry", 409)
             return previous
         check(isinstance(body["run_key"], str) and body["run_key"] not in self.jobs, "Choose a fresh retry key", 409)
-        return self.submit({"plan": job["plan"], "pool": job["pool"], "run_key": body["run_key"],
-                            "priority": min(job["priority"], self.inventory.state["policies"][job["owner"]]["max_priority"])},
-                           job["owner"], parent=job, units=units)
+        check(job["owner"] in self.users, "Submission owner no longer configured", 403)
+        ceiling = self.inventory.state["policies"][job["owner"]]["max_priority"]
+        submission = {"plan": job["plan"], "pool": job["pool"], "run_key": body["run_key"],
+                      "priority": min(job["priority"], ceiling)}
+        if automatic:
+            submission.update(retry_lost=True, resume_unstarted=job.get("resume_unstarted", False))
+        return self.submit(submission, job["owner"], parent=job, units=units)
+
+    def automatic_retry(self, job):
+        """Recheck all admission permissions and evidence at the time of retry."""
+        schedule_retry(job)
+        if not job.get("retry_pending"):
+            save(self.journal, self.jobs)
+            return
+        try:
+            for tid, task in job["tasks"].items():
+                if task["state"] == "completed":
+                    continue
+                directory = self.root / job["ticket"] / "units" / tid
+                check(task.get("worker_lost") and interrupted_unit(directory, allocation(job, task), task),
+                      "Review the interrupted assignment before retry", 409)
+            self.retry(job, {"run_key": "retry-" + uuid4().hex}, automatic=True)
+        except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+            # Never create a second child after an uncertain group close.
+            if job.get("retry_key") or self.error:
+                raise
+            job.pop("retry_pending", None)
+            job["retry_error"] = str(exc) if isinstance(exc, APIError) else "Check the original plan and worker configuration"
+            save(self.journal, self.jobs)
+
+    def confirmed_loss(self, job, tid):
+        """Look before cleanup. Removing a live endpoint cannot prove it was lost."""
+        task = job["tasks"][tid]
+        endpoint = task.get("endpoint")
+        if not job.get("retry_lost") or job.get("cancel_requested") or not endpoint:
+            return False
+        try:
+            engine = self.fleet.hosts.engine(task["machine"])
+            if self.direct:
+                stopped = engine.expected["host_id"] == endpoint["engine"] and engine.stopped(endpoint["owner"])
+            else:
+                if (engine.engine_id() != endpoint["engine"]
+                        or engine.image != endpoint.get("worker_image", endpoint["image"])):
+                    return False
+                found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
+                                       job["generation"], endpoint["container"])
+                stopped = found is None or found.state in ("dead", "exited")
+            return stopped and interrupted_unit(self.root / job["ticket"] / "units" / tid, allocation(job, task), task)
+        except (ValueError, OSError, KeyError, subprocess.SubprocessError):
+            return False
 
     def check_selection(self, selection, policy):
         check(isinstance(selection, str) and len(selection.split("/")) <= 2
@@ -525,9 +581,9 @@ class Managed:
         return plan, worker, target, placement
 
     def submit(self, body, actor, *, parent=None, units=None):
-        check({"plan", "run_key"} <= set(body) <= {"pool", "plan", "run_key", "priority", "resume_unstarted"}
-              and type(body.get("resume_unstarted", False)) is bool,
-              "Supply a plan, run_key and optional pool, priority and resume_unstarted flag")
+        check({"plan", "run_key"} <= set(body) <= {"pool", "plan", "run_key", "priority", "resume_unstarted", "retry_lost"}
+              and all(type(body.get(flag, False)) is bool for flag in ("resume_unstarted", "retry_lost")),
+              "Supply plan, run_key and optional pool, priority, resume_unstarted and retry_lost")
         policy = self.inventory.state["policies"][actor]
         key, plan_id = body["run_key"], body["plan"]
         check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)
@@ -546,7 +602,7 @@ class Managed:
         check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
         check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
         if plan_id in self.gpu.plans:
-            check(not body.get("resume_unstarted"), "GPU jobs use device reservation recovery")
+            check(not (body.get("resume_unstarted") or body.get("retry_lost")), "GPU jobs use device reservation recovery")
             check(not parent and not units, "Submit a fresh GPU run key")
             return self.gpu.submit(body, actor, priority)
         plan, worker, target, placement = self.cpu_placement(plan_id, selection)
@@ -574,6 +630,8 @@ class Managed:
         if parent:
             job.update(retry_of=parent["run_key"], attempt=parent.get("attempt", 1) + 1)
             parent["retry_key"] = key
+            parent.pop("retry_pending", None)
+            parent.pop("retry_error", None)
         save(self.journal, self.jobs)
         check(self.command("CLSGRP", ticket) == "GRPQUEUED%" + group, "Uncertain group close", 503)
         job["state"] = "queued"
@@ -581,10 +639,19 @@ class Managed:
         return job
 
     def cancel(self, job):
-        if job["state"] == "unknown" and job.get("resume_pending"):
+        if job.get("retry_key") and job.get("retry_lost"):
+            child = self.jobs[job["retry_key"]]
+            if child.get("retry_lost"):
+                self.cancel(child)
+                return job
+        if job.pop("retry_pending", False):
+            job.update(state="cancelled", cancel_requested=True)
+            save(self.journal, self.jobs)
+            return job
+        if job["state"] == "unknown" and (job.get("resume_pending") or job.get("retry_lost")):
             # Withdraw the queued siblings without declaring the detached
             # worker stopped. Its original evidence still needs reconciliation.
-            job.pop("resume_pending")
+            job.pop("resume_pending", None)
             job["cancel_requested"] = True
             save(self.journal, self.jobs)
             return job
@@ -647,6 +714,9 @@ class Managed:
             elif job.get("frontend") and job["state"] == "cancelling" and job["group"] is None:
                 self.gpu.prepare_frontend(job)
         if self.inventory.healthy_until > time.time():
+            for job in list(self.jobs.values()):
+                if job.get("retry_pending"):
+                    self.automatic_retry(job)
             for job in sorted(self.jobs.values(), key=lambda j: -j.get("priority", 0)):
                 if job.get("gpu_job") and job["state"] == "queued" and job["group"] is None:
                     self.gpu.admit(job)
@@ -723,6 +793,9 @@ class Managed:
             if result.done() and self.cleanup_after.get((ticket, tid), 0) <= time.monotonic():
                 task = active[ticket]["tasks"][tid]
                 code = -1 if result.exception() else result.result()
+                if code not in (0, 5) and (ticket, tid) not in self.cleanup_after:
+                    if self.confirmed_loss(active[ticket], tid):
+                        task["worker_lost"] = True
                 try:
                     self.fleet.release((ticket, tid))
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -765,6 +838,7 @@ class Managed:
                 if task["state"] == "queued":
                     task["state"] = "cancelled"
             finalize(job)
+            schedule_retry(job)
             save(self.journal, self.jobs)
 
     def pump(self):
@@ -848,10 +922,13 @@ class Managed:
             check(job and (job["owner"] == actor or role == "admin"), "Unknown job", 404)
             if body is None and len(parts) == 2:
                 return job
+            if parts[2:] == ["campaign"] and body is None:
+                return campaign(self.jobs, job)
             if parts[2:] == ["retry"] and body is not None:
                 return self.retry(job, body)
             if parts[2:] == ["reconcile"] and body == {}:
                 check(role == "admin", "Administrator credential required", 403)
+                check(not job.get("retry_key"), "Reconcile the latest retry", 409)
                 self.reconcile(job)
                 self.probe()
                 return job
@@ -859,7 +936,7 @@ class Managed:
             return self.cancel(job)
         busy, referenced, visible = [], set(), []
         for job in self.jobs.values():
-            if job["state"] not in TERMINAL or job["state"] == "unknown":
+            if job["state"] not in TERMINAL or job["state"] == "unknown" or job.get("retry_pending"):
                 referenced.update(job["pool"].split("/"))
                 busy.extend(t["machine"] for t in job["tasks"].values() if t["state"] == "running")
             if role == "admin" or actor == job["owner"]:
@@ -894,9 +971,16 @@ class Managed:
                 snapshot["hardware"] = self.hardware.snapshot(snapshot, self.fleet.hosts.samples)
                 for host in snapshot["hardware"]:
                     host["gpu"]["enabled"] = any(p in self.gpu.hosts for p in host["profiles"])
+                snapshot["host_authority"] = self.authority
                 snapshot["gpu_claims"] = self.gpu.claims()
                 snapshot["pipeline_options"] = self.gpu.pipeline_options()
-            return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.epoch, "role": role,
+            campaigns = {}
+            for job in visible:
+                if not job.get("retry_of") and (job.get("retry_key") or job.get("retry_lost")):
+                    summary = campaign(self.jobs, job)
+                    summary.pop("units")
+                    campaigns[job["run_key"]] = summary
+            return {**snapshot, "campaigns": campaigns, "policies": policies, "actor": actor, "scheduler": self.epoch, "role": role,
                     "offline_seconds": self.offline, "reservations": self.reservations.visible(actor, role == "admin"),
                     "reservation_mail_enabled": actor in self.reservations.mail,
                     "performance_hosts": [h for h in self.reservations.enabled if self.reservations.allowed(actor, h)],

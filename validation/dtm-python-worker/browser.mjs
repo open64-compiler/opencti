@@ -34,6 +34,11 @@ try {
     await policy.getByRole("button",{name:"Save policy"}).click();
     await page.getByText(/isolated policy check/).waitFor({state:"attached"});
     if (process.env.DTM_TEST_P2) {
+        await page.getByText("Managed host · a", {exact:true}).first().waitFor();
+        const loss = page.getByLabel("On confirmed worker loss");
+        assert.equal(await loss.inputValue(), "manual");
+        await loss.selectOption("retry");
+        assert.equal(await loss.inputValue(), "retry");
         const recovery = page.getByLabel("On controller restart");
         assert.equal(await recovery.inputValue(), "manual");
         await recovery.selectOption("resume");

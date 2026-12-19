@@ -2,6 +2,15 @@
 
 Run from the repository root. The [worker guide](../../doc/guide/dtm-native-provider.md) describes the entry point. The [recovery plan](../../doc/audits/dtm-recovery-plan.md) compares Classic dTM, the earlier dashboard and the current managed Docker workflow.
 
+## Host ownership and worker loss
+
+The [local recovery record](recovery-result.json) covers the shared host file, bounded CPU retries and the seven packaged campaigns. Use local Docker images and a fresh spool. The retry fixture checks the container name and generation label before stopping the disposable worker during its executable phase. It checks the new assignment, unchanged sibling, aggregate CLI exit status, access control, duplicate submission and restart. It also checks that three losses stop recovery and that cancellation through the original run key reaches a replacement worker. The deliberate comparison failure is separate from the packaged cases.
+
+    python3 -B validation/dtm-python-worker/campaign.py
+    DTM_TEST_RETRY=1 DTM_TEST_RESUMABLE=1 python3 -B validation/dtm-python-worker/managed.py "$SCHEDULER_IMAGE" "$QUALIFIED_GCC_IMAGE"
+
+Repeat without `DTM_TEST_RESUMABLE` to exercise the ordinary pipe transport. The retry interruption is local only. Use the package variables under [managed pool acceptance](#managed-pool-acceptance) for the 87-case run. The isolated Classic `admin.py` fixture checks startup conflicts, duplicate aliases and signed additions. The `p2.py` fixture checks the admin-only mapping and the browser's default manual policy.
+
 ## Direct Linux and architecture checks
 
 Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-directly-on-linux) for unprivileged workers. Run `python3 -B validation/dtm-python-worker/direct.py` locally, or add `--targets targets.json` for two trusted Linux hosts. This executes real C units, verifies overlap and transferred evidence, cancels running work, repeats a failing comparison and checks restart. The fixture also submits approved plans for the two unsupported architectures and verifies rejection before dispatch. A standalone Linux controller needs a JDK. Docker is optional on Linux. The Java admission fixture exercises synthetic x86-64, ARM64 and RISC-V workers, including compatible placement, queueing while only incompatible workers are idle, and fallback.

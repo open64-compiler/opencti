@@ -543,6 +543,7 @@ public class dTMConfig
    public static void initConfig()
        throws Exception
    {
+      PoolAdmin.loadAuthority();
       Document cf = readConfig(theConfigFile);
       NodeList configElems = cf.getElementsByTagName("dTM");
       Node dTMNode = configElems.item(0);

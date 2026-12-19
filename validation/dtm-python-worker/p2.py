@@ -68,7 +68,10 @@ def check(root, scheduler, worker, platform="linux/arm64"):
     spool.mkdir(mode=0o700)
     admin, client = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     extra = secrets.token_urlsafe(32)
-    save(spool / "config.json", {"scheduler_image": scheduler, "worker_image": worker,
+    authority = spool / "authority.txt"
+    authority.write_text("classic legacy\nmanaged a b\n")
+    save(spool / "config.json", {"host_authority_file": str(authority),
+         "scheduler_image": scheduler, "worker_image": worker,
          "platform": platform, "local_hosts": ["a", "b"], "offline_seconds": 45,
          "reservation_mail": {"tester": "tester@example.invalid"},
          "clients": [{"actor": "second", "token": extra}],
@@ -124,6 +127,8 @@ def check(root, scheduler, worker, platform="linux/arm64"):
             port = server.server_address[1]
             Thread(target=server.serve_forever, daemon=True).start()
             try:
+                assert request()["host_authority"] == {"a": "a", "b": "a"}
+                assert "host_authority" not in request(token=client)
                 if iteration == 2:
                     assert request("jobs/restart-queue") == resumed
                     assert request("jobs/manual-queue")["state"] == "incomplete"

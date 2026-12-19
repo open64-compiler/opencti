@@ -19,6 +19,41 @@ final class PoolAdmin {
       if (!ok) throw new IllegalArgumentException(message);
    }
 
+   // Optional shared inventory. Both controllers read the same static
+   // partition before registering any ordinary or performance host.
+   private static Set<String> classicHosts;
+
+   static void loadAuthority() throws java.io.IOException {
+      String file = System.getenv("DTM_HOST_AUTHORITY_FILE");
+      if (file == null || NativePilot.enabled()) return;
+      Path path = Path.of(file);
+      require(path.isAbsolute() && Files.isRegularFile(path), "Expected absolute host authority file");
+      Set<String> all = new HashSet<>(), owned = new HashSet<>();
+      for (String line : Files.readAllLines(path, StandardCharsets.US_ASCII)) {
+         String content = line.split("#", 2)[0].trim();
+         if (content.isEmpty()) continue;
+         String[] fields = content.split("[ \\t]+");
+         require(fields.length >= 2 && (fields[0].equals("classic") || fields[0].equals("managed")),
+                 "Expected scheduler and host aliases");
+         for (int i=1; i<fields.length; i++) {
+            String alias = authorityName(fields[i]);
+            require(all.add(alias), "Duplicate host authority alias: " + alias);
+            if (fields[0].equals("classic")) owned.add(alias);
+         }
+      }
+      classicHosts = owned;
+   }
+
+   private static String authorityName(String host) {
+      require(host != null && host.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,252}"), "Invalid host alias");
+      return host.replaceFirst("[.]+$", "").toLowerCase(Locale.ROOT);
+   }
+
+   static void checkAuthority(String host) {
+      require(classicHosts == null || classicHosts.contains(authorityName(host)),
+              "Host not assigned to Classic dTM: " + host);
+   }
+
    private static boolean authenticated(String command, Vector<String> args) {
       try {
          String file = System.getenv("DTM_ADMIN_KEY_FILE");
