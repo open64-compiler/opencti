@@ -20,11 +20,11 @@ from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
 from .dtm_hardware import HardwareInventory
 from .dtm_gpu import GpuScheduler
-from .dtm_handover import handover, shutdown
+from .dtm_handover import handover, restore_group, shutdown
 from .dtm_reservations import Reservations
 from .worker_profiles import LinuxProfile, worker_for
 from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
-from .dtm_worker import classic_results, stage_group, RECEIPT
+from .dtm_worker import ASSIGNMENT, GROUP, RECEIPT, classic_results, stage_group
 from .ingest import BINARY_LIMIT
 from .native_catalog import CAMPAIGN, retained_plan, NATIVE_OPTIONS
 from .native_harness import latest
@@ -75,7 +75,8 @@ def launch(work, task, binding, endpoint, timeout, *, recover=False):
 
 def allocation(job, task):
     return {**task.get("endpoint", {}), "identity": task["identity"], "grant_generation": task["grant_generation"],
-            "machine": task["machine"], "generation": job["generation"], "ticket": job["ticket"]}
+            "machine": task["machine"], "generation": task.get("generation", job["generation"]),
+            "ticket": job["ticket"]}
 
 
 def collect(store, work, job, tid):
@@ -238,6 +239,8 @@ class Managed:
             self.jobs = json.loads(self.journal.read_bytes())
             for job in self.jobs.values():
                 if job["state"] not in TERMINAL or job["state"] == "unknown":
+                    if job.get("resume_unstarted") and job["state"] in ("queued", "running"):
+                        job["resume_pending"] = True
                     if job["state"] == "cancelling":
                         job["cancel_requested"] = True
                     if job.get("gpu_job"):
@@ -281,7 +284,10 @@ class Managed:
         self.epoch = self.generation
         self.last_handover = None
         try:
-            check(self.command("VERSION") == "MANAGED%4", "Rebuild the managed scheduler")
+            check(self.command("VERSION") == "MANAGED%5", "Rebuild the managed scheduler")
+            # Group IDs survive controller restarts for queued assignments.
+            high = max((int(j["group"]) for j in self.jobs.values() if j.get("group")), default=1)
+            self.command("COUNTER", high)
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
             self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
@@ -327,8 +333,61 @@ class Managed:
             inv.healthy_until = 0
         self.command("HEALTH", inv.healthy_until)
 
+    @staticmethod
+    def unstarted(work, job, tid):
+        """Require the original staged assignment with no trace of dispatch."""
+        task = job["tasks"][tid]
+        unit = work / "units" / tid
+        try:
+            manifest = json.loads(read_regular(work / "dtm-group.json"))
+            entry = {k: task[k] for k in ("unit", "plan_id", "run_key")}
+            expected = dict(entry, group=job["group"], task=tid, parent_plan_id=job["plan"])
+            if (task["state"] != "queued" or set(task) - {*entry, "identity", "state", "error"}
+                    or task["identity"] != f"{job['group']}:{tid}:{task['unit']}"
+                    or manifest["schema"] != GROUP or manifest["group"] != job["group"]
+                    or manifest["parent_plan_id"] != job["plan"] or manifest["tasks"][tid] != entry
+                    or any(path.is_symlink() for path in (unit.parent, unit, unit / "state"))
+                    or {p.name for p in unit.iterdir()} != {"state"}
+                    or any((work / "TMmsgs" / (prefix + tid)).exists()
+                           for prefix in ("dTMcmdline.", "result."))
+                    or (not job.get("cancel_requested") and (work / "TMmsgs" / f"dtm_cancel.{tid}").exists())):
+                return False
+            records = Store(unit / "state").records()
+            return (latest(records, "annotation", [ASSIGNMENT])["data"] == expected
+                    and not any(record["kind"] == "run" for record in records))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def resume_queue(self, job, queued):
+        """Restore only undispatched tasks, retaining original unit identities."""
+        try:
+            check(job["owner"] in self.users and not job.get("cancel_requested")
+                  and all(t["state"] in ("completed", "queued") for t in job["tasks"].values()),
+                  "Assignment needs manual recovery", 409)
+            policy = self.inventory.state["policies"][job["owner"]]
+            self.check_selection(job["pool"], policy)
+            _, worker, target, placement = self.cpu_placement(job["plan"], job["pool"])
+            check(target == job["arch"] and worker.limits["cpus"] == job["minimum_cpus"],
+                  "Original worker requirements changed", 409)
+        except (ValueError, KeyError, OSError):
+            for task in queued:
+                task.update(state="failed", retryable=True, error="Queue restoration refused. Review plan and policy.")
+            job.pop("resume_pending")
+            finalize(job)
+            return
+        for task in job["tasks"].values():
+            if task["state"] == "completed":
+                task.setdefault("generation", job["generation"])
+        if job["priority"] > policy["max_priority"]:
+            job.setdefault("submitted_priority", job["priority"])
+            job["priority"] = policy["max_priority"]
+        job["placement"] = placement
+        restore_group(self, job)
+        job.update(state="queued", generation=self.generation, queue_restores=job.get("queue_restores", 0) + 1)
+        job.pop("resume_pending")
+
     def reconcile(self, job):
-        """Inspect an interrupted allocation. Do not launch or infer a successful return."""
+        """Reconcile evidence before considering explicitly opted-in queued work."""
         if job.get("gpu_job"):
             check(job["state"] == "unknown", "GPU attempt is not interrupted", 409)
             # An interrupted GPU allocation is reconciled by its original reservation ID.
@@ -341,8 +400,16 @@ class Managed:
         for tid, task in job["tasks"].items():
             directory = work / "units" / tid
             if task["state"] == "queued":
-                # The old JVM cannot dispatch. A worker is always journaled before launch.
-                task.update(state="failed", retryable=True, error="Queue interrupted before dispatch")
+                # A START is journaled before any launch. Never requeue a
+                # contradictory record, even if the journal still says queued.
+                if not self.unstarted(work, job, tid):
+                    task["error"] = "Unverified queued assignment. Inspect the retained spool."
+                elif job.get("cancel_requested"):
+                    task.update(state="cancelled")
+                elif not job.get("resume_pending"):
+                    task.update(state="failed", retryable=True, error="Queue interrupted before dispatch")
+                else:
+                    task.pop("error", None)
             elif task["state"] == "running" or (task["state"] == "failed" and
                                                   (directory / "returned.json").exists()):
                 key = (job["ticket"], tid)
@@ -391,6 +458,13 @@ class Managed:
                     # A stopped container on a different engine proves nothing.
                     continue
         restore(self.store, self.root, job, deferred=deferred)
+        tasks = list(job["tasks"].values())
+        if job.get("resume_pending") and not any(t["state"] == "running" for t in tasks):
+            queued = [t for t in tasks if t["state"] == "queued"]
+            if not queued:
+                job.pop("resume_pending")
+            elif not any(t.get("error") for t in queued):
+                self.resume_queue(job, queued)
         if deferred:
             self.recheck[job["run_key"]] = time.monotonic() + 3
         else:
@@ -414,30 +488,13 @@ class Managed:
                             "priority": min(job["priority"], self.inventory.state["policies"][job["owner"]]["max_priority"])},
                            job["owner"], parent=job, units=units)
 
-    def submit(self, body, actor, *, parent=None, units=None):
-        check({"plan", "run_key"} <= set(body) <= {"pool", "plan", "run_key", "priority"},
-              "Supply a plan, run_key and optional pool and priority")
-        policy = self.inventory.state["policies"][actor]
-        key, plan_id = body["run_key"], body["plan"]
-        check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)
-              and isinstance(plan_id, str) and SHA256.fullmatch(plan_id), "Invalid run key or plan ID")
-        if key in self.jobs:
-            job = self.jobs[key]
-            check(not job.get("retry_of") and all(job.get(k) == v for k, v in {**body, "owner": actor}.items()), "Run key conflict", 409)
-            return job
-        body = {"pool": policy["default_pool"], **body}
-        selection = body["pool"]
+    def check_selection(self, selection, policy):
         check(isinstance(selection, str) and len(selection.split("/")) <= 2
               and all(name(p) in self.inventory.state["pools"] for p in selection.split("/")), "Unknown pool")
-        priority = body.get("priority", policy["priority"])
-        check(type(priority) is int and 0 <= priority <= policy["max_priority"], "Priority exceeds user policy", 403)
         check(not policy["pools"] or set(selection.split("/")) <= set(policy["pools"]),
               "Pool outside user policy", 403)
-        check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
-        check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
-        if plan_id in self.gpu.plans:
-            check(not parent and not units, "Submit a fresh GPU run key")
-            return self.gpu.submit(body, actor, priority)
+
+    def cpu_placement(self, plan_id, selection):
         if self.direct:
             check(plan_id in self.approved, "Direct execution requires an operator-approved plan", 403)
         plan = retained_plan(self.store, plan_id)
@@ -465,6 +522,34 @@ class Managed:
             placement = "/".join(pool + ":" + ",".join(compatible) for pool in selection.split("/"))
         check(any(state["architectures"][h] == target for pool in selection.split("/") for h in state["pools"][pool]),
               f"No {target} worker in the requested pools", 409)
+        return plan, worker, target, placement
+
+    def submit(self, body, actor, *, parent=None, units=None):
+        check({"plan", "run_key"} <= set(body) <= {"pool", "plan", "run_key", "priority", "resume_unstarted"}
+              and type(body.get("resume_unstarted", False)) is bool,
+              "Supply a plan, run_key and optional pool, priority and resume_unstarted flag")
+        policy = self.inventory.state["policies"][actor]
+        key, plan_id = body["run_key"], body["plan"]
+        check(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)
+              and isinstance(plan_id, str) and SHA256.fullmatch(plan_id), "Invalid run key or plan ID")
+        if key in self.jobs:
+            job = self.jobs[key]
+            original = {**job, "priority": job.get("submitted_priority", job["priority"])}
+            check(not job.get("retry_of") and all(original.get(k) == v for k, v in {**body, "owner": actor}.items()),
+                  "Run key conflict", 409)
+            return job
+        body = {"pool": policy["default_pool"], **body}
+        selection = body["pool"]
+        self.check_selection(selection, policy)
+        priority = body.get("priority", policy["priority"])
+        check(type(priority) is int and 0 <= priority <= policy["max_priority"], "Priority exceeds user policy", 403)
+        check(self.inventory.applied == self.inventory.state["revision"], "Inventory acknowledgement pending", 409)
+        check(self.inventory.healthy_until > time.time(), "No fresh runtime probe", 409)
+        if plan_id in self.gpu.plans:
+            check(not body.get("resume_unstarted"), "GPU jobs use device reservation recovery")
+            check(not parent and not units, "Submit a fresh GPU run key")
+            return self.gpu.submit(body, actor, priority)
+        plan, worker, target, placement = self.cpu_placement(plan_id, selection)
         ticket = uuid4().hex
         work = self.root / ticket
         reply = self.command("OPENGRP", actor, priority, placement, "Linux", target, "null", 0,
@@ -496,6 +581,13 @@ class Managed:
         return job
 
     def cancel(self, job):
+        if job["state"] == "unknown" and job.get("resume_pending"):
+            # Withdraw the queued siblings without declaring the detached
+            # worker stopped. Its original evidence still needs reconciliation.
+            job.pop("resume_pending")
+            job["cancel_requested"] = True
+            save(self.journal, self.jobs)
+            return job
         if job.get("gpu_job"):
             if job["state"] == "unknown" or job["state"] not in TERMINAL:
                 job["cancel_requested"] = True

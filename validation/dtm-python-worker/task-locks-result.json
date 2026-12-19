@@ -1,0 +1,74 @@
+{
+  "base": "7ff67ae9241e7e1dcedefc643a48a669ee7149ca",
+  "scope": "Local macOS controller, independent ARM64 Docker worker containers on one engine, simulated Java inventory and synthetic GPU claims. No physical server, SSH, live GPU or B02 validation.",
+  "protocol": 5,
+  "offline_tests_passed": 58,
+  "task_locks": {
+    "java": "Rejected occupied and incompatible destinations, wrong ticket and finished task. Held pending work until release.",
+    "controller": "Rejected circular waits and a second request by the same task. Verified cross-host release on cancellation.",
+    "gpu": "Checked CPU placement, original device ownership, competing GPU claim on a second profile and release without dropping the device claim.",
+    "classic_client": "Verified a GPU task with synthetic claims selected a compatible performance host and released it."
+  },
+  "restart": {
+    "p2": "Restored opted-in CPU units under an existing hold. Preserved manual retry for the other job. A second restart preserved results.",
+    "browser": "Verified manual retry by default and selection of automatic recovery, reservation priority, release and scheduler handover.",
+    "mixed_docker": {
+      "original_assignment_recovered": true,
+      "finished_without_controller": true,
+      "worker_release_confirmed": true,
+      "duplicate_restart_unchanged": true,
+      "totals": [
+        4,
+        4,
+        0
+      ]
+    }
+  },
+  "packaged_execution": {
+    "scheduler": "sha256:327edb0777a311510fbe05a7291f7d87fa3fe49f466705b1856c7ff0f8e8a63b",
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "distinct_engines": 1,
+    "isolation": {
+      "pids": [
+        11451,
+        11502
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "overlap_ms": 1997,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    },
+    "cancellation": {
+      "running": "d4ad34645fc0bbe7449e73150db20014fa399a2240ed8a7d951dc48d2c48a00a",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    }
+  },
+  "regression": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "packets": {
+      "lno-inputs.tar": 2,
+      "regression-fe-c-compile-gcc-inputs.tar": 2,
+      "regression-lno-case1-gcc-inputs.tar": 1,
+      "regression-sync-remaining-gcc-inputs.tar": 71,
+      "regression-wopt-compile-gcc-inputs.tar": 1,
+      "sync-add-fetch-inputs.tar": 5,
+      "sync-fetch-add-inputs.tar": 5
+    }
+  },
+  "archive_sha256": "08c2feb3144483a9ca0fe958b7ecc7273b45fe864039269c25039de120ac5b8a"
+}

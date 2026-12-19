@@ -58,13 +58,25 @@ python3 -B validation/dtm-python-worker/continuity.py \
 
 ## Managed reservation checks
 
-The [local reservation and discovery record](reservations-result.json) includes the packaged campaign results. Build the controller and Java scheduler from the same checkout for protocol version 4. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
+See the [task lock and queue recovery results](task-locks-result.json) for the local protocol 5 verification. The [earlier reservation and discovery record](reservations-result.json) covers protocol 4. Build the controller and Java scheduler from the same checkout for protocol version 5. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
 
     python3 -B validation/dtm-python-worker/reservations.py
+    python3 -B validation/dtm-python-worker/policy.py
+    python3 -B validation/dtm-python-worker/continuity.py --docker "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE" --queued-sibling
 
-The offline tests cover alternative hosts, reduced priority ceilings, cancellation, uncertain assignments and busy aliases. They submit notices only to a temporary capture script and verify retry after a failed submission. The Java test checks that a matching ticket and task cannot claim a shared machine until the other slot drains. P2 exercises the Classic Python clients, an authenticated running task upgrade, automatic release, stale and foreign identities, priority ordering, FIFO ties and restart. The optional browser check sets the reservation priority.
+The mixed restart fixture interrupts one two-case unit while a second unit waits for the same slot. It verifies the original worker's evidence, restores the waiting unit once, checks both transfers and verifies four distinct cases after a second restart. The queue option is local to the Docker fixture. No SSH connection is involved.
+
+The Java fixture uses simulated host inventories to check cross-host holds, including a busy destination, a stale task ticket and an incompatible architecture. Offline tests check circular waits across profiles and GPU upgrades using synthetic claims. The physical recovery record above covers PR #122. The protocol 5 changes still need site validation.
+
+The offline tests cover alternative hosts, reduced priority ceilings, cancellation, uncertain assignments and busy aliases. They submit notices only to a temporary capture script and verify retry after a failed submission. The Java test checks that a matching ticket and task cannot claim a shared machine until the other slot drains. P2 exercises the Classic Python clients, an authenticated running task upgrade, automatic release, stale and foreign identities, priority ordering, FIFO ties and restart. The optional browser check sets the reservation priority and selects automatic queue restoration. P2 also verifies default manual retry and opt-in restoration under a retained hold.
 
 The single-host direct wrapper fixture also tests reviewed discovery with a synthetic, trusted collector. It rejects absent or incorrect approval, checks that the collector receives no inherited test secret and verifies the returned cases on the worker. Passing real SSH targets keeps the literal case list.
+
+### Site checks for protocol 5
+
+Use an isolated test pool with a rebuilt scheduler, two authorized hosts of the same architecture and a long-running test unit. Select its assignment and the other performance host. Verify the reservation waits for existing work to finish, blocks new target assignments and releases when the source task ends. Repeat with the source profile as the target to verify exclusivity on the original host.
+
+On a GPU test host verify that the requesting task retains its board UUID and waits for another board's claim to drain. For SSH recovery, enable detached collection and submit two units with one slot and `--resume-unstarted`. After a controlled restart check both original identities, one attempt per case and no new records on a second restart. Use only disposable test spools for interruption tests.
 
 ## P2 acceptance
 

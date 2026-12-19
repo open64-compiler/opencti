@@ -34,6 +34,10 @@ try {
     await policy.getByRole("button",{name:"Save policy"}).click();
     await page.getByText(/isolated policy check/).waitFor({state:"attached"});
     if (process.env.DTM_TEST_P2) {
+        const recovery = page.getByLabel("On controller restart");
+        assert.equal(await recovery.inputValue(), "manual");
+        await recovery.selectOption("resume");
+        assert.equal(await recovery.inputValue(), "resume");
         await page.getByLabel("Reservation priority").fill("1");
         await page.getByLabel("Reservation reason").fill("Browser reservation");
         await page.getByRole("button",{name:"Reserve host"}).click();

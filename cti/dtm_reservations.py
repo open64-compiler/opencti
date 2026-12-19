@@ -87,11 +87,58 @@ class Reservations:
         check(isinstance(ref, dict) and set(ref) == {"run_key", "ticket", "identity"}
               and all(isinstance(v, str) and v for v in ref.values()), "Invalid task reference")
         job = self.m.jobs.get(ref["run_key"])
-        if not job or job["owner"] != owner or job["ticket"] != ref["ticket"] or job.get("gpu_job"):
+        if not job or job["owner"] != owner or job["ticket"] != ref["ticket"]:
             return None, None
         task = next((t for t in job["tasks"].values() if t.get("identity") == ref["identity"]
-                     and t["state"] == "running" and t.get("endpoint") and "pending_finish" not in t), None)
+                     and t["state"] == "running" and "pending_finish" not in t and "gpu_result" not in t), None)
+        if task and job.get("gpu_job"):
+            gpu = job.get("gpu", {})
+            claim = self.m.gpu.claims().get(task.get("gpu_uuid"))
+            if (not claim or claim["run_key"] != ref["run_key"] or claim["state"] != "running"
+                    or gpu.get("uuid") != task["gpu_uuid"] or claim["machine"] != task["machine"]
+                    or gpu.get("machine") != task["machine"]):
+                return job, None
+        elif task and not task.get("endpoint"):
+            return job, None
         return job, task
+
+    def check_target(self, job, task, ref, host):
+        """Reject duplicate requests and circular waits across physical hosts."""
+        source = task["machine"]
+        arch = self.m.inventory.state["architectures"]
+        check(arch[host] == arch[source] == job["arch"], "Incompatible performance host architecture", 409)
+        start, goal = self.aliases(source)[0], self.aliases(host)[0]
+        edges = {}
+        for row in self.rows:
+            if row["state"] not in LIVE or "task" not in row:
+                continue
+            check(row["task"] != ref, "Task already has a reservation request", 409)
+            # Protocol 4 could only upgrade the assigned profile.
+            origin = self.aliases(row.get("source_machine", row["machine"]))[0]
+            target = self.aliases(row["machine"])[0]
+            if origin == target:
+                check(start != goal or start != origin, "Another task is upgrading this host", 409)
+            elif row["state"] == "waiting":
+                edges.setdefault(origin, set()).add(target)
+        if start != goal:
+            pending, seen = [goal], set()
+            while pending:
+                current = pending.pop()
+                check(current != start, "Circular wait between performance hosts", 409)
+                if current not in seen:
+                    seen.add(current)
+                    pending.extend(edges.get(current, ()))
+
+    def task_ready(self, row, task, profiles, busy):
+        ref = row["task"]
+        if not task or self.m.jobs[ref["run_key"]]["state"] != "running":
+            return False
+        source = task["machine"]
+        if source in profiles:
+            return (not (profiles - {source}) & busy and
+                    self.m.command("SOLE", source, ref["ticket"], ref["identity"]) == "SOLE")
+        return (not profiles & busy and
+                self.m.command("BORROW", source, ref["ticket"], ref["identity"], row["machine"]) == "IDLE")
 
     def change(self, route, body, actor, admin):
         if route == "reservations":
@@ -122,15 +169,17 @@ class Reservations:
                 check("priority" not in body and not others, "Task locks inherit job priority and require one host")
                 job, task = self.binding(actor, body["task"])
                 check(task and job["state"] == "running" and not job.get("cancel_requested"),
-                      "Expected an owned, running CPU assignment", 409)
-                check(task["machine"] == host, "Upgrade the currently assigned performance profile", 409)
-                check(not any(r.get("task") and r["state"] in LIVE and host in r["profiles"] for r in self.rows),
-                      "A task already requested an upgrade on this host", 409)
+                      "Expected an owned, running CPU or GPU assignment", 409)
+                self.check_target(job, task, body["task"], host)
                 priority = min(job["priority"], ceiling)
             check(type(priority) is int and 0 <= priority <= ceiling, "Priority exceeds user policy", 403)
             now = time.time()
             row = dict(body, owner=actor, state="waiting", requested=now, deadline=now + body["wait_seconds"],
                        request=body, priority=priority, profiles=self.aliases(host))
+            if "task" in body:
+                row["source_machine"] = task["machine"]
+                if job.get("gpu_job"):
+                    row["gpu_uuid"] = task["gpu_uuid"]
             self.rows.append(row)
         else:
             parts = route.split("/")
@@ -169,6 +218,9 @@ class Reservations:
             task = None
             if "task" in row:
                 job, task = self.binding(owner, row["task"])
+                if task and (task["machine"] != row.get("source_machine", row["machine"])
+                             or task.get("gpu_uuid") != row.get("gpu_uuid")):
+                    task = None
                 # Keep the fence while a detached assignment is reconciled.
                 if not job or job["state"] != "unknown":
                     if not task or job["state"] != "running" or job.get("cancel_requested"):
@@ -189,7 +241,8 @@ class Reservations:
                     changed = True
             # Only a current occupant can drain its own slot. Never preempt an
             # active lease. Python's stable sort retains FIFO within each rank.
-            queue.append(((not active, "task" not in row, -row.get("priority", 2)), row, hosts, task))
+            upgrade = task and task["machine"] in self.aliases(row["machine"])
+            queue.append(((not active, not upgrade, -row.get("priority", 2)), row, hosts, task))
 
         queue.sort(key=lambda entry: entry[0])
         return queue, changed
@@ -201,7 +254,8 @@ class Reservations:
         self.next_check = now + .5
         state = self.m.inventory.state
         heads, held, blocked = [], set(), set()
-        claims = list(self.m.gpu.claims().values())
+        devices = self.m.gpu.claims()
+        claims = devices.values()
         queue, changed = self.queue(now)
         occupants = [t for j in self.m.jobs.values() for t in j["tasks"].values() if t["state"] == "running"]
         occupied = {t.get("machine") for t in occupants} | {c["machine"] for c in claims}
@@ -235,15 +289,17 @@ class Reservations:
             self.held = held
         for row, profiles, task in heads:
             host = row["machine"]
-            if not self.ready(host) or any(c["machine"] in profiles for c in claims):
+            if not self.ready(host):
+                continue
+            # Only the bound task's existing GPU claim may remain. A second
+            # board on the same machine still prevents whole-host exclusion.
+            if any(c["machine"] in profiles and uuid != row.get("gpu_uuid")
+                   for uuid, c in devices.items()):
                 continue
             if any(t is not task and t.get("machine") in profiles for t in occupants):
                 continue
             if "task" in row:
-                ref = row["task"]
-                if (not task or task["machine"] != host or self.m.jobs[ref["run_key"]]["state"] != "running"
-                        or (profiles - {host}) & busy
-                        or self.m.command("SOLE", host, ref["ticket"], ref["identity"]) != "SOLE"):
+                if not self.task_ready(row, task, profiles, busy):
                     continue
             elif profiles & busy:
                 continue

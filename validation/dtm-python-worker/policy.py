@@ -211,6 +211,64 @@ class Admission(unittest.TestCase):
                 exchange(root, request)
             self.assertEqual(target.read_bytes(), b"changed")
 
+    def test_unstarted_requires_consistent_staging(self):
+        from cti.dtm_managed import Managed
+        from cti.dtm_worker import ASSIGNMENT, GROUP
+        from cti.dtm_pools import save
+        from cti.ingest import row
+        from cti.store import Store
+
+        with TemporaryDirectory() as directory:
+            work = Path(directory)
+            unit = work / "units/1"
+            unit.mkdir(parents=True)
+            (work / "TMmsgs").mkdir()
+            entry = dict(unit="Regression/simple", plan_id="a"*64, run_key="child")
+            task = dict(entry, state="queued", identity="7:1:Regression/simple")
+            job = dict(group="7", plan="b"*64, tasks={"1": task})
+            manifest = dict(schema=GROUP, group="7", parent_plan_id=job["plan"], tasks={"1": entry})
+            save(work / "dtm-group.json", manifest)
+            child = Store.create(unit / "state")
+            binding = dict(entry, group="7", task="1", parent_plan_id=job["plan"])
+            child.commit(ASSIGNMENT, [row("annotation", [ASSIGNMENT], binding)])
+            self.assertTrue(Managed.unstarted(work, job, "1"))
+            for marker in ("allocation.json", "receipt.json", "returned.json", "dispatch.lock"):
+                (unit / marker).touch()
+                self.assertFalse(Managed.unstarted(work, job, "1"))
+                (unit / marker).unlink()
+            task["machine"] = "a"
+            self.assertFalse(Managed.unstarted(work, job, "1"))
+            del task["machine"]
+            task["run_key"] = "different"
+            self.assertFalse(Managed.unstarted(work, job, "1"))
+            task["run_key"] = "child"
+            (work / "TMmsgs/dtm_cancel.1").touch()
+            self.assertFalse(Managed.unstarted(work, job, "1"))
+            job["cancel_requested"] = True
+            self.assertTrue(Managed.unstarted(work, job, "1"))
+            (work / "dtm-group.json").unlink()
+            self.assertFalse(Managed.unstarted(work, job, "1"))
+
+    def test_queue_recovery_permission_and_withdrawal(self):
+        from cti.dtm_managed import Managed
+        with TemporaryDirectory() as directory:
+            controller = Mock(users={"tester"}, journal=Path(directory) / "jobs.json")
+            task = dict(unit="Regression/example", state="queued")
+            job = dict(owner="tester", state="unknown", resume_pending=True, tasks={"1": task},
+                       pool="Default", priority=3, plan="c"*64)
+            controller.jobs = {"test": job}
+            Managed.cancel(controller, job)
+            self.assertTrue(job["cancel_requested"])
+            self.assertNotIn("resume_pending", job)
+            self.assertEqual(job["state"], "unknown")
+            controller.command.assert_not_called()
+            job.update(cancel_requested=False, resume_pending=True)
+            controller.users.clear()
+            Managed.resume_queue(controller, job, [task])
+            self.assertEqual(job["state"], "incomplete")
+            self.assertTrue(task["retryable"])
+            controller.command.assert_not_called()
+
     def test_priority(self):
         data = dict(priority=9000, max_priority=9999, pools=["Default"], default_pool="Default", slots=102)
         self.assertEqual(policy(data, {"Default"}), data)
