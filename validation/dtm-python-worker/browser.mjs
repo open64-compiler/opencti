@@ -34,10 +34,12 @@ try {
     await policy.getByRole("button",{name:"Save policy"}).click();
     await page.getByText(/isolated policy check/).waitFor({state:"attached"});
     if (process.env.DTM_TEST_P2) {
+        await page.getByLabel("Reservation priority").fill("1");
         await page.getByLabel("Reservation reason").fill("Browser reservation");
         await page.getByRole("button",{name:"Reserve host"}).click();
         const row = page.getByRole("row").filter({hasText:"Browser reservation"});
         await row.getByText("active",{exact:true}).waitFor();
+        await row.getByText("Priority 1",{exact:true}).waitFor();
         await row.getByRole("button",{name:"Release"}).click();
         await row.getByText("released",{exact:true}).waitFor();
         await page.getByText("Scheduler handover",{exact:true}).click();

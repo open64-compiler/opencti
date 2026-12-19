@@ -1,0 +1,74 @@
+{
+  "base": "94ba19ab0960d3b93ddfc2d69e2fbe27dd03e168",
+  "scope": "Local macOS controller and one Docker engine with separate ARM64 workers. No SSH, physical machines, live GPU, B02 or external email.",
+  "scheduler_protocol": 4,
+  "offline_tests_passed": 51,
+  "reservations": {
+    "worker": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+    "browser": "Temporary profile, priority, reserve and release, JVM replacement, inventory, policy, mobile layout and sign-out",
+    "admission": "Java rejected wrong identities and shared occupancy. Granted sole use after the other slot drained.",
+    "controller": "Priority ceiling, FIFO ties, non-preemption, owned running task upgrade, automatic release, alias fencing, cancellation and restart",
+    "offline": "Alternate hosts, policy reduction, unknown assignment fencing and failed mail submission followed by successful local capture"
+  },
+  "reviewed_discovery": {
+    "environment": "Non-root Linux process inside a read-only container with no network",
+    "passed": "Application setup and Make targets plus two discovered script invocations",
+    "rejected": [
+      "Missing approval",
+      "Wrong archive digest",
+      "Duplicate names",
+      "Oversized output",
+      "Nonzero hook status",
+      "Worker list mismatch"
+    ]
+  },
+  "controller_loss": "Docker worker survived interruption of the controller, JVM and collector. Restart imported the original evidence once.",
+  "packaged_execution": {
+    "scheduler": "sha256:14507eaf48888b53a63f19d563e864aed09e98c021de2b3f836fdf47f08e2852",
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "distinct_engines": 1,
+    "isolation": {
+      "pids": [
+        89128,
+        89180
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "overlap_ms": 2033,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    },
+    "cancellation": {
+      "running": "acdc2163a6c6f120bc20a6c6d398b75cf3333af61741ceab12e14e851807fc83",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    }
+  },
+  "regression": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "packets": {
+      "lno-inputs.tar": 2,
+      "regression-fe-c-compile-gcc-inputs.tar": 2,
+      "regression-lno-case1-gcc-inputs.tar": 1,
+      "regression-sync-remaining-gcc-inputs.tar": 71,
+      "regression-wopt-compile-gcc-inputs.tar": 1,
+      "sync-add-fetch-inputs.tar": 5,
+      "sync-fetch-add-inputs.tar": 5
+    }
+  },
+  "tested_archive_sha256": "35b1db8e78e75a9071f15991fc8a53a31c1e5412f694d772889836b2800327ce",
+  "updated_guide_archive_sha256": "042a2d6dbe100da14f47d8d2971a469b21c7391bc41ef4b2e8f55218dff815d9"
+}

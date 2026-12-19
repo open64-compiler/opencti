@@ -70,6 +70,7 @@ def check(root, scheduler, worker, platform="linux/arm64"):
     extra = secrets.token_urlsafe(32)
     save(spool / "config.json", {"scheduler_image": scheduler, "worker_image": worker,
          "platform": platform, "local_hosts": ["a", "b"], "offline_seconds": 45,
+         "reservation_mail": {"tester": "tester@example.invalid"},
          "clients": [{"actor": "second", "token": extra}],
          "admin": {"actor": "operator", "token": admin}, "client": {"actor": "tester", "token": client}})
     hosts = "".join(f"<machine><host>{host}</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
@@ -221,6 +222,46 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
                 assert subprocess.check_output(release, env=env).strip() == b"Machine released: a"
                 assert request("reservations")[-1]["state"] == "released"
                 print("PASS Classic lock clients and managed queue share one reservation", flush=True)
+                change("policies/tester", priority=3, max_priority=12, slots=2, pools=["Default"], default_pool="Default")
+                assert reserve("gate")["priority"] == 3
+                low = dict(operation="first", machine="a", reason="low", wait_seconds=60, duration_seconds=60, priority=1)
+                request("reservations", dict(low, priority=13), client, 403)
+                assert request("reservations", low, client)["state"] == "waiting"
+                request("reservations", dict(low, priority=2), client, 409)
+                request("reservations", dict(low, operation="second"), client)
+                urgent = json.loads(subprocess.check_output(
+                    [*get[:-1], "urgent", "-priority", "12", "-reserve"], env=env))
+                assert urgent["state"] == "waiting" and urgent["priority"] == 12
+                for key, expected in [("gate", "urgent"), ("urgent", "first"), ("first", "second")]:
+                    request(f"reservations/{key}/release", {}, client)
+                    assert [r["operation"] for r in request("reservations") if r["state"] == "active"] == [expected]
+                request("reservations/second/release", {}, client)
+                outbox = spool / "reservation-mail"
+                for event in ("active", "released"):
+                    mail = outbox / f"urgent-{event}.eml"
+                    assert "To: tester@example.invalid" in mail.read_text() and mail.stat().st_mode & 0o777 == 0o600
+                assert request(token=client)["reservation_mail_enabled"] and not request(token=extra)["reservation_mail_enabled"]
+                assert "tester@example.invalid" not in json.dumps(request(token=client))
+                print("PASS priority ceiling, non-preemption, FIFO ties and private mail outbox", flush=True)
+
+                change("machines/b/drain")
+                request("jobs", {"plan": plan, "run_key": "upgrade", "priority": 7}, client)
+                running = wait_for("jobs/upgrade", lambda j: j["state"] == "running")
+                tid, task = next((k, t) for k, t in running["tasks"].items() if t["state"] == "running")
+                assert task["machine"] == "a"
+                ref = dict(run_key="upgrade", ticket=running["ticket"], identity=task["identity"])
+                attempt = dict(operation="wrong", machine="a", reason="upgrade", wait_seconds=30, duration_seconds=60)
+                request("reservations", dict(attempt, task=ref), extra, 409)
+                request("reservations", dict(attempt, task=dict(ref, ticket="0"*32)), client, 409)
+                assert reserve("external")["state"] == "waiting"
+                task_env = dict(env, OPENCTI_DTM_RUN_KEY="upgrade", DTM_GROUP_ID=str(running["group"]), DTM_TASK_ID=tid)
+                promoted = json.loads(subprocess.check_output([*get[:-1], "promote", "-reserve"], env=task_env))
+                assert promoted["task"] == ref and promoted["priority"] == 7 and promoted["state"] == "active", promoted
+                request("reservations", dict(attempt, task=ref), client, 409)
+                wait_for("reservations", lambda rows: rows[-1]["state"] == "released" and rows[-2]["state"] == "active")
+                request("reservations/external/release", {}, client)
+                wait_for("jobs/upgrade", lambda j: j.get("totals") is not None)
+                print("PASS owned running task upgrade and automatic release before pending work", flush=True)
                 assert reserve("restart")["state"] == "active"
             finally:
                 server.shutdown()

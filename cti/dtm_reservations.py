@@ -1,10 +1,14 @@
-"""Durable FIFO exclusive machine leases. Java fences CPU admission under Pool.class."""
+"""Exclusive machine leases ordered by priority. Java fences admission under Pool.class."""
 import json
+import re
 import time
 
+from .dtm_mail import publish
 from .dtm_pools import check, name, save
+from .store import canonical
 
 LIVE = {"waiting", "active"}
+ADDRESS = re.compile(r"[a-zA-Z0-9_+-]+(?:\.[a-zA-Z0-9_+-]+)*@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*")
 
 
 class Reservations:
@@ -16,6 +20,10 @@ class Reservations:
         check(isinstance(self.enabled, list) and all(name(h) in managed.inventory.state["profiles"]
                                                     for h in self.enabled) and len(set(self.enabled)) == len(self.enabled),
               "Invalid or duplicate performance host")
+        self.mail = managed.config.get("reservation_mail", {})
+        check(isinstance(self.mail, dict) and all(actor in managed.users and isinstance(address, str)
+              and len(address) <= 254 and ADDRESS.fullmatch(address)
+              for actor, address in self.mail.items()), "Invalid reservation_mail account or address")
         self.held = set()
         self.blocked = set()
         self.next_check = 0
@@ -53,24 +61,76 @@ class Reservations:
     def visible(self, actor, admin):
         return [row for row in self.rows if admin or row["owner"] == actor]
 
+    def transition(self, row, state, **fields):
+        row.update(state=state, **fields)
+        if row["owner"] in self.mail:
+            row.setdefault("mail_pending", []).append(state)
+
+    def outbox(self):
+        """Publish to a private spool. No SMTP, user-selected recipients or network I/O."""
+        directory = self.path.parent / "reservation-mail"
+        changed = False
+        for row in self.rows:
+            for event in list(row.get("mail_pending", [])):
+                address = self.mail.get(row["owner"])
+                if not address:
+                    continue
+                try:
+                    publish(directory, row, event, address)
+                except OSError:
+                    return changed
+                row["mail_pending"].remove(event)
+                changed = True
+        return changed
+
+    def binding(self, owner, ref):
+        check(isinstance(ref, dict) and set(ref) == {"run_key", "ticket", "identity"}
+              and all(isinstance(v, str) and v for v in ref.values()), "Invalid task reference")
+        job = self.m.jobs.get(ref["run_key"])
+        if not job or job["owner"] != owner or job["ticket"] != ref["ticket"] or job.get("gpu_job"):
+            return None, None
+        task = next((t for t in job["tasks"].values() if t.get("identity") == ref["identity"]
+                     and t["state"] == "running" and t.get("endpoint") and "pending_finish" not in t), None)
+        return job, task
+
     def change(self, route, body, actor, admin):
         if route == "reservations":
-            check(set(body) == {"operation", "machine", "wait_seconds", "duration_seconds", "reason"},
+            required = {"operation", "machine", "wait_seconds", "duration_seconds", "reason"}
+            check(required <= set(body) <= required | {"priority", "task", "alternatives"},
                   "Specify operation, machine, wait_seconds, duration_seconds and reason")
             key, host = name(body["operation"]), name(body["machine"])
             previous = next((r for r in self.rows if r["operation"] == key), None)
             if previous:
-                check(actor == previous["owner"] and all(previous[k] == v for k, v in body.items()),
+                original = previous.get("request", {k: previous[k] for k in required})
+                check(actor == previous["owner"] and canonical(original) == canonical(body),
                       "Reservation operation already used", 409)
                 return previous
-            check(host in self.enabled and self.allowed(actor, host), "Performance host unavailable", 403)
-            check(isinstance(body["reason"], str) and 0 < len(body["reason"].strip()) <= 240
+            others = body.get("alternatives", [])
+            check(isinstance(others, list) and len(others) <= len(self.enabled), "Invalid alternatives")
+            hosts = [host] + [name(h) for h in others]
+            check(len(set(hosts)) == len(hosts), "Duplicate host")
+            check(all(h in self.enabled and self.allowed(actor, h) for h in hosts), "Performance host unavailable", 403)
+            check(isinstance(body["reason"], str) and body["reason"].strip() and len(body["reason"]) <= 240
+                  and body["reason"].isprintable()
                   and all(type(body[k]) is int and 1 <= body[k] <= 86400
                           for k in ("wait_seconds", "duration_seconds")), "Use a reason and 1–86400 seconds")
-            check(self.ready(host), "Enable a healthy machine with a valid grant first", 409)
+            check(any(self.ready(h) for h in hosts), "Enable a healthy machine with a valid grant first", 409)
+            policy = self.m.inventory.state["policies"][actor]
+            ceiling = policy.get("max_priority", 2)
+            priority = body.get("priority", policy.get("priority", 2))
+            if "task" in body:
+                check("priority" not in body and not others, "Task locks inherit job priority and require one host")
+                job, task = self.binding(actor, body["task"])
+                check(task and job["state"] == "running" and not job.get("cancel_requested"),
+                      "Expected an owned, running CPU assignment", 409)
+                check(task["machine"] == host, "Upgrade the currently assigned performance profile", 409)
+                check(not any(r.get("task") and r["state"] in LIVE and host in r["profiles"] for r in self.rows),
+                      "A task already requested an upgrade on this host", 409)
+                priority = min(job["priority"], ceiling)
+            check(type(priority) is int and 0 <= priority <= ceiling, "Priority exceeds user policy", 403)
             now = time.time()
             row = dict(body, owner=actor, state="waiting", requested=now, deadline=now + body["wait_seconds"],
-                       profiles=self.aliases(host))
+                       request=body, priority=priority, profiles=self.aliases(host))
             self.rows.append(row)
         else:
             parts = route.split("/")
@@ -79,7 +139,7 @@ class Reservations:
             check(row and (admin or row["owner"] == actor), "Unknown reservation", 404)
             if row["state"] not in LIVE:
                 return row
-            row.update(state="released", ended=time.time(), released_by=actor)
+            self.transition(row, "released", ended=time.time(), released_by=actor)
         save(self.path, self.rows)
         self.tick(force=True)
         return row
@@ -92,6 +152,48 @@ class Reservations:
                 and grant and (not grant["expires"] or grant["expires"] > time.time())
                 and not m.fleet.hosts.blocked(host) and host not in m.fleet.faults)
 
+    def queue(self, now):
+        """Expire leases, reconcile task ownership and rank waiting requests."""
+        state = self.m.inventory.state
+        changed = False
+        queue = []
+        for row in self.rows:
+            if row["state"] not in LIVE:
+                continue
+            active = row["state"] == "active"
+            if now >= row["expires" if active else "deadline"]:
+                self.transition(row, "expired" if active else "timed_out", ended=now)
+                changed = True
+                continue
+            owner = row["owner"]
+            task = None
+            if "task" in row:
+                job, task = self.binding(owner, row["task"])
+                # Keep the fence while a detached assignment is reconciled.
+                if not job or job["state"] != "unknown":
+                    if not task or job["state"] != "running" or job.get("cancel_requested"):
+                        self.transition(row, "released" if active else "cancelled", ended=now)
+                        changed = True
+                        continue
+            hosts = [row["machine"]]
+            if not active:
+                hosts = [h for h in [row.get("request", row)["machine"], *row.get("alternatives", [])]
+                         if h in self.enabled and self.allowed(owner, h)]
+                if not hosts:
+                    self.transition(row, "cancelled", ended=now)
+                    changed = True
+                    continue
+                ceiling = state["policies"][owner].get("max_priority", 2)
+                if row.get("priority", 2) > ceiling:
+                    row["priority"] = ceiling
+                    changed = True
+            # Only a current occupant can drain its own slot. Never preempt an
+            # active lease. Python's stable sort retains FIFO within each rank.
+            queue.append(((not active, "task" not in row, -row.get("priority", 2)), row, hosts, task))
+
+        queue.sort(key=lambda entry: entry[0])
+        return queue, changed
+
     def tick(self, force=False):
         now = time.time()
         if not force and now < self.next_check:
@@ -99,31 +201,31 @@ class Reservations:
         self.next_check = now + .5
         state = self.m.inventory.state
         heads, held, blocked = [], set(), set()
-        changed = False
-        claims = self.m.gpu.claims().values()
-        for row in self.rows:
-            if row["state"] not in LIVE:
-                continue
+        claims = list(self.m.gpu.claims().values())
+        queue, changed = self.queue(now)
+        occupants = [t for j in self.m.jobs.values() for t in j["tasks"].values() if t["state"] == "running"]
+        occupied = {t.get("machine") for t in occupants} | {c["machine"] for c in claims}
+        for _, row, hosts, task in queue:
             active = row["state"] == "active"
-            if now >= row["expires" if active else "deadline"]:
-                row.update(state="expired" if active else "timed_out", ended=now)
+            options = [(h, set(self.aliases(h))) for h in hosts]
+            if active:
+                options[0][1].update(row["profiles"])
+            else:
+                options = [(h, group) for h, group in options if not group & blocked]
+                if not options:
+                    continue
+                options.sort(key=lambda pair: (not self.ready(pair[0]), bool(pair[1] & occupied)))
+            host, profiles = options[0]
+            if host != row["machine"] or profiles != set(row["profiles"]):
+                row.update(machine=host, profiles=sorted(profiles))
                 changed = True
-                continue
-            host = row["machine"]
-            profiles = set(row["profiles"]) | set(self.aliases(host))
-            if not active and (host not in self.enabled or not self.allowed(row["owner"], host)):
-                row.update(state="cancelled", ended=now)
-                changed = True
-                continue
-            if profiles & blocked:
-                continue
             blocked.update(profiles)
-            # Let previously claimed GPU work acquire its CPU slot and drain first.
+            # Allow earlier GPU claims to acquire a CPU slot and drain first.
             if not active and any(c["machine"] in profiles and c["state"] == "queued" for c in claims):
                 continue
             held.update(profiles & state["machines"].keys())
             if not active:
-                heads.append((row, profiles))
+                heads.append((row, profiles, task))
         self.blocked = blocked
         busy = set()
         if heads or held != self.held:
@@ -131,15 +233,25 @@ class Reservations:
             check(result.startswith("HELD%"), "Exclusive admission not confirmed", 503)
             busy.update(result.partition("%")[2].split(","))
             self.held = held
-        for row, profiles in heads:
+        for row, profiles, task in heads:
             host = row["machine"]
-            if (not profiles & busy and self.ready(host) and self.allowed(row["owner"], host)
-                    and not any(c["machine"] in profiles for c in claims)
-                    and not any(t.get("machine") in profiles and t["state"] == "running"
-                                for j in self.m.jobs.values() for t in j["tasks"].values())):
-                expiry = now + row["duration_seconds"]
-                grant_end = state["grants"][host]["expires"]
-                row.update(state="active", started=now, expires=min(expiry, grant_end or expiry))
-                changed = True
+            if not self.ready(host) or any(c["machine"] in profiles for c in claims):
+                continue
+            if any(t is not task and t.get("machine") in profiles for t in occupants):
+                continue
+            if "task" in row:
+                ref = row["task"]
+                if (not task or task["machine"] != host or self.m.jobs[ref["run_key"]]["state"] != "running"
+                        or (profiles - {host}) & busy
+                        or self.m.command("SOLE", host, ref["ticket"], ref["identity"]) != "SOLE"):
+                    continue
+            elif profiles & busy:
+                continue
+            expiry = now + row["duration_seconds"]
+            grant_end = state["grants"][host]["expires"]
+            self.transition(row, "active", started=now, expires=min(expiry, grant_end or expiry))
+            changed = True
         if changed:
+            save(self.path, self.rows)
+        if self.mail and self.outbox():
             save(self.path, self.rows)

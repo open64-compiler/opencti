@@ -71,7 +71,7 @@ React pool page or TM.py → authenticated Python API on the controller
 
 The scheduler and worker containers have networking disabled. The controller uses private pipes for local workers and Docker over SSH for remote workers. Workers use a read-only root and private temporary storage. They receive no bind mounts, store access, credentials or Docker socket. SSH runs on the controller outside the containers. The example below starts locally. See the two-machine procedure below for SSH deployment.
 
-Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 3 adds host holds and live task restoration. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
+Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 4 adds a Java check that an exact running task is the only occupant of a held machine. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
 
 ```sh
 umask 077
@@ -279,15 +279,35 @@ Drain or cancel before stopping the controller. Retain the private spool. A chan
 
 Declare a `Performance` pool in the initial XML, for example `<pool><name>Performance</name><host>builder-a</host></pool>`. The importer keeps it separate from ordinary job placement. On an existing inventory, set `"performance_hosts": ["builder-a"]` in the private controller configuration at restart to override that list. Keep the host enabled with an ordinary pool membership and a valid grant. Group all profiles of the same physical machine as described under [hardware inventory](#inspect-physical-hardware-and-execution-profiles).
 
-In **Performance reservations**, choose a host, wait limit, duration and reason. The API accepts the following JSON at `POST reservations`.
+In **Performance reservations**, choose **External benchmark**, a host, wait limit, duration and reason. Leave priority blank to use your policy default. The API accepts the following JSON at `POST reservations`.
 
 ```json
 {"operation":"bench-42","machine":"builder-a","wait_seconds":300,"duration_seconds":600,"reason":"Measure compile time"}
 ```
 
-Each interval must be 1–86400 seconds. Repeating the request returns its current state. The account must have access to the machine through its pool policy. The first waiting request blocks new placements across the host's profiles while prior claims drain. A GPU claim already queued for its CPU slot can finish first. Start the external benchmark only when the request is **active**. All managed jobs, including the owner's, wait on that host. The lease ends at the earlier of the requested duration or the grant expiry. Stop the benchmark by then. The scheduler controls its own admissions only and cannot terminate an external benchmark.
+Each interval must be 1–86400 seconds. Repeating the request returns its current state. The account must have access to the machine through its pool policy. The highest-ranked waiting request blocks new placements across the host's profiles while prior claims drain. A GPU claim already queued for its CPU slot can finish first. Start the external benchmark only when the request is **active**. All managed jobs, including the owner's, wait on that host. The lease ends at the earlier of the requested duration or the grant expiry. Stop the benchmark by then. The scheduler controls its own admissions only and cannot terminate an external benchmark.
 
-The owner or an administrator can choose **Release** or send `{}` to `POST reservations/bench-42/release` while waiting or active. Requests survive controller restarts. Use one scheduler for each host. The managed FIFO queue and Java admission holds operate independently from Classic socket locks.
+The owner or an administrator can choose **Release** or send `{}` to `POST reservations/bench-42/release` while waiting or active. Requests survive controller restarts. Use one scheduler for each host. A standalone Classic socket server has its own queue. Never assign the same host to both schedulers.
+
+Requests accept an optional integer `priority` up to the account ceiling. Higher values go first. Ties retain arrival order and an active lease always runs to release or expiry. Lowering the ceiling caps pending requests. To allow another machine include `"alternatives":["builder-b"]`. The controller prefers an available candidate and holds one physical host at a time. A waiting request can move when a host becomes free. Use the returned `machine` after activation.
+
+### Request exclusive use for a running task
+
+Choose one of your running CPU assignments under **Reservation for**. The page lists only assignments on eligible performance profiles. The API accepts a `task` object containing the exact `run_key`, `ticket` and task `identity` from `GET jobs/RUN_KEY`. Set `machine` to the assigned profile. Omit priority and alternatives. The request inherits the job priority subject to the current ceiling.
+
+A task upgrade takes precedence over external waiters because the running task itself prevents the host from draining. Only one task can seek an upgrade on a physical host at a time. Java blocks new assignments and confirms that the identified task is alone. Other profiles and GPU claims must drain too. Wait for **active** before taking measurements. The upgrade does not pause an executing program. Completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
+
+### Enable reservation notices
+
+To opt in, set `"reservation_mail":{"tester":"tester@example.org"}` in the private pool configuration for the desired accounts. The API exposes whether your account is enabled. Only the controller configuration supplies addresses. Activation, release, expiry, timeout and cancellation generate private messages in `reservation-mail/` under the pool spool. An outbox write failure is retried by the controller.
+
+A site operator can schedule this command under the pool account to submit messages to the local mail transport. It delivers real mail when configured.
+
+```sh
+python3 -B -m cti.dtm_mail --pool "$POOL_ROOT" --sendmail /usr/sbin/sendmail
+```
+
+The command marks accepted files with `.sent`. Failures leave `.eml` files for retry. A crash between mail acceptance and renaming can repeat a message with the same Message-ID. Check current lease status before using a host.
 
 ### Use the Classic lock commands with a managed pool
 
@@ -300,7 +320,9 @@ python3 -B dtm/bin/getlock.py builder-a -locktime 10 -waittime 5 \
 python3 -B dtm/bin/releaselock.py builder-a --operation build-42 --dtm-port "$PORT"
 ```
 
-The CLI uses minutes. Each interval is capped at 1440 minutes, including a zero or omitted wait. The HTTP API uses seconds. You can set `OPENCTI_DTM_PORT` instead of passing the port. For a list of candidates the client chooses one ready host first, otherwise one eligible busy host. It queues only that host. Retry the same operation after a lost reply. The `-reserve` option returns JSON immediately. Check for active status on the pool page. Release by operation ID to withdraw a waiting request. The managed queue uses FIFO order and credential ownership. Keep in-task Classic lock requests on their existing scheduler and avoid overlapping schedulers on the same equipment.
+The CLI uses minutes. Each interval is capped at 1440 minutes, including a zero or omitted wait. The HTTP API uses seconds. You can set `OPENCTI_DTM_PORT` instead of passing the port. Use `-priority` within your account ceiling for an external request. A comma-separated list or host file lets the controller choose among eligible machines. Retry the same operation after a lost reply. The `-reserve` option returns JSON immediately. Check for active status on the pool page. Release by operation ID to withdraw a waiting request.
+
+For an upgrade, run the client on the controller with `OPENCTI_DTM_RUN_KEY`, `DTM_GROUP_ID` and `DTM_TASK_ID` for the current assignment. Specify its performance host and omit `-priority`. The client resolves the exact task using the authenticated pool snapshot. Keep the pool credential on the controller. Isolated workers do not receive it.
 
 ### Run application and script units
 
@@ -318,7 +340,17 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
   --linux-toolchain "$TOOLCHAIN" --wrapper-platform linux/amd64
 ```
 
-For a direct script unit set its literal `TESTS` in `tmconfig`, for example `TESTS="alpha.txt beta.txt"`. The submitter pins that list without running any packet code. An optional captured `SCRIPT_TEST_COLLECTION_HOOK` runs as a setup check on the approved worker for each script case. Its names must agree with the pinned list. A difference prevents invocation. Application setup and run hooks must also be captured non-Perl helpers. Review the entire packet, including scripts and Makefile commands, then add its plan ID to `approved_plans` before starting the controller. Direct workers have the account's privileges.
+For the default direct script workflow set literal `TESTS` in `tmconfig`, for example `TESTS="alpha.txt beta.txt"`. The submitter pins that list without running any packet code. An optional captured `SCRIPT_TEST_COLLECTION_HOOK` runs as a setup check on the approved worker for each script case. Its names must agree with the pinned list. A difference prevents invocation. Application setup and run hooks must also be captured non-Perl helpers. Review the entire packet, including scripts and Makefile commands, then add its plan ID to `approved_plans` before starting the controller. Direct workers have the account's privileges.
+
+To discover cases without `TESTS`, first review the exact archive including every executable and record its SHA-256 separately. Use the following opt-in command only on a trusted, non-root Linux submitter.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
+  --linux-toolchain "$TOOLCHAIN" --wrapper-platform linux/amd64 \
+  --reviewed-collector-sha256 "$REVIEWED_ARCHIVE_SHA256"
+```
+
+**This runs packet code with your account permissions during planning.** The digest binds your review to those archive bytes. It does not sandbox the collector. Use a disposable account for trusted hooks. This path rejects links and command-line option overrides. The executable receives the captured `Src` directory as both working directory and argument, a temporary home and a limited environment. It can emit up to 256 unique names in 8192 bytes within eight seconds or the shorter unit timeout. The plan pins the names for verification on the worker. Review and approve the new plan ID separately.
 
 ### Replace the running scheduler
 

@@ -281,7 +281,7 @@ class Managed:
         self.epoch = self.generation
         self.last_handover = None
         try:
-            check(self.command("VERSION") == "MANAGED%3", "Rebuild the managed scheduler")
+            check(self.command("VERSION") == "MANAGED%4", "Rebuild the managed scheduler")
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
             self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
@@ -806,6 +806,7 @@ class Managed:
                 snapshot["pipeline_options"] = self.gpu.pipeline_options()
             return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.epoch, "role": role,
                     "offline_seconds": self.offline, "reservations": self.reservations.visible(actor, role == "admin"),
+                    "reservation_mail_enabled": actor in self.reservations.mail,
                     "performance_hosts": [h for h in self.reservations.enabled if self.reservations.allowed(actor, h)],
                     "backend": "linux" if self.direct else "docker",
                     "jobs": visible, "cpu_plans": self.cpu_plans, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),
