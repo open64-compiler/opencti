@@ -1,4 +1,5 @@
 """Disposable managed P2 acceptance using real local containers and a replacement JVM."""
+import argparse
 from http.client import HTTPConnection
 import json
 import os
@@ -60,9 +61,8 @@ os.execv(binary, [binary, *args])
     os.environ["PATH"] = str(root) + os.pathsep + os.environ["PATH"]
 
 
-def check(root, scheduler, worker):
+def check(root, scheduler, worker, platform="linux/arm64"):
     interrupt_script_unit(root)
-    platform = "linux/arm64"
     store = Store.create(root / "submitter")
     spool = root / "pool"
     spool.mkdir(mode=0o700)
@@ -77,7 +77,7 @@ def check(root, scheduler, worker):
     (spool / "site.xml").write_text(f"<dTM>{hosts}<pool><name>Default</name><host>a</host><host>b</host></pool>\n"
                                     "<pool><name>Performance</name><host>a</host></pool></dTM>")
     archive = root / "input.tar"
-    archive.write_bytes(packet())
+    archive.write_bytes(packet(platform))
     config = root / "local.json"
     save(config, {})
     tm = [sys.executable, "-B", ROOT / "bin/TM.py", "--state-dir", store.root, "--config", config]
@@ -216,5 +216,10 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scheduler", help="full scheduler image ID")
+    parser.add_argument("worker", help="full GCC/Make worker image ID")
+    parser.add_argument("--platform", choices=("linux/arm64", "linux/amd64"), default="linux/arm64")
+    args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        check(Path(tmp), *sys.argv[1:])
+        check(Path(tmp), args.scheduler, args.worker, args.platform)

@@ -1,0 +1,926 @@
+{
+  "opencti_production_revision": "4252b990e1b2a1497624659a44e46f8c30f31f52",
+  "hosts": {
+    "a": {
+      "kind": "laptop Linux VM",
+      "platform": "linux/amd64",
+      "architecture": "x86_64",
+      "cores": 6,
+      "logical_cpus": 12,
+      "gpu_count": 0
+    },
+    "b": {
+      "kind": "physical Linux workstation",
+      "platform": "linux/amd64",
+      "architecture": "x86_64",
+      "cores": 44,
+      "logical_cpus": 88,
+      "gpu_count": 4,
+      "gpu_model": "NVIDIA RTX 5000 Ada Generation",
+      "cuda_compute_capability": "8.9"
+    }
+  },
+  "physical_two_machine": {
+    "expected_result": "one pass and one deliberate comparison mismatch",
+    "initial_passing_run": {
+      "scheduler": "sha256:b761067a7d3e12898239db4cc3b5c9e65da66a5d7d14fb0037ce808eae61822f",
+      "worker_images": {
+        "a": "sha256:909a2509af59f4775efd73eacdf622507ca4208b1be1159c7430cd158df0e6d2",
+        "b": "sha256:5dfa84de8f11ca1a6ffca56a3b777c12345134fbffaac1dd1c93f249da199cf1"
+      },
+      "distinct_engines": 2,
+      "resumable": true,
+      "loopback_ssh": false,
+      "policies": {
+        "actor_isolation": true,
+        "priority_ceiling": true,
+        "fallback_restricted": true
+      },
+      "isolation": {
+        "pids": [
+          137241,
+          1141790
+        ],
+        "network": "none",
+        "readonly_root": true,
+        "host_mounts": 0
+      },
+      "cancellation": {
+        "running": "9fb3a296ba513e52fc7f9717833773badd07bd5ddffc8f4cff88f7384ff691cc",
+        "phase": "run",
+        "dispatch": 5,
+        "retained": "Cancelled",
+        "queued_never_started": true
+      },
+      "cases": [
+        {
+          "host": "a",
+          "started_ns": 1797640316496924991,
+          "ended_ns": 1797640334598847356,
+          "attempt": "cba9427e29b2ee7e7d4f7d233dba8efb29c84cf950442df58a5aee0d06111a37",
+          "evidence": {
+            "sha256": "cc3f17339979ab0cde44d8606779f17fa65cebf0bc0b7bda87fa0f2f2354c681",
+            "size": 51200
+          },
+          "unit": "Regression/First",
+          "verdict": "SuccessExec"
+        },
+        {
+          "host": "b",
+          "started_ns": 1797640318112777265,
+          "ended_ns": 1797640328262770109,
+          "attempt": "ee56c2c4fd4cff5cedde166e702af3a4c24b209c735720268af70fa428419a15",
+          "evidence": {
+            "sha256": "ef884306013b6bd218657fe34ef388e3c7051b3a0d49076e3217e96da029ee1c",
+            "size": 51200
+          },
+          "unit": "Regression/Second",
+          "verdict": "DiffPgmOut"
+        }
+      ],
+      "overlap_ms": 10149,
+      "replay": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1,
+        "original_workers_removed": true
+      },
+      "integrity": {
+        "corrupt_receipt_rejected": true,
+        "corrupt_archive_rejected": true,
+        "duplicate_import_unchanged": true
+      },
+      "browser_checked": false
+    },
+    "pr_branch_rerun": {
+      "scheduler": "sha256:b761067a7d3e12898239db4cc3b5c9e65da66a5d7d14fb0037ce808eae61822f",
+      "worker_images": {
+        "a": "sha256:909a2509af59f4775efd73eacdf622507ca4208b1be1159c7430cd158df0e6d2",
+        "b": "sha256:5dfa84de8f11ca1a6ffca56a3b777c12345134fbffaac1dd1c93f249da199cf1"
+      },
+      "distinct_engines": 2,
+      "resumable": true,
+      "loopback_ssh": false,
+      "policies": {
+        "actor_isolation": true,
+        "priority_ceiling": true,
+        "fallback_restricted": true
+      },
+      "isolation": {
+        "pids": [
+          152845,
+          1265082
+        ],
+        "network": "none",
+        "readonly_root": true,
+        "host_mounts": 0
+      },
+      "cancellation": {
+        "running": "46702b91a3938b6319d9c689575a17ceb506bf4b8ed20b5ebe0b532bfd9f40fc",
+        "phase": "run",
+        "dispatch": 5,
+        "retained": "Cancelled",
+        "queued_never_started": true
+      },
+      "cases": [
+        {
+          "host": "b",
+          "started_ns": 1797641199410690209,
+          "ended_ns": 1797641217514678679,
+          "attempt": "308dee13839efe93be330cc405819f93d88de18e24dc728b1f77b0cd592c7901",
+          "evidence": {
+            "sha256": "020b7eb200b8c5f6f6d533a2d25e6b060edb44cc4306af15262e175fbf34db76",
+            "size": 51200
+          },
+          "unit": "Regression/First",
+          "verdict": "SuccessExec"
+        },
+        {
+          "host": "a",
+          "started_ns": 1797641197354189406,
+          "ended_ns": 1797641207540408216,
+          "attempt": "d28fde1ecdc1628396b694c264b2d29eea534d1d60fc7ba713a0ec985d535128",
+          "evidence": {
+            "sha256": "169aab0b0960d49a8b43f07346be3449d461edd78a1ad92a00efdb761ec6ba6f",
+            "size": 51200
+          },
+          "unit": "Regression/Second",
+          "verdict": "DiffPgmOut"
+        }
+      ],
+      "overlap_ms": 8129,
+      "replay": {
+        "compile": 0,
+        "run": 0,
+        "compare": 1,
+        "original_workers_removed": true
+      },
+      "integrity": {
+        "corrupt_receipt_rejected": true,
+        "corrupt_archive_rejected": true,
+        "duplicate_import_unchanged": true
+      },
+      "browser_checked": false
+    },
+    "physical_lease_fixture_seconds": 15
+  },
+  "mixed_architecture": {
+    "synthetic_scheduler_inventory": [
+      "x86_64",
+      "aarch64",
+      "riscv64"
+    ],
+    "all_three_compatible_placements": true,
+    "incompatible_idle_workers_do_not_dispatch_queued_x86_job": true,
+    "compatible_fallback": true,
+    "actual_native_pool_rejections": [
+      {
+        "platform": "linux/arm64",
+        "http_status": 409,
+        "message": "No configured worker for this platform and toolchain"
+      },
+      {
+        "platform": "linux/riscv64",
+        "http_status": 409,
+        "message": "No configured worker for this platform and toolchain"
+      }
+    ],
+    "physical_execution_architectures": [
+      "linux/amd64"
+    ]
+  },
+  "native_open64": {
+    "compiler_source_base": "2fc99993a93a0b70ce2a390986549408f1246ec7",
+    "qualified_fix_commit": "2dbc149109f1fe7606e508159a12a9f8e1d7ddea",
+    "compiler_pr": "https://github.com/open64-compiler/open64/pull/312",
+    "source_runtime_image": "sha256:7ee7560260115b806bf52b66a07851a700317a4e726db0a49412ed3ce025db46",
+    "qualified_local_runtime_image": "sha256:d489630fdabfcb8e93dfe6689b9fa375b77a23c586e1ed89569ab6d1e4df7af9",
+    "wopt_sha256": "ff62cd55ee6221e03c2f0d8ed3032c013ea3b6269710c61a785575bc7c74bd2b",
+    "lno_sha256": "c1f635b2ba4b43ec981e60de883326ebd49100bf7cdd3a5bf60160ee26a2eefc",
+    "platform": "linux/amd64",
+    "provider": "direct Linux on physical workstation",
+    "selected": 87,
+    "collected": 87,
+    "passed": 87,
+    "failed": 0,
+    "original_passed": 83,
+    "original_failed": 4,
+    "exact_case_inventory_and_original_options_masters": true,
+    "new_regressions": 0,
+    "groups": [
+      {
+        "group": "open64-regression-fe-c-compile",
+        "collected": 2,
+        "passed": 2,
+        "failed": 0,
+        "packet_sha256": "e7a30350da5dce60e965ef00f4de04a1cebddef3b03534f1cf601f006af4b09e",
+        "original_packet_sha256": "4a4d5b9e55aee3fd9555a4a00fb1d109480007ee1c19b00b30014a9009013628",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "796f66bd5a1a199d0deba887237f8252f7d8d4dfc6f2805d259b94115f187cbb",
+            "cases": 2
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/fe/bug585_case1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "b9932da63c8153a1f692d1ac09a4550b02e5edd46ba3d8b51b42adb0ca28c45b"
+          },
+          {
+            "test": "Regression/fe/bug585_case3.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "8792c83810a82500a6c017379742a102c52faebc1e6fb0a608132cc275bd5ac5"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-lno",
+        "collected": 2,
+        "passed": 2,
+        "failed": 0,
+        "packet_sha256": "78e1831b853c99675663695a92eea47c7e9ace5c2562202e6b80b35acb651d88",
+        "original_packet_sha256": "58a9cbc5499742de7067f4b6379efeac28350a2d88a33ae6ddb24f7eae23fc29",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "dd39fe3ff58fd34aa1111de3690f47e3dd6f120ab4e2564f3c6fed730d624ce9",
+            "cases": 2
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/lno/bug15841.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "ba3b048a458d7c988e0c05ce235487eddca77430005c869ecc1d63242c93714c"
+          },
+          {
+            "test": "Regression/lno/bug16160.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "f54cbcbb5c68ca4a9b8d9790ddc4def533f7159a115248326c50e7a99a592d93"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-lno-case1",
+        "collected": 1,
+        "passed": 1,
+        "failed": 0,
+        "packet_sha256": "ca56dd118cfaf8c752f67f5490c9c6daae59ba190ff5f08152d42c67a52538ad",
+        "original_packet_sha256": "616ef5d4275db9a4ce9d30b5bd51613a0d3b87f0a26629397dc2b8d39c24aad4",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "8f800df62b3fa58cb04d196240087041e79c14b5d104e1d335ee21f5865c245b",
+            "cases": 1
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/lno/bug15855_case1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "77878ae142244fd0faa9f1bf40f9810b367c3f78697f7e7ce8f6d4467b1681aa"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-sync-add-fetch",
+        "collected": 5,
+        "passed": 5,
+        "failed": 0,
+        "packet_sha256": "d345f8121271fee40ec4e82e9b20a04f390043d561ed27d28b2b367fdbab4480",
+        "original_packet_sha256": "c86d9d1fe1e1aa06469ea80e1dec510d7e7df61f2fae6a1fdee988e7ce1bca9c",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "548fa90223195c9c322145193031a845f56649c7958d80cbf4b4c548ceb48fd1",
+            "cases": 5
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/sync/__sync_add_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "49cf06ccb86e93712234aaff520fa9abb3b9bbf158acc8984315daf6754a198d"
+          },
+          {
+            "test": "Regression/sync/__sync_add_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "a36d14f1b40ef6afc969e4f29efa8254dd5c7325c11e5ca4233cff00fc4d567b"
+          },
+          {
+            "test": "Regression/sync/__sync_add_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "39b1f8d9973f61d80a4cb8ddcf1776f6947b0217aa840365a2248c6856287b0a"
+          },
+          {
+            "test": "Regression/sync/__sync_add_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "b9d5f64b357b98fc8281e09a152c55505179087f839516bf76fccf73d7386222"
+          },
+          {
+            "test": "Regression/sync/__sync_add_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "84e9145d0df60e53b09f299674bc606641cc8dba53f9f672100904ff8abd79fd"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-sync-fetch-add",
+        "collected": 5,
+        "passed": 5,
+        "failed": 0,
+        "packet_sha256": "d85672aece5d32e8c9ef23d3fda9574eba5844f6ecd8558327a1e0143e50794e",
+        "original_packet_sha256": "ac3b3bacc9000f49a5192a9b38d6932cde0a5393b9bcb6191c8a880a4a7bbfc2",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "b81194ca7ac128b122c0cdfed2100c5237c524719d30e5ee302d390bbe05ec3c",
+            "cases": 5
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/sync/__sync_fetch_and_add.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "85dfcf0362e5b7f59254c5b6ea2d35e8e456a5e3c135844889b5dad0dca613a8"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_add_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "5bfc44d69979f52ac4767a932267acf76418fb6290e13a2c8002e748d2297a16"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_add_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "825d1be71652cca7137efa8e062c94e08fca28a34cc7188c5a58a4d1ecea63e6"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_add_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "c5a75563be90883f7645f413f3200616647b159fc072ebc80c17b45eba85581e"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_add_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "c81ff2637c06f4069755fcfd7ae2bbbbc808fc87e14f89f7b02695b49630a249"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-sync-remaining",
+        "collected": 71,
+        "passed": 71,
+        "failed": 0,
+        "packet_sha256": "ed4c70618c4d2e65f980631e8bd92921e3c1bd8eb2fdb08a6d40efa74f073454",
+        "original_packet_sha256": "e611f4b167414278c1d180b2dd07d35032933e82efc6779673337766b1a826d4",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "0b47d94621618571b5d0da7857011272a39463314516aa233d009f8225947730",
+            "cases": 71
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/sync/__sync_and_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "6ec304a2d56473680a739253cb7ce66235df2bcf69fdec584ab63ff47e7514ee"
+          },
+          {
+            "test": "Regression/sync/__sync_and_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "0ffa60c4259acdd25952b41d577e43f9338c7ae61abde06a3979f9c9904090be"
+          },
+          {
+            "test": "Regression/sync/__sync_and_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "88b7b8b4df741d4d4e2c02ea2dcffae1e07de0f009da16b60e5454c771c939a6"
+          },
+          {
+            "test": "Regression/sync/__sync_and_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "4c387d6a357b7a4eac97d35e42718de57cf2085455a95962f33c34e2293cf93b"
+          },
+          {
+            "test": "Regression/sync/__sync_and_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "69119d4d8fd8b4d1c073e17836ee7ab8cec6c4ead7dc332a7bb2f25f1bf879ac"
+          },
+          {
+            "test": "Regression/sync/__sync_bool_compare_and_swap.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "1861c62ce9af936963591e59bef644bdf28b6f18efedb85369d8bf16859a2c63"
+          },
+          {
+            "test": "Regression/sync/__sync_bool_compare_and_swap_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "e6391552a94ada804e4c9c9b9364648a5518d75f13b46afbad0e1910b6ba1d89"
+          },
+          {
+            "test": "Regression/sync/__sync_bool_compare_and_swap_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "64f235219fbde214adf0fdc5a70b0832448ff735d5971145360fd75c6587736d"
+          },
+          {
+            "test": "Regression/sync/__sync_bool_compare_and_swap_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "34cec89191888e853d33755b93443710db74fc5195effa991f00c86442c55e83"
+          },
+          {
+            "test": "Regression/sync/__sync_bool_compare_and_swap_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "e06ac9439acaf679d4cfc28cd06d573524cdfc4b54f21cc590a074ecabb7abf4"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_and.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d983bd5bff077969a5dd73f5bdd3f311b5cd3cc5ba2f5f77dfa1dd1518bbc1c4"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_and_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "6b3ba4b50f1d38c8daa3d47e1f099b4800726f8f95ad86397d6255c76373d50c"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_and_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "ca9095b1a747502425eb4d8a872d7a4b85fcf3e07702deab43bcbf8912a8bea3"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_and_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "757b0ff9bc1e6d63dc0d91b1a91325c95860b35cd4b405d68395a318142b6a1e"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_and_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "f67963248fdd49bbf444575691437b7e54d71e4fd7352ceee9fa492bfa16a869"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_nand.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "549054ce80aea9e71528d08232873b4ba1dad7ebc2b984828c68cf53f1f82335"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_nand_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "4659f69922111293117e0cf6e314a2daeeb9eb7124ccc5251b354dc9ad3897ca"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_nand_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "7ac84069a0b3f467c34a73c750adffa61f55be800e132107aee310caca88a921"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_nand_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d0e12976371b5740701f113d7d22e843a7c889d483c2e980330020974d606eb1"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_nand_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "23c29ed8e15f397c7018db13e1c620d1b7a07e973e7e47dbe31f4e78953a8d36"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_or.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "754a80c1dc82d0241c42c3f6dd08b42e01dc636a765158852e40b19d2eeff2dd"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_or_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "09d8ee7839ad85fea0c474fd913b8497080bafaaa100c168c167b6a82f8c58e9"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_or_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "a708c977dfbe8a7376ec2207cc6a39dd1020d661beecc5fcf30bade7e43d0b9a"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_or_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "62ca4e05a2f402b9e761ccbcaee5617b92c8ebeee2bed8d0a693d0c2df3d7007"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_or_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "6ec215c5810c57045be4088227334a1244e9436253ef404bcca17d387c60c16b"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_sub.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "abf0f4b2d051595d40ce91e1aabb1fa2a093b90abb344620c47c07a4b08a008b"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_sub_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "cf15ad82f1dbaf5fc56991aea5802384aedadd9ebb74428f09f07e74d4dc83ce"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_sub_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d882595fecd5882899cf2c56ed0fe17c309b1ee7a6767546f3338d3be03e43de"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_sub_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "91474f0a033de5b4b09b9cf81f8b97248f8d46084f9142588b99284a49f7b43b"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_sub_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "7b5b502da71932a358b0181c2dd3f69e0a39208e87575c6a97c4c96235ee2d50"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_xor.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "b37781137c6523a9385539decc8349278d6c49227997b908ab2ef11f5212356e"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_xor_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "35df200df9463b26dbbf7d40f71db10e018e49af55cebd7ea0da376ec698728b"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_xor_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "ceaadeadb3a5cb786e757174dc140a3045c749f3571893d0b90cfcf94e9ee9e2"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_xor_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "59ccf4bb2f9e16b61481f2c432d963c52e580bcc42333e39903691b228e4f1dc"
+          },
+          {
+            "test": "Regression/sync/__sync_fetch_and_xor_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "0f0c049604b6ee6fa973fb81fd4da3686f164679f2b2c0ccbaa422f1cb85f742"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_release.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "72059dd8766df815f48fe7299d0debb55c1826e56aff60868b2b3792801f2972"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_release_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "180c33386c7d073a23ab6bffa693cc6df8be17842290b140eaa4f05f055e92b5"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_release_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d75e8098aeca4b12fe9306d20afd5a646ef0268fbd97a17f0bd0af09777ba262"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_release_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "4ef1ada76fd4ec116970c951eab56c44f44692452f2f2bcf27d74049b3f67736"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_release_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "c1f0703a21dd59031b773b82754221439e2edf4f603c557ef04dd7479a53daee"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_test_and_set.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "679273a62cd856b7eb0b9bafdfb8963419c2bbc5dcb269a0d0507771e7dc6c05"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_test_and_set_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "4854b15fb6e2b9d44fdd96d6d513c57c1dffdc06c669e54637c6cca5667dde33"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_test_and_set_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "67447e6e153cb1d6175d8aea485f14b62a9f579f39ff658ac97d010d0f6dab20"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_test_and_set_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "7a6177a03a65823c7f912333b503d17ecaf8d7064cf253bfae9131e61912a112"
+          },
+          {
+            "test": "Regression/sync/__sync_lock_test_and_set_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "c8bf9dd67a233ec190d836a1b27ea24dcdbf06b4e28101605000f86def618334"
+          },
+          {
+            "test": "Regression/sync/__sync_nand_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "20263c3648b1f487836d4498cedbe2555987b7e625e2e33a26f0cb2854c5e0d3"
+          },
+          {
+            "test": "Regression/sync/__sync_nand_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "ddfd5b4645689bb86f6bb5c7cb0998d6d37bd0efc83df4d13a0bdb1c9c565368"
+          },
+          {
+            "test": "Regression/sync/__sync_nand_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "1ffaaaf09b80a15c9dcaa61fe588a62845cfeaf16a42eb86b6721e8655d06fdc"
+          },
+          {
+            "test": "Regression/sync/__sync_nand_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "3ff59fe5ab8e09d33e13e9ba1c385065a0fcd34fbf0b06d3b64d0350e42ba910"
+          },
+          {
+            "test": "Regression/sync/__sync_nand_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "5add61a1fa4f2f2c6b029a27f6db0c07834013d4c9dee8fc1eff25bcf6cba042"
+          },
+          {
+            "test": "Regression/sync/__sync_or_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "2a5d65f07102dabb6961d43cdc80bf000531063906e0e228582bbf389294c1e3"
+          },
+          {
+            "test": "Regression/sync/__sync_or_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "602c63a03e194a12253adb7174fbd0563ba8f2c7f0dbbbaa8cd97d4e356dd676"
+          },
+          {
+            "test": "Regression/sync/__sync_or_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "140bc8ddfd43e4fb50e742deb7be50b696cdf5f7b7ec6fe4f86afd69a4b7fc34"
+          },
+          {
+            "test": "Regression/sync/__sync_or_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "45cf3ed926762f5c0bdd1eac2164e065e3b41013ae3ad1b2d7910fefd771c1b5"
+          },
+          {
+            "test": "Regression/sync/__sync_or_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "3149d181c18f85d5d444e15f03a23b3d68a740de90669fec7bd1049c1a954665"
+          },
+          {
+            "test": "Regression/sync/__sync_sub_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "0a994a870dfabfc3e21fe724522116736dcec4af80a401b051c119a19a9a88c2"
+          },
+          {
+            "test": "Regression/sync/__sync_sub_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "a8d8b835c85bb3187027cb01e657c8b0560fa0ddbc5e2a849fd091333b36b0cd"
+          },
+          {
+            "test": "Regression/sync/__sync_sub_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "5e870112b5fb9d97c95dcef8dd5eac76195e912041a0d75e285a1f62ef3a45af"
+          },
+          {
+            "test": "Regression/sync/__sync_sub_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d27deb10b45055e101fc0bf0eab9ee867e3ae03d6cf42139f84eaa60263e6470"
+          },
+          {
+            "test": "Regression/sync/__sync_sub_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "53b6aaaffdd1fd4e28901adec7f0e8b38a09d92fff32ddbb7e31003e3790eb55"
+          },
+          {
+            "test": "Regression/sync/__sync_synchronize.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "cc917003834bfaafffdfa9ac1bbf41411009ddd68226a2488fbcb29c050692e8"
+          },
+          {
+            "test": "Regression/sync/__sync_val_compare_and_swap.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "f8b3c075a29230a5c059b2d910631ab4aca5af416cc86cbb9939f2289bfb43f1"
+          },
+          {
+            "test": "Regression/sync/__sync_val_compare_and_swap_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "2ebab43d439ec769537762ebed69c57d5667584a08c388e80ac1f1307d545a4f"
+          },
+          {
+            "test": "Regression/sync/__sync_val_compare_and_swap_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "69fd14432899389a3a5011957c126e865445597646fc0071047d9e13bfe32db3"
+          },
+          {
+            "test": "Regression/sync/__sync_val_compare_and_swap_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "4806a410edcd71fcbcd96cb29c6fd68185b597c01e8ec4194f53e47c3ab303b7"
+          },
+          {
+            "test": "Regression/sync/__sync_val_compare_and_swap_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "3b8e2b59a6379f3e52269c3e088ec459d38fe773c648cdcaa0d6272e95c255f2"
+          },
+          {
+            "test": "Regression/sync/__sync_xor_and_fetch.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "d9c45f1d56a30200744d18e4c1df64ab40d7b9c328bef798a42501520d5747c3"
+          },
+          {
+            "test": "Regression/sync/__sync_xor_and_fetch_1.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "8d9d6f1109c8467384cf1bf8b685570dcc1dca7c5557a4d42cc2beb8030cb057"
+          },
+          {
+            "test": "Regression/sync/__sync_xor_and_fetch_2.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "66aaf2bf857436dc4064d6ed0814ead2a90a192b6494548607f012fe7ea2d4fc"
+          },
+          {
+            "test": "Regression/sync/__sync_xor_and_fetch_4.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "1efb756c1608d6a37012d686177b91e9addcdc7f4aeda67b614d6414c5142693"
+          },
+          {
+            "test": "Regression/sync/__sync_xor_and_fetch_8.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "5b0982374198875e24a8a05f66f200f071219259fb7e7665dea8feb6f10e3f1b"
+          }
+        ]
+      },
+      {
+        "group": "open64-regression-wopt-compile",
+        "collected": 1,
+        "passed": 1,
+        "failed": 0,
+        "packet_sha256": "087c8363d4ed0bfea30e9c2d680ce827aa08c98156eb6df07ea4d86581fa7754",
+        "original_packet_sha256": "843fa646f1f0a40384ccc15b6173ba6daa82d3b808aa80364f25f2b79a519211",
+        "assignments": [
+          {
+            "profile": "workstation-open64",
+            "platform": "linux/amd64",
+            "toolchain": "90f7c4d47f7c15dc534fb0d999efade0fa829a4ed43bd18cae5c1c48deb3df27",
+            "transfer_sha256": "d87af65adeb7b0520b67561103d07f489559dd769c131279a3f3d884a715bc70",
+            "cases": 1
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/wopt/bug707.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "deb8923dcb365c410ada03d41c152a92180e34759090ed367c7094ba9673ae0b"
+          }
+        ]
+      }
+    ]
+  },
+  "native_gcc_controls": {
+    "selected": 2,
+    "collected": 2,
+    "passed": 2,
+    "failed": 0,
+    "groups": [
+      {
+        "group": "gcc-control",
+        "collected": 2,
+        "passed": 2,
+        "failed": 0,
+        "packet_sha256": "8903cce118b1a983c5546f9ffca291d858fb8af910c7e1753b84870ce3e97f16",
+        "original_packet_sha256": null,
+        "assignments": [
+          {
+            "profile": "workstation-gcc",
+            "platform": "linux/amd64",
+            "toolchain": "2f84fc4b7a033270e8fbcb9d3954116e2286f1cf704807ea2d2016e844b66cd9",
+            "transfer_sha256": "9f98c9ba7a8f078652de6fee5cb43e517593176eb9360a98c613f16d1bcb5f37",
+            "cases": 2
+          }
+        ],
+        "results": [
+          {
+            "test": "Regression/lno/bug15841.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "065428624d70906cac29fc72690c70b48cd40094b4c99b3c296d1cd3b1d2af78"
+          },
+          {
+            "test": "Regression/lno/bug16160.c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "attempt": "b130aa6e67069ce56125800cfbe5918bc1fe78ef6ca516bbbdd8fc440b40f26a"
+          }
+        ]
+      }
+    ]
+  },
+  "additional_acceptance": {
+    "local_direct": {
+      "platform": "linux/amd64",
+      "overlap_ms": 2174,
+      "wrong_architecture_rejections": true,
+      "cancellation": true,
+      "failure_reexecution": true,
+      "restart": true
+    },
+    "p2_amd64": {
+      "scheduler_handover_and_reservations": true,
+      "detached_collection_and_reconnection": true,
+      "make_application_and_script": true,
+      "cancellation": true,
+      "restart": true
+    },
+    "python_policy_checks_passed": 11,
+    "hardware_checks_passed": 3
+  }
+}

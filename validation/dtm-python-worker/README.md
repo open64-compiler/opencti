@@ -4,13 +4,16 @@ Run from the repository root. The [worker guide](../../doc/guide/dtm-native-prov
 
 ## Direct Linux and architecture checks
 
-Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-directly-on-linux) for unprivileged workers. Run `python3 -B validation/dtm-python-worker/direct.py` locally, or add `--targets targets.json` for two trusted Linux hosts. This executes real C units, verifies overlap and transferred evidence, cancels running work, repeats a failing comparison and checks restart. A standalone Linux controller needs a JDK. Docker is optional on Linux. The Java admission fixture also uses a simulated RISC-V host to verify x86-64 target exclusion and fallback.
+Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-directly-on-linux) for unprivileged workers. Run `python3 -B validation/dtm-python-worker/direct.py` locally, or add `--targets targets.json` for two trusted Linux hosts. This executes real C units, verifies overlap and transferred evidence, cancels running work, repeats a failing comparison and checks restart. The fixture also submits approved plans for the two unsupported architectures and verifies rejection before dispatch. A standalone Linux controller needs a JDK. Docker is optional on Linux. The Java admission fixture exercises synthetic x86-64, ARM64 and RISC-V workers, including compatible placement, queueing while only incompatible workers are idle, and fallback.
+
+See the [physical and mixed-architecture qualification](physical-mixed-qualification.md) and [individual regression results](physical-mixed-result.json) for the two-computer acceptance and the native Open64 rerun following PR 119.
 
 ## P2 acceptance
 
-See the [local P2 results](p2-result.json) for the scheduler and worker image IDs, browser checks, cancellation, replay and regression totals. Build the scheduler from this checkout using the managed pool procedure below. Use a local Linux ARM64 worker image with Python 3, GCC, GNU Make, Bash, tar, cmp, diff and timeout. Supply full immutable Docker image IDs. The [P2 fixture](p2.py) creates its own inventory, credentials, worker containers and store. The two profiles intentionally share one physical engine. No SSH target is needed.
+See the [local P2 results](p2-result.json) for the scheduler and worker image IDs, browser checks, cancellation, replay and regression totals. Build the scheduler from this checkout using the managed pool procedure below. Use a local Linux ARM64 or AMD64 worker image with Python 3, GCC, GNU Make, Bash, tar, cmp, diff and timeout. Supply full immutable Docker image IDs. The [P2 fixture](p2.py) creates its own inventory, credentials, worker containers and store. The two profiles intentionally share one physical engine. No SSH target is needed. The platform defaults to ARM64; use the corresponding option on AMD64.
 
     python3 -B validation/dtm-python-worker/p2.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE"
+    python3 -B validation/dtm-python-worker/p2.py "$AMD64_SCHEDULER_IMAGE" "$AMD64_GCC_MAKE_IMAGE" --platform linux/amd64
 
 Set DTM_TEST_BROWSER to a local Chromium executable with the locked web dependencies installed for browser coverage. The test uses a temporary profile and checks reservation, release, scheduler replacement, policy edits, mobile layout and sign-out.
 

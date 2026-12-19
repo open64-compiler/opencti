@@ -109,6 +109,32 @@ def verify(process):
     expect(f"FINISH%held%{queued}%0")
     print("Passed atomic exclusive hold and busy detection")
     print("Passed x86-64 vs RISC-V architecture filtering and compatible fallback")
+
+    # Each supported architecture must receive its own units even when a
+    # different architecture has more idle capacity. The x86 unit waiting
+    # in a fallback pool must remain queued until an x86 worker is free.
+    assert command("HOLD") == "HELD%"
+    command("APPLY", 9, pools, f"x86:1:1:0:Default:9:20:{now+100}:x86_64",
+            f"arm:1:1:0:Default,Other:9:90:{now+100}:aarch64",
+            f"rv:1:1:0:Default,Other:9:100:{now+100}:riscv64")
+    running = {}
+    for host, arch in [("x86", "x86_64"), ("arm", "aarch64"), ("rv", "riscv64")]:
+        ident = submit("owner-" + host, "mixed-" + host, "Default", arch=arch)
+        running[host] = ident
+        expect(f"START%mixed-{host}%{ident}%{host}:9")
+    queued = submit("owner-next", "mixed-queued", "Other/Default", arch="x86_64")
+    blocked()
+    for host in ("arm", "rv"):
+        ident = running[host]
+        command("COMPLETE", "mixed-" + host, ident, 0)
+        expect(f"FINISH%mixed-{host}%{ident}%0")
+    blocked()
+    command("COMPLETE", "mixed-x86", running["x86"], 0)
+    expect(f"FINISH%mixed-x86%{running['x86']}%0")
+    expect(f"START%mixed-queued%{queued}%x86:9")
+    command("COMPLETE", "mixed-queued", queued, 0)
+    expect(f"FINISH%mixed-queued%{queued}%0")
+    print("Passed x86-64, ARM64 and RISC-V placement, queueing and compatible fallback")
     print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")
     print("Passed stale health, concurrent users, shared capacity, fallback, expiry and lost-worker accounting")
 

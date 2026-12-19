@@ -41,7 +41,20 @@ def check(root, targets=None):
     plan = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--linux-toolchain", toolchain]))
     assert plan["image_id"] is None and plan["linux_toolchain"] == toolchain
     plan = plan["plan_id"]
-    save(spool / "config.json", dict(targets, approved_plans=[plan],
+    # Pin operator-approved negative controls for architectures absent from
+    # this native pool. They must be rejected before any task is dispatched.
+    unsupported = {}
+    for index, other in enumerate(sorted(ARCH)):
+        if other == platform:
+            continue
+        name = "unsupported-" + other.split("/")[1]
+        other_archive = root / (name + ".tar")
+        other_archive.write_bytes(packet(other))
+        negative = json.loads(subprocess.check_output(
+            [*tm, "plan", "--archive", other_archive, "--linux-toolchain", f"{index + 1:064x}"]))
+        assert negative["platform"] == other and negative["image_id"] is None
+        unsupported[name] = negative["plan_id"]
+    save(spool / "config.json", dict(targets, approved_plans=[plan, *unsupported.values()],
          admin=dict(actor="admin", token=admin), client=dict(actor="user", token=client)))
     machines = "".join(f"<machine><host>{h}</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
                        "<cpus>1</cpus><service>native</service></machine>" for h in hosts)
@@ -90,6 +103,10 @@ def check(root, targets=None):
                 for h in hosts:
                     change("capacity-grants", machine=h, slots=2//len(hosts), expires=0)
                     change("machines/" + h + "/enable")
+                for name, identifier in unsupported.items():
+                    request("jobs", dict(plan=identifier, run_key=name), client, 409)
+                assert not request()["jobs"]
+                print("Unavailable native architectures rejected before dispatch", flush=True)
                 print("Host probes, plan approval and Java admission passed", flush=True)
                 run = [*tm, "run", "--provider", "java-dtm", "--dtm-port", str(port), "--plan", plan]
                 result = subprocess.run([*run, "--run-key", "original"], stdout=subprocess.PIPE, timeout=180,
