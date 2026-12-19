@@ -364,11 +364,22 @@ class Managed:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
+    def verified_loss(self, job, tid, task):
+        """Use the original generation even if a queued sibling has been restored."""
+        if (not job.get("retry_lost") or job.get("attempt", 1) >= 3 or job.get("retry_key")
+                or job.get("retry_error") or task["state"] != "failed"
+                or not task.get("retryable") or not task.get("worker_lost")):
+            return False
+        directory = self.root / job["ticket"] / "units" / tid
+        return interrupted_unit(directory, allocation(job, task), task)
+
     def resume_queue(self, job, queued):
         """Restore only undispatched tasks, retaining original unit identities."""
         try:
-            check(job["owner"] in self.users and not job.get("cancel_requested")
-                  and all(t["state"] in ("completed", "queued") for t in job["tasks"].values()),
+            check(job.get("resume_unstarted") and job.get("resume_pending")
+                  and job["owner"] in self.users and not job.get("cancel_requested")
+                  and all(t["state"] in ("completed", "queued") or self.verified_loss(job, tid, t)
+                          for tid, t in job["tasks"].items()),
                   "Assignment needs manual recovery", 409)
             policy = self.inventory.state["policies"][job["owner"]]
             self.check_selection(job["pool"], policy)
@@ -382,7 +393,7 @@ class Managed:
             finalize(job)
             return
         for task in job["tasks"].values():
-            if task["state"] == "completed":
+            if task["state"] in ("completed", "failed"):
                 task.setdefault("generation", job["generation"])
         if job["priority"] > policy["max_priority"]:
             job.setdefault("submitted_priority", job["priority"])
@@ -434,7 +445,7 @@ class Managed:
                             check(engine.engine_id() == endpoint["engine"], "Reconnect the original engine")
                             check(engine.image == endpoint.get("worker_image", endpoint["image"]), "Reconnect the original worker image")
                             found = engine.inspect("opencti-dtm-unit-" + endpoint["owner"], endpoint["owner"],
-                                                   job["generation"], endpoint["container"])
+                                                   task.get("generation", job["generation"]), endpoint["container"])
                             live = found and found.state not in ("dead", "exited")
                         returned = (directory / "returned.json").exists()
                         if offline and not returned and (live or (directory / "receipt.json").exists()):
@@ -457,7 +468,7 @@ class Managed:
                                 engine.cli("rm", "--force", found.id, missing=True)
                         deferred.discard(tid)
                         if returned:
-                            task["state"] = "running"
+                            task.update(state="running", worker_released=True)
                         else:
                             task.update(state="failed", retryable=True, error="Confirmed worker loss")
                             if job.get("retry_lost") and interrupted_unit(directory, allocation(job, task), task):
@@ -511,8 +522,7 @@ class Managed:
             for tid, task in job["tasks"].items():
                 if task["state"] == "completed":
                     continue
-                directory = self.root / job["ticket"] / "units" / tid
-                check(task.get("worker_lost") and interrupted_unit(directory, allocation(job, task), task),
+                check(self.verified_loss(job, tid, task),
                       "Review the interrupted assignment before retry", 409)
             self.retry(job, {"run_key": "retry-" + uuid4().hex}, automatic=True)
         except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
@@ -639,6 +649,8 @@ class Managed:
         return job
 
     def cancel(self, job):
+        if not job.get("gpu_job") and job["state"] in ("completed", "incomplete"):
+            self.reservations.cancel_retained(job)
         if job.get("retry_key") and job.get("retry_lost"):
             child = self.jobs[job["retry_key"]]
             if child.get("retry_lost"):
@@ -806,7 +818,7 @@ class Managed:
                 self.cleanup_after.pop((ticket, tid), None)
                 task.pop("error", None)
                 self.inventory.apply()
-                task["pending_finish"] = code
+                task.update(pending_finish=code, worker_released=True)
                 self.command("COMPLETE", ticket, task["identity"], code)
                 del self.executions[ticket, tid]
         for ticket, job in active.items():
@@ -941,6 +953,8 @@ class Managed:
                 busy.extend(t["machine"] for t in job["tasks"].values() if t["state"] == "running")
             if role == "admin" or actor == job["owner"]:
                 visible.append(job)
+        inactive = [r["source_machine"] for r in self.reservations.rows
+                    if r.get("inactive_since") and r["state"] in ("active", "waiting")]
         if body is not None:
             check(role == "admin", "Administrator credential required", 403)
             target = route.split("/")[1] if "/" in route else body.get("machine")
@@ -952,8 +966,10 @@ class Managed:
                           and body.get("machine") == claim["machine"] for claim in claims),
                   "Cancel or finish the GPU reservation before detaching its selected worker", 409)
             reserved = [claim["machine"] for claim in claims if claim["state"] == "queued"]
-            return self.inventory.change(route, body, actor, busy + reserved, referenced)
+            return self.inventory.change(route, body, actor, busy + reserved + inactive, referenced)
         snapshot = self.inventory.snapshot(busy)
+        for host, machine in snapshot["machines"].items():
+            machine["inactive"] = inactive.count(host)
         for host in self.reservations.held:
             if host in snapshot["machines"]:
                 snapshot["machines"][host].update(status="performance hold", available=0)

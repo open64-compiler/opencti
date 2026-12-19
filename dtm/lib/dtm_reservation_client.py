@@ -33,7 +33,7 @@ def request(port, path="pools", body=None):
         http.close()
 
 
-def current_task(snapshot):
+def current_task(snapshot, *, returned=False):
     group, tid, key = (os.getenv(k) for k in ("DTM_GROUP_ID", "DTM_TASK_ID", "OPENCTI_DTM_RUN_KEY"))
     if not (group or tid or key):
         return None, None
@@ -41,9 +41,10 @@ def current_task(snapshot):
         raise ValueError("Task locks require DTM_GROUP_ID, DTM_TASK_ID and OPENCTI_DTM_RUN_KEY")
     for job in snapshot["jobs"]:
         if (job["run_key"] == key and job["owner"] == snapshot["actor"]
-                and job["state"] == "running" and str(job["group"]) == group):
+                and (returned or job["state"] == "running") and str(job["group"]) == group):
             task = job["tasks"].get(tid)
-            if task and task["state"] == "running":
+            if (task and task.get("identity") and task.get("machine")
+                    and (task["state"] == "running" or (returned and task["state"] == "completed"))):
                 return dict(run_key=key, ticket=job["ticket"], identity=task["identity"]), task["machine"]
     raise ValueError("Expected an owned, running CPU or GPU assignment")
 
@@ -56,7 +57,9 @@ def acquire(args, machines, duration, wait):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", key):
         raise ValueError("Invalid managed operation ID")
     previous = next((r for r in snapshot["reservations"] if r["operation"] == key), None)
-    ref, assigned = current_task(snapshot)
+    ref, assigned = current_task(snapshot, returned=bool(previous))
+    if args.keep_after_return and not ref:
+        raise ValueError("--keep-after-return requires a managed CPU task")
     if ref and args.priority is not None:
         raise ValueError("Select one performance host and omit priority for a task lock")
     if previous:
@@ -80,6 +83,8 @@ def acquire(args, machines, duration, wait):
         body["alternatives"] = candidates[1:]
     if ref:
         body["task"] = ref
+        if args.keep_after_return:
+            body["keep_after_return"] = True
     if args.priority is not None:
         body["priority"] = args.priority
     try:
@@ -105,7 +110,7 @@ def release(args, machine):
     if args.config:
         raise ValueError("Choose the managed port or the Classic configuration")
     data = request(args.dtm_port)
-    ref, _ = current_task(data)
+    ref, _ = current_task(data, returned=True)
     matches = [r for r in data["reservations"] if r["owner"] == data["actor"]
                and (r["machine"] == machine or (args.operation and r.get("request", {}).get("machine") == machine))
                and (not ref or r.get("task") == ref)

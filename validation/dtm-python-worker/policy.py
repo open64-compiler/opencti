@@ -254,7 +254,7 @@ class Admission(unittest.TestCase):
         with TemporaryDirectory() as directory:
             controller = Mock(users={"tester"}, journal=Path(directory) / "jobs.json")
             task = dict(unit="Regression/example", state="queued")
-            job = dict(owner="tester", state="unknown", resume_pending=True, tasks={"1": task},
+            job = dict(owner="tester", state="unknown", resume_unstarted=True, resume_pending=True, tasks={"1": task},
                        pool="Default", priority=3, plan="c"*64)
             controller.jobs = {"test": job}
             Managed.cancel(controller, job)

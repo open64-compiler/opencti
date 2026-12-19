@@ -57,6 +57,7 @@ class Retry(unittest.TestCase):
         m.jobs = {"test": self.job}
         m.users = {"tester": "configured"}
         m.error = None
+        m.reservations = Mock()
         m.direct = False
 
     def test_opt_in_and_attempt_bound(self):
@@ -135,6 +136,23 @@ class Retry(unittest.TestCase):
         schedule_retry(self.job)
         self.m.cancel(root)
         self.assertTrue(self.job["cancel_requested"])
+
+    def test_queued_sibling_requires_both_permissions_and_original_evidence(self):
+        m, job = self.m, self.job
+        job.update(resume_unstarted=True, resume_pending=True, state="unknown")
+        job["tasks"]["2"] = dict(state="queued", unit="b")
+        for change in (dict(resume_unstarted=False), dict(retry_lost=False), dict(attempt=3),
+                       dict(retry_error="conflict"), {}):
+            copy = deepcopy(job)
+            copy.update(change)
+            queued = copy["tasks"]["2"]
+            with patch("cti.dtm_managed.interrupted_unit", return_value=bool(change)), \
+                    patch("cti.dtm_managed.restore_group") as restore:
+                m.resume_queue(copy, [queued])
+                restore.assert_not_called()
+            self.assertEqual(queued["state"], "failed")
+            self.assertEqual(copy["state"], "incomplete")
+            self.assertNotIn("resume_pending", copy)
 
     def test_changed_permissions_and_evidence(self):
         self.m.submit = Mock()

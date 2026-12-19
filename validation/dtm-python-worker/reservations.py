@@ -96,6 +96,81 @@ class Leases(unittest.TestCase):
             task["endpoint"] = {"process": key}
         return ref
 
+    def returned(self, key):
+        job = self.m.jobs[key]
+        job["state"] = "completed"
+        task = job["tasks"]["1"]
+        task.pop("pending_finish", None)
+        task.update(state="completed", dispatch=0, worker_released=True, run_id="id", transfer_sha256="digest")
+        return task
+
+    def test_inactive_waiter_drains_target_and_preserves_deadline(self):
+        ref = self.running("a", "one")
+        self.running("b", "two")
+        row = self.reserve("wait", task=ref, machine="two", keep_after_return=True)
+        deadline = row["deadline"]
+        self.returned("a")
+        self.leases.tick(force=True)
+        self.assertIn("inactive_since", row)
+        self.assertEqual(row["state"], "waiting")
+        self.assertEqual(self.leases.held, {"two"})
+        self.assertEqual(row["deadline"], deadline)
+        self.returned("b")
+        self.m.command.return_value = "HELD%two"
+        self.leases.tick(force=True)
+        self.assertEqual(row["state"], "waiting")
+        self.m.command.return_value = "HELD%"
+        self.leases.tick(force=True)
+        self.assertEqual(row["state"], "active")
+        self.assertEqual(self.leases.blocked, {"two"})
+        self.assertEqual(self.m.jobs["a"]["state"], "completed")
+        self.leases.cancel_retained(self.m.jobs["a"])
+        self.assertEqual(row["state"], "released")
+        self.assertFalse(self.leases.held)
+
+    def test_inactive_upgrade_restarts_and_expires(self):
+        ref = self.running("a", "one")
+        self.m.command.side_effect = lambda cmd, *_: "SOLE" if cmd == "SOLE" else "HELD%one"
+        row = self.reserve("keep", task=ref, keep_after_return=True)
+        task = self.m.jobs["a"]["tasks"]["1"]
+        task.update(worker_released=True, pending_finish=0)
+        self.leases.tick(force=True)
+        self.assertNotIn("inactive_since", row)
+        self.assertEqual(row["state"], "active")
+        self.returned("a")
+        self.leases = Reservations(self.m)
+        self.assertEqual(self.leases.held, {"one", "alias"})
+        restored, = self.leases.rows
+        self.assertIn("inactive_since", restored)
+        self.assertEqual(restored["expires"], row["expires"])
+        with patch("cti.dtm_reservations.time.time", return_value=row["expires"] + 1):
+            self.leases.tick(force=True)
+        self.assertEqual(restored["state"], "expired")
+        self.assertFalse(self.leases.held)
+
+    def test_no_retention_for_unconfirmed_or_cancelled_return(self):
+        for number, change in enumerate((dict(worker_released=False), dict(dispatch=5), dict(transfer_sha256=None),
+                                         dict(state="failed"), dict(run_id=None), dict(machine="two"))):
+            key = str(number)
+            ref = self.running(key, "one")
+            row = self.reserve("keep" + key, task=ref, machine="two", keep_after_return=True)
+            self.returned(key).update(change)
+            self.leases.tick(force=True)
+            self.assertNotIn("inactive_since", row)
+            self.assertEqual(row["state"], "cancelled")
+
+    def test_retention_requires_a_live_cpu_reference(self):
+        ref = self.running("a", "one")
+        gpu = self.running("g", "two", "GPU-1")
+        self.m.gpu.claims.return_value = {"GPU-1": dict(run_key="g", machine="two", state="running")}
+        for fields in (dict(keep_after_return=True), dict(keep_after_return=1, task=ref),
+                       dict(keep_after_return=True, task=gpu)):
+            with self.assertRaises(APIError):
+                self.reserve("bad", **fields)
+        self.returned("a")
+        with self.assertRaises(APIError):
+            self.reserve("late", task=ref, keep_after_return=True)
+
     def test_cross_host_queue_and_cycle(self):
         left = self.running("a", "one")
         right = self.running("b", "two")
@@ -154,6 +229,23 @@ class Leases(unittest.TestCase):
         self.assertFalse(self.leases.held)
         self.assertIn("GPU-1", self.m.gpu.claims())
 
+    def test_task_client_can_release_completed_but_not_queued_assignment(self):
+        from dtm.lib import dtm_reservation_client as client
+        ref = self.running("a", "one")
+        job = self.m.jobs["a"]
+        job["group"] = "1"
+        data = dict(actor="user", jobs=[job])
+        env = dict(DTM_GROUP_ID="1", DTM_TASK_ID="1", OPENCTI_DTM_RUN_KEY="a")
+        with patch.dict(os.environ, env):
+            self.returned("a")
+            self.assertEqual(client.current_task(data, returned=True), (ref, "one"))
+            with self.assertRaises(ValueError):
+                client.current_task(data)
+            job["state"] = "queued"
+            job["tasks"]["1"] = dict(identity=ref["identity"], state="queued")
+            with self.assertRaises(ValueError):
+                client.current_task(data, returned=True)
+
     def test_classic_gpu_client_borrows_compatible_host(self):
         from dtm.lib import dtm_reservation_client as client
 
@@ -169,7 +261,7 @@ class Leases(unittest.TestCase):
         def request(port, path="pools", body=None):
             return snapshot if path == "pools" else self.leases.change(path, body, "user", False)
 
-        args = Mock(operation="remote", config=None, dtm_port=1, priority=None, info="test", reserve=False)
+        args = Mock(operation="remote", keep_after_return=False, config=None, dtm_port=1, priority=None, info="test", reserve=False)
         env = dict(DTM_GROUP_ID="1", DTM_TASK_ID="1", OPENCTI_DTM_RUN_KEY="a")
         with patch.dict(os.environ, env), patch.object(client, "request", request), patch("sys.stdout", new_callable=StringIO) as out:
             client.acquire(args, ["rv", "two"], 1, 1)

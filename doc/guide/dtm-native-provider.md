@@ -299,9 +299,23 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" run --provider java-dtm \
   --plan "$PLAN_ID" --dtm-port "$PORT" --run-key queue-check --resume-unstarted
 ```
 
-After a restart the controller checks the original group manifest, task identity and staged store for every queued unit. A dispatch marker, mismatched assignment or missing evidence blocks restoration. Running units must first return verified results. When a running unit is lost and other units are still queued at restart, review them together. A withdrawn permission or a changed plan approval also requires review. Existing holds and current capacity, pool, compiler, architecture and priority limits still apply.
+After a restart the controller checks the original group manifest, task identity and staged store for every queued unit. A dispatch marker, mismatched assignment or missing evidence blocks restoration. Running units must first return verified results or qualify for the combined recovery described below. A withdrawn permission or a changed plan approval also requires review. Existing holds and current capacity, pool, compiler, architecture and priority limits still apply.
 
 The controller returns the remaining units to Java under the same run key, ticket and task identities. Completed siblings keep their original receipts and count toward the final totals. Inspect `queue_restores` in the job response or on the pool page. While a detached assignment is unresolved, **Cancel queued recovery** withdraws the pending work. The controller still reconciles the detached assignment. GPU jobs retain their separate device recovery path.
+
+### Recover queued units and a lost worker together
+
+For repeat-safe CPU campaigns, enable both recovery choices at submission. The defaults remain manual. The HTTP fields are `"resume_unstarted":true` and `"retry_lost":true`.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" run --provider java-dtm \
+  --plan "$PLAN_ID" --dtm-port "$PORT" --run-key restart-check \
+  --resume-unstarted --retry-lost
+```
+
+If a controller stops with a running unit and a queued sibling, recovery first checks the original worker and its records. A surviving worker returns its original evidence. For a confirmed loss with no verdict or partial output, Java restores the unstarted sibling under its original identity. After that work finishes, the controller checks the lost assignment again and requests a fresh attempt for that unit alone. The original campaign reports the combined totals.
+
+An unreachable worker, a conflicting allocation or an incomplete transfer requires reconciliation. A unit with even one saved verdict is ineligible for automatic retry. The three-attempt limit and current policy still apply. A loss alongside queued work requires both options for automatic recovery.
 
 ### Assign hosts to one scheduler
 
@@ -340,12 +354,20 @@ Choose your running CPU or GPU assignment under **Reservation for**, then select
 
 | Target | What has to be true before activation |
 | --- | --- |
-| Assigned physical host, including another profile on it | Java confirms the identified task occupies the only active slot. Other profiles, inactive assignments and competing GPU claims have drained. For GPU jobs the task must still own its original device UUID and CPU slot. |
+| Assigned physical host, including another profile on it | Java confirms the identified task occupies the only active slot. Other running assignments on the physical host and competing GPU claims have drained. For GPU jobs the task must still own its original device UUID and CPU slot. |
 | A different physical host | Java verifies that the original assignment is running and the held target is idle. The request waits in priority order alongside external requests. All target profiles and GPU claims must drain. |
 
 An upgrade on the assigned host takes precedence over external waiters because the requesting task itself prevents the host from draining. Only one such upgrade can wait per physical host. Each task can have one pending or active reservation. The controller rejects circular waits between hosts.
 
-Wait for **active** before taking measurements. A reservation controls managed admission. The task stays on its original machine, keeps its device claim and continues executing. Any separate benchmark and its toolchain are the caller's responsibility. A host reservation cannot allocate a second GPU. Completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
+Wait for **active** before taking measurements. A reservation controls managed admission. The task stays on its original machine, keeps its device claim and continues executing. Any separate benchmark and its toolchain are the caller's responsibility. A host reservation cannot allocate a second GPU. By default, completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
+
+### Keep a benchmark reservation after CPU return
+
+Choose a running CPU assignment in `Reservation for`. Set `After verified CPU return` to `Keep until release or expiry`. An authenticated task reservation can include `"keep_after_return":true`. Only the task owner can request it while the task runs. GPU and external requests cannot opt in.
+
+The worker continues normally. After the controller confirms worker cleanup and verifies the returned evidence, the CPU task can finish and its reservation can remain waiting or active. The completed test keeps its verdict, including any comparison failure. An inactive task does not occupy a worker or a user slot. The machine table counts it under `Inactive` on its original profile. The performance host and its aliases remain subject to the normal queue and exclusive hold. Reserving the source itself keeps that host unavailable to other work. A separate source host can take new work.
+
+Check `inactive_since` on the reservation and wait for `active` before running the separate benchmark. Neither handover nor restart extends the wait deadline or lease. The task result and the reservation have separate lifetimes. Release the reservation by its operation ID when finished. Cancelling the original job also withdraws a retained request without changing published test results. A cancelled task, failed dispatch or rejected transfer cannot establish an inactive reservation. During uncertain recovery the existing fence stays in place until reconciliation or expiry.
 
 ### Enable reservation notices
 
@@ -372,7 +394,7 @@ python3 -B dtm/bin/releaselock.py builder-a --operation build-42 --dtm-port "$PO
 
 The CLI uses minutes. Each interval is capped at 1440 minutes, including a zero or omitted wait. The HTTP API uses seconds. You can set `OPENCTI_DTM_PORT` instead of passing the port. Use `-priority` within your account ceiling for an external request. A comma-separated list or host file lets the controller choose among eligible machines. Retry the same operation after a lost reply. The `-reserve` option returns JSON immediately. Check for active status on the pool page. Release by operation ID to withdraw a waiting request.
 
-For a task reservation, run the client on the controller with `OPENCTI_DTM_RUN_KEY`, `DTM_GROUP_ID` and `DTM_TASK_ID` for the current assignment. Specify the desired host and omit `-priority`. With a list, the client prefers the current profile if eligible, then the first compatible listed host. Use one explicit target for a cross-host request. The client resolves the exact task using the authenticated pool snapshot. Keep the pool credential on the controller. Isolated workers do not receive it.
+For a task reservation, run the client on the controller with `OPENCTI_DTM_RUN_KEY`, `DTM_GROUP_ID` and `DTM_TASK_ID` for the current assignment. Specify the desired host and omit `-priority`. With a list, the client prefers the current profile if eligible, then the first compatible listed host. Use one explicit target for a cross-host request. For a managed CPU task add `--keep-after-return` to `getlock.py` to retain the benchmark request. Reuse the same `--operation` and task environment to query the original request or release it after CPU completion. The client resolves the exact task using the authenticated pool snapshot. Keep the pool credential on the controller. Isolated workers do not receive it.
 
 ### Run application and script units
 

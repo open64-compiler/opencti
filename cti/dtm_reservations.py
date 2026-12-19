@@ -85,22 +85,33 @@ class Reservations:
                 changed = True
         return changed
 
-    def binding(self, owner, ref):
+    def binding(self, owner, ref, *, returning=False):
         check(isinstance(ref, dict) and set(ref) == {"run_key", "ticket", "identity"}
               and all(isinstance(v, str) and v for v in ref.values()), "Invalid task reference")
         job = self.m.jobs.get(ref["run_key"])
         if not job or job["owner"] != owner or job["ticket"] != ref["ticket"]:
             return None, None
-        task = next((t for t in job["tasks"].values() if t.get("identity") == ref["identity"]
-                     and t["state"] == "running" and "pending_finish" not in t and "gpu_result" not in t), None)
-        if task and job.get("gpu_job"):
+        task = next((t for t in job["tasks"].values() if t.get("identity") == ref["identity"]), None)
+        if not task or "gpu_result" in task:
+            return job, None
+        if task["state"] != "running" or "pending_finish" in task:
+            # Only a pre-existing CPU request may span COMPLETE and FINISH.
+            # A pending return cannot become inactive until collect verified it.
+            if not returning or job.get("gpu_job") or not task.get("worker_released"):
+                return job, None
+            if task["state"] == "running" and task.get("pending_finish") == 0:
+                return job, task
+            if (task["state"] != "completed" or task.get("dispatch") != 0
+                    or not task.get("transfer_sha256") or not task.get("run_id")):
+                return job, None
+        if job.get("gpu_job"):
             gpu = job.get("gpu", {})
             claim = self.m.gpu.claims().get(task.get("gpu_uuid"))
             if (not claim or claim["run_key"] != ref["run_key"] or claim["state"] != "running"
                     or gpu.get("uuid") != task["gpu_uuid"] or claim["machine"] != task["machine"]
                     or gpu.get("machine") != task["machine"]):
                 return job, None
-        elif task and not task.get("endpoint"):
+        elif not task.get("endpoint"):
             return job, None
         return job, task
 
@@ -115,6 +126,8 @@ class Reservations:
             if row["state"] not in LIVE or "task" not in row:
                 continue
             check(row["task"] != ref, "Task already has a reservation request", 409)
+            if row.get("inactive_since"):
+                continue  # No live source slot, hence no circular wait.
             # Protocol 4 could only upgrade the assigned profile.
             origin = self.aliases(row.get("source_machine", row["machine"]))[0]
             target = self.aliases(row["machine"])[0]
@@ -133,7 +146,7 @@ class Reservations:
 
     def task_ready(self, row, task, profiles, busy):
         ref = row["task"]
-        if not task or self.m.jobs[ref["run_key"]]["state"] != "running":
+        if not task or "pending_finish" in task or self.m.jobs[ref["run_key"]]["state"] != "running":
             return False
         source = task["machine"]
         if source in profiles:
@@ -145,8 +158,10 @@ class Reservations:
     def change(self, route, body, actor, admin):
         if route == "reservations":
             required = {"operation", "machine", "wait_seconds", "duration_seconds", "reason"}
-            check(required <= set(body) <= required | {"priority", "task", "alternatives"},
+            check(required <= set(body) <= required | {"priority", "task", "alternatives", "keep_after_return"},
                   "Specify operation, machine, wait_seconds, duration_seconds and reason")
+            check(type(body.get("keep_after_return", False)) is bool
+                  and ("keep_after_return" not in body or "task" in body), "Expected a CPU task and boolean keep_after_return")
             key, host = name(body["operation"]), name(body["machine"])
             previous = next((r for r in self.rows if r["operation"] == key), None)
             if previous:
@@ -172,6 +187,8 @@ class Reservations:
                 job, task = self.binding(actor, body["task"])
                 check(task and job["state"] == "running" and not job.get("cancel_requested"),
                       "Expected an owned, running CPU or GPU assignment", 409)
+                check(not body.get("keep_after_return") or not job.get("gpu_job"),
+                      "Only CPU tasks can keep reservations after return")
                 self.check_target(job, task, body["task"], host)
                 priority = min(job["priority"], ceiling)
             check(type(priority) is int and 0 <= priority <= ceiling, "Priority exceeds user policy", 403)
@@ -194,6 +211,19 @@ class Reservations:
         save(self.path, self.rows)
         self.tick(force=True)
         return row
+
+    def cancel_retained(self, job):
+        """A late cancel can withdraw a benchmark without changing the CPU verdict."""
+        changed = False
+        for row in self.rows:
+            if (row["state"] in LIVE and row.get("keep_after_return")
+                    and row["task"]["ticket"] == job["ticket"] and row["task"]["run_key"] == job["run_key"]
+                    and row["owner"] == job["owner"]):
+                self.transition(row, "released" if row["state"] == "active" else "cancelled", ended=time.time())
+                changed = True
+        if changed:
+            save(self.path, self.rows)
+            self.tick(force=True)
 
     def ready(self, host):
         m = self.m
@@ -219,16 +249,26 @@ class Reservations:
             owner = row["owner"]
             task = None
             if "task" in row:
-                job, task = self.binding(owner, row["task"])
+                job, task = self.binding(owner, row["task"], returning=row.get("keep_after_return", False))
                 if task and (task["machine"] != row.get("source_machine", row["machine"])
                              or task.get("gpu_uuid") != row.get("gpu_uuid")):
                     task = None
                 # Keep the fence while a detached assignment is reconciled.
                 if not job or job["state"] != "unknown":
-                    if not task or job["state"] != "running" or job.get("cancel_requested"):
+                    returned = task and task["state"] == "completed"
+                    valid_states = ("running", "queued", "completed") if returned else ("running",)
+                    if (not task or job.get("cancel_requested") or job["state"] not in valid_states
+                            or (row.get("inactive_since") and not returned)):
                         self.transition(row, "released" if active else "cancelled", ended=now)
                         changed = True
                         continue
+                    if returned and "inactive_since" not in row:
+                        # FINISH has released the Java slot. Retain only the
+                        # benchmark request, with its original deadline.
+                        row["inactive_since"] = now
+                        changed = True
+                if row.get("inactive_since"):
+                    task = None
             hosts = [row["machine"]]
             if not active:
                 hosts = [h for h in [row.get("request", row)["machine"], *row.get("alternatives", [])]
@@ -300,7 +340,7 @@ class Reservations:
                 continue
             if any(t is not task and t.get("machine") in profiles for t in occupants):
                 continue
-            if "task" in row:
+            if "task" in row and not row.get("inactive_since"):
                 if not self.task_ready(row, task, profiles, busy):
                     continue
             elif profiles & busy:

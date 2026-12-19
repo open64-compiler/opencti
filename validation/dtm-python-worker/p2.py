@@ -144,7 +144,14 @@ def check(root, scheduler, worker, platform="linux/arm64"):
                     assert current["generation"] != queued["generation"]
                     manual = request("jobs/manual-queue")
                     assert manual["state"] == "incomplete" and all(t.get("retryable") for t in manual["tasks"].values())
-                    request("reservations/restart/release", {})
+                    assert request("machines/a")["inactive"] == 1
+                    keep_env["OPENCTI_DTM_PORT"] = str(port)
+                    repeated = json.loads(subprocess.check_output(keep, env=keep_env))
+                    assert repeated["inactive_since"] == inactive["inactive_since"]
+                    assert subprocess.check_output([*release, "--operation", "restart"], env=keep_env).strip() == b"Machine released: a"
+                    assert request("machines/a")["inactive"] == 0
+                    assert wait_for("jobs/retain", lambda j: j["state"] == "completed")["totals"] == [2, 1, 1]
+                    print("PASS inactive reservation survived restart and released from the original task CLI", flush=True)
                     resumed = wait_for("jobs/restart-queue", lambda j: j["state"] == "completed")
                     assert resumed["totals"] == [2, 1, 1], resumed
                     assert request("jobs", retry_body, client) == resumed
@@ -220,7 +227,8 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
                 print("PASS application and script execution", flush=True)
                 if os.getenv("DTM_TEST_BROWSER"):
                     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), str(port)], input=admin,
-                                   text=True, check=True, timeout=75, env={**os.environ, "DTM_TEST_P2": "1"})
+                                   text=True, check=True, timeout=110, env={**os.environ, "DTM_TEST_P2": plan})
+                    assert wait_for("jobs/browser-inactive", lambda j: j["state"] == "completed")["totals"] == [2, 1, 1]
                 request("jobs", {"plan": plan, "run_key": "cancel-p2", "pool": "Default"}, client)
                 running = wait_for("jobs/cancel-p2", lambda j: all(t["state"] == "running" for t in j["tasks"].values()))
                 assert int(running["group"]) > int(done["group"])
@@ -282,7 +290,25 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
                 request("reservations/external/release", {}, client)
                 wait_for("jobs/upgrade", lambda j: j.get("totals") is not None)
                 print("PASS owned running task upgrade and automatic release before pending work", flush=True)
-                assert reserve("restart")["state"] == "active"
+                # Keep an owned task reservation across FINISH and two different scheduler generations.
+                request("jobs", {"plan": plan, "run_key": "retain", "resume_unstarted": True}, client)
+                retained = wait_for("jobs/retain", lambda j: j["state"] == "running")
+                tid, task = next((k, t) for k, t in retained["tasks"].items() if t["state"] == "running")
+                keep_env = dict(env, OPENCTI_DTM_RUN_KEY="retain", DTM_GROUP_ID=str(retained["group"]), DTM_TASK_ID=tid)
+                keep = [sys.executable, "-B", ROOT / "dtm/bin/getlock.py", "a", "-locktime", "4", "-waittime", "1", "-info", "Held benchmark",
+                        "--operation", "restart", "--keep-after-return", "-reserve"]
+                lease = json.loads(subprocess.check_output(keep, env=keep_env))
+                assert lease["state"] == "active" and "inactive_since" not in lease
+                inactive = wait_for("reservations", lambda rows: rows[-1].get("inactive_since"))[-1]
+                assert inactive["expires"] == lease["expires"]
+                assert request("machines/a")["active"] == 0 and request("machines/a")["inactive"] == 1
+                assert request("machines/b")["available"] == 0
+                assert request("jobs/retain")["tasks"][tid]["transfer_sha256"]
+                assert subprocess.run(["docker", "inspect", task["endpoint"]["container"]], capture_output=True).returncode
+                request("reservations/restart/release", {}, extra, 404)
+                request("scheduler/handover", {"scheduler": request()["scheduler"], "reason": "inactive CPU"})
+                assert request("machines/a")["inactive"] == 1
+                print("PASS verified CPU return retained the benchmark without holding a worker", flush=True)
                 retry_body = dict(plan=plan, run_key="restart-queue", resume_unstarted=True)
                 request("jobs", dict(retry_body, resume_unstarted=1), client, 400)
                 queued = request("jobs", retry_body, client)

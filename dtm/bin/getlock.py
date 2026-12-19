@@ -38,8 +38,12 @@ def main():
     parser.add_argument("-info", "--info", required=True)
     parser.add_argument("-reserve", "--reserve", action="store_true")
     parser.add_argument("--config", type=Path)
+    parser.add_argument("--keep-after-return", action="store_true",
+                        help="keep a managed CPU task reservation after verified worker return")
     managed.options(parser)
     args = parser.parse_args()
+    if args.keep_after_return and args.dtm_port is None:
+        parser.error("--keep-after-return requires the managed port")
     if args.operation and args.dtm_port is None:
         parser.error("--operation requires the managed port")
     try:
