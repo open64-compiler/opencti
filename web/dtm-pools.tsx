@@ -15,9 +15,9 @@ type GPUClaim = {run_key:string; machine:string; state:string};
 type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null; nsys?:string|null;
     gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null; nsys_version?:string}};
 type Grant = {slots:number; expires:number};
-type Task = {identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
-type Job = {ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
-type Reservation = {priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
+type Task = {gpu_result?:unknown; identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Job = {resume_pending?:boolean; resume_unstarted?:boolean; queue_restores?:number; ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
+type Reservation = {source_machine?:string; gpu_uuid?:string; priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
     state:string; deadline:number; expires?:number; ended?:number};
 type Snapshot = {
     reservation_mail_enabled?:boolean; performance_hosts:string[]; reservations:Reservation[]; offline_seconds:number;
@@ -160,11 +160,14 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
     const selected = choices.includes(machine) ? machine : choices[0];
     const maxSlots = data?.worker_limits[selected] ?? 1;
     const own = data?.policies[data.actor];
-    const upgrades = data?.jobs.flatMap(job=>job.owner===data.actor && job.state==="running" && !job.gpu_job ?
-        Object.values(job.tasks).filter(t=>t.state==="running" && t.endpoint && t.identity && t.machine &&
-            t.pending_finish===undefined && data.performance_hosts.includes(t.machine))
-        .map(t=>({machine:t.machine,ref:{run_key:job.run_key,ticket:job.ticket,identity:t.identity}})) : []) ?? [];
-    const upgrade = upgrades.find(item=>JSON.stringify(item.ref)===binding);
+    const assignments = data?.jobs.flatMap(job=>job.owner===data.actor && job.state==="running" ?
+        Object.values(job.tasks).filter(t=>t.state==="running" && t.identity && t.machine &&
+            t.pending_finish===undefined && (job.gpu_job ? t.gpu_uuid && !t.gpu_result : t.endpoint))
+        .map(t=>({machine:t.machine,arch:job.arch,device:t.gpu_uuid?"GPU":"CPU",
+            ref:{run_key:job.run_key,ticket:job.ticket,identity:t.identity}})) : []) ?? [];
+    const assignment = assignments.find(item=>JSON.stringify(item.ref)===binding);
+    const targets = data?.performance_hosts.filter(h=>!binding ||
+        (assignment && data.machines[h]?.arch===assignment.arch)) ?? [];
     const permitted = pools.filter(([key])=>!own?.pools.length || own.pools.includes(key));
     const tasks = data?.jobs.flatMap(job=>Object.values(job.tasks)) ?? [];
     return <>
@@ -201,33 +204,36 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             {!!data.performance_hosts.length && <form className="filters" onSubmit={e=>{
                 e.preventDefault();
                 const form=new FormData(e.currentTarget);
-                if (binding && !upgrade) return;
+                if (!targets.length || (binding && !assignment)) return;
                 const priority = form.get("reservationPriority");
                 void send("reservations",{operation:crypto.randomUUID(),reason:form.get("reason"),
-                    ...(upgrade ? {machine:upgrade.machine,task:upgrade.ref} :
-                        {machine:form.get("host"),...(priority ? {priority:Number(priority)} : {})}),
+                    machine:form.get("host"),
+                    ...(assignment ? {task:assignment.ref} : priority ? {priority:Number(priority)} : {}),
                     wait_seconds:Number(form.get("wait")),duration_seconds:Number(form.get("duration"))});
             }}>
                 <label>Reservation for<select value={binding} onChange={e=>setBinding(e.target.value)}>
                     <option value="">External benchmark</option>
-                    {binding && !upgrade && <option value={binding}>Assignment ended</option>}
-                    {upgrades.map(({machine,ref})=><option key={JSON.stringify(ref)} value={JSON.stringify(ref)}>
-                        {ref.run_key} · {ref.identity} on {machine}</option>)}
+                    {binding && !assignment && <option value={binding}>Assignment ended</option>}
+                    {assignments.map(({machine,device,ref})=><option key={JSON.stringify(ref)} value={JSON.stringify(ref)}>
+                        {device} · {ref.run_key} · {ref.identity} on {machine}</option>)}
                 </select></label>
-                {binding ? <span>Uses the running job’s priority and ends with the task.</span> : <>
-                <label>Performance host<select name="host">{data.performance_hosts.map(h=><option key={h}>{h}</option>)}</select></label>
-                <label>Reservation priority<input type="number" min="0" max={own?.max_priority}
-                    name="reservationPriority" placeholder={String(own?.priority)}/></label></>}
+                <label>Performance host<select required key={binding} name="host" defaultValue={assignment?.machine}>
+                    {targets.map(h=><option key={h}>{h}</option>)}
+                </select></label>
+                {binding ? <span>{!targets.length ? "No compatible performance host" :
+                    "Uses job priority and ends with the task. The task stays on its assigned machine."}</span> :
+                    <label>Reservation priority<input type="number" min="0" max={own?.max_priority}
+                        name="reservationPriority" placeholder={String(own?.priority)}/></label>}
                 <label>Wait limit (seconds)<input name="wait" required type="number" min="1" max="86400" defaultValue="300"/></label>
                 <label>Duration (seconds)<input name="duration" required type="number" min="1" max="86400" defaultValue="600"/></label>
                 <label>Reservation reason<input required name="reason" maxLength={240}/></label>
-                <button disabled={pending||!!error||!!binding&&!upgrade}>Reserve host</button>
+                <button disabled={pending||!!error||!targets.length}>Reserve host</button>
             </form>}
             {!!data.reservations.length && <div className="table-scroll"><table aria-label="Performance reservations">
                 <thead><tr>{["Host and profiles","Owner","Reason","State","Deadline or end","Action"].map(h=><th key={h}>{h}</th>)}</tr></thead>
                 <tbody>{data.reservations.slice().reverse().map(r=><tr key={r.operation}>
                     <th>{r.machine}<small>{r.profiles.join(", ")}</small></th><td>{r.owner}<small>Priority {r.priority??2}</small></td>
-                    <td>{r.reason}{r.task && <small>{r.task.run_key} · {r.task.identity}</small>}
+                    <td>{r.reason}{r.task && <small>{r.gpu_uuid?"GPU":"CPU"} · {r.task.run_key} · {r.task.identity} on {r.source_machine??r.machine}</small>}
                         {!!r.mail_pending?.length && <small>Mail pending</small>}</td>
                     <td>{r.state}</td><td>{when(r.ended??r.expires??r.deadline)}</td>
                     <td>{!r.ended && <button disabled={pending||!!error} onClick={()=>send("reservations/"+r.operation+"/release",{})}>Release</button>}</td>
@@ -303,7 +309,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         <section className="panel"><div className="panel-head"><h2>Submit tests</h2><span>CPU and approved CUDA plans</span></div>
         <form className="filters" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);
             const priority=form.get("priority");
-            void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
+            void send("jobs",{...(form.get("recovery")==="resume" ? {resume_unstarted:true} : {}),plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
             {!!data.cpu_plans?.length && <label className="wide">Registered CPU plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
                 <option value="">Choose a CPU compiler and test plan</option>
@@ -316,12 +322,19 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             {data.gpu_plans?.filter(p=>p.id===planId).map(p=><p key={p.id}>Requires one {p.requirements.target} GPU, at least {p.requirements.memory_mib} MiB VRAM and one native CPU slot. Deadline {p.requirements.timeout_seconds}s. {p.frontend && <span>Local OpenPy image <code>{p.frontend.revision?.slice(0,12)??p.frontend.image.slice(7,19)}</code> · remote NVCC · {p.frontend.profiler==="nsys"?"Nsight Systems":"Correctness only"}</span>}</p>)}
             <label>Pool<select key={own?.default_pool} name="pool" defaultValue={own?.default_pool}>{permitted.map(([p])=><option key={p}>{p}</option>)}</select></label>
             <label>Priority (up to {own?.max_priority})<input type="number" name="priority" min="0" max={own?.max_priority} placeholder={String(own?.priority)}/></label>
+            {!data.gpu_plans?.some(p=>p.id===planId) && <label>On controller restart<select name="recovery">
+                <option value="manual">Retry manually</option>
+                <option value="resume">Restore unstarted CPU units</option>
+            </select></label>}
             <label>Run key<input required maxLength={64} name="run_key"/></label>
             <button className="primary" disabled={pending||!!error}>Queue plan</button>
         </form>
         {!data.jobs.length && <p className="notice">No submissions yet.</p>}
         {data.jobs.slice().reverse().map(job=><div key={job.run_key} className="detail-body">
             <div className="status"><h3>{job.run_key} · {job.owner} · {job.pool} · {job.arch} · {job.gpu_job ? "GPU" : "CPU"} · priority {job.priority??2} · {job.state}</h3>
+            {job.resume_unstarted && <span>Restore unstarted units · {job.queue_restores??0} queue restorations</span>}
+            {job.state==="unknown" && job.resume_pending &&
+                <button disabled={pending} onClick={()=>void send("jobs/"+job.run_key+"/cancel",{})}>Cancel queued recovery</button>}
             {job.retry_of && <span>Retry of {job.retry_of}</span>}
             {job.retry_key && <span>Retried as {job.retry_key}</span>}
             {job.state==="incomplete" && !job.retry_key && (job.attempt??1)<3 && Object.values(job.tasks).some(t=>t.retryable) &&

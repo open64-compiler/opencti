@@ -17,24 +17,24 @@ from cti.snapshots import archive_entries
 from cti.config import ResourcePolicy
 from cti.dtm_hosts import ARCH
 from cti.dtm_linux import LinuxHost
-from cti.dtm_managed import Managed
+from cti.dtm_managed import Managed, collect
 from cti.native_catalog import resolve_plan
 from cti.worker_profiles import LinuxProfile, LIMITS
 
 
-def run_controller(root, plan):
+def run_controller(root, plan, queued_sibling):
     managed = Managed(root / "pool", Store(root / "store"))
     with managed.lock:
         for path, data in (("machines/a/enable", {}), ("capacity-grants", dict(machine="a", slots=1, expires=0))):
             managed.request(path, "admin", "admin", dict(revision=managed.inventory.state["revision"],
                             reason="crash test", operation=secrets.token_hex(12), **data))
-        managed.submit(dict(plan=plan, run_key="recover"), "user")
+        managed.submit(dict(plan=plan, run_key="recover", resume_unstarted=queued_sibling), "user")
     while not managed.error:
         time.sleep(.1)
     raise AssertionError(managed.error)
 
 
-def check(root, docker, platform, ssh_target=None):
+def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
     store = Store.create(root / "store")
     host = None
     if docker:
@@ -59,6 +59,12 @@ def check(root, docker, platform, ssh_target=None):
         config = dict(linux_hosts={"a": {"host_id": probe["host_id"]}}, linux_toolchain=probe["toolchain"])
         entries = archive_entries(wrapper_packet())
     entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check"\nexport DATA_MODE=\n')
+    if queued_sibling:
+        # Keep the first unit in flight with the second waiting on its only slot.
+        for path, entry in list(entries.items()):
+            if path.startswith("groups/ScriptSuites/Check/"):
+                entries[path.replace("/Check/", "/Next/")] = entry
+        entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check ScriptSuites/Next"\nexport DATA_MODE=\n')
     entries["groups/ScriptSuites/Check/Src/invoke"] = Entry(
         0o755, f'#!/bin/sh\nif [ "$1" = beta.txt ]; then sleep {12 if host else 6}; fi\ncat "$1"\n'.encode())
     plan = resolve_plan(store, pack(entries), config.get("worker_image"), native_only=True, wrapper_platform=platform,
@@ -70,7 +76,10 @@ def check(root, docker, platform, ssh_target=None):
     (spool / "site.xml").write_text(f"<dTM><machine><host>a</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
                                     "<cpus>1</cpus><service>native</service></machine>"
                                     "<pool><name>Default</name><host>a</host></pool></dTM>")
-    child = subprocess.Popen([sys.executable, "-B", __file__, "--child", str(root), plan["id"]], start_new_session=True)
+    command = [sys.executable, "-B", __file__, "--child", str(root), plan["id"]]
+    if queued_sibling:
+        command.append("--queued-sibling")
+    child = subprocess.Popen(command, start_new_session=True)
     try:
         deadline = time.monotonic() + 75
         while time.monotonic() < deadline:
@@ -91,6 +100,9 @@ def check(root, docker, platform, ssh_target=None):
         child.wait()
     job = json.loads((spool / "jobs.json").read_bytes())["recover"]
     endpoint = job["tasks"]["1"]["endpoint"]
+    if queued_sibling:
+        sibling = job["tasks"]["2"]
+        assert sibling["state"] == "queued" and "endpoint" not in sibling
     worker = Path("/tmp/opencti-dtm-" + endpoint["owner"])
     until = time.monotonic() + 20
     def finished():
@@ -124,7 +136,17 @@ raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
             else:
                 print((directory / "dispatch.log").read_text() if (directory / "dispatch.log").exists() else done)
                 raise AssertionError("Missing recovered result")
-            assert done["totals"] == [2, 2, 0] and done["tasks"]["1"]["endpoint"] == endpoint
+            assert done["totals"] == ([4, 4, 0] if queued_sibling else [2, 2, 0])
+            assert done["tasks"]["1"]["endpoint"] == endpoint
+            if queued_sibling:
+                assert done["queue_restores"] == 1 and done["ticket"] == job["ticket"]
+                assert done["tasks"]["1"]["generation"] == job["generation"]
+                assert done["tasks"]["2"]["identity"] == sibling["identity"]
+                assert done["tasks"]["2"]["run_key"] == sibling["run_key"]
+                before = len(store.records())
+                for tid in ("1", "2"):
+                    collect(store, spool / done["ticket"], done, tid)
+                assert before == len(store.records())
             assert (directory / "ack.json").is_file()
             if docker:
                 assert subprocess.run(["docker", "inspect", endpoint["container"]], capture_output=True).returncode
@@ -133,12 +155,15 @@ raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
             else:
                 assert not worker.exists()
             attempts = {r["key"][2] for r in store.records() if r["kind"] == "attempt"}
-            assert attempts == {"ScriptSuites/Check/alpha.txt", "ScriptSuites/Check/beta.txt"}
+            expected = ("Check", "Next") if queued_sibling else ("Check",)
+            assert attempts == {f"ScriptSuites/{unit}/{name}.txt" for unit in expected for name in ("alpha", "beta")}
             if iteration:
                 assert count == len(store.records())
             count = len(store.records())
         finally:
             controller.close()
+    if queued_sibling:
+        print("PASS restored the unstarted sibling once after recovering the running unit")
     print("PASS worker survived controller, JVM and collector loss. Recovered original evidence once.")
     return {"endpoint": endpoint, "totals": done["totals"], "original_assignment_recovered": True,
             "finished_without_controller": True, "duplicate_restart_unchanged": True,
@@ -155,15 +180,19 @@ if __name__ == "__main__":
     backend.add_argument("--docker", nargs=2, metavar=("SCHEDULER", "WORKER"))
     backend.add_argument("--ssh-target", type=Path, help="trusted single-worker native Linux targets JSON")
     parser.add_argument("--platform", default="linux/arm64", choices=["linux/arm64", "linux/amd64"])
+    parser.add_argument("--queued-sibling", action="store_true", help="also restore a queued local Docker unit")
     parser.add_argument("--report", type=Path, help="write a new JSON recovery report")
     args = parser.parse_args()
     if args.child:
-        run_controller(Path(args.child[0]), args.child[1])
+        run_controller(Path(args.child[0]), args.child[1], args.queued_sibling)
     else:
+        if args.queued_sibling and not args.docker:
+            parser.error("Use --queued-sibling with the local --docker fixture")
         if args.report and args.report.exists():
             parser.error("Use a new report path")
         with TemporaryDirectory() as temp:
             report = check(Path(temp).resolve(), args.docker, args.platform,
-                           json.loads(args.ssh_target.read_text()) if args.ssh_target else None)
+                           json.loads(args.ssh_target.read_text()) if args.ssh_target else None,
+                           queued_sibling=args.queued_sibling)
         if args.report:
             save(args.report, report)

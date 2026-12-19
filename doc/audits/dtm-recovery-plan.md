@@ -1,6 +1,6 @@
 # Restore multi-server dTM while retiring Perl
 
-The [current feature comparison](#recovery-progress-on-18-december-2026) includes PR #121 and the subsequent local reservation and discovery checks. The design sections describe the original [OpenCTI baseline](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3).
+The [current feature comparison](#recovery-progress-on-18-december-2026) includes PR #123 and the subsequent local task reservation and queue recovery checks. The design sections describe the original [OpenCTI baseline](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3).
 
 ## Decision
 
@@ -45,7 +45,7 @@ The current [bridge worker](https://github.com/open64-compiler/opencti/blob/4b26
 
 The [P1 checks](../../validation/dtm-python-worker/p1-result.json) and [P2 checks](../../validation/dtm-python-worker/p2-result.json) established the local baseline. [PR #120's physical qualification](../../validation/dtm-python-worker/physical-mixed-qualification.md) records overlapping Docker units on two x86-64 computers, rejection of unsupported targets, and 87 passing Open64 cases on the native workstation. The three-architecture scheduler inventory was simulated. Both physical computers were x86-64.
 
-| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM after PR #121 and local recovery |
+| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM after PR #123 and local recovery |
 | --- | --- | --- | --- |
 | Java scheduling | TaskScheduler and UnitTask | Same sources in local pilot mode | Retained. Java chooses a machine and reserves a slot for each nonempty unit. Cases in a unit stay together. |
 | Multiple pools | Primary and fallback | Single loopback pool | Create, delete, share members, detach and refresh queued selection. CLI and API accept fallback. |
@@ -58,8 +58,8 @@ The [P1 checks](../../validation/dtm-python-worker/p1-result.json) and [P2 check
 | CPU and GPU selection | Site-specific machine requirements | Single fixed image | PR #118 added physical host inventory, compiler profiles, shared CPU slots and per-device GPU claims. Hardware execution awaits site validation. |
 | Execution | TM.pl and site drivers | Native Python harness | TM.py and Python workers run native regression. Docker and approved direct Linux workers also run Makefile applications and captured scripts. Direct Linux pins a literal list or discovers cases with an explicitly reviewed collector. Workers check the list again. |
 | Transfer and replay | Shared directories and logs | Local native capture and replay | Private pipes or numbered Docker exchanges. Docker and direct Linux workers can finish a staged unit during a bounded outage. Verify assignments, recipes and digests before import. Replay comparison failures in a fresh container. |
-| Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, restart reconciliation, selective retry, planned JVM replacement and recovery of detached results after a controller crash. Uncertain starts block admission. |
-| Performance reservations | Performance pool and locks | Unavailable | The UI, API and opt-in Classic Python commands share priorities, FIFO ties, timeouts and ownership. Java confirms exclusive use for a running task. Optional email goes through a private outbox. |
+| Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, restart reconciliation, selective retry, planned JVM replacement and recovery of detached results after a controller crash. Opt-in restoration preserves unstarted CPU units. Uncertain starts block admission. |
+| Performance reservations | Performance pool and locks | Unavailable | The UI, API and opt-in Classic Python commands share priorities, FIFO ties, timeouts and ownership. CPU and GPU tasks can request exclusive use on the current physical host or reserve an idle host of the same architecture. Optional email goes through a private outbox. |
 
 ### P2 acceptance and remaining gaps
 
@@ -68,11 +68,12 @@ The [reservation checks](../../validation/dtm-python-worker/README.md#managed-re
 | Earlier gap | Current implementation and evidence | Still outside the check |
 | --- | --- | --- |
 | Performance queues | The Classic Python clients, page and API use one managed queue. Tests covered policy ceilings, ties, candidate hosts, non-preemption, restart and profile aliases. | A standalone Classic Java socket daemon has its own queue. Give each host one scheduling authority. |
-| Running task locks | An owner can upgrade a running CPU assignment on its own performance host. Java checks the exact task and rejects a shared slot. Completion and cancellation release the lease. | The request comes through an authenticated controller client. Isolated test code has no controller credential. Cross-host task locks and GPU upgrades are outside this path. |
+| Running task locks | Protocol 5 checks the live source task and target occupancy. Tests covered mismatched tickets, shared slots, incompatible targets, circular waits, competing device claims and release. | Cross-host placement used simulated Java inventory and GPU claims used test data. Physical Linux, CUDA and SSH verification of these changes remains with the operator. An authenticated controller client requests the lock. |
+| Unstarted CPU work | CPU submissions can opt into restoration under the original job identity. A local controller crash test recovered the running unit before starting its queued sibling. Repeated restart preserved all four script cases. | Manual retry remains the default. Missing or conflicting staging evidence blocks restoration. Confirmed worker loss needs an explicit retry. |
 | Reservation mail | Tested private notices for configured accounts, a failed submission, retry and suppression of repeat delivery with a temporary local mail sink. | A site must enable recipients and arrange delivery. No live email was sent. |
 | Direct application and script drivers | Verified Makefile setup, compile and validate, plus two script cases discovered from a reviewed archive in an isolated Linux container. Unreviewed discovery, an incorrect digest and mismatched case lists failed. | The collector runs as the submitter. Site hooks and compiler installations need individual review. |
 | Interrupted SSH | Physical native Linux and Docker SSH workers both finished their two-case batches while fixture exchanges were unavailable. Reconnection verified original evidence and released each worker. In the physical two-engine pool, the independent laptop unit completed during the workstation outage. | Site SSH disconnect policies and remote retention limits vary. |
-| Controller loss | Stopped the private controller session, JVM and collector after one recorded case and during a second. The local Docker fixture and physical native SSH worker finished independently. Restart collected the original two cases once and repeated restart imported nothing further. | Requires a retained controller spool and worker evidence. Absent or conflicting evidence cannot establish success. Unstarted tasks use explicit retry. |
+| Controller loss | Stopped the private controller session, JVM and collector after one recorded case and during a second. The local Docker fixture and physical native SSH worker finished independently. Restart collected the original two cases once and repeated restart imported nothing further. | Requires a retained controller spool and worker evidence. Absent or conflicting evidence cannot establish success. PR #123 qualified the earlier physical recovery paths. |
 | Physical placement | Two x86-64 computers passed the PR #120 qualification. Java placed synthetic AMD64, ARM64 and RISC-V tasks. The real x86-64 pool rejected the two unsupported targets. | Simultaneous execution on different native architectures, live CUDA execution, and B02 remain operator checks. |
 
 ## Direct Linux workflow
@@ -85,7 +86,8 @@ Use [direct Linux setup](../guide/dtm-native-provider.md#run-directly-on-linux) 
 flowchart TD
     UI["React dashboard or TM.py"] --> API["Authenticated Python API"]
     Admin["Administrator"] -->|memberships, grants and user policies| API
-    API -->|exclusive holds, task identity and JVM replacement| Scheduler
+    API -->|check source assignment and hold target profiles| Scheduler
+    Journal["Private spool · assignments, reservations and receipts"] -->|reconcile first, restore opted-in queued units| API
     API -->|configured lease events| Mail["Private outbox → optional site mail transport"]
     Locks["getlock.py and releaselock.py"] -->|managed port| API
     API -->|one RUN per unit| Scheduler["Java TaskScheduler → TaskAssignment → UnitTask · Docker or host JVM"]

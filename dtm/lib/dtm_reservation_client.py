@@ -40,12 +40,12 @@ def current_task(snapshot):
     if not (group and tid and key):
         raise ValueError("Task locks require DTM_GROUP_ID, DTM_TASK_ID and OPENCTI_DTM_RUN_KEY")
     for job in snapshot["jobs"]:
-        if (job["run_key"] == key and job["owner"] == snapshot["actor"] and not job.get("gpu_job")
+        if (job["run_key"] == key and job["owner"] == snapshot["actor"]
                 and job["state"] == "running" and str(job["group"]) == group):
             task = job["tasks"].get(tid)
             if task and task["state"] == "running":
                 return dict(run_key=key, ticket=job["ticket"], identity=task["identity"]), task["machine"]
-    raise ValueError("Expected an owned, running CPU assignment")
+    raise ValueError("Expected an owned, running CPU or GPU assignment")
 
 
 def acquire(args, machines, duration, wait):
@@ -57,11 +57,9 @@ def acquire(args, machines, duration, wait):
         raise ValueError("Invalid managed operation ID")
     previous = next((r for r in snapshot["reservations"] if r["operation"] == key), None)
     ref, assigned = current_task(snapshot)
-    if ref:
-        if assigned not in machines or args.priority is not None:
-            raise ValueError("Select the assigned host and omit priority for a task lock")
-        candidates = [assigned]
-    elif previous:
+    if ref and args.priority is not None:
+        raise ValueError("Select one performance host and omit priority for a task lock")
+    if previous:
         original = previous.get("request", previous)
         candidates = [original["machine"], *original.get("alternatives", [])]
         if previous["owner"] != snapshot["actor"] or not set(candidates).issubset(machines):
@@ -69,6 +67,11 @@ def acquire(args, machines, duration, wait):
     else:
         candidates = [h for h in dict.fromkeys(machines) if h in snapshot["performance_hosts"]
                       and snapshot["machines"].get(h, {}).get("status") in ("ready", "busy", "performance hold")]
+        if ref:
+            source = snapshot["machines"][assigned]["arch"]
+            candidates = [h for h in candidates if snapshot["machines"][h]["arch"] == source]
+            # Preserve the Classic preference for the current assignment.
+            candidates = [assigned] if assigned in candidates else candidates[:1]
         if not candidates:
             raise ValueError("No eligible managed performance host")
     body = dict(operation=key, machine=candidates[0], duration_seconds=duration * 60,

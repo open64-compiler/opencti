@@ -67,7 +67,7 @@ def handover(controller, actor, body):
         # Only the controller consumes START. Unread proposals have never launched a worker.
         controller.command("HEALTH", 0)
         controller.java = new
-        check(controller.command("VERSION") == "MANAGED%4", "Incompatible replacement scheduler", 503)
+        check(controller.command("VERSION") == "MANAGED%5", "Incompatible replacement scheduler", 503)
         high = max((int(j["group"]) for j in controller.jobs.values() if j.get("group")), default=1)
         controller.command("COUNTER", high)
         controller.inventory.apply()

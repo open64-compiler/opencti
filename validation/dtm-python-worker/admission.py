@@ -66,7 +66,7 @@ def verify(process):
     expect(f"START%fourth%{fourth}%a:3")
     command("COMPLETE", "fourth", fourth, 0)
     expect(f"FINISH%fourth%{fourth}%0")
-    assert command("VERSION") == "MANAGED%4"
+    assert command("VERSION") == "MANAGED%5"
     command("APPLY", 4, pools, a + ":96:1", b)
     urgent = submit("release", "urgent", "Default", 9000)
     blocked()
@@ -151,6 +151,30 @@ def verify(process):
     assert command("SOLE", "x86", "left", left) == "SOLE"
     command("COMPLETE", "left", left, 0)
     expect(f"FINISH%left%{left}%0")
+    assert command("HOLD") == "HELD%"
+    command("APPLY", 11, pools, f"src:4:2:0:Default:11:95:{now+100}:x86_64",
+            f"bench:4:1:0:Other:11:90:{now+100}:x86_64", f"rv:8:8:0:Fallback:11:90:{now+100}:riscv64")
+    owner = submit("tester", "src", "Default", arch="x86_64")
+    expect(f"START%src%{owner}%src:11")
+    other = submit("peer", "peer", "Other", arch="x86_64")
+    expect(f"START%peer%{other}%bench:11")
+    assert command("HOLD", "bench", "rv") == "HELD%bench"
+    assert command("BORROW", "src", "src", owner, "bench") == "BUSY"
+    command("COMPLETE", "peer", other, 0)
+    expect(f"FINISH%peer%{other}%0")
+    assert command("BORROW", "src", "src", owner, "rv") == "BUSY"
+    assert command("BORROW", "src", "wrong", owner, "bench") == "BUSY"
+    assert command("BORROW", "src", "src", owner, "bench") == "IDLE"
+    waiting = submit("peer", "waiting", "Other", arch="x86_64")
+    blocked()
+    command("COMPLETE", "src", owner, 0)
+    expect(f"FINISH%src%{owner}%0")
+    assert command("BORROW", "src", "src", owner, "bench") == "BUSY"
+    assert command("HOLD") == "HELD%"
+    expect(f"START%waiting%{waiting}%bench:11")
+    command("COMPLETE", "waiting", waiting, 0)
+    expect(f"FINISH%waiting%{waiting}%0")
+    print("Passed cross-host assignment, architecture and target exclusion")
     print("Passed competing task exclusion until the second slot drained")
     print("Passed x86-64, ARM64 and RISC-V placement, queueing and compatible fallback")
     print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")

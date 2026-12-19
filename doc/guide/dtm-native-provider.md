@@ -71,7 +71,7 @@ React pool page or TM.py → authenticated Python API on the controller
 
 The scheduler and worker containers have networking disabled. The controller uses private pipes for local workers and Docker over SSH for remote workers. Workers use a read-only root and private temporary storage. They receive no bind mounts, store access, credentials or Docker socket. SSH runs on the controller outside the containers. The example below starts locally. See the two-machine procedure below for SSH deployment.
 
-Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 4 adds a Java check that an exact running task is the only occupant of a held machine. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
+Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 5 verifies the running assignment and the requested performance host under the Java scheduling lock. Rebuild Docker scheduler images before upgrading the controller. Direct Linux compiles the matching Java sources at startup. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
 
 ```sh
 umask 077
@@ -266,15 +266,29 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 | POST `machines`, `machines/HOST/enable`, `machines/HOST/drain`, `machines/HOST/disable`, `machines/HOST/remove` | Register an approved `machine` or change admission. |
 | POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Use Unix expiry seconds. Omit `slots` on creation to use the current core budget. Supply it on renewal. |
 | GET `policies`, POST `policies/ACTOR` | Clients can read their own policy. Admins can set `priority`, `max_priority`, `default_pool`, `pools` and `slots` with the standard revision, operation and reason. |
-| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool` and `priority`. Inspect or cancel with an empty JSON object. |
+| POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool`, `priority` and CPU flag `resume_unstarted`. Read status with GET. Cancel with an empty JSON object. |
 | GET `reservations`, POST `reservations`, POST `reservations/OP/release` | Inspect, request or release an exclusive machine. Owners see their own requests. Administrators see all requests. |
 | POST `scheduler/handover` | An administrator supplies the current scheduler ID and a reason to replace the managed JVM. |
 | POST `jobs/KEY/reconcile` | Admins can recheck interrupted jobs using an empty JSON object. |
 | POST `jobs/KEY/retry` | The owner or admin supplies a fresh `run_key` to retry only confirmed lost units. Repeating that key returns the same retry. |
 
-Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. Unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
+Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. By default, confirmed unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
 **Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison.
+
+### Restore queued CPU units after restart
+
+Under **Submit tests**, choose **Restore unstarted CPU units** for the individual job. The equivalent HTTP field is `"resume_unstarted":true`. For the managed CLI, add the flag at submission.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" run --provider java-dtm \
+  --plan "$PLAN_ID" --dtm-port "$PORT" --run-key queue-check --resume-unstarted
+```
+
+After a restart the controller checks the original group manifest, task identity and staged store for every queued unit. A dispatch marker, mismatched assignment or missing evidence blocks restoration. Running units must first return verified results. Confirmed worker loss, a withdrawn permission or a changed plan approval requires manual review. Existing holds and current capacity, pool, compiler, architecture and priority limits still apply.
+
+The controller returns the remaining units to Java under the same run key, ticket and task identities. Completed siblings keep their original receipts and count toward the final totals. Inspect `queue_restores` in the job response or on the pool page. While a detached assignment is unresolved, **Cancel queued recovery** withdraws the pending work. The controller still reconciles the detached assignment. GPU jobs retain their separate device recovery path.
+
 ### Reserve a host for a benchmark
 
 Declare a `Performance` pool in the initial XML, for example `<pool><name>Performance</name><host>builder-a</host></pool>`. The importer keeps it separate from ordinary job placement. On an existing inventory, set `"performance_hosts": ["builder-a"]` in the private controller configuration at restart to override that list. Keep the host enabled with an ordinary pool membership and a valid grant. Group all profiles of the same physical machine as described under [hardware inventory](#inspect-physical-hardware-and-execution-profiles).
@@ -293,9 +307,16 @@ Requests accept an optional integer `priority` up to the account ceiling. Higher
 
 ### Request exclusive use for a running task
 
-Choose one of your running CPU assignments under **Reservation for**. The page lists only assignments on eligible performance profiles. The API accepts a `task` object containing the exact `run_key`, `ticket` and task `identity` from `GET jobs/RUN_KEY`. Set `machine` to the assigned profile. Omit priority and alternatives. The request inherits the job priority subject to the current ceiling.
+Choose your running CPU or GPU assignment under **Reservation for**, then select the **Performance host**. The API accepts a `task` object containing the exact `run_key`, `ticket` and task `identity` from `GET jobs/RUN_KEY`. Set `machine` to one authorized performance profile with the job's architecture. Omit priority and alternatives. The request inherits the current job priority up to the account ceiling.
 
-A task upgrade takes precedence over external waiters because the running task itself prevents the host from draining. Only one task can seek an upgrade on a physical host at a time. Java blocks new assignments and confirms that the identified task is alone. Other profiles and GPU claims must drain too. Wait for **active** before taking measurements. The upgrade does not pause an executing program. Completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
+| Target | What has to be true before activation |
+| --- | --- |
+| Assigned physical host, including another profile on it | Java confirms the identified task occupies the only active slot. Other profiles, inactive assignments and competing GPU claims have drained. For GPU jobs the task must still own its original device UUID and CPU slot. |
+| A different physical host | Java verifies that the original assignment is running and the held target is idle. The request waits in priority order alongside external requests. All target profiles and GPU claims must drain. |
+
+An upgrade on the assigned host takes precedence over external waiters because the requesting task itself prevents the host from draining. Only one such upgrade can wait per physical host. Each task can have one pending or active reservation. The controller rejects circular waits between hosts.
+
+Wait for **active** before taking measurements. A reservation controls managed admission. The task stays on its original machine, keeps its device claim and continues executing. Any separate benchmark and its toolchain are the caller's responsibility. A host reservation cannot allocate a second GPU. Completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
 
 ### Enable reservation notices
 
@@ -322,7 +343,7 @@ python3 -B dtm/bin/releaselock.py builder-a --operation build-42 --dtm-port "$PO
 
 The CLI uses minutes. Each interval is capped at 1440 minutes, including a zero or omitted wait. The HTTP API uses seconds. You can set `OPENCTI_DTM_PORT` instead of passing the port. Use `-priority` within your account ceiling for an external request. A comma-separated list or host file lets the controller choose among eligible machines. Retry the same operation after a lost reply. The `-reserve` option returns JSON immediately. Check for active status on the pool page. Release by operation ID to withdraw a waiting request.
 
-For an upgrade, run the client on the controller with `OPENCTI_DTM_RUN_KEY`, `DTM_GROUP_ID` and `DTM_TASK_ID` for the current assignment. Specify its performance host and omit `-priority`. The client resolves the exact task using the authenticated pool snapshot. Keep the pool credential on the controller. Isolated workers do not receive it.
+For a task reservation, run the client on the controller with `OPENCTI_DTM_RUN_KEY`, `DTM_GROUP_ID` and `DTM_TASK_ID` for the current assignment. Specify the desired host and omit `-priority`. With a list, the client prefers the current profile if eligible, then the first compatible listed host. Use one explicit target for a cross-host request. The client resolves the exact task using the authenticated pool snapshot. Keep the pool credential on the controller. Isolated workers do not receive it.
 
 ### Run application and script units
 

@@ -119,17 +119,32 @@ def check(root, scheduler, worker, platform="linux/arm64"):
         return request("reservations", {"operation": key, "machine": "a", "wait_seconds": wait,
                        "duration_seconds": duration, "reason": "timed benchmark"}, client)
 
-    for iteration in range(2):
+    for iteration in range(3):
         with make_server(0, store.root, dtm_pool_root=spool) as server:
             port = server.server_address[1]
             Thread(target=server.serve_forever, daemon=True).start()
             try:
+                if iteration == 2:
+                    assert request("jobs/restart-queue") == resumed
+                    assert request("jobs/manual-queue")["state"] == "incomplete"
+                    print("PASS repeated restart preserved completed results and manual retry", flush=True)
+                    break
                 if iteration:
                     assert request("jobs/test") == final
                     assert request("reservations")[-1]["state"] == "active"
                     assert request("machines/b")["available"] == 0
+                    current = request("jobs/restart-queue")
+                    assert current["state"] == "queued" and current["queue_restores"] == 1, current
+                    assert current["ticket"] == queued["ticket"] and current["tasks"] == queued["tasks"]
+                    assert current["generation"] != queued["generation"]
+                    manual = request("jobs/manual-queue")
+                    assert manual["state"] == "incomplete" and all(t.get("retryable") for t in manual["tasks"].values())
                     request("reservations/restart/release", {})
-                    break
+                    resumed = wait_for("jobs/restart-queue", lambda j: j["state"] == "completed")
+                    assert resumed["totals"] == [2, 1, 1], resumed
+                    assert request("jobs", retry_body, client) == resumed
+                    print("PASS opt-in queue restoration with original identities under an existing hold", flush=True)
+                    continue
                 for host in ("a", "b"):
                     change("machines/" + host + "/enable")
                 change("capacity-grants", machine="a", slots=1, expires=0)
@@ -263,6 +278,11 @@ assert sum(h["kind"] == "finished" for h in headers) == 1
                 wait_for("jobs/upgrade", lambda j: j.get("totals") is not None)
                 print("PASS owned running task upgrade and automatic release before pending work", flush=True)
                 assert reserve("restart")["state"] == "active"
+                retry_body = dict(plan=plan, run_key="restart-queue", resume_unstarted=True)
+                request("jobs", dict(retry_body, resume_unstarted=1), client, 400)
+                queued = request("jobs", retry_body, client)
+                request("jobs", dict(plan=plan, run_key="manual-queue"), client)
+                assert queued["state"] == "queued"
             finally:
                 server.shutdown()
     print("PASS lease and completed jobs survived restart")

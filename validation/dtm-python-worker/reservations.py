@@ -1,4 +1,6 @@
 """Deterministic managed lease and notification tests. No external services."""
+from io import StringIO
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,7 +30,8 @@ class Leases(unittest.TestCase):
         m.fleet.faults = set()
         m.inventory.healthy_until = time.time() + 60
         self.policy = dict(priority=2, max_priority=8, pools=["Default"])
-        m.inventory.state = dict(profiles=profiles, machines=dict.fromkeys(profiles, "enabled"),
+        m.inventory.state = dict(architectures=dict.fromkeys(profiles, "x86_64"),
+                                 profiles=profiles, machines=dict.fromkeys(profiles, "enabled"),
                                  grants={h: dict(slots=2, expires=0) for h in profiles},
                                  policies={"user": self.policy}, pools={"Default": profiles})
         m.gpu.claims.return_value = {}
@@ -59,7 +62,7 @@ class Leases(unittest.TestCase):
     def test_upgrade_fences_all_aliases_and_cancellation(self):
         ref = dict(run_key="test", ticket="a"*32, identity="1:1:group/unit")
         task = dict(machine="one", state="running", identity=ref["identity"], endpoint={"process": "fixture"})
-        job = self.m.jobs["test"] = dict(owner="user", ticket=ref["ticket"], priority=7,
+        job = self.m.jobs["test"] = dict(owner="user", arch="x86_64", ticket=ref["ticket"], priority=7,
                                          state="running", tasks={"1": task})
         self.m.command.return_value = "HELD%one,alias"
         row = self.reserve("upgrade", task=ref)
@@ -80,6 +83,115 @@ class Leases(unittest.TestCase):
         task["pending_finish"] = 0
         with self.assertRaises(APIError):
             self.reserve("too-late", task=ref)
+
+    def running(self, key, host, gpu=None):
+        ref = dict(run_key=key, ticket=key * 32, identity=f"1:1:{key}")
+        task = dict(machine=host, state="running", identity=ref["identity"])
+        job = self.m.jobs[key] = dict(owner="user", run_key=key, arch="x86_64", ticket=ref["ticket"],
+                                      priority=4, state="running", tasks={"1": task})
+        if gpu:
+            job.update(gpu_job=True, gpu={"machine": host, "uuid": gpu})
+            task["gpu_uuid"] = gpu
+        else:
+            task["endpoint"] = {"process": key}
+        return ref
+
+    def test_cross_host_queue_and_cycle(self):
+        left = self.running("a", "one")
+        right = self.running("b", "two")
+        request = self.reserve("forward", task=left, machine="two")
+        self.assertEqual(request["state"], "waiting")
+        self.assertEqual(self.leases.held, {"two"})
+        with self.assertRaisesRegex(APIError, "Circular wait"):
+            self.reserve("reverse", task=right, machine="alias")
+        with self.assertRaisesRegex(APIError, "already has"):
+            self.reserve("second", task=left)
+        self.m.jobs["b"]["tasks"]["1"]["state"] = "completed"
+        self.m.command.side_effect = lambda cmd, *_: "BUSY" if cmd == "BORROW" else "HELD%"
+        self.leases.tick(force=True)
+        self.assertEqual(request["state"], "waiting")
+        self.m.command.side_effect = lambda cmd, *_: "IDLE" if cmd == "BORROW" else "HELD%"
+        self.leases.tick(force=True)
+        self.m.command.assert_called_with("BORROW", "one", left["ticket"], left["identity"], "two")
+        self.assertEqual(request["state"], "active")
+        self.assertEqual(self.leases.blocked, {"two"})
+        self.m.jobs["a"]["state"] = "cancelled"
+        self.leases.tick(force=True)
+        self.assertEqual(request["state"], "released")
+        self.assertFalse(self.leases.held)
+
+    def test_cross_host_policy_and_architecture(self):
+        ref = self.running("a", "one")
+        self.m.inventory.state["architectures"]["two"] = "riscv64"
+        with self.assertRaisesRegex(APIError, "architecture"):
+            self.reserve("wrong", task=ref, machine="two")
+        self.m.inventory.state["pools"]["Default"].remove("two")
+        with self.assertRaisesRegex(APIError, "unavailable"):
+            self.reserve("forbidden", task=ref, machine="two")
+        self.assertEqual(self.leases.rows, [])
+
+    def test_gpu_upgrade_exempts_only_its_own_device(self):
+        from cti.dtm_gpu import GpuScheduler
+        self.m.gpu.claims.side_effect = lambda: GpuScheduler.claims(self.m.gpu)
+        self.m.gpu.m = self.m
+        ref = self.running("a", "one", "GPU-1")
+        self.running("b", "alias", "GPU-2")
+        self.m.command.side_effect = lambda cmd, *_: "SOLE" if cmd == "SOLE" else "HELD%one"
+        lease = self.reserve("gpu", task=ref, machine="alias")
+        self.assertEqual(lease["state"], "waiting")
+        self.assertEqual(lease["gpu_uuid"], "GPU-1")
+        self.m.jobs["b"]["tasks"]["1"]["state"] = "returned"
+        self.leases.tick(force=True)
+        self.assertEqual(lease["state"], "waiting")
+        self.m.jobs["b"]["state"] = "completed"
+        self.leases.tick(force=True)
+        self.assertEqual(lease["state"], "active")
+        self.m.command.assert_called_with("SOLE", "one", ref["ticket"], ref["identity"])
+        self.assertEqual(self.leases.held, {"one", "alias"})
+        self.m.jobs["a"]["tasks"]["1"]["gpu_result"] = {"status": "passed"}
+        self.leases.tick(force=True)
+        self.assertEqual(lease["state"], "released")
+        self.assertFalse(self.leases.held)
+        self.assertIn("GPU-1", self.m.gpu.claims())
+
+    def test_classic_gpu_client_borrows_compatible_host(self):
+        from dtm.lib import dtm_reservation_client as client
+
+        ref = self.running("a", "one", "GPU-1")
+        self.m.jobs["a"]["group"] = "1"
+        self.m.gpu.claims.return_value = {"GPU-1": dict(run_key="a", machine="one", state="running")}
+        self.m.command.side_effect = lambda cmd, *_: "IDLE" if cmd == "BORROW" else "HELD%"
+        snapshot = dict(actor="user", jobs=list(self.m.jobs.values()), reservations=self.leases.rows,
+                        performance_hosts=["two", "rv"],
+                        machines={h: dict(status="ready", arch="riscv64" if h == "rv" else "x86_64")
+                                  for h in ("one", "two", "rv")})
+
+        def request(port, path="pools", body=None):
+            return snapshot if path == "pools" else self.leases.change(path, body, "user", False)
+
+        args = Mock(operation="remote", config=None, dtm_port=1, priority=None, info="test", reserve=False)
+        env = dict(DTM_GROUP_ID="1", DTM_TASK_ID="1", OPENCTI_DTM_RUN_KEY="a")
+        with patch.dict(os.environ, env), patch.object(client, "request", request), patch("sys.stdout", new_callable=StringIO) as out:
+            client.acquire(args, ["rv", "two"], 1, 1)
+            self.assertEqual(out.getvalue().strip(), "two")
+            self.assertEqual(self.leases.rows[0]["task"], ref)
+            self.assertEqual(self.leases.held, {"two"})
+            client.release(args, "two")
+            self.assertFalse(self.leases.held)
+
+    def test_gpu_wrong_claim_or_missing_cpu_assignment(self):
+        ref = self.running("a", "one", "GPU-1")
+        claim = dict(run_key="other", machine="one", state="running")
+        self.m.gpu.claims.return_value = {"GPU-1": claim}
+        with self.assertRaises(APIError):
+            self.reserve("foreign", task=ref)
+        claim.update(run_key="a", state="queued")
+        with self.assertRaises(APIError):
+            self.reserve("queued", task=ref)
+        claim.update(state="running")
+        self.m.jobs["a"]["tasks"]["1"]["state"] = "queued"
+        with self.assertRaises(APIError):
+            self.reserve("unplaced", task=ref)
 
     def test_mail_recovery_and_local_capture(self):
         with patch("cti.dtm_reservations.publish", side_effect=OSError("fixture failure")):

@@ -31,19 +31,26 @@ public final class ManagedPool {
          return "HELD%" + busy;
       }
    }
-   // A task may upgrade its own occupied slot only after HOLD fences placement.
-   // Include assignments whose START event the controller has not consumed.
-   private static String sole(String host, String ticket, String identity) {
+   // HOLD prevents a new placement between this check and the grant. An
+   // upgrade must be alone. A remote target must be idle, even if its
+   // most recent assignment has not yet reached the controller via POLL.
+   private static String taskLock(String source, String ticket, String identity, String target) {
       synchronized (Pool.class) {
-         if (!held.contains(host)) return "BUSY";
-         TestMachine machine = TestMachine.get(host);
-         if (machine == null || !machine.theInactiveTaskList.isEmpty()) return "BUSY";
+         TestMachine machine = TestMachine.get(source);
+         TestMachine destination = TestMachine.get(target);
+         if (!held.contains(target) || machine == null || destination == null
+             || !machine.arch().equals(destination.arch())) return "BUSY";
          Vector<UnitTask> tasks = new Vector<>(machine.theCurrentTaskList);
-         if (tasks.size() != 1) return "BUSY";
-         UnitTask task = tasks.firstElement();
+         if (source.equals(target)) {
+            if (tasks.size() != 1 || !machine.theInactiveTaskList.isEmpty()) return "BUSY";
+         } else if (destination.hasTask()) return "BUSY";
          CompletableFuture<Integer> result = running.get(ticket + "%" + identity);
-         return result != null && !result.isDone() && task.group() == jobs.get(ticket)
-            && task.idString().equals(identity) ? "SOLE" : "BUSY";
+         if (result == null || result.isDone()) return "BUSY";
+         for (UnitTask task : tasks) {
+            if (task.group() == jobs.get(ticket) && task.idString().equals(identity))
+               return source.equals(target) ? "SOLE" : "IDLE";
+         }
+         return "BUSY";
       }
    }
 
@@ -177,9 +184,10 @@ public final class ManagedPool {
 
    private static String command(String[] f) throws Exception {
       switch (f[0]) {
-      case "VERSION": return "MANAGED%4";
+      case "VERSION": return "MANAGED%5";
       case "HOLD": return hold(f);
-      case "SOLE": return sole(f[1], f[2], f[3]);
+      case "SOLE": return taskLock(f[1], f[2], f[3], f[1]);
+      case "BORROW": return taskLock(f[1], f[2], f[3], f[4]);
       case "COUNTER":
          PoolAdmin.require(healthUntil == 0 && jobs.isEmpty(), "Restore counter before groups");
          TaskGroup.restoreCounter(Integer.parseInt(f[1]));

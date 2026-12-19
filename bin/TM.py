@@ -43,6 +43,8 @@ def pool_run(args, plan):
     payload = {"run_key": key, "plan": plan["id"]}
     if args.pool is not None:
         payload["pool"] = args.pool
+    if args.resume_unstarted:
+        payload["resume_unstarted"] = True
     if args.priority is not None:
         payload["priority"] = args.priority
     job = request("POST", "", payload)
@@ -67,6 +69,8 @@ def main(argv=None):
     stage.add_argument("--work-dir", required=True, type=Path, help="new absolute campaign directory")
     run_cmd = actions.add_parser("run", help="run a packet or a saved plan and publish its results")
     run_cmd.add_argument("--provider", choices=["local", "java-dtm"], default="local")
+    run_cmd.add_argument("--resume-unstarted", action="store_true",
+                         help="restore verified queued CPU units after a managed controller restart")
     run_cmd.add_argument("--priority", type=int, help="managed priority within the user policy")
     run_cmd.add_argument("--pool", help="managed primary pool or primary/fallback")
     run_cmd.add_argument("--dtm-port", type=int, help="local dashboard port")
@@ -85,6 +89,8 @@ def main(argv=None):
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",
                              help="override packet options after loading them")
     args = parser.parse_args(argv)
+    if args.action == "run" and args.resume_unstarted and args.provider != "java-dtm":
+        parser.error("--resume-unstarted requires --provider java-dtm")
     if args.action != "stage-dtm" and args.archive and not (args.image or args.linux_toolchain):
         run_cmd.error("--archive requires --image or --linux-toolchain")
     if args.action != "stage-dtm" and not args.archive and (args.image or args.linux_toolchain or args.early or args.set):
