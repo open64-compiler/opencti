@@ -2,11 +2,14 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import signal
+import subprocess
 import sys
 import tarfile
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import uuid
 
 from .adoption import capture_git_inputs, load_config as load_adoption_config
@@ -144,6 +147,53 @@ def collect_scripts(worker, packet, unit, options, *, native_only=False):
     return {**result, "tests": sorted(tests), "hook": collector}
 
 
+def discover_linux_scripts(entries, hook, unit, opts):
+    """Run an explicitly reviewed collector under the submitter account."""
+    if sys.platform != "linux" or os.geteuid() == 0 or any(e.link for e in entries.values()):
+        fail("linux_collector", "Use a non-root Linux account and a packet without links")
+    # Use the same Src layout and hook arguments as the worker. The hook is
+    # trusted code. Limit output and time, and keep controller tokens out.
+    with TemporaryDirectory(prefix="opencti-discovery-") as directory, TemporaryFile() as out:
+        root = Path(directory).resolve()
+        packet = root / "input"
+        for name, entry in entries.items():
+            path = packet / name
+            if entry.data is None:
+                path.mkdir(parents=True, exist_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(entry.data)
+                path.chmod(0o700 if entry.mode & 0o111 else 0o600)
+        source = packet / "groups" / unit / "Src"
+        command = packet / hook.removeprefix(INPUT_ROOT + "/")
+        env = {k: v.replace(INPUT_ROOT, str(packet)) for k, v in opts.environment().items()
+               if k.startswith(("CTI_", "OPENCTI_"))}
+        env.update(HOME=directory, TMPDIR=directory, PATH="/usr/bin:/bin", LC_ALL="C")
+        # Apply limits in a separate process, without changing the submitter.
+        launcher = ("import os, resource, sys; "
+                    "resource.setrlimit(resource.RLIMIT_FSIZE, (8193, 8193)); "
+                    "os.execv(sys.argv[1], sys.argv[1:])")
+        timeout = min(8, opts.timeout())
+        proc = subprocess.Popen([sys.executable, "-I", "-B", "-c", launcher, str(command), str(source)],
+                                cwd=source, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.DEVNULL)
+        try:
+            status = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            fail("collector_timeout", f"{unit}: the collection hook exceeded its deadline")
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        out.seek(0)
+        data = out.read(8193)
+        if status or len(data) > 8192:
+            fail("collector_failed", f"{unit}: collector failed or exceeded 8192 bytes")
+        return data.decode().split()
+
+
 def reject_perl_inputs(entries):
     for name, entry in entries.items():
         header = (entry.data or b"").partition(b"\n")[0]
@@ -153,7 +203,12 @@ def reject_perl_inputs(entries):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
-                 regression_only=False, wrapper_platform=None, linux_toolchain=None, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
+                 regression_only=False, wrapper_platform=None, linux_toolchain=None, resource_policy=None,
+                 git_source=None, source_review=None, source_unit=None, source_case=None, reviewed_collector_sha256=None):
+    if reviewed_collector_sha256 is not None and (
+            not linux_toolchain or not wrapper_platform or generation or git_source or source_review
+            or early or late or reviewed_collector_sha256 != sha256(raw)):
+        fail("linux_collector_review", "Review the exact Linux wrapper archive and omit all overrides")
     if resource_policy is None:
         _, resource_policy = load_config()
     if compile_profile is not None:
@@ -286,20 +341,22 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
 
     def collect(unit, options):
         if linux_toolchain and wrapper_platform:
-            # Resolve membership without executing any packet code on the submitter.
             opts = Options({"id": unit, "options": options})
             tests = opts.value("TESTS").split()
-            if not tests or len(tests) > 256 or len(set(tests)) != len(tests):
-                fail("linux_script_selection", f"{unit}: pin the script case names in TESTS")
-            selection = {"tests": sorted(tests), "source": "TESTS"}
+            selection = {"source": "TESTS"}
             collector = opts.value("SCRIPT_TEST_COLLECTION_HOOK")
             if collector:
                 hook, = helper(collector, unit, native_only=True)
                 entry = entries.get(hook.removeprefix(INPUT_ROOT + "/"))
-                if not entry or entry.link or not entry.mode & 0o111:
+                if not entry or entry.link or entry.data is None or not entry.mode & 0o111:
                     fail("collector_unavailable", f"{unit}: capture an executable script collection hook")
                 selection["verify_hook"] = hook
-            return selection
+                if not tests and reviewed_collector_sha256:
+                    tests = discover_linux_scripts(entries, hook, unit, opts)
+                    selection.update(source="reviewed-collector", archive_sha256=reviewed_collector_sha256)
+            if not tests or len(tests) > 256 or len(set(tests)) != len(tests):
+                fail("linux_script_selection", f"{unit}: pin unique case names in TESTS or review a collector")
+            return {**selection, "tests": sorted(tests)}
         return collect_scripts(worker, packet, unit, options, native_only=native_only)
 
     catalog = RegressionCatalog(entries, effective, customizable, collect).resolve(regression_only=regression_only)

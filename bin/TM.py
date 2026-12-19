@@ -59,6 +59,8 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="action", required=True)
     plan_cmd = actions.add_parser("plan", help="pin a packet and show its selected tests")
     plan_cmd.add_argument("--archive", type=Path, required=True)
+    plan_cmd.add_argument("--reviewed-collector-sha256", metavar="ARCHIVE_SHA256",
+                          help="allow trusted script discovery as this Linux user for this exact archive")
     stage = actions.add_parser("stage-dtm", help="stage a pinned native plan for Java dTM unit dispatch")
     stage.add_argument("--plan", required=True, help="full pinned plan ID")
     stage.add_argument("--group", required=True, help="positive Java dTM group ID")
@@ -103,7 +105,8 @@ def main(argv=None):
             plan = resolve_plan(store, read_regular(args.archive), args.image, args.early, args.set,
                                 native_only=True, regression_only=not args.wrapper_platform,
                                 wrapper_platform=args.wrapper_platform, resource_policy=policy,
-                                linux_toolchain=args.linux_toolchain)
+                                linux_toolchain=args.linux_toolchain,
+                                reviewed_collector_sha256=getattr(args, "reviewed_collector_sha256", None))
         elif args.action == "run" and args.provider == "java-dtm":
             # The managed controller validates pinned CPU and approved GPU plans.
             plan = {"id": args.plan}

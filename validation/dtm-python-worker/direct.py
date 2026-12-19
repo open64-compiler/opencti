@@ -1,5 +1,6 @@
 """Run an isolated native Linux dTM acceptance with one local host or two approved hosts."""
 import argparse
+from hashlib import sha256
 from http.client import HTTPConnection
 import json
 import os
@@ -15,11 +16,11 @@ from managed import ROOT, Store, make_server, packet, save
 from cti.dtm_hosts import ARCH
 from cti.dtm_linux import LinuxHost
 from cti.worker_profiles import LinuxProfile, LIMITS
+from cti.snapshots import archive_entries, Entry, pack
 
 
-def wrapper_packet(*, mismatch=False):
+def wrapper_packet(*, mismatch=False, discover=False):
     from p2 import wrappers
-    from cti.snapshots import archive_entries, Entry, pack
 
     entries = archive_entries(wrappers())
     entries["groups/ScriptSuites/Check/tmconfig"] = Entry(0o644,
@@ -32,6 +33,10 @@ def wrapper_packet(*, mismatch=False):
     entries["dependencies/setup.sh"] = Entry(0o755, b'#!/bin/sh\ntest "$1" = Applications/Build && touch "$2/ready"\n')
     make = entries[app + "Src/Makefile"]
     entries[app + "Src/Makefile"] = Entry(0o644, make.data.replace(b"/usr/bin/gcc", b"test -f ready && $(CC)"))
+    if discover:
+        config = "groups/ScriptSuites/Check/tmconfig"
+        entries[config] = Entry(0o644, entries[config].data.replace(b'TESTS="alpha.txt beta.txt"', b''))
+        entries["dependencies/collect.sh"] = Entry(0o755, b'#!/bin/sh\ntest -z "$DUMMY_SECRET" && ls *.txt\n')
     if mismatch:
         entries["dependencies/collect.sh"] = Entry(0o755, b"#!/bin/sh\necho unapproved.txt\n")
         entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check"\nexport DATA_MODE=\n')
@@ -80,6 +85,30 @@ def check(root, targets=None, *, wrappers=False, offline=0):
         archive.write_bytes(wrapper_packet())
         wrapped = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--linux-toolchain",
                                                        toolchain, "--wrapper-platform", platform]))["plan_id"]
+        if len(hosts) == 1:
+            raw = wrapper_packet(discover=True)
+            archive.write_bytes(raw)
+            discover = [*tm, "plan", "--archive", archive, "--linux-toolchain", toolchain, "--wrapper-platform", platform]
+            for flags in ([], ["--reviewed-collector-sha256", "0" * 64]):
+                rejected = subprocess.run([*discover, *flags], capture_output=True)
+                assert rejected.returncode and b"review" in (rejected.stderr + rejected.stdout).lower(), rejected
+            for script, code in [(b"echo alpha.txt alpha.txt", "linux_script_selection"),
+                                 (b"head -c 9000 /dev/zero", "collector_failed"),
+                                 (b"exit 2", "collector_failed")]:
+                entries = archive_entries(raw)
+                entries["dependencies/collect.sh"] = Entry(0o755, b"#!/bin/sh\n" + script + b"\n")
+                invalid = pack(entries)
+                archive.write_bytes(invalid)
+                result = subprocess.run([*discover, "--reviewed-collector-sha256", sha256(invalid).hexdigest()],
+                                        capture_output=True)
+                assert result.returncode and json.loads(result.stderr)["error"]["code"] == code, result
+            archive.write_bytes(raw)
+            reviewed = json.loads(subprocess.check_output(
+                [*discover, "--reviewed-collector-sha256", sha256(raw).hexdigest()],
+                env=dict(os.environ, DUMMY_SECRET="must-not-reach-hook")))
+            assert len(reviewed["tests"]) == 3 and reviewed["plan_id"] != wrapped
+            wrapped = reviewed["plan_id"]
+            print("PASS reviewed Linux discovery, digest check and environment isolation", flush=True)
         approved.append(wrapped)
         archive.write_bytes(wrapper_packet(mismatch=True))
         negative = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--linux-toolchain",

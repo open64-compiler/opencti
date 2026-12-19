@@ -66,7 +66,7 @@ def verify(process):
     expect(f"START%fourth%{fourth}%a:3")
     command("COMPLETE", "fourth", fourth, 0)
     expect(f"FINISH%fourth%{fourth}%0")
-    assert command("VERSION") == "MANAGED%3"
+    assert command("VERSION") == "MANAGED%4"
     command("APPLY", 4, pools, a + ":96:1", b)
     urgent = submit("release", "urgent", "Default", 9000)
     blocked()
@@ -104,10 +104,15 @@ def verify(process):
     blocked()
     assert command("HOLD") == "HELD%"
     expect(f"START%held%{queued}%x86:7")
+    assert command("SOLE", "x86", "held", queued) == "BUSY"
     assert command("HOLD", "x86") == "HELD%x86"
+    assert command("SOLE", "x86", "held", queued) == "SOLE"
+    assert command("SOLE", "x86", "another", queued) == "BUSY"
+    assert command("SOLE", "x86", "held", queued + "other") == "BUSY"
     command("COMPLETE", "held", queued, 0)
     expect(f"FINISH%held%{queued}%0")
-    print("Passed atomic exclusive hold and busy detection")
+    assert command("SOLE", "x86", "held", queued) == "BUSY"
+    print("Passed atomic exclusive hold, task identity and busy detection")
     print("Passed x86-64 vs RISC-V architecture filtering and compatible fallback")
 
     # Each supported architecture must receive its own units even when a
@@ -134,6 +139,19 @@ def verify(process):
     expect(f"START%mixed-queued%{queued}%x86:9")
     command("COMPLETE", "mixed-queued", queued, 0)
     expect(f"FINISH%mixed-queued%{queued}%0")
+    command("APPLY", 10, pools, f"x86:4:2:0:Default:10:90:{now+100}:x86_64")
+    left = submit("left", "left", "Default", arch="x86_64")
+    expect(f"START%left%{left}%x86:10")
+    right = submit("right", "right", "Default", arch="x86_64")
+    expect(f"START%right%{right}%x86:10")
+    assert command("HOLD", "x86") == "HELD%x86"
+    assert command("SOLE", "x86", "left", left) == "BUSY"
+    command("COMPLETE", "right", right, 0)
+    expect(f"FINISH%right%{right}%0")
+    assert command("SOLE", "x86", "left", left) == "SOLE"
+    command("COMPLETE", "left", left, 0)
+    expect(f"FINISH%left%{left}%0")
+    print("Passed competing task exclusion until the second slot drained")
     print("Passed x86-64, ARM64 and RISC-V placement, queueing and compatible fallback")
     print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")
     print("Passed stale health, concurrent users, shared capacity, fallback, expiry and lost-worker accounting")

@@ -26,6 +26,16 @@ For a Linux ARM64 Docker worker on a local engine, run the following checks. The
 
 Run the P2 fixture below to verify that the Classic getlock and releaselock clients can opt into managed reservations. It checks that a different credential cannot release the lock.
 
+## Managed reservation checks
+
+The [local reservation and discovery record](reservations-result.json) includes the packaged campaign results. Build the controller and Java scheduler from the same checkout for protocol version 4. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
+
+    python3 -B validation/dtm-python-worker/reservations.py
+
+The offline tests cover alternative hosts, reduced priority ceilings, cancellation, uncertain assignments and busy aliases. They submit notices only to a temporary capture script and verify retry after a failed submission. The Java test checks that a matching ticket and task cannot claim a shared machine until the other slot drains. P2 exercises the Classic Python clients, an authenticated running task upgrade, automatic release, stale and foreign identities, priority ordering, FIFO ties and restart. The optional browser check sets the reservation priority.
+
+The single-host direct wrapper fixture also tests reviewed discovery with a synthetic, trusted collector. It rejects absent or incorrect approval, checks that the collector receives no inherited test secret and verifies the returned cases on the worker. Passing real SSH targets keeps the literal case list.
+
 ## P2 acceptance
 
 See the [local P2 results](p2-result.json) for the scheduler and worker image IDs, browser checks, cancellation, replay and regression totals. Build the scheduler from this checkout using the managed pool procedure below. Use a local Linux ARM64 or AMD64 worker image with Python 3, GCC, GNU Make, Bash, tar, cmp, diff and timeout. Supply full immutable Docker image IDs. The [P2 fixture](p2.py) creates its own inventory, credentials, worker containers and store. The two profiles intentionally share one physical engine. No SSH target is needed. The platform defaults to ARM64; use the corresponding option on AMD64.

@@ -34,7 +34,7 @@ def main():
     parser.add_argument("machines", help="comma-separated hostnames or a file containing hostnames")
     parser.add_argument("-locktime", "--locktime", type=int, default=0)
     parser.add_argument("-waittime", "--waittime", type=int, default=0)
-    parser.add_argument("-priority", "--priority", type=int, default=2)
+    parser.add_argument("-priority", "--priority", type=int)
     parser.add_argument("-info", "--info", required=True)
     parser.add_argument("-reserve", "--reserve", action="store_true")
     parser.add_argument("--config", type=Path)
@@ -46,10 +46,12 @@ def main():
         machines = requested_machines(args.machines)
         lock = args.locktime or int(os.environ.get("DTM_PERF_LOCKTIME", "0"))
         wait = args.waittime or int(os.environ.get("DTM_PERF_WAITTIME", "0"))
-        if lock < 1 or wait < 0 or args.priority < 0:
+        if lock < 1 or wait < 0 or (args.priority is not None and args.priority < 0):
             raise ValueError("Lock time must be positive. Wait time and priority must be nonnegative.")
         if args.dtm_port is not None:
             return managed.acquire(args, machines, lock, wait)
+        if args.priority is None:
+            args.priority = 2
         config = ClassicConfig(args.config)
         group = os.environ.get("DTM_GROUP_ID")
         task = os.environ.get("DTM_TASK_ID")
