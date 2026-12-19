@@ -1,0 +1,95 @@
+{
+  "scope": "Local macOS controller with independent Linux ARM64 containers on one Docker engine. No physical Linux, mixed-architecture, B02 or GPU hardware validation.",
+  "base": "67754cc22",
+  "scheduler": "sha256:3dda729dbe975e776a3b0786bd9a9298b3a16b3679d018e1f6fcf0a688d33365",
+  "p2": {
+    "worker": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+    "browser_checked": true,
+    "offline_seconds": 45,
+    "fixture": "p2.py",
+    "checks": [
+      "PASS handover, ownership, alias fencing, FIFO, wait and lease expiry",
+      "PASS disconnected completion, verified reconnect and duplicate collection",
+      "PASS application and script execution",
+      "Browser sign-in, inventory read, load samples, pool and policy edits, mobile layout and sign-out passed",
+      "PASS cancellation after rejoining two active workers",
+      "PASS lease and completed jobs survived restart"
+    ]
+  },
+  "regression": {
+    "runtime": "package",
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "distinct_engines": 1,
+    "machines": {
+      "a": "c3e8dfe84ec262158834a64eaabe09209ac03b6adc06553f96b8f95f1aeb8e87",
+      "b": "16c9ae2c6e1acb6dec8d030ab68c8e8e081d0f6b418e35f6d9cb3fcb4bf9e789"
+    },
+    "isolation": {
+      "pids": [
+        56545,
+        56596
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "overlap_ms": 2033,
+    "cases": [
+      {
+        "host": "a",
+        "started_ns": 1797638349701282042,
+        "ended_ns": 1797638356761103962,
+        "attempt": "deadb6ba4b928df21a346c777eb9c43f0f65451a1b1be33a07f0bd96bdc0361f",
+        "evidence": {
+          "sha256": "7d3abed8458a2cb2c2b729913cf770abbf7a74c33dc04d355cc085ed1b315453",
+          "size": 102400
+        },
+        "unit": "Regression/First",
+        "verdict": "SuccessExec"
+      },
+      {
+        "host": "b",
+        "started_ns": 1797638349727828625,
+        "ended_ns": 1797638351760872668,
+        "attempt": "77cead3090c6dc5ce9235b5addfcc76f42ea495b7bf02e555b24a3f0db525318",
+        "evidence": {
+          "sha256": "e64b6d65606e0a2b9657fed1a3e08d4f0c1f3750261f1a3e8aeeb0512e90f53c",
+          "size": 102400
+        },
+        "unit": "Regression/Second",
+        "verdict": "DiffPgmOut"
+      }
+    ],
+    "cancellation": {
+      "running": "84b7df9ac500c901818799121f881b66cc9c3dda9ed150a18e41bbc7338904e0",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    },
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  },
+  "campaigns": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "packets": {
+      "lno-inputs.tar": 2,
+      "regression-fe-c-compile-gcc-inputs.tar": 2,
+      "regression-lno-case1-gcc-inputs.tar": 1,
+      "regression-sync-remaining-gcc-inputs.tar": 71,
+      "regression-wopt-compile-gcc-inputs.tar": 1,
+      "sync-add-fetch-inputs.tar": 5,
+      "sync-fetch-add-inputs.tar": 5
+    }
+  }
+}

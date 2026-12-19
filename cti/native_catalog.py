@@ -153,7 +153,7 @@ def reject_perl_inputs(entries):
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
                  native_only=False, stock_defaults=False, compile_profile=None, resource_profile=None,
-                 regression_only=False, linux_toolchain=None, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
+                 regression_only=False, wrapper_platform=None, linux_toolchain=None, resource_policy=None, git_source=None, source_review=None, source_unit=None, source_case=None):
     if resource_policy is None:
         _, resource_policy = load_config()
     if compile_profile is not None:
@@ -236,6 +236,13 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
     after = dict(setting(value, f"-x #{number}") for number, value in enumerate(late, 1))
     platform = (compile_profile or (qualification or {}).get("worker") or {}).get("platform")
     worker_profile = resource_policy.effective(platform=platform, explicit=resource_profile)
+    if wrapper_platform:
+        if not native_only or qualification or compile_profile or linux_toolchain or resource_profile:
+            fail("wrapper_profile", "Use a Docker image and a native application or script packet")
+        from .backends.docker import LIMITS
+        worker_profile = resource_policy.effective(platform=wrapper_platform) or {
+            **LIMITS, "platform": wrapper_platform, "phase_timeout_seconds": 25,
+            "file_mib": 8, "tmpfs_mib": 64, "capture_mib": 8}
     worker_plan = {"image_id": image}
     if linux_toolchain is not None:
         if (image is not None or not native_only or not regression_only or not qualification
@@ -256,6 +263,9 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         reader_mode = NATIVE_OPTIONS
         customizable = [row["key"] for row in registry("options")["entries"]]
         defaults = {key: {"value": value, "origin": reader_mode} for key, value in OPEN64_DEFAULTS.items()}
+        if wrapper_platform:
+            from .worker_profiles import LINUX_ARCH
+            defaults["CTI_TARGET_ARCH"] = {"value": LINUX_ARCH[wrapper_platform], "origin": "worker platform"}
         effective = {**defaults, **before, **primary, **extra}
     elif trusted_legacy_options:
         worker.preflight(uuid.uuid4().hex)
@@ -313,6 +323,14 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
             build_preflight(worker, compile_profile, uuid.uuid4().hex)
         elif qualification is not None:
             regression_preflight(worker, qualification["worker"], uuid.uuid4().hex, sorted(tools))
+        elif wrapper_platform:
+            drivers = {test.get("driver") for test in catalog["tests"]}
+            if not drivers <= {"application", "script"}:
+                fail("wrapper_profile", "Keep registered regression plans separate from wrapper units")
+            if "application" in drivers:
+                application_preflight(worker, uuid.uuid4().hex)
+            else:
+                worker.verify_runtime()
         elif worker_profile and all(
                 test.get("driver") == "application" for test in catalog["tests"]):
             application_preflight(worker, uuid.uuid4().hex)

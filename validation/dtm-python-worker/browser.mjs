@@ -33,6 +33,18 @@ try {
     await policy.getByLabel("Policy reason").fill("isolated policy check");
     await policy.getByRole("button",{name:"Save policy"}).click();
     await page.getByText(/isolated policy check/).waitFor({state:"attached"});
+    if (process.env.DTM_TEST_P2) {
+        await page.getByLabel("Reservation reason").fill("Browser reservation");
+        await page.getByRole("button",{name:"Reserve host"}).click();
+        const row = page.getByRole("row").filter({hasText:"Browser reservation"});
+        await row.getByText("active",{exact:true}).waitFor();
+        await row.getByRole("button",{name:"Release"}).click();
+        await row.getByText("released",{exact:true}).waitFor();
+        await page.getByText("Scheduler handover",{exact:true}).click();
+        await page.getByLabel("Handover reason").fill("Browser replacement");
+        await page.getByRole("button",{name:"Replace scheduler"}).click();
+        await page.getByText(/Replaced Java scheduler/).waitFor();
+    }
     if (process.env.DTM_TEST_SCALE) {
         const action=page.getByRole("combobox",{name:"Action"});
         await action.selectOption("Grant slots");

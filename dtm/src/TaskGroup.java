@@ -52,8 +52,13 @@ public class TaskGroup
    public TaskGroup(Connection con, Vector decodeVector, User user)
       throws Exception
    {
-      // initialize the fields
-      theId = getNewGid();
+      this(con, decodeVector, user, 0);
+   }
+
+   TaskGroup(Connection con, Vector decodeVector, User user, int restoredId)
+      throws Exception
+   {
+      theId = restoredId == 0 ? getNewGid() : restoredId;
       theRunningTasks = new Vector();
       thePendingTasks = new Vector();
       conn = con;
@@ -106,7 +111,7 @@ public class TaskGroup
       conn.send("MSG", "  DTM_PRIORITY=" + priority);
 
       synchronized (Pool.class) {
-         resolvePools(true);
+         resolvePools(restoredId == 0);
       }
       LogWriter.log("New group " + idString);
    }
@@ -534,6 +539,12 @@ public class TaskGroup
    static private int bgServerMax = 0;
 
    // prohibit to use ids which is currently in use on BgServer
+   static void restoreCounter(int high) {
+      synchronized (theLock) {
+         theGroupCounter = Math.max(high, theGroupCounter);
+      }
+   }
+
    private static int getNewGid() 
    {
       synchronized (theLock) {

@@ -401,21 +401,25 @@ class NativeHarness:
         records = self.install(attempt, report, files, raw, recipe, harness)
         self.cleanup(key, identifier, records)
 
+    def case_recipes(self):
+        native_only = self.plan.get("options_reader") == NATIVE_OPTIONS
+        for test in self.plan["tests"]:
+            recipe = build_recipe(test, self.entries, native_only=native_only)
+            if core_mib := self.plan.get("regression_worker", {}).get("core_mib"):
+                recipe["core_bytes"] = core_mib * 1024 * 1024
+            if self.capture_limit != BINARY_LIMIT:
+                recipe["capture_limit"] = self.capture_limit
+            yield test, recipe
+
     def run(self, run_key):
         run = get_run(self.store.records(), run_key)
-        native_only = self.plan.get("options_reader") == NATIVE_OPTIONS
-        recipes = [(test, build_recipe(test, self.entries, native_only=native_only))
-                   for test in self.plan["tests"]]
+        recipes = list(self.case_recipes())
         if run["data"]["state"] == "planned":
             started_at = datetime.now(timezone.utc).isoformat()
             run = update(run, {"state": "running", "started_at": started_at, "test_groups": sorted(self.plan.get("units", [])),
                                "worker_image": self.plan["image_id"]})
             self.store.commit("native-start:" + run_key, [run])
         for test, recipe in recipes:
-            if core_mib := self.plan.get("regression_worker", {}).get("core_mib"):
-                recipe["core_bytes"] = core_mib * 1024 * 1024
-            if self.capture_limit != BINARY_LIMIT:
-                recipe["capture_limit"] = self.capture_limit
             self.attempt([*run["key"], test["id"], "original"], recipe, test.get("driver", "regression"))
         records = self.store.records()
         attempts = [latest(records, "attempt", [*run["key"], test["id"], "original"]) for test, _ in recipes]

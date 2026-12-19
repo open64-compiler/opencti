@@ -15,11 +15,13 @@ import time
 from uuid import uuid4
 
 from .api import APIError, Route, equal, header
-from .backends.docker import DockerWorker, LIMITS
+from .backends.docker import DockerWorker, LIMITS, WorkerError
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
 from .dtm_hardware import HardwareInventory
 from .dtm_gpu import GpuScheduler
+from .dtm_handover import handover, shutdown
+from .dtm_reservations import Reservations
 from .worker_profiles import LinuxProfile, worker_for
 from .dtm_pools import Inventory, MAX_SLOTS, check, credentials, name, save
 from .dtm_worker import classic_results, stage_group, RECEIPT
@@ -174,6 +176,9 @@ class Managed:
         local = {a: p for p, a in ARCH.items()}.get(system_platform.machine(), "linux/arm64")
         platform = self.config.get("platform", local)
         self.direct = execution_backend(self.config, sys.platform) == "linux"
+        self.offline = self.config.get("offline_seconds", 0)
+        check(type(self.offline) is int and 0 <= self.offline <= 3600 and not (self.direct and self.offline),
+              "Use a 0–3600 second offline window with Docker")
         self.cpu_plans = []
         if self.direct:
             from .dtm_linux import LinuxFleet
@@ -244,6 +249,8 @@ class Managed:
         self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
         self.fleet = (LinuxFleet(self.profiles, self.generation, self.config) if self.direct
                       else Fleet(self.worker, self.generation, self.config))
+        if self.offline:
+            self.fleet.hosts.mailbox = True
         self.classes = None
         with (root / "scheduler.log").open("ab") as log:
             if self.direct:
@@ -256,13 +263,17 @@ class Managed:
                 command = ["docker", "run", "--rm", "-i", "--pull=never", "--network", "none",
                            "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                            "--entrypoint", "java", scheduler.image, "-cp", "/opt/opencti-dtm/classes", "ManagedPool"]
-            self.java = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        self.java_command = command
+        self.java = self.start_java()
+        self.epoch = self.generation
+        self.last_handover = None
         try:
-            check(self.command("VERSION") == "MANAGED%2", "Rebuild the managed scheduler")
+            check(self.command("VERSION") == "MANAGED%3", "Rebuild the managed scheduler")
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
                                        self.config.get("capacity_percent", 80))
             self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
             self.gpu = GpuScheduler(self)
+            self.reservations = Reservations(self)
             for job in self.jobs.values():
                 if job["state"] == "unknown":
                     if not job.get("gpu_job"):
@@ -275,6 +286,10 @@ class Managed:
         except Exception:
             self.close()
             raise
+
+    def start_java(self):
+        with (self.root / "scheduler.log").open("ab") as log:
+            return subprocess.Popen(self.java_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
 
     def command(self, *fields):
         parts = [str(field) for field in fields]
@@ -390,8 +405,9 @@ class Managed:
         check(profile and (self.direct or plan.get("linux_toolchain") is None),
               "No configured worker for this platform and toolchain", 409)
         check(plan.get("options_reader") == NATIVE_OPTIONS and plan["image_id"] == profile.image
-              and all(t.get("driver", "regression") == "regression" for t in plan["tests"]),
-              "Choose a pinned native regression plan matching this pool")
+              and all(t.get("driver", "regression") in ({"regression"} if self.direct else
+                       {"regression", "application", "script"}) for t in plan["tests"]),
+              "Choose a native plan compatible with this worker backend")
         target = execution_arch(plan)
         worker = worker_for(plan)
         state = self.inventory.state
@@ -423,6 +439,8 @@ class Managed:
             raise
         job = self.jobs[key] = {**body, "arch": target, "owner": actor, "group": group, "priority": priority, "generation": self.generation,
                                 "ticket": ticket, "tasks": tasks, "state": "unknown",
+                                "placement": placement, "minimum_cpus": worker.limits["cpus"],
+                                "drivers": sorted({t.get("driver", "regression") for t in plan["tests"]}),
                                 "requirements": {"device_type": "cpu", "cpu_slots": 1, "platform": plan["platform"]}}
         if self.direct:
             job["requirements"].update(compiler=worker.compiler, linux_toolchain=worker.toolchain)
@@ -464,12 +482,20 @@ class Managed:
             self.command("KILL", job["ticket"])
             for tid in job["tasks"]:
                 endpoint = self.fleet.active.get((job["ticket"], tid))
-                if endpoint:
+                if endpoint and not self.offline:
                     endpoint.cancel()
+                elif endpoint:
+                    # The transfer process also observes the durable marker on reconnect.
+                    try:
+                        endpoint.cancel()
+                    except WorkerError as exc:
+                        if exc.code != "docker_disconnected":
+                            raise
 
         return job
 
     def tick(self):
+        self.reservations.tick()
         if time.time() - self.inventory.sample > 10:
             self.probe()
         for job in self.jobs.values():
@@ -523,12 +549,14 @@ class Managed:
                                     "engine": endpoint.engine, "image": worker.image, "platform": worker.platform,
                                     "owner": endpoint.owner, "mailbox": endpoint.mailbox,
                                     "program": endpoint.program, "endpoint_sha256": endpoint.endpoint}
+                if self.offline:
+                    task["endpoint"]["offline_seconds"] = self.offline
                 if not self.direct and endpoint.worker.image != worker.image:
                     task["endpoint"]["worker_image"] = endpoint.worker.image
                 save(self.journal, self.jobs)
                 binding = allocation(job, task)
                 count = sum(t["unit"] == task["unit"] for t in plan["tests"])
-                timeout = 30 + count * (worker.limits["timeout_seconds"] + 10)
+                timeout = 30 + self.offline + count * (worker.limits["timeout_seconds"] + 10)
                 self.executions[ticket, tid] = self.pool.submit(launch, work, tid, binding, endpoint, timeout)
             else:
                 if job.get("gpu_job"):
@@ -536,6 +564,7 @@ class Managed:
                     task["state"] = "returned"
                     save(self.journal, self.jobs)
                     continue
+                task.pop("pending_finish", None)
                 task.update(state="failed", finished=time.time(), dispatch=int(value))
                 try:
                     if value in ("0", "5"):
@@ -561,6 +590,7 @@ class Managed:
                 self.cleanup_after.pop((ticket, tid), None)
                 task.pop("error", None)
                 self.inventory.apply()
+                task["pending_finish"] = code
                 self.command("COMPLETE", ticket, task["identity"], code)
                 del self.executions[ticket, tid]
         for ticket, job in active.items():
@@ -608,13 +638,7 @@ class Managed:
         self.stop.set()
         if hasattr(self, "thread"):
             self.thread.join()
-        self.java.stdin.close()
-        try:
-            self.java.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.java.terminate()
-            self.java.wait()
-        self.java.stdout.close()
+        shutdown(self.java)
         self.pool.shutdown(wait=True)
         if hasattr(self, "hardware"):
             self.hardware.close()
@@ -655,12 +679,19 @@ class Managed:
         def authorize(headers):
             if browser:
                 policy.authorize(headers)
-            if not (route == "jobs" or route.startswith("jobs/")):
+            if route.split("/")[0] not in {"jobs", "reservations"}:
                 check(role == "admin", "Administrator credential required", 403)
 
         return Route(read=call, write=call, authorize=authorize, json_body=True)
 
     def request(self, route, actor, role, body):
+        if route == "scheduler/handover" and body is not None:
+            check(role == "admin", "Administrator credential required", 403)
+            return handover(self, actor, body)
+        if route == "reservations" and body is None:
+            return self.reservations.visible(actor, role == "admin")
+        if (route == "reservations" or route.startswith("reservations/")) and body is not None:
+            return self.reservations.change(route, body, actor, role == "admin")
         if route == "gpu-pipelines" and body is not None:
             check(role == "admin", "Administrator credential required", 403)
             return self.gpu.register_pipeline(body)
@@ -692,6 +723,10 @@ class Managed:
                 visible.append(job)
         if body is not None:
             check(role == "admin", "Administrator credential required", 403)
+            target = route.split("/")[1] if "/" in route else body.get("machine")
+            if route.split("/")[0] in ("machines", "capacity-grants"):
+                check(not isinstance(target, str) or target not in self.reservations.blocked,
+                      "Release the machine reservation before changing capacity", 409)
             claims = self.gpu.claims().values()
             check(not any(route == "pools/" + (claim["pool"] or "") + "/members/remove"
                           and body.get("machine") == claim["machine"] for claim in claims),
@@ -699,6 +734,9 @@ class Managed:
             reserved = [claim["machine"] for claim in claims if claim["state"] == "queued"]
             return self.inventory.change(route, body, actor, busy + reserved, referenced)
         snapshot = self.inventory.snapshot(busy)
+        for host in self.reservations.held:
+            if host in snapshot["machines"]:
+                snapshot["machines"][host].update(status="performance hold", available=0)
         if self.direct:
             for machine, spec in snapshot["machines"].items():
                 host = self.fleet.hosts.engine(machine)
@@ -715,7 +753,9 @@ class Managed:
                     host["gpu"]["enabled"] = any(p in self.gpu.hosts for p in host["profiles"])
                 snapshot["gpu_claims"] = self.gpu.claims()
                 snapshot["pipeline_options"] = self.gpu.pipeline_options()
-            return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.generation, "role": role,
+            return {**snapshot, "policies": policies, "actor": actor, "scheduler": self.epoch, "role": role,
+                    "offline_seconds": self.offline, "reservations": self.reservations.visible(actor, role == "admin"),
+                    "performance_hosts": [h for h in self.reservations.enabled if self.reservations.allowed(actor, h)],
                     "backend": "linux" if self.direct else "docker",
                     "jobs": visible, "cpu_plans": self.cpu_plans, "gpu_plans": self.gpu.catalog(), "platform": ", ".join(self.profiles),
                     "worker_image": None if self.direct else self.worker.image}

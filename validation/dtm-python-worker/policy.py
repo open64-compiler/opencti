@@ -129,6 +129,56 @@ class Admission(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     engine.verify_image()
 
+    def test_exclusive_reservation_and_gpu_claims(self):
+        from cti.dtm_gpu import GpuScheduler
+        from cti.dtm_reservations import Reservations
+
+        with TemporaryDirectory() as directory:
+            controller = Mock(root=Path(directory), direct=True, users={"user"}, jobs={})
+            profiles = {"gcc": 8, "cuda": 8, "other": 8}
+            controller.config = {"performance_hosts": ["gcc"],
+                                 "linux_hosts": {k: {"host_id": k} for k in profiles}}
+            controller.hardware.members = {"gcc": "host", "cuda": "host", "other": "spare"}
+            controller.fleet.hosts.samples = {}
+            controller.fleet.hosts.blocked.return_value = False
+            controller.fleet.faults = set()
+            controller.command.return_value = "HELD%"
+            controller.inventory.healthy_until = time.time() + 60
+            expiry = time.time() + 20
+            controller.inventory.state = {"profiles": profiles, "machines": dict.fromkeys(profiles, "enabled"),
+                                          "grants": {"gcc": {"slots": 1, "expires": expiry}},
+                                          "policies": {"user": {"pools": ["Build"]}}, "pools": {"Build": ["gcc"]}}
+            claims = {"uuid": {"machine": "cuda", "state": "queued"}}
+            controller.gpu.claims.return_value = claims
+            leases = controller.reservations = Reservations(controller)
+            request = dict(operation="perf", machine="gcc", wait_seconds=30, duration_seconds=60, reason="test")
+            row = leases.change("reservations", request, "user", False)
+            self.assertEqual(leases.blocked, {"gcc", "cuda"})
+            self.assertEqual(row["state"], "waiting")
+            # Allow the prior GPU claim to obtain its shared CPU slot.
+            controller.command.assert_not_called()
+            claims["uuid"]["state"] = "running"
+            leases.tick(force=True)
+            controller.command.assert_called_once_with("HOLD", "cuda", "gcc")
+            self.assertEqual(row["state"], "waiting")
+            claims.clear()
+            leases.tick(force=True)
+            self.assertEqual(row["state"], "active")
+            self.assertEqual(row["expires"], expiry)
+            # An active host lock also stops a new GPU job before a hardware probe.
+            controller.inventory.state["grants"]["cuda"] = {"slots": 1, "expires": expiry}
+            controller.fleet.hosts.samples["cuda"] = {"engine": "cuda", "at": time.time()}
+            gpu = Mock(m=controller)
+            gpu.prepare_frontend.return_value = True
+            gpu.eligible.return_value = [("Build", "cuda")]
+            job = {}
+            GpuScheduler.admit(gpu, job)
+            gpu.bind.assert_not_called()
+            controller.hardware.gpu.assert_not_called()
+            self.assertIn("queue_reason", job)
+            leases.change("reservations/perf/release", {}, "user", False)
+            controller.command.assert_called_with("HOLD")
+
     def test_priority(self):
         data = dict(priority=9000, max_priority=9999, pools=["Default"], default_pool="Default", slots=102)
         self.assertEqual(policy(data, {"Default"}), data)

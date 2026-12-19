@@ -3,6 +3,8 @@
 **Design proposal for OpenCTI · 18 December 2026**
 Source reviewed at [OpenCTI 4b261a9](https://github.com/open64-compiler/opencti/tree/4b261a9d7c6dc802ca0439e56d6261cfee2e99b3). This is a separate proposal from PR #112. See [recovery progress](#recovery-progress-on-18-december-2026) for the implemented local Docker workflow and remaining site work. The worker implementation lives separately on `codex/dtm-python-worker` based on master at `6328def`. No live workers or B02 resources were used.
 
+See [current feature coverage and remaining work](#recovery-progress-on-18-december-2026) for the managed implementation based on PR #118.
+
 ## Decision
 
 Keep the Java scheduler. Restore its ability to assign independent test units in a campaign to different machines. Extend `bin/TM.py` to perform the distributed work of `bin/TM.pl`. Keep the `UnitTask.java` launch and completion interface, including the distinction between dispatch success and a failed test. Port the remaining Perl unit driver responsibilities to Python using the native harness where it already provides the right behavior.
@@ -27,7 +29,7 @@ A **machine** is a host managed by Java. Its capacity may serve several tasks. A
 
 **Verified separately.** The production Java scheduler dispatched two real units through the Python site driver on two simulated hosts in one isolated container. It released both slots without retrying the intended comparison failure. A second test staged a pinned native unit, moved the submitter store offline, ran ARM64 Docker, replayed a saved comparison failure privately, and verified cancellation and duplicate delivery. These checks establish the worker boundary. The next milestone connects the two paths through the distributed submission client and pool API.
 
-**Remaining.** The staging command does not open a scheduler connection. A real pool still needs the authenticated management and allocation API, grant generations, worker health checks, distributed group submission, transfer and parent-run aggregation. Keep the worker store on a local filesystem. Do not share the laptop database over a network filesystem. Retain one opaque worker identity per assignment and persist the selected host and scheduler generation when the pool adapter is added. Two independently provisioned servers have yet to be qualified.
+**Scope of that initial check.** The staging command prepares files only. The managed service now handles authenticated submission, health checks, placement and collection through the paths below.
 
 ## Reference implementation before this worker change
 
@@ -46,7 +48,7 @@ The current [bridge worker](https://github.com/open64-compiler/opencti/blob/4b26
 
 The [initial Docker validation](../../validation/dtm-python-worker/container-result.json) established that Java could distribute units between two independent containers. The [P1 checks](../../validation/dtm-python-worker/p1-result.json) exercise larger grants, real SSH over loopback and recovery on one ARM64 Docker engine. **Physical-machine qualification is pending.** Use the [two-engine procedure](../guide/dtm-native-provider.md#validate-two-physical-machines) on authorized equipment.
 
-| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM after P1 |
+| Feature | Classic dTM | Earlier Perl-free dashboard | Managed dTM including P2 |
 | --- | --- | --- | --- |
 | Java scheduling | TaskScheduler and UnitTask | Same sources in local pilot mode | Retained. Java chooses a machine and reserves a slot for each nonempty unit. Cases in a unit stay together. |
 | Multiple pools | Primary and fallback | Single loopback pool | Create, delete, share members, detach and refresh queued selection. CLI and API accept fallback. |
@@ -56,12 +58,24 @@ The [initial Docker validation](../../validation/dtm-python-worker/container-res
 | Load and eligibility | CPU, disk, swap, task load | Local availability | Java checks fresh health, idle, grant, architecture and service. GCC probe output and linked ELF architecture are checked. Controller checks engine identity, image, cores, memory, disk and swap. |
 | Users and priorities | Site priorities and fairness | Limited | Named accounts, pool restrictions, priority ceilings, owner rotation, urgent priority and per-user concurrency across groups. |
 | Administration | Classic command protocol | No pool API | Signed Classic pool mutations and authenticated Python API plus React controls for capacity, policy and recovery. |
-| Execution | TM.pl, site drivers | Native Python harness | TM.py and Python workers run native regression with pinned GCC images. Remaining Classic drivers need qualification. |
-| Transfer and replay | Shared directories and logs | Local native capture and replay | Private pipes or numbered Docker exchanges. Verify assignment, journal, recipe and file digests. Replay from retained evidence in a fresh container. |
-| Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, transfer retry, restart reconciliation and targeted retry after confirmed loss. Ambiguous starts block admission. |
-| Performance reservations | Dedicated Performance pool and locks | Unavailable | Open. Ordinary CPU grants only. |
+| CPU and GPU selection | Site-specific machine requirements | Single fixed image | PR #118 added physical host inventory, compiler profiles, shared CPU slots and per-device GPU claims. Hardware execution awaits site validation. |
+| Execution | TM.pl and site drivers | Native Python harness | TM.py and Python workers run native regression. Managed Docker also runs Makefile applications and captured external scripts. |
+| Transfer and replay | Shared directories and logs | Local native capture and replay | Private pipes or numbered Docker exchanges. A detached worker can finish a staged unit during an outage. Verify assignments, recipes and digests before import. Replay comparison failures in a fresh container. |
+| Cancellation and recovery | Kill, retry, reschedule and handover | Local cancellation and receipts | Queued and running cancellation, restart reconciliation, selective retry and planned live JVM replacement. Uncertain starts block admission. |
+| Performance reservations | Performance pool and locks | Unavailable | Opt-in exclusive FIFO requests, timeout, ownership, expiry and release. Java holds all matching profiles while prior assignments drain. |
 
-Remaining P2 work includes performance locks, additional Classic drivers, active scheduler handover and disconnected collection. The Java mixed-pool test selected x86-64 over idle RISC-V, including fallback. Physical mixed-architecture validation, B02, GPU execution and live deployment remain open.
+### P2 acceptance and remaining gaps
+
+The [disposable P2 fixture](../../validation/dtm-python-worker/p2.py) runs on one local ARM64 Docker engine. The profiles intentionally share the engine to check exclusive access. They use independent worker containers. The [operator guide](../guide/dtm-native-provider.md#reserve-a-host-for-a-benchmark) covers the configuration and authenticated routes.
+
+| P2 item | Local evidence | Remaining scope |
+| --- | --- | --- |
+| Performance locks | A pending lock waited for a running unit, blocked its queued sibling and covered both profiles. Checked withdrawal, owner isolation, FIFO timeout, expiry, release and restart. | The managed queue controls this scheduler's admissions. Classic socket clients and external processes have separate coordination. |
+| Additional drivers | A Makefile built and ran a C program and validated its output. A captured collector and invoker ran two cases with separate output comparisons. | Qualify site-specific hooks and direct Linux wrapper execution. The current direct CPU path accepts approved regression plans. |
+| Active handover | Restored a running and a queued task with an outstanding hold. An injected restoration failure left the old JVM in control. Successful handover preserved worker identity and the expected pass and comparison failure. Rejoined two running workers and cancelled the group. | This is planned JVM replacement under a running controller. Controller loss still uses reconciliation. |
+| Disconnected collection | Dropped the first acknowledgement and blocked Docker exchanges. Both cases finished inside the isolated container. Reconnection verified the results and duplicate import added no records. | Bounded Docker outages only. The controller and worker storage must survive. Direct SSH process recovery across a broken connection remains open. |
+
+The [local P2 results](../../validation/dtm-python-worker/p2-result.json) include all 87 passing cases across seven packaged regression plans. Physical Linux hosts, real mixed-architecture dispatch, B02, GPU hardware and live deployment remain unverified here. See [the validation procedure](../../validation/dtm-python-worker/README.md#p2-acceptance) for reproducible local checks.
 
 ## Direct Linux workflow
 
@@ -73,12 +87,13 @@ Use [direct Linux setup](../guide/dtm-native-provider.md#run-directly-on-linux) 
 flowchart TD
     UI["React dashboard or TM.py"] --> API["Authenticated Python API"]
     Admin["Administrator"] -->|memberships, grants and user policies| API
+    API -->|exclusive holds and JVM replacement| Scheduler
     API -->|one RUN per unit| Scheduler["Docker scheduler · Java TaskScheduler → TaskAssignment → UnitTask"]
     Scheduler -->|machine and grant per unit| Host["Controller · dtm_runUTM.py"]
     Host -->|local pipe or numbered requests| A["Docker engine A · isolated Python and GCC workers"]
-    Host -->|Docker over SSH| B["Docker engine B · isolated Python and GCC workers"]
+    Host -->|Docker over SSH or staged unit| B["Docker engine B · isolated Python and GCC workers"]
     A -->|streams, trace and archives| Verify["Python verifier"]
-    B -->|numbered replies| Verify
+    B -->|retained replies after reconnect| Verify
     API -.->|cancel active assignment| Host
     Verify -->|verified receipt| Store["Results store → Run matrix"]
     Store -->|captured inputs, baseline and recipe| Replay["Fresh private Docker replay"]

@@ -6,6 +6,18 @@ Run from the repository root. The [worker guide](../../doc/guide/dtm-native-prov
 
 Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-directly-on-linux) for unprivileged workers. Run `python3 -B validation/dtm-python-worker/direct.py` locally, or add `--targets targets.json` for two trusted Linux hosts. This executes real C units, verifies overlap and transferred evidence, cancels running work, repeats a failing comparison and checks restart. A standalone Linux controller needs a JDK. Docker is optional on Linux. The Java admission fixture also uses a simulated RISC-V host to verify x86-64 target exclusion and fallback.
 
+## P2 acceptance
+
+See the [local P2 results](p2-result.json) for the scheduler and worker image IDs, browser checks, cancellation, replay and regression totals. Build the scheduler from this checkout using the managed pool procedure below. Use a local Linux ARM64 worker image with Python 3, GCC, GNU Make, Bash, tar, cmp, diff and timeout. Supply full immutable Docker image IDs. The [P2 fixture](p2.py) creates its own inventory, credentials, worker containers and store. The two profiles intentionally share one physical engine. No SSH target is needed.
+
+    python3 -B validation/dtm-python-worker/p2.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE"
+
+Set DTM_TEST_BROWSER to a local Chromium executable with the locked web dependencies installed for browser coverage. The test uses a temporary profile and checks reservation, release, scheduler replacement, policy edits, mobile layout and sign-out.
+
+The offline policy tests in [policy.py](policy.py) also exercise a prior GPU claim and a new GPU request sharing a benchmark host with a CPU profile. They use mock hardware.
+
+The fixture queues two regression units with one available slot. It holds both profiles for an exclusive request, restores the running and pending work in another JVM, and checks timeout, ownership, withdrawal, expiry and release. Expected totals are one pass and one deliberate output mismatch. A second plan runs a GNU Make application and two script comparisons. The fixture discards the staging response and prevents further exchanges until it observes both case returns and the completion marker in the detached worker. Repeating collection must leave the journal unchanged. The final checks cancel two active workers after handover and restart the controller with an active lease. Run the separate seven-plan package check below for the regression baseline.
+
 ## P1 checks and physical handoff
 
 Use the [two-machine procedure](../../doc/guide/dtm-native-provider.md#validate-two-physical-machines) to preflight your provisioned hosts. Run `site.py` without `--execute` first. It requires distinct pinned engines. The optional acceptance run uses its own temporary results store and does not inject faults. Confirm the engines reside on separate machines. See the [local P1 record](p1-result.json) for the scope of local verification.

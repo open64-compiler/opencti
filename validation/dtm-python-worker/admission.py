@@ -66,7 +66,7 @@ def verify(process):
     expect(f"START%fourth%{fourth}%a:3")
     command("COMPLETE", "fourth", fourth, 0)
     expect(f"FINISH%fourth%{fourth}%0")
-    assert command("VERSION") == "MANAGED%2"
+    assert command("VERSION") == "MANAGED%3"
     command("APPLY", 4, pools, a + ":96:1", b)
     urgent = submit("release", "urgent", "Default", 9000)
     blocked()
@@ -99,6 +99,15 @@ def verify(process):
         expect(f"START%{key}%{ident}%x86:7")
         command("COMPLETE", key, ident, 0)
         expect(f"FINISH%{key}%{ident}%0")
+    assert command("HOLD", "x86") == "HELD%"
+    queued = submit("alice", "held", "Default", arch="x86_64")
+    blocked()
+    assert command("HOLD") == "HELD%"
+    expect(f"START%held%{queued}%x86:7")
+    assert command("HOLD", "x86") == "HELD%x86"
+    command("COMPLETE", "held", queued, 0)
+    expect(f"FINISH%held%{queued}%0")
+    print("Passed atomic exclusive hold and busy detection")
     print("Passed x86-64 vs RISC-V architecture filtering and compatible fallback")
     print("Passed per-host freshness, idle ordering, priority, owner rotation and per-user concurrency")
     print("Passed stale health, concurrent users, shared capacity, fallback, expiry and lost-worker accounting")
