@@ -1,0 +1,559 @@
+{
+  "production_revision": "cb00480a02740a130f617db97fff9879f1b986da",
+  "scheduler_image": "sha256:075228791130f479c7111c5edd15a573f5df8787998adf609028a534dcc31f0f",
+  "native_release_sha256": "042a2d6dbe100da14f47d8d2971a469b21c7391bc41ef4f55218dff815d9",
+  "hosts": {
+    "a": {
+      "kind": "laptop Linux VM",
+      "platform": "linux/amd64",
+      "cores": 6,
+      "logical_cpus": 12,
+      "gpu_count": 0
+    },
+    "b": {
+      "kind": "physical Linux workstation",
+      "platform": "linux/amd64",
+      "cores": 44,
+      "logical_cpus": 88,
+      "gpu_count": 4,
+      "gpu_model": "RTX 5000 Ada"
+    }
+  },
+  "native_worker_fingerprint": {
+    "host_id": "eeb882f5424d7d618b63e10a3ffd22fd7ee9c355e60645e7f5b3f91b577ce718",
+    "platform": "linux/amd64",
+    "version": "c6385d1467bb2c54f8429120b202df4f53f1365fa8b6409bd9ebb5570995026f",
+    "toolchain": "2f84fc4b7a033270e8fbcb9d3954116e2286f1cf704807ea2d2016e844b66cd9",
+    "compiler_arch": "x86_64"
+  },
+  "physical_two_machine": {
+    "distinct_engines": 2,
+    "resumable": true,
+    "worker_images": {
+      "a": "sha256:909a2509af59f4775efd73eacdf622507ca4208b1be1159c7430cd158df0e6d2",
+      "b": "sha256:5dfa84de8f11ca1a6ffca56a3b777c12345134fbffaac1dd1c93f249da199cf1"
+    },
+    "overlap_ms": 8081,
+    "cases": [
+      {
+        "host": "b",
+        "started_ns": 1797644725542677918,
+        "ended_ns": 1797644743643338811,
+        "attempt": "5e49a6f53e9f13a63bf5ca8270b742a632e7c2995aba445667fb9ff9801f27b4",
+        "evidence": {
+          "sha256": "97f2f7a7d4aeda56fbb6b016988b9ce55ca5ef80391631ba89370bcd2f5c378d",
+          "size": 51200
+        },
+        "unit": "Regression/First",
+        "verdict": "SuccessExec"
+      },
+      {
+        "host": "a",
+        "started_ns": 1797644723437799342,
+        "ended_ns": 1797644733624015502,
+        "attempt": "5d08c0a329b03f949be511358443c27c59f2a69f2e4135b30fe8df388e1bb674",
+        "evidence": {
+          "sha256": "f50d6c4b5b26ab18a3fd97d80342094d6e70ef8312801f4eff5496d86b038991",
+          "size": 51200
+        },
+        "unit": "Regression/Second",
+        "verdict": "DiffPgmOut"
+      }
+    ],
+    "cancellation": {
+      "running": "98532f7248007e89bb74864f3f9cf83df12d97b61eb7cf44737ff4913c26da87",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    },
+    "policies": {
+      "actor_isolation": true,
+      "priority_ceiling": true,
+      "fallback_restricted": true
+    },
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  },
+  "initial_physical_recovery": {
+    "native_ssh": {
+      "outage_seconds": 12.931,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 8,
+      "reconnects": 9,
+      "detached_worker_finished_before_reconnect": true,
+      "worker_release_confirmed": true,
+      "duplicate_collection_unchanged": true,
+      "request_sha256": "70a043b1036393687dab7d8d5f845bde18c30510f4b4be76ae5a102750063bf2",
+      "worker_identity": "3df2df6ad0f54b79b4cd481aae72864a",
+      "attempts": [
+        {
+          "id": "5bb81e4a3dbc6f77e81ead6450de8da71cf956edc9f83bf1eccdaee4f00b8599",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "0907cb2cf4967b7374fb296eb38f5224bda55095e9e784036d5b08be5ba464ba",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "fa2fceb3203eeb3d599681578d06b15b0004fd29689029c9672b98f6b74896b4",
+      "case_evidence": [
+        {
+          "attempt": "5bb81e4a3dbc6f77e81ead6450de8da71cf956edc9f83bf1eccdaee4f00b8599",
+          "host": "workstation",
+          "started_ns": 1797644825689627213,
+          "ended_ns": 1797644827781968779,
+          "evidence": {
+            "sha256": "ce3c82ee910bcc5a8b67af16c5796c2b847c44373db52e7150a97fe112f17e87",
+            "size": 20480
+          }
+        },
+        {
+          "attempt": "0907cb2cf4967b7374fb296eb38f5224bda55095e9e784036d5b08be5ba464ba",
+          "host": "workstation",
+          "started_ns": 1797644827787656433,
+          "ended_ns": 1797644837900807036,
+          "evidence": {
+            "sha256": "27de06b5ca9de8cd5ed8d620f344d8a8cc2d7c54410c010d0198cc4be5a1dfe9",
+            "size": 20480
+          }
+        }
+      ]
+    },
+    "docker_ssh": {
+      "outage_seconds": 14.118,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 5,
+      "reconnects": 6,
+      "detached_worker_finished_before_reconnect": true,
+      "worker_release_confirmed": true,
+      "duplicate_collection_unchanged": true,
+      "request_sha256": "40a9812caa73230620e3b22bc6bc4d2a8a4f8be9534f8d643edf19c1c95bd2bd",
+      "worker_identity": "6e8db5b28fc02146b61c5075ad20ab12398d9e52193931eb6f5caa029f8ec244",
+      "attempts": [
+        {
+          "id": "9ce5795adb7df6ab26e6d8dd10d44c5d10927b39503906a8a682a877d0bfa9c7",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "a2d419a2bf37e91e020984c982e64b032ac2fb6c0ebf54796ae207b90a8f4c44",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "ee21866db576fe870d96b509ead0f5a61bbb535db766377cfeac98d68a627361",
+      "case_evidence": [
+        {
+          "attempt": "9ce5795adb7df6ab26e6d8dd10d44c5d10927b39503906a8a682a877d0bfa9c7",
+          "host": "workstation",
+          "started_ns": 1797644851702605296,
+          "ended_ns": 1797644853726641864,
+          "evidence": {
+            "sha256": "2cf4c2fed8bd1a0e6a62b209ee856a9a1bb7eb93fa26aa6c8dbf6741c48a2832",
+            "size": 20480
+          }
+        },
+        {
+          "attempt": "a2d419a2bf37e91e020984c982e64b032ac2fb6c0ebf54796ae207b90a8f4c44",
+          "host": "workstation",
+          "started_ns": 1797644853731067504,
+          "ended_ns": 1797644863777113455,
+          "evidence": {
+            "sha256": "220e2cc3ce21b84f246b763cd691b0fb3e41c59ad55f6a1bcfca670f9aaf68a5",
+            "size": 20480
+          }
+        }
+      ]
+    },
+    "two_machine_pool": {
+      "outage_seconds": 23.707,
+      "local_completed_seconds_into_outage": 15.189,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 8,
+      "reconnects": 9,
+      "local_completed_during_remote_outage": true,
+      "grants_and_workers_released": true,
+      "local": {
+        "machine": "a",
+        "totals": [
+          1,
+          1,
+          0
+        ],
+        "attempts": [
+          {
+            "id": "28d00071c61b4d4552e7a1af2823ae73bb8d3c5d9b61fda24f8786f5a36af665",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "Regression/First/check.c"
+          }
+        ],
+        "engine": "f29236e1-781b-449d-9b87-748bef31af73",
+        "container": "4b728226c118818a145bd96c0f47cc80d99e3b1e33df1b0ee6ebad8af99eb6b5",
+        "transfer_sha256": "8a89cd06bfd75e560fd56fce898d1b09437713878201e2622f34e5bdd03ba0d3"
+      },
+      "remote": {
+        "machine": "b",
+        "totals": [
+          2,
+          2,
+          0
+        ],
+        "attempts": [
+          {
+            "id": "19406b3fa7cd028aeb5558d80a1c916e6aee4053410c55af924cfc156ffe33d4",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "ScriptSuites/Check/alpha.txt"
+          },
+          {
+            "id": "521d210483a1b72fbd9854307525328df8e4baa4aa5817c4e29874a697e49563",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "ScriptSuites/Check/beta.txt"
+          }
+        ],
+        "engine": "366f7e81-b5b7-41a6-bb60-63588ce92f47",
+        "container": "ec1f4b4e81e2abd094f489c6b54dec5e5ed901f74c1a5881a49ea9eab7c25527",
+        "transfer_sha256": "764b6d25588ae07a2cb2291d2535eab4ad3c377d0e8de1f563fc4a67196baeb0"
+      }
+    },
+    "native_controller_restart": {
+      "totals": [
+        2,
+        2,
+        0
+      ],
+      "attempts": [
+        {
+          "id": "3c7bfe6c3deabeeb3359d5f6fc198765b72730335962ef08ac7502a54e787eee",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "3b3532684880db278b14cda8216c693b787e9d310127a8cea17195b180194669",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "1f00fd615a64cef49f08aba6c064f7ca95940fdabce80c1717164ef33eefe0f4",
+      "endpoint": {
+        "compiler": "/usr/bin/gcc",
+        "endpoint_sha256": "f8788aa0c7338dc9ee87debee6410bf71b2e985ecea8100266f0a551a3001e05",
+        "engine": "eeb882f5424d7d618b63e10a3ffd22fd7ee9c355e60645e7f5b3f91b577ce718",
+        "image": null,
+        "linux_toolchain": "2f84fc4b7a033270e8fbcb9d3954116e2286f1cf704807ea2d2016e844b66cd9",
+        "mailbox": true,
+        "offline_seconds": 60,
+        "owner": "c0c2574b081544db83850a4ef3ba2837",
+        "platform": "linux/amd64",
+        "process": "c0c2574b081544db83850a4ef3ba2837",
+        "program": "761f85e5998c231faf71469a0ee234b52f745fa7e4f388ac7ba5229f9a9e7c4d",
+        "worker_pid": 1827707
+      },
+      "original_assignment_recovered": true,
+      "finished_without_controller": true,
+      "duplicate_restart_unchanged": true,
+      "worker_release_confirmed": true,
+      "record_count": 42
+    }
+  },
+  "pr_fixture_rerun": {
+    "native_ssh": {
+      "outage_seconds": 12.921,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 8,
+      "reconnects": 9,
+      "detached_worker_finished_before_reconnect": true,
+      "worker_release_confirmed": true,
+      "duplicate_collection_unchanged": true,
+      "request_sha256": "17c2453a0c093d3b344396f74b825ef58aa18b7437dc286972bc3d409b152156",
+      "worker_identity": "6109756fa4cc4cdb8297639c4d0271c0",
+      "attempts": [
+        {
+          "id": "398d101a9571f59a0f53ad20aae07fcb2a1787266536b359ef55ab108eb562e6",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "44a9bb21679d6f47c647a4dce921129691ce39f1b3865fac3cf4a9a9bb10664d",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "2bb87c5c879bd6e435463d6732cc1ceacb9fc74fe47859547185f525c853e66c",
+      "case_evidence": [
+        {
+          "attempt": "398d101a9571f59a0f53ad20aae07fcb2a1787266536b359ef55ab108eb562e6",
+          "ended_ns": 1797645669587113364,
+          "evidence": {
+            "sha256": "62b716d96573b0714eea1186ba2f39b8bcd60b200a368c05b1281acd2b3d3339",
+            "size": 20480
+          },
+          "host": "workstation",
+          "started_ns": 1797645667494270560
+        },
+        {
+          "attempt": "44a9bb21679d6f47c647a4dce921129691ce39f1b3865fac3cf4a9a9bb10664d",
+          "ended_ns": 1797645679705946723,
+          "evidence": {
+            "sha256": "4e1981de31662b966624a909a004075afc373e77cb7903cfbd57f5ebcecf876c",
+            "size": 20480
+          },
+          "host": "workstation",
+          "started_ns": 1797645669591731451
+        }
+      ]
+    },
+    "docker_ssh": {
+      "outage_seconds": 14.552,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 5,
+      "reconnects": 6,
+      "detached_worker_finished_before_reconnect": true,
+      "worker_release_confirmed": true,
+      "duplicate_collection_unchanged": true,
+      "request_sha256": "f4c22b6895f4e1fa69525bfb878c5c425f7d7685b764b596a1a7749a35d42916",
+      "worker_identity": "643cb4f939932140efc48b0fd6ed3a49e0dcadbc015fcb92c20dd2b42b170b0d",
+      "attempts": [
+        {
+          "id": "d7418e3774910ea082c38e0f6a951ec48814a91aefefe7e11c82aeccfe191248",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "3b391987ff16b9bf61337fb7cf573b8f244a0d16da05076eb3124f1484638c1a",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "60257a294e21175b6924a173ca32d30cae5ebf8c6385b74b570d50accf507f08",
+      "case_evidence": [
+        {
+          "attempt": "d7418e3774910ea082c38e0f6a951ec48814a91aefefe7e11c82aeccfe191248",
+          "ended_ns": 1797645696154749590,
+          "evidence": {
+            "sha256": "167a1ce09989ffbc893b5ed280ebbdac821078565ac9841c874a84bec7e321da",
+            "size": 20480
+          },
+          "host": "workstation",
+          "started_ns": 1797645694133550361
+        },
+        {
+          "attempt": "3b391987ff16b9bf61337fb7cf573b8f244a0d16da05076eb3124f1484638c1a",
+          "ended_ns": 1797645706203496165,
+          "evidence": {
+            "sha256": "636fb17f4ea7553997ea7d400dcb9a1f531acf7acdb143d681addb85409e1c9e",
+            "size": 20480
+          },
+          "host": "workstation",
+          "started_ns": 1797645696158041104
+        }
+      ]
+    },
+    "two_machine_pool": {
+      "outage_seconds": 24.508,
+      "local_completed_seconds_into_outage": 15.372,
+      "lost_accepted_acknowledgements": 1,
+      "denied_exchanges": 8,
+      "reconnects": 9,
+      "local_completed_during_remote_outage": true,
+      "grants_and_workers_released": true,
+      "local": {
+        "machine": "a",
+        "totals": [
+          1,
+          1,
+          0
+        ],
+        "attempts": [
+          {
+            "id": "8437e3d79f7c161d5799f4d400562161ecd840c0bd605fb23a2eb2015d60fb47",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "Regression/First/check.c"
+          }
+        ],
+        "engine": "f29236e1-781b-449d-9b87-748bef31af73",
+        "container": "1758676e224ada355a1b9db79f92eba81f213d3837b61ab875e5d170c9082415",
+        "transfer_sha256": "caf53a0b46460b4ccca16dc9682fa50c3714f4a721e8614a73b3a27af854f768"
+      },
+      "remote": {
+        "machine": "b",
+        "totals": [
+          2,
+          2,
+          0
+        ],
+        "attempts": [
+          {
+            "id": "e553acfe07895f5ebb0de87ae6780c5da9f0709a56e4bd0d87b3abf4b9ae7f57",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "ScriptSuites/Check/alpha.txt"
+          },
+          {
+            "id": "499be5e6b806b9ccde2a6e2e3ad2ad0aabb32b2e264e46f8f06625a9175a640c",
+            "status": "passed",
+            "tag": "SuccessExec",
+            "test": "ScriptSuites/Check/beta.txt"
+          }
+        ],
+        "engine": "366f7e81-b5b7-41a6-bb60-63588ce92f47",
+        "container": "d2043a8269aa86307395329cf30491df6d9cf7d0a78203528e93f77e310e6dad",
+        "transfer_sha256": "f8a9da8376969dd8dbd062de2872f177089c69a55b0a4da512832a2c9088a933"
+      }
+    },
+    "native_controller_restart": {
+      "totals": [
+        2,
+        2,
+        0
+      ],
+      "attempts": [
+        {
+          "id": "c6ab3ab42603397d836bc7b329fe0e078aa0ee141d7238d9ab06baaf9e0178af",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "2a5356f82b2633e02c6cbfc7bcd28a925bd741a020cf9b1a4628f7a1600ab792",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "6833bc5155fba0190886215206aa649535dc8b007d66ea1f8e925067d37148f7",
+      "endpoint": {
+        "compiler": "/usr/bin/gcc",
+        "endpoint_sha256": "f8788aa0c7338dc9ee87debee6410bf71b2e985ecea8100266f0a551a3001e05",
+        "engine": "eeb882f5424d7d618b63e10a3ffd22fd7ee9c355e60645e7f5b3f91b577ce718",
+        "image": null,
+        "linux_toolchain": "2f84fc4b7a033270e8fbcb9d3954116e2286f1cf704807ea2d2016e844b66cd9",
+        "mailbox": true,
+        "offline_seconds": 60,
+        "owner": "00b6237467404ef98fcbfca783ff29c9",
+        "platform": "linux/amd64",
+        "process": "00b6237467404ef98fcbfca783ff29c9",
+        "program": "761f85e5998c231faf71469a0ee234b52f745fa7e4f388ac7ba5229f9a9e7c4d",
+        "worker_pid": 2021385
+      },
+      "original_assignment_recovered": true,
+      "finished_without_controller": true,
+      "duplicate_restart_unchanged": true,
+      "worker_release_confirmed": true,
+      "record_count": 42
+    },
+    "local_docker_controller_restart": {
+      "totals": [
+        2,
+        2,
+        0
+      ],
+      "attempts": [
+        {
+          "id": "b087a669c2e96a3d6a474c90c98013b0f89dc20953904770e9b2a53126ff9c80",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "4eebaffb00dddce1cce8d1d3eaf0c4d6df7bf470587d416d1ede0b49ccdb0bd1",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "973e2c2a83f056fc4f267522c09b702344aa218d38f097061dfcbabb0c5f5584",
+      "endpoint": {
+        "container": "6e6c8f68194eb75cabf2f0db92d4d16d2674c89bf1bf5946a7525143eff6f8d4",
+        "endpoint_sha256": "f8788aa0c7338dc9ee87debee6410bf71b2e985ecea8100266f0a551a3001e05",
+        "engine": "f29236e1-781b-449d-9b87-748bef31af73",
+        "image": "sha256:258596a3202bb6ecd1e1dbc77e01c7cd92b0842a98e8effa887994da62440cb4",
+        "mailbox": true,
+        "offline_seconds": 60,
+        "owner": "5079b7e4d5c446709b5e0d2cc3cdbd4c",
+        "platform": "linux/amd64",
+        "program": "761f85e5998c231faf71469a0ee234b52f745fa7e4f388ac7ba5229f9a9e7c4d",
+        "worker_pid": 7
+      },
+      "original_assignment_recovered": true,
+      "finished_without_controller": true,
+      "duplicate_restart_unchanged": true,
+      "worker_release_confirmed": true,
+      "record_count": 34
+    },
+    "local_native_controller_restart": {
+      "totals": [
+        2,
+        2,
+        0
+      ],
+      "endpoint": {
+        "compiler": "/usr/bin/gcc",
+        "endpoint_sha256": "f8788aa0c7338dc9ee87debee6410bf71b2e985ecea8100266f0a551a3001e05",
+        "engine": "c8537cdbd9d85043edc93f027e4954ddd2fb61c247c23fb28dfb1bf14d86fdb5",
+        "image": null,
+        "linux_toolchain": "2f84fc4b7a033270e8fbcb9d3954116e2286f1cf704807ea2d2016e844b66cd9",
+        "mailbox": true,
+        "offline_seconds": 60,
+        "owner": "9a265cabb20a4b76926ab92007915785",
+        "platform": "linux/amd64",
+        "process": "9a265cabb20a4b76926ab92007915785",
+        "program": "761f85e5998c231faf71469a0ee234b52f745fa7e4f388ac7ba5229f9a9e7c4d",
+        "worker_pid": 82
+      },
+      "attempts": [
+        {
+          "id": "2eb3355aeefa24d9d51964e7491eb1149b2df2f96037b4965a6b6127685075d7",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/alpha.txt"
+        },
+        {
+          "id": "d3eae2ef7d2e3fe5331a9133d0b212ebf376c929822a2dfe2eab20e429dc7a77",
+          "status": "passed",
+          "tag": "SuccessExec",
+          "test": "ScriptSuites/Check/beta.txt"
+        }
+      ],
+      "transfer_sha256": "34bdc4212cfd5fba8059c1d1ca7a506ac557de8f11e20d6ff7aad419a692e35f",
+      "record_count": 42,
+      "original_assignment_recovered": true,
+      "finished_without_controller": true,
+      "duplicate_restart_unchanged": true,
+      "worker_release_confirmed": true
+    }
+  },
+  "additional_current_revision_tests": {
+    "java_protocol_4_admission": "passed",
+    "python_policy_passed": 13,
+    "managed_reservations_passed": 3,
+    "p2_amd64": "passed",
+    "direct_linux_reviewed_discovery_and_wrappers": "passed",
+    "local_docker_continuity": "passed"
+  }
+}

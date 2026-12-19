@@ -16,8 +16,10 @@ from p2 import wrappers
 from cti.snapshots import archive_entries
 from cti.config import ResourcePolicy
 from cti.dtm_hosts import ARCH
+from cti.dtm_linux import LinuxHost
 from cti.dtm_managed import Managed
 from cti.native_catalog import resolve_plan
+from cti.worker_profiles import LinuxProfile, LIMITS
 
 
 def run_controller(root, plan):
@@ -32,12 +34,24 @@ def run_controller(root, plan):
     raise AssertionError(managed.error)
 
 
-def check(root, docker, platform):
+def check(root, docker, platform, ssh_target=None):
     store = Store.create(root / "store")
+    host = None
     if docker:
         scheduler, image = docker
         config = dict(backend="docker", scheduler_image=scheduler, worker_image=image, local_hosts=["a"])
         entries = archive_entries(wrappers())
+    elif ssh_target is not None:
+        assert set(ssh_target) == {"platform", "linux_toolchain", "linux_hosts"}
+        assert set(ssh_target["linux_hosts"]) == {"a"}
+        spec = ssh_target["linux_hosts"]["a"]
+        assert set(spec) == {"host_id", "ssh", "script"}
+        platform = ssh_target["platform"]
+        profile = LinuxProfile(ssh_target["linux_toolchain"], platform, LIMITS)
+        host = LinuxHost(profile, spec)
+        assert host.sample()["engine"] == spec["host_id"]
+        config = dict(backend="linux", linux_hosts=ssh_target["linux_hosts"], linux_toolchain=profile.toolchain)
+        entries = archive_entries(wrapper_packet())
     else:
         probe = json.loads(subprocess.check_output(
             ["/usr/bin/python3", "-I", "-B", ROOT / "cti/dtm_process.py", "probe"]))
@@ -46,7 +60,7 @@ def check(root, docker, platform):
         entries = archive_entries(wrapper_packet())
     entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check"\nexport DATA_MODE=\n')
     entries["groups/ScriptSuites/Check/Src/invoke"] = Entry(
-        0o755, b'#!/bin/sh\nif [ "$1" = beta.txt ]; then sleep 6; fi\ncat "$1"\n')
+        0o755, f'#!/bin/sh\nif [ "$1" = beta.txt ]; then sleep {12 if host else 6}; fi\ncat "$1"\n'.encode())
     plan = resolve_plan(store, pack(entries), config.get("worker_image"), native_only=True, wrapper_platform=platform,
                         linux_toolchain=config.get("linux_toolchain"), resource_policy=ResourcePolicy({}))
     spool = root / "pool"
@@ -80,6 +94,8 @@ def check(root, docker, platform):
     worker = Path("/tmp/opencti-dtm-" + endpoint["owner"])
     until = time.monotonic() + 20
     def finished():
+        if host:
+            return host.call("status", endpoint["owner"]).strip() == b"finished"
         if not docker:
             return (worker / "finished").exists()
         probe = """from pathlib import Path
@@ -112,6 +128,8 @@ raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
             assert (directory / "ack.json").is_file()
             if docker:
                 assert subprocess.run(["docker", "inspect", endpoint["container"]], capture_output=True).returncode
+            elif host:
+                assert host.stopped(endpoint["owner"])
             else:
                 assert not worker.exists()
             attempts = {r["key"][2] for r in store.records() if r["kind"] == "attempt"}
@@ -122,6 +140,10 @@ raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
         finally:
             controller.close()
     print("PASS worker survived controller, JVM and collector loss. Recovered original evidence once.")
+    return {"endpoint": endpoint, "totals": done["totals"], "original_assignment_recovered": True,
+            "finished_without_controller": True, "duplicate_restart_unchanged": True,
+            "worker_release_confirmed": True, "record_count": count,
+            "attempts": done["tasks"]["1"]["attempts"], "transfer_sha256": done["tasks"]["1"]["transfer_sha256"]}
 
 
 if __name__ == "__main__":
@@ -129,11 +151,19 @@ if __name__ == "__main__":
         raise SystemExit("Enable assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--child", nargs=2, help=argparse.SUPPRESS)
-    parser.add_argument("--docker", nargs=2, metavar=("SCHEDULER", "WORKER"))
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--docker", nargs=2, metavar=("SCHEDULER", "WORKER"))
+    backend.add_argument("--ssh-target", type=Path, help="trusted single-worker native Linux targets JSON")
     parser.add_argument("--platform", default="linux/arm64", choices=["linux/arm64", "linux/amd64"])
+    parser.add_argument("--report", type=Path, help="write a new JSON recovery report")
     args = parser.parse_args()
     if args.child:
         run_controller(Path(args.child[0]), args.child[1])
     else:
+        if args.report and args.report.exists():
+            parser.error("Use a new report path")
         with TemporaryDirectory() as temp:
-            check(Path(temp).resolve(), args.docker, args.platform)
+            report = check(Path(temp).resolve(), args.docker, args.platform,
+                           json.loads(args.ssh_target.read_text()) if args.ssh_target else None)
+        if args.report:
+            save(args.report, report)

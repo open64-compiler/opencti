@@ -26,6 +26,36 @@ For a Linux ARM64 Docker worker on a local engine, run the following checks. The
 
 Run the P2 fixture below to verify that the Classic getlock and releaselock clients can opt into managed reservations. It checks that a different credential cannot release the lock.
 
+### Physical SSH recovery
+
+The [physical SSH qualification](physical-ssh-qualification.md) and [result record](physical-ssh-result.json) cover two independent physical computers, genuine native and Docker SSH transports, interrupted collection and recovery after the controller exits abruptly.
+
+Use the verified two-engine targets file from `site.py`, a measured native Linux probe from the SSH worker, and the absolute path to the installed current-version `dtm_process.py` on that worker. The acceptance uses a private output directory and a private command proxy. It discards one staging acknowledgement from the fixture's worker and denies subsequent exchanges until that worker finishes. The integrated check also executes a local unit during the remote outage.
+
+```sh
+python3 -B validation/dtm-python-worker/physical_ssh.py \
+  --directory "$RECOVERY_DIR" --targets "$TARGETS" \
+  --scheduler "$SCHEDULER_IMAGE" --worker "$QUALIFIED_GCC_IMAGE" \
+  --linux-probe "$LINUX_PROBE" --linux-script "$LINUX_SCRIPT"
+```
+
+For controller-loss recovery through native SSH, supply a separate one-worker targets JSON to `continuity.py --ssh-target`, using the real probe's platform, toolchain fingerprint and host ID. The controller needs a JDK. This fixture stops its private controller session while the second case is running and asserts that the original worker survives, both results are collected, and no additional attempt is imported on another restart.
+
+```json
+{
+  "platform": "linux/amd64",
+  "linux_toolchain": "<measured fingerprint>",
+  "linux_hosts": {
+    "a": {"host_id": "<measured host ID>", "ssh": "trusted-worker", "script": "/opt/opencti/cti/dtm_process.py"}
+  }
+}
+```
+
+```sh
+python3 -B validation/dtm-python-worker/continuity.py \
+  --ssh-target "$NATIVE_TARGET" --report "$CONTINUITY_REPORT"
+```
+
 ## Managed reservation checks
 
 The [local reservation and discovery record](reservations-result.json) includes the packaged campaign results. Build the controller and Java scheduler from the same checkout for protocol version 4. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
