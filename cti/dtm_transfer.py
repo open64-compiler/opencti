@@ -22,21 +22,31 @@ class UnitTransfer(NativeHarness):
         self.cancelled = cancelled
         self.mailbox = pipes if isinstance(pipes, Mailbox) else None
         if self.mailbox:
-            check(self.mailbox.identifier == self.bound["container"]
-                  and self.mailbox.engine.engine_id() == self.bound["engine"]
-                  and self.mailbox.engine.image == self.bound.get("worker_image", self.bound["image"]),
-                  "Wrong Docker engine or worker image")
+            self.mailbox.validate(self.bound)
         else:
             self.source = os.fdopen(pipes[0], "rb", closefd=False)
             self.target = os.fdopen(pipes[1], "wb", closefd=False)
+        self.resuming = bool(self.mailbox and self.mailbox.collect_only)
         self.transfers = []
         self.offline = self.bound.get("offline_seconds", 0)
+
+    def case_recipes(self):
+        for test, recipe in super().case_recipes():
+            if "process" in self.bound:
+                # Resolve the adapter's container workspace into this assignment's private root.
+                root = "/tmp/opencti-dtm-" + self.bound["process"] + "/case"
+                def relocate(value):
+                    return value.replace("/tmp/opencti/input", root + "/input").replace("/tmp/opencti/output", root + "/output")
+                recipe["environment"] = {key: relocate(value) for key, value in recipe["environment"].items()}
+                for phase in recipe["phases"]:
+                    phase["argv"] = [[relocate(arg) for arg in command] for command in phase["argv"]]
+            yield test, recipe
 
     def stage_batch(self, run_key, task, host):
         """One atomic request lets the worker run all cases without another round trip."""
         check(self.mailbox is not None, "Offline execution requires a detached worker")
         run = get_run(self.store.records(), run_key)
-        check(run["data"]["state"] == "planned", "Refusing to redispatch a started unit")
+        check(self.resuming or run["data"]["state"] == "planned", "Refusing to redispatch a started unit")
         frames = [self.frame("unit", self.packet, identity=task, host=host, offline_seconds=self.offline)]
         for test, recipe in self.case_recipes():
             case = identity("attempt", [*run["key"], test["id"], "original"])
@@ -83,7 +93,7 @@ class UnitTransfer(NativeHarness):
         check(task.split(":", 2)[2] == self.plan["units"][0] and self.bound["image"] == self.plan["image_id"]
               and self.bound.get("linux_toolchain") == self.plan.get("linux_toolchain")
               and ("linux_toolchain" not in self.plan or self.bound.get("compiler", "/usr/bin/gcc")
-                   == self.plan["regression_worker"]["compiler"])
+                   == self.worker.compiler)
               and self.bound["program"] == sha256(WORKER_SOURCE.read_bytes()), "Invalid worker binding")
         if self.offline:
             self.stage_batch(run_key, task, host)
@@ -107,18 +117,11 @@ class UnitTransfer(NativeHarness):
     def attempt(self, key, recipe, harness):
         case = identity("attempt", key)
         attempt = latest(self.store.records(), "attempt", key)
-        check(attempt["data"]["status"] == "planned", "Refusing to redispatch an existing attempt")
+        status = attempt["data"]["status"]
+        check(status == "planned" or self.resuming, "Refusing to redispatch an existing attempt")
         if self.cancelled() and not self.offline:
             self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "Cancelled"}, {}, None, recipe, harness)
             return
-        if "process" in self.bound:
-            # Resolve the adapter's container workspace into this assignment's private root.
-            root = "/tmp/opencti-dtm-" + self.bound["process"] + "/case"
-            def relocate(value):
-                return value.replace("/tmp/opencti/input", root + "/input").replace("/tmp/opencti/output", root + "/output")
-            recipe["environment"] = {key: relocate(value) for key, value in recipe["environment"].items()}
-            for phase in recipe["phases"]:
-                phase["argv"] = [[relocate(arg) for arg in command] for command in phase["argv"]]
         raw = canonical(recipe)
         digest = sha256(raw)
         phases = [phase["name"] for phase in recipe["phases"] if phase["argv"]]
@@ -126,9 +129,12 @@ class UnitTransfer(NativeHarness):
                     "recipe_sha256": digest, "program_sha256": self.bound["program"]}
         if "process" in self.bound:
             dispatch["process"] = self.bound["process"]
-        attempt = update(attempt, {"status": "running", "native_dispatch": dispatch,
-                                   "native_progress": {"phases": phases, "events": []}})
-        self.store.commit("native-dispatch:" + case, [attempt])
+        if status == "planned":
+            attempt = update(attempt, {"status": "running", "native_dispatch": dispatch,
+                                       "native_progress": {"phases": phases, "events": []}})
+            self.store.commit("native-dispatch:" + case, [attempt])
+        else:
+            check(attempt["data"].get("native_dispatch") == dispatch, "Conflicting original dispatch")
         output = self.workspace(case) / "output"
         self.send("case", raw, case=case, driver=harness, timeout=self.worker.limits["timeout_seconds"])
         expected = {f"{phase['name']}.{i}.{stream}" for phase in recipe["phases"]
@@ -141,6 +147,9 @@ class UnitTransfer(NativeHarness):
                 break
             if header["kind"] == "progress":
                 check(len(data) <= 65536, "Oversized progress")
+                if self.resuming:
+                    # Earlier progress may have been journaled before the outage.
+                    continue
                 atomic_write(output / "progress.json", data)
                 attempt = self.save_progress(attempt, case, output, digest)
                 events = attempt["data"]["native_progress"]["events"]
@@ -151,13 +160,20 @@ class UnitTransfer(NativeHarness):
             filename = header["name"]
             expected.remove(filename)
             check("/" not in filename and "\\" not in filename, "Invalid output name")
-            atomic_write(output / filename, data, mode=0o600)
+            if status in ("planned", "running"):
+                atomic_write(output / filename, data, mode=0o600)
+            else:
+                check(read_regular(output / filename, max(self.capture_limit, BINARY_LIMIT)) == data,
+                      "Retained case output changed during recovery")
             received[filename] = {"size": len(data), "sha256": header["digest"]}
         check(header["kind"] == "returned" and header["recipe"] == digest and header["host"] == self.bound["machine"]
               and 0 < header["started_ns"] <= header["ended_ns"], "Missing case completion")
         report, files, archive = observation(output, recipe, digest, None, capture_limit=self.capture_limit,
                                              cooperative_cancellation=self.cancelled())
         check(archive is not None or report["tag"] == "ArtifactLimit", "Unverified case evidence")
-        self.install(attempt, report, files, archive, recipe, harness)
+        if status in ("planned", "running"):
+            self.install(attempt, report, files, archive, recipe, harness)
+        else:
+            check(attempt["data"]["native_result"] == report, "Retained case differs from worker response")
         self.transfers.append({"attempt": case, "recipe": digest, "files": received, "host": header["host"],
                                "started_ns": header["started_ns"], "ended_ns": header["ended_ns"]})

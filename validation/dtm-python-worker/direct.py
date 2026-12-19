@@ -17,7 +17,28 @@ from cti.dtm_linux import LinuxHost
 from cti.worker_profiles import LinuxProfile, LIMITS
 
 
-def check(root, targets=None):
+def wrapper_packet(*, mismatch=False):
+    from p2 import wrappers
+    from cti.snapshots import archive_entries, Entry, pack
+
+    entries = archive_entries(wrappers())
+    entries["groups/ScriptSuites/Check/tmconfig"] = Entry(0o644,
+        b'UNIT_DRIVER=script-driver.pl\nSCRIPT_TEST_INVOKER=./invoke\nTESTS="alpha.txt beta.txt"\n'
+        b'SCRIPT_TEST_COLLECTION_HOOK=/tmp/opencti/input/dependencies/collect.sh\n'
+        b'OUTPUT_COMPARE=true\nRUN_TESTS_PAD_OUTPUT=false\nRUN_TESTS_CHECK_EXIT=true\n')
+    app = "groups/Applications/Build/"
+    entries[app + "tmconfig"] = Entry(0o644, b"UNIT_DRIVER=application.pl\nCC=/usr/bin/gcc\n"
+        b"APPLICATION_SETUP_HOOKS=/tmp/opencti/input/dependencies/setup.sh\n")
+    entries["dependencies/setup.sh"] = Entry(0o755, b'#!/bin/sh\ntest "$1" = Applications/Build && touch "$2/ready"\n')
+    make = entries[app + "Src/Makefile"]
+    entries[app + "Src/Makefile"] = Entry(0o644, make.data.replace(b"/usr/bin/gcc", b"test -f ready && $(CC)"))
+    if mismatch:
+        entries["dependencies/collect.sh"] = Entry(0o755, b"#!/bin/sh\necho unapproved.txt\n")
+        entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check"\nexport DATA_MODE=\n')
+    return pack(entries)
+
+
+def check(root, targets=None, *, wrappers=False, offline=0):
     if targets is None:
         probe = json.loads(subprocess.check_output(
             ["/usr/bin/python3", "-I", "-B", ROOT / "cti/dtm_process.py", "probe"]))
@@ -54,7 +75,17 @@ def check(root, targets=None):
             [*tm, "plan", "--archive", other_archive, "--linux-toolchain", f"{index + 1:064x}"]))
         assert negative["platform"] == other and negative["image_id"] is None
         unsupported[name] = negative["plan_id"]
-    save(spool / "config.json", dict(targets, approved_plans=[plan, *unsupported.values()],
+    approved = [plan, *unsupported.values()]
+    if wrappers:
+        archive.write_bytes(wrapper_packet())
+        wrapped = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--linux-toolchain",
+                                                       toolchain, "--wrapper-platform", platform]))["plan_id"]
+        approved.append(wrapped)
+        archive.write_bytes(wrapper_packet(mismatch=True))
+        negative = json.loads(subprocess.check_output([*tm, "plan", "--archive", archive, "--linux-toolchain",
+                                                        toolchain, "--wrapper-platform", platform]))["plan_id"]
+        approved.append(negative)
+    save(spool / "config.json", dict(targets, approved_plans=approved, offline_seconds=offline,
          admin=dict(actor="admin", token=admin), client=dict(actor="user", token=client)))
     machines = "".join(f"<machine><host>{h}</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
                        "<cpus>1</cpus><service>native</service></machine>" for h in hosts)
@@ -108,6 +139,16 @@ def check(root, targets=None):
                 assert not request()["jobs"]
                 print("Unavailable native architectures rejected before dispatch", flush=True)
                 print("Host probes, plan approval and Java admission passed", flush=True)
+                if wrappers:
+                    request("jobs", dict(plan=wrapped, run_key="wrappers"), client)
+                    done = wait("wrappers", lambda j: j["state"] == "completed")
+                    assert done["totals"] == [3, 3, 0], done
+                    print("Direct Linux setup hook, Makefile application and two script cases passed", flush=True)
+                    request("jobs", dict(plan=negative, run_key="mismatch"), client)
+                    rejected = wait("mismatch", lambda j: j["state"] == "completed")
+                    assert rejected["totals"] == [2, 0, 2], rejected
+                    assert all(a["tag"] == "PreRunHookError" for a in rejected["tasks"]["1"]["attempts"]), rejected
+                    print("Collector membership mismatch rejected before either invoker ran", flush=True)
                 run = [*tm, "run", "--provider", "java-dtm", "--dtm-port", str(port), "--plan", plan]
                 result = subprocess.run([*run, "--run-key", "original"], stdout=subprocess.PIPE, timeout=180,
                                         env={**os.environ, "OPENCTI_DTM_TOKEN": client})
@@ -149,8 +190,11 @@ def check(root, targets=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--targets", type=Path, help="Execute on two approved Linux machines")
+    parser.add_argument("--wrappers", action="store_true", help="Include trusted Make and script fixtures")
+    parser.add_argument("--offline-seconds", type=int, default=0)
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run with assertions enabled")
     with TemporaryDirectory(prefix="direct-dtm-") as directory:
-        check(Path(directory).resolve(), json.loads(args.targets.read_bytes()) if args.targets else None)
+        check(Path(directory).resolve(), json.loads(args.targets.read_bytes()) if args.targets else None,
+              wrappers=args.wrappers, offline=args.offline_seconds)

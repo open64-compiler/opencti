@@ -1,0 +1,139 @@
+"""Crash only the fixture's private controller session and recover its detached worker."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from managed import ROOT, Store, Entry, pack, save
+from direct import wrapper_packet
+from p2 import wrappers
+from cti.snapshots import archive_entries
+from cti.config import ResourcePolicy
+from cti.dtm_hosts import ARCH
+from cti.dtm_managed import Managed
+from cti.native_catalog import resolve_plan
+
+
+def run_controller(root, plan):
+    managed = Managed(root / "pool", Store(root / "store"))
+    with managed.lock:
+        for path, data in (("machines/a/enable", {}), ("capacity-grants", dict(machine="a", slots=1, expires=0))):
+            managed.request(path, "admin", "admin", dict(revision=managed.inventory.state["revision"],
+                            reason="crash test", operation=secrets.token_hex(12), **data))
+        managed.submit(dict(plan=plan, run_key="recover"), "user")
+    while not managed.error:
+        time.sleep(.1)
+    raise AssertionError(managed.error)
+
+
+def check(root, docker, platform):
+    store = Store.create(root / "store")
+    if docker:
+        scheduler, image = docker
+        config = dict(backend="docker", scheduler_image=scheduler, worker_image=image, local_hosts=["a"])
+        entries = archive_entries(wrappers())
+    else:
+        probe = json.loads(subprocess.check_output(
+            ["/usr/bin/python3", "-I", "-B", ROOT / "cti/dtm_process.py", "probe"]))
+        platform = probe["platform"]
+        config = dict(linux_hosts={"a": {"host_id": probe["host_id"]}}, linux_toolchain=probe["toolchain"])
+        entries = archive_entries(wrapper_packet())
+    entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check"\nexport DATA_MODE=\n')
+    entries["groups/ScriptSuites/Check/Src/invoke"] = Entry(
+        0o755, b'#!/bin/sh\nif [ "$1" = beta.txt ]; then sleep 6; fi\ncat "$1"\n')
+    plan = resolve_plan(store, pack(entries), config.get("worker_image"), native_only=True, wrapper_platform=platform,
+                        linux_toolchain=config.get("linux_toolchain"), resource_policy=ResourcePolicy({}))
+    spool = root / "pool"
+    spool.mkdir(mode=0o700)
+    save(spool / "config.json", dict(config, platform=platform, approved_plans=[plan["id"]], offline_seconds=60,
+         admin=dict(actor="admin", token=secrets.token_urlsafe(32)), client=dict(actor="user", token=secrets.token_urlsafe(32))))
+    (spool / "site.xml").write_text(f"<dTM><machine><host>a</host><os>Linux</os><arch>{ARCH[platform]}</arch>"
+                                    "<cpus>1</cpus><service>native</service></machine>"
+                                    "<pool><name>Default</name><host>a</host></pool></dTM>")
+    child = subprocess.Popen([sys.executable, "-B", __file__, "--child", str(root), plan["id"]], start_new_session=True)
+    try:
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            assert child.poll() is None
+            paths = list(spool.glob("*/units/1/phase.json"))
+            if paths:
+                phase = json.loads(paths[0].read_bytes())
+                if phase["phase"] == "run" and phase["state"] == "running":
+                    records = Store(paths[0].parent / "state").records()
+                    if any(r["kind"] == "attempt" and r["data"]["status"] == "passed" for r in records):
+                        break
+            time.sleep(.05)
+        else:
+            raise AssertionError("No running phase")
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+    job = json.loads((spool / "jobs.json").read_bytes())["recover"]
+    endpoint = job["tasks"]["1"]["endpoint"]
+    worker = Path("/tmp/opencti-dtm-" + endpoint["owner"])
+    until = time.monotonic() + 20
+    def finished():
+        if not docker:
+            return (worker / "finished").exists()
+        probe = """from pathlib import Path
+import json
+headers = [json.loads(p.open('rb').readline()) for p in Path('/tmp/dtm-channel').glob('1.*.out')]
+raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
+"""
+        return subprocess.run(["docker", "exec", endpoint["container"], "/usr/bin/python3", "-c", probe]).returncode == 0
+
+    while not finished():
+        assert time.monotonic() < until, "Worker did not survive controller loss"
+        time.sleep(.1)
+    directory = spool / job["ticket"] / "units/1"
+    assert not (directory / "returned.json").exists()
+    for iteration in range(2):
+        controller = Managed(spool, store)
+        try:
+            until = time.monotonic() + 35
+            while time.monotonic() < until:
+                with controller.lock:
+                    done = controller.jobs["recover"]
+                    if done["state"] == "completed":
+                        break
+                    assert not controller.error, controller.error
+                time.sleep(.2)
+            else:
+                print((directory / "dispatch.log").read_text() if (directory / "dispatch.log").exists() else done)
+                raise AssertionError("Missing recovered result")
+            assert done["totals"] == [2, 2, 0] and done["tasks"]["1"]["endpoint"] == endpoint
+            assert (directory / "ack.json").is_file()
+            if docker:
+                assert subprocess.run(["docker", "inspect", endpoint["container"]], capture_output=True).returncode
+            else:
+                assert not worker.exists()
+            attempts = {r["key"][2] for r in store.records() if r["kind"] == "attempt"}
+            assert attempts == {"ScriptSuites/Check/alpha.txt", "ScriptSuites/Check/beta.txt"}
+            if iteration:
+                assert count == len(store.records())
+            count = len(store.records())
+        finally:
+            controller.close()
+    print("PASS worker survived controller, JVM and collector loss. Recovered original evidence once.")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable assertions")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--child", nargs=2, help=argparse.SUPPRESS)
+    parser.add_argument("--docker", nargs=2, metavar=("SCHEDULER", "WORKER"))
+    parser.add_argument("--platform", default="linux/arm64", choices=["linux/arm64", "linux/amd64"])
+    args = parser.parse_args()
+    if args.child:
+        run_controller(Path(args.child[0]), args.child[1])
+    else:
+        with TemporaryDirectory() as temp:
+            check(Path(temp).resolve(), args.docker, args.platform)

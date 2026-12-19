@@ -283,7 +283,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             const priority=form.get("priority");
             void send("jobs",{plan:form.get("plan"), pool:form.get("pool"), run_key:form.get("run_key"),
                               ...(priority ? {priority:Number(priority)} : {})});}}>
-            {!!data.cpu_plans?.length && <label className="wide">Registered CPU regression plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
+            {!!data.cpu_plans?.length && <label className="wide">Registered CPU plan<select value={data.cpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>
                 <option value="">Choose a CPU compiler and test plan</option>
                 {data.cpu_plans.map(p=><option key={p.id} value={p.id}>{p.compiler.split("/").pop()} · {p.units.join(", ")} · {p.test_count} tests · {p.id.slice(0,8)}</option>)}</select></label>}
             {!!data.gpu_plans?.length && <label className="wide">Registered GPU application<select value={data.gpu_plans.some(p=>p.id===planId)?planId:""} onChange={e=>setPlanId(e.target.value)}>

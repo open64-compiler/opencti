@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import dtm_reservation_client as managed
 from dtm_classic import ClassicConfig, clean_info, exchange, machine_name, user
 
 
@@ -37,14 +38,19 @@ def main():
     parser.add_argument("-info", "--info", required=True)
     parser.add_argument("-reserve", "--reserve", action="store_true")
     parser.add_argument("--config", type=Path)
+    managed.options(parser)
     args = parser.parse_args()
+    if args.operation and args.dtm_port is None:
+        parser.error("--operation requires the managed port")
     try:
-        config = ClassicConfig(args.config)
         machines = requested_machines(args.machines)
         lock = args.locktime or int(os.environ.get("DTM_PERF_LOCKTIME", "0"))
         wait = args.waittime or int(os.environ.get("DTM_PERF_WAITTIME", "0"))
         if lock < 1 or wait < 0 or args.priority < 0:
             raise ValueError("Lock time must be positive. Wait time and priority must be nonnegative.")
+        if args.dtm_port is not None:
+            return managed.acquire(args, machines, lock, wait)
+        config = ClassicConfig(args.config)
         group = os.environ.get("DTM_GROUP_ID")
         task = os.environ.get("DTM_TASK_ID")
         local_task = os.environ.get("CTI_TASK_ID")

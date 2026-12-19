@@ -8,6 +8,24 @@ Use the [direct Linux procedure](../../doc/guide/dtm-native-provider.md#run-dire
 
 See the [physical and mixed-architecture qualification](physical-mixed-qualification.md) and [individual regression results](physical-mixed-result.json) for the two-computer acceptance and the native Open64 rerun following PR 119.
 
+## Continuity checks
+
+The [local verification record](continuity-result.json) covers both transports, the crash tests, lock clients and seven packaged regression plans.
+
+See the [current feature comparison](../../doc/audits/dtm-recovery-plan.md#p2-acceptance-and-remaining-gaps) and [operator guide](../../doc/guide/dtm-native-provider.md#use-the-classic-lock-commands-with-a-managed-pool). Use an unprivileged disposable Linux environment with a native JDK, Python 3, GNU Make, GCC and the direct worker prerequisites. The tests use private spools and synthetic inputs.
+
+    python3 -B validation/dtm-python-worker/direct.py --wrappers --offline-seconds 45
+    python3 -B validation/dtm-python-worker/continuity.py
+
+The direct test runs a setup hook, Makefile application, external invoker and collection hook. A negative control returns a different list and must fail both cases during setup. The continuity test kills only its own newly created session after one case has passed and the second is running. It waits for detached completion, starts a controller with the original spool and verifies that another restart imports nothing further.
+
+For a Linux ARM64 Docker worker on a local engine, run the following checks. The first also accepts `--platform linux/amd64` when using matching images. The second needs OpenSSH and the optional AsyncSSH package. Its temporary key-only listener accepts worker commands on loopback and forwards them to a disposable, network-disabled container. It discards the first response and refuses subsequent exchanges until the worker has finished.
+
+    python3 -B validation/dtm-python-worker/continuity.py --docker "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE"
+    python3 -B validation/dtm-python-worker/direct_ssh.py "$GCC_MAKE_IMAGE"
+
+Run the P2 fixture below to verify that the Classic getlock and releaselock clients can opt into managed reservations. It checks that a different credential cannot release the lock.
+
 ## P2 acceptance
 
 See the [local P2 results](p2-result.json) for the scheduler and worker image IDs, browser checks, cancellation, replay and regression totals. Build the scheduler from this checkout using the managed pool procedure below. Use a local Linux ARM64 or AMD64 worker image with Python 3, GCC, GNU Make, Bash, tar, cmp, diff and timeout. Supply full immutable Docker image IDs. The [P2 fixture](p2.py) creates its own inventory, credentials, worker containers and store. The two profiles intentionally share one physical engine. No SSH target is needed. The platform defaults to ARM64; use the corresponding option on AMD64.

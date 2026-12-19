@@ -22,6 +22,7 @@ from cti_regression import native_lno_schedule, native_local_schedule, native_sy
 DIRS = ("cti", "tools/cti_session", "tools/cti_reservation")
 FILES = (
     "bin/TM.py",
+    "dtm/bin/getlock.py", "dtm/bin/releaselock.py", "dtm/lib/dtm_reservation_client.py",
     "dtm/bin/dtm_runUTM.py", "dtm/lib/dtm_classic.py", "dtm/lib/dtm_admin.py", "dtm/lib/dtm_logs.py", "Scripts/drivers/meta-driver.py",
     "Scripts/utils/buildAuxiliaryModules.py",
     "cti_regression/README.md", "cti_regression/native_lno_schedule.py",

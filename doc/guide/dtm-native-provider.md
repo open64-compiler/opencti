@@ -177,7 +177,7 @@ Create a new private pool root. Reuse the `site.xml` structure from the Docker e
 
 For a mixed pool replace `linux_toolchain` with `linux_toolchains`, for example `{"linux/amd64":"<x86 GCC fingerprint>","linux/riscv64":"<RISC-V GCC fingerprint>"}`. Each machine's XML architecture selects its default profile. Pin a separate plan per target and compiler. Start the same dashboard with `--dtm-pool-root`. Grant slots and enable hosts in **dTM pools**. Run with `TM.py --provider java-dtm` as above.
 
-Direct workers transfer the pinned packet and recipes over private standard streams. Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs do not provide a portable Docker debugging session or the Docker mailbox protocol. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
+By default direct workers transfer the pinned packet and recipes over private standard streams. For temporary SSH outages use [detached collection](#collect-after-a-docker-connection-outage). Each unit starts in its own scratch directory. The controller checks assignment identity, phase records and returned file hashes. To reproduce a failure submit the same approved plan with a new run key. Direct runs retain inspection evidence. A portable Docker debugging session requires a pinned Docker image. If a worker exits abnormally with an abandoned scratch directory, verify the original process and descendants have stopped before the site operator cleans up. Unconfirmed stops retain the reservation.
 
 ### Inspect physical hardware and execution profiles
 
@@ -289,6 +289,19 @@ Each interval must be 1–86400 seconds. Repeating the request returns its curre
 
 The owner or an administrator can choose **Release** or send `{}` to `POST reservations/bench-42/release` while waiting or active. Requests survive controller restarts. Use one scheduler for each host. The managed FIFO queue and Java admission holds operate independently from Classic socket locks.
 
+### Use the Classic lock commands with a managed pool
+
+The Python clients default to the Classic Java socket. For **external** benchmark requests on a managed pool, set `OPENCTI_DTM_TOKEN` to the pool credential and pass the loopback port to both commands. Use a unique operation ID for each benchmark.
+
+```sh
+python3 -B dtm/bin/getlock.py builder-a -locktime 10 -waittime 5 \
+  -info "Compiler benchmark" --operation build-42 --dtm-port "$PORT"
+# Run the benchmark only after the command prints the acquired hostname.
+python3 -B dtm/bin/releaselock.py builder-a --operation build-42 --dtm-port "$PORT"
+```
+
+The CLI uses minutes. Each interval is capped at 1440 minutes, including a zero or omitted wait. The HTTP API uses seconds. You can set `OPENCTI_DTM_PORT` instead of passing the port. For a list of candidates the client chooses one ready host first, otherwise one eligible busy host. It queues only that host. Retry the same operation after a lost reply. The `-reserve` option returns JSON immediately. Check for active status on the pool page. Release by operation ID to withdraw a waiting request. The managed queue uses FIFO order and credential ownership. Keep in-task Classic lock requests on their existing scheduler and avoid overlapping schedulers on the same equipment.
+
 ### Run application and script units
 
 Use an image containing the required native toolchain and GNU Make for applications. In the captured unit configuration, `UNIT_DRIVER=application.pl` selects the Python adapter for Makefile compile and validate targets. `UNIT_DRIVER=script-driver.pl` selects the script adapter. Include an executable collection hook under `dependencies/` and a local invoker such as `./invoke` under the unit's `Src/` directory. The collection hook lists one case per line. Keep helpers and expected outputs inside the packet. These driver names select Python recipes. No Perl interpreter is required.
@@ -298,7 +311,14 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
   --image "$QUALIFIED_GCC_IMAGE" --wrapper-platform linux/arm64
 ```
 
-Use the matching platform, `linux/arm64` or `linux/amd64`. Submit the printed plan ID through **Submit tests** or the managed CLI. Keep wrapper units separate from regression packets. The managed wrapper path requires Docker. Direct Linux CPU execution continues to accept approved regression plans.
+Use the matching platform, `linux/arm64` or `linux/amd64`. Submit the printed plan ID through **Submit tests** or the managed CLI. Keep wrapper units separate from regression packets. For **direct Linux** use the measured compiler fingerprint in place of the image. Configure the indicated compiler through `CC` for applications and install GNU Make on the worker. Use a single compiler profile per plan. The default is `/usr/bin/gcc`.
+
+```sh
+python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
+  --linux-toolchain "$TOOLCHAIN" --wrapper-platform linux/amd64
+```
+
+For a direct script unit set its literal `TESTS` in `tmconfig`, for example `TESTS="alpha.txt beta.txt"`. The submitter pins that list without running any packet code. An optional captured `SCRIPT_TEST_COLLECTION_HOOK` runs as a setup check on the approved worker for each script case. Its names must agree with the pinned list. A difference prevents invocation. Application setup and run hooks must also be captured non-Perl helpers. Review the entire packet, including scripts and Makefile commands, then add its plan ID to `approved_plans` before starting the controller. Direct workers have the account's privileges.
 
 ### Replace the running scheduler
 
@@ -308,9 +328,13 @@ The controller pauses admission, restores inventory, host holds, pending groups 
 
 ### Collect after a Docker connection outage
 
-Set `"offline_seconds": 300` in the controller configuration to allow a temporary break in the Docker connection. The default is zero. Positive values up to 3600 select detached workers for local and SSH Docker execution. The controller stages the input, every case recipe and the end marker in one numbered request. After staging, the worker can finish the entire unit while disconnected. It retains numbered responses in private temporary storage. The collector retries the same request and response offset, checks the original engine, allocation, case and file digests, and imports each verified unit once.
+This option covers Docker and direct Linux workers, locally or over SSH. Deploy matching controller and worker files before probing. The direct worker version includes `dtm_process.py`, `dtm_probe.py`, `dtm_endpoint.py` and `phase_worker.py`. A stale installation fails the version check.
 
-Keep the controller and worker running. The full request must fit within 16 MiB and all outstanding evidence must fit in the worker's temporary filesystem. Reconnect within the configured window. Cancellation delivery requires connectivity. Loss of the container, storage or controller process can require reconciliation and explicit retry. No offline window is available for direct Linux execution.
+Set `"offline_seconds": 300` in the private controller configuration. Zero keeps the normal transport. A positive value up to 3600 enables a detached worker. Input and every case recipe travel in one atomic request. The worker finishes independently after staging. It retains numbered responses in private scratch space until acknowledgement or timeout. A direct SSH site must allow the detached process to survive the end of the bootstrap session.
+
+Reconnect within the window. The full request is limited to 16 MiB. Leave enough temporary space for the packet, work files and evidence. The direct response budget uses the plan's temporary filesystem limit. Cancellation can only reach the worker after connectivity returns. Use the original store, private spool and host configuration if the controller needs to restart.
+
+On restart, a surviving detached assignment can return evidence even when its collector also died. The replacement collector reads the existing batch by digest, checks the original allocation and case receipts, then imports the verified result. It never sends another unit payload. Admission stays paused while a start is uncertain. Check **Reconcile** if the original host is unavailable. Keep the spool for investigation if evidence conflicts. After confirmed worker loss use **Retry lost units** with a fresh key. Loss of both worker evidence and the controller journal cannot be repaired from a task ID.
 
 ### Configure mixed CPU and GPU scheduling
 

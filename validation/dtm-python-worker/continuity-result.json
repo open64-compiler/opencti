@@ -1,0 +1,75 @@
+{
+  "base": "725992879",
+  "scope": "Local macOS controller, Docker ARM64 and unprivileged Linux fixtures. Real OpenSSH over loopback only. Physical qualification is recorded separately in PR #120.",
+  "direct": {
+    "fixture_image": "sha256:f95b151d5a16f363f4f0c95f5b0f817fbce32ac7b71f4d5a955a8a6731e0b293",
+    "transports": [
+      "private pipes",
+      "detached local worker",
+      "detached worker over OpenSSH loopback"
+    ],
+    "application_and_script_passes": 3,
+    "collector_mismatch_setup_rejections": 2,
+    "intentional_comparison_failure_reproduced": true,
+    "running_cancellation": true,
+    "ssh_fault": "Initial response lost. Subsequent exchanges rejected until detached completion. Verified original case evidence after reconnect."
+  },
+  "controller_recovery": {
+    "fixtures": [
+      "direct Linux",
+      "Docker"
+    ],
+    "cases": 2,
+    "interruption": "Killed the fixture controller, JVM and collector during the second case, after the first was journaled.",
+    "original_worker_reused": true,
+    "completed": 2,
+    "second_restart_journal_unchanged": true
+  },
+  "p2": [
+    "PASS handover, ownership, alias fencing, FIFO, wait and lease expiry",
+    "PASS disconnected completion, verified reconnect and duplicate collection",
+    "PASS application and script execution",
+    "Browser sign-in, inventory read, load samples, pool and policy edits, mobile layout and sign-out passed",
+    "PASS cancellation after rejoining two active workers",
+    "PASS Classic lock clients and managed queue share one reservation",
+    "PASS lease and completed jobs survived restart"
+  ],
+  "packaged_execution": {
+    "scheduler": "sha256:3dda729dbe975e776a3b0786bd9a9298b3a16b3679d018e1f6fcf0a688d33365",
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "isolation": {
+      "pids": [
+        71598,
+        71650
+      ],
+      "network": "none",
+      "readonly_root": true,
+      "host_mounts": 0
+    },
+    "overlap_ms": 2059,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  },
+  "regression": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "packets": {
+      "lno-inputs.tar": 2,
+      "regression-fe-c-compile-gcc-inputs.tar": 2,
+      "regression-lno-case1-gcc-inputs.tar": 1,
+      "regression-sync-remaining-gcc-inputs.tar": 71,
+      "regression-wopt-compile-gcc-inputs.tar": 1,
+      "sync-add-fetch-inputs.tar": 5,
+      "sync-fetch-add-inputs.tar": 5
+    }
+  }
+}
