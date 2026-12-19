@@ -22,19 +22,20 @@ from cti.native_catalog import resolve_plan
 from cti.worker_profiles import LinuxProfile, LIMITS
 
 
-def run_controller(root, plan, queued_sibling):
+def run_controller(root, plan, queued_sibling, lose_worker):
     managed = Managed(root / "pool", Store(root / "store"))
     with managed.lock:
         for path, data in (("machines/a/enable", {}), ("capacity-grants", dict(machine="a", slots=1, expires=0))):
             managed.request(path, "admin", "admin", dict(revision=managed.inventory.state["revision"],
                             reason="crash test", operation=secrets.token_hex(12), **data))
-        managed.submit(dict(plan=plan, run_key="recover", resume_unstarted=queued_sibling), "user")
+        managed.submit(dict(plan=plan, run_key="recover", resume_unstarted=queued_sibling, retry_lost=lose_worker), "user")
     while not managed.error:
         time.sleep(.1)
     raise AssertionError(managed.error)
 
 
-def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
+def check(root, docker, platform, ssh_target=None, *, queued_sibling=False, lose_worker=False, after_verdict=False):
+    assert not lose_worker or (queued_sibling and docker and not ssh_target)
     store = Store.create(root / "store")
     host = None
     if docker:
@@ -65,8 +66,9 @@ def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
             if path.startswith("groups/ScriptSuites/Check/"):
                 entries[path.replace("/Check/", "/Next/")] = entry
         entries["run.opt"] = Entry(0o644, b'export SELECTIONS="ScriptSuites/Check ScriptSuites/Next"\nexport DATA_MODE=\n')
+    delayed = "alpha" if lose_worker and not after_verdict else "beta"
     entries["groups/ScriptSuites/Check/Src/invoke"] = Entry(
-        0o755, f'#!/bin/sh\nif [ "$1" = beta.txt ]; then sleep {12 if host else 6}; fi\ncat "$1"\n'.encode())
+        0o755, f'#!/bin/sh\nif [ "$1" = {delayed}.txt ]; then sleep {12 if host or lose_worker else 6}; fi\ncat "$1"\n'.encode())
     plan = resolve_plan(store, pack(entries), config.get("worker_image"), native_only=True, wrapper_platform=platform,
                         linux_toolchain=config.get("linux_toolchain"), resource_policy=ResourcePolicy({}))
     spool = root / "pool"
@@ -79,6 +81,8 @@ def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
     command = [sys.executable, "-B", __file__, "--child", str(root), plan["id"]]
     if queued_sibling:
         command.append("--queued-sibling")
+    if lose_worker:
+        command.append("--lose-worker")
     child = subprocess.Popen(command, start_new_session=True)
     try:
         deadline = time.monotonic() + 75
@@ -89,7 +93,8 @@ def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
                 phase = json.loads(paths[0].read_bytes())
                 if phase["phase"] == "run" and phase["state"] == "running":
                     records = Store(paths[0].parent / "state").records()
-                    if any(r["kind"] == "attempt" and r["data"]["status"] == "passed" for r in records):
+                    passed = any(r["kind"] == "attempt" and r["data"]["status"] == "passed" for r in records)
+                    if (lose_worker and not after_verdict) or passed:
                         break
             time.sleep(.05)
         else:
@@ -103,6 +108,15 @@ def check(root, docker, platform, ssh_target=None, *, queued_sibling=False):
     if queued_sibling:
         sibling = job["tasks"]["2"]
         assert sibling["state"] == "queued" and "endpoint" not in sibling
+    if lose_worker:
+        # Only the disposable endpoint matching this run can be interrupted.
+        info, = json.loads(subprocess.check_output(["docker", "inspect", endpoint["container"]]))
+        assert info["Name"] == "/opencti-dtm-unit-" + endpoint["owner"]
+        assert info["Config"]["Labels"]["org.opencti.local-store"] == job["generation"]
+        subprocess.run(["docker", "kill", endpoint["container"]], check=True, capture_output=True)
+        if after_verdict:
+            return verify_partial(spool, store, job)
+        return verify_mixed(spool, store, job, sibling)
     worker = Path("/tmp/opencti-dtm-" + endpoint["owner"])
     until = time.monotonic() + 20
     def finished():
@@ -171,6 +185,70 @@ raise SystemExit(0 if any(h['kind'] == 'finished' for h in headers) else 1)
             "attempts": done["tasks"]["1"]["attempts"], "transfer_sha256": done["tasks"]["1"]["transfer_sha256"]}
 
 
+def verify_partial(spool, store, original):
+    """Partial results must stay with the original unit for operator review."""
+    state = Store(spool / original["ticket"] / "units/1/state")
+    count = len(state.records())
+    for _ in range(2):
+        controller = Managed(spool, store)
+        try:
+            with controller.lock:
+                assert list(controller.jobs) == ["recover"]
+                job = controller.jobs["recover"]
+                assert job["state"] == "incomplete" and not job.get("retry_pending"), job
+                assert not job.get("queue_restores") and not job.get("retry_key")
+                assert not job["tasks"]["1"].get("worker_lost")
+                assert "endpoint" not in job["tasks"]["2"]
+                assert len(state.records()) == count
+                assert not any(r["kind"] == "attempt" for r in store.records())
+        finally:
+            controller.close()
+    print("PASS saved verdict blocked automatic retry and queue restoration across two restarts.")
+    return dict(state="incomplete", queue_restores=0, automatic_retries=0, partial_journal_preserved=True)
+
+
+def verify_mixed(spool, store, original, sibling):
+    from cti.dtm_campaign import campaign
+    for iteration in range(2):
+        controller = Managed(spool, store)
+        try:
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                with controller.lock:
+                    assert not controller.error, controller.error
+                    parent = controller.jobs["recover"]
+                    summary = campaign(controller.jobs, parent)
+                    if summary["state"] == "completed":
+                        break
+                    assert summary["state"] not in ("incomplete", "cancelled"), summary
+                time.sleep(.2)
+            else:
+                raise AssertionError(summary)
+            assert summary["totals"] == [4, 4, 0] and len(summary["jobs"]) == 2
+            assert parent["queue_restores"] == 1 and parent["ticket"] == original["ticket"]
+            lost, restored = parent["tasks"]["1"], parent["tasks"]["2"]
+            assert lost["worker_lost"] and lost["generation"] == original["generation"]
+            assert restored["state"] == "completed" and restored["run_key"] == sibling["run_key"]
+            assert restored["identity"] == sibling["identity"]
+            child = controller.jobs[parent["retry_key"]]
+            assert list(child["tasks"]) == ["1"]
+            replacement = child["tasks"]["1"]
+            assert replacement["unit"] == lost["unit"] and replacement["run_key"] != lost["run_key"]
+            assert replacement["endpoint"]["container"] != lost["endpoint"]["container"]
+            assert replacement["started"] >= restored["finished"]
+            for job, tid in ((parent, "2"), (child, "1")):
+                collect(store, spool / job["ticket"], job, tid)
+            if iteration:
+                assert before == summary and count == len(store.records())
+            before, count = summary, len(store.records())
+        finally:
+            controller.close()
+    print("PASS controller and worker lost together. Restored queued sibling once and retried only the lost unit.")
+    return dict(totals=summary["totals"], queue_restores=parent["queue_restores"], attempts=len(summary["jobs"]),
+                restored_identity=True, duplicate_restart_unchanged=True, retried_units=[replacement["unit"]],
+                transfers=[t["transfer_sha256"] for t in (restored, replacement)])
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
@@ -181,10 +259,16 @@ if __name__ == "__main__":
     backend.add_argument("--ssh-target", type=Path, help="trusted single-worker native Linux targets JSON")
     parser.add_argument("--platform", default="linux/arm64", choices=["linux/arm64", "linux/amd64"])
     parser.add_argument("--queued-sibling", action="store_true", help="also restore a queued local Docker unit")
+    parser.add_argument("--lose-worker", action="store_true", help="stop the first local Docker worker after controller loss")
+    parser.add_argument("--after-verdict", action="store_true", help="stop the worker after the first saved verdict")
     parser.add_argument("--report", type=Path, help="write a new JSON recovery report")
     args = parser.parse_args()
+    if args.after_verdict and not args.lose_worker:
+        parser.error("--after-verdict requires --lose-worker")
+    if args.lose_worker and not args.queued_sibling:
+        parser.error("--lose-worker requires --queued-sibling with local Docker")
     if args.child:
-        run_controller(Path(args.child[0]), args.child[1], args.queued_sibling)
+        run_controller(Path(args.child[0]), args.child[1], args.queued_sibling, args.lose_worker)
     else:
         if args.queued_sibling and not args.docker:
             parser.error("Use --queued-sibling with the local --docker fixture")
@@ -193,6 +277,7 @@ if __name__ == "__main__":
         with TemporaryDirectory() as temp:
             report = check(Path(temp).resolve(), args.docker, args.platform,
                            json.loads(args.ssh_target.read_text()) if args.ssh_target else None,
-                           queued_sibling=args.queued_sibling)
+                           queued_sibling=args.queued_sibling, lose_worker=args.lose_worker,
+                           after_verdict=args.after_verdict)
         if args.report:
             save(args.report, report)

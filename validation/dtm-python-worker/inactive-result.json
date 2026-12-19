@@ -1,0 +1,102 @@
+{
+  "base": "a8eb5eeae7fc3ff68e4259526867b30efdceaf0b",
+  "scope": "Local macOS controller with a single Docker engine and separate disposable workers. No physical Linux, SSH recovery, live GPU or B02 validation.",
+  "scheduler": "sha256:173ba30790b78af68b2f634f96cd49cf106341f2c7804017973c80686479068a",
+  "protocol": 5,
+  "regression_worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+  "continuity_worker": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+  "focused_tests": 72,
+  "java": [
+    "Classic signed administration and startup inventory",
+    "Admission, hardware targets and reservation exclusivity"
+  ],
+  "reservations": [
+    "PASS handover, ownership, alias fencing, FIFO, wait and lease expiry",
+    "PASS disconnected completion, verified reconnect and duplicate collection",
+    "PASS application and script execution",
+    "PASS browser CPU reservation opt-in, inactive status and release",
+    "Browser sign-in, inventory read, load samples, pool and policy edits, mobile layout and sign-out passed",
+    "PASS cancellation after rejoining two active workers",
+    "PASS Classic lock clients and managed queue share one reservation",
+    "PASS priority ceiling, non-preemption, FIFO ties and private mail outbox",
+    "PASS owned running task upgrade and automatic release before pending work",
+    "PASS verified CPU return retained the benchmark without holding a worker",
+    "PASS inactive reservation survived restart and released from the original task CLI",
+    "PASS opt-in queue restoration with original identities under an existing hold",
+    "PASS repeated restart preserved completed results and manual retry",
+    "PASS lease and completed jobs survived restart"
+  ],
+  "controller_lost_worker_survived": {
+    "finished_without_controller": true,
+    "original_assignment_recovered": true,
+    "duplicate_restart_unchanged": true,
+    "worker_release_confirmed": true,
+    "totals": [
+      4,
+      4,
+      0
+    ],
+    "transfer_sha256": "598e8d05c14f4982d84a98c989202a1045af3aafbb6879d665a3c27b6bedf906"
+  },
+  "controller_and_worker_lost": {
+    "attempts": 2,
+    "duplicate_restart_unchanged": true,
+    "queue_restores": 1,
+    "restored_identity": true,
+    "retried_units": [
+      "ScriptSuites/Check"
+    ],
+    "totals": [
+      4,
+      4,
+      0
+    ],
+    "transfers": [
+      "1a6bac1f38ef542f55239c6b2874487b424ebe27832e60ee9807e5b2269b935b",
+      "9775c805a49c7e92f6d400ecc00589c9af00ce09f9033f36083723f180ec875b"
+    ]
+  },
+  "loss_after_saved_verdict": {
+    "automatic_retries": 0,
+    "partial_journal_preserved": true,
+    "queue_restores": 0,
+    "state": "incomplete"
+  },
+  "worker_loss": {
+    "attempts": 2,
+    "retried_cases": 1,
+    "sibling_preserved": true,
+    "totals": [
+      2,
+      1,
+      1
+    ],
+    "owner_checked": true,
+    "duplicate_retry_rejected": true,
+    "limit": {
+      "state": "incomplete",
+      "attempts": 3
+    },
+    "withdraw": {
+      "state": "cancelled",
+      "attempts": 2
+    }
+  },
+  "packaged_regression": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "distinct_engines": 1,
+    "overlap_ms": 2057,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    }
+  }
+}

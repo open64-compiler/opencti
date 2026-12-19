@@ -35,6 +35,8 @@ try {
     await page.getByText(/isolated policy check/).waitFor({state:"attached"});
     if (process.env.DTM_TEST_P2) {
         await page.getByText("Managed host · a", {exact:true}).first().waitFor();
+        await page.getByRole("columnheader", {name:"Inactive",exact:true}).waitFor();
+        assert.equal(await page.getByLabel("After verified CPU return").count(), 0);
         const loss = page.getByLabel("On confirmed worker loss");
         assert.equal(await loss.inputValue(), "manual");
         await loss.selectOption("retry");
@@ -55,6 +57,24 @@ try {
         await page.getByLabel("Handover reason").fill("Browser replacement");
         await page.getByRole("button",{name:"Replace scheduler"}).click();
         await page.getByText(/Replaced Java scheduler/).waitFor();
+        await page.getByLabel("Plan ID",{exact:true}).fill(process.env.DTM_TEST_P2);
+        await page.getByLabel("Run key",{exact:true}).fill("browser-inactive");
+        await page.getByRole("button",{name:"Queue plan"}).click();
+        const task = page.getByLabel("Reservation for");
+        const first = task.locator("option").filter({hasText:"Regression/First"});
+        await first.waitFor({state:"attached"});
+        await task.selectOption(await first.getAttribute("value"));
+        const policyAfterReturn = page.getByLabel("After verified CPU return");
+        assert.equal(await policyAfterReturn.inputValue(), "release");
+        await policyAfterReturn.selectOption("keep");
+        await page.getByLabel("Reservation reason").fill("Retained benchmark");
+        await page.getByRole("button",{name:"Reserve host"}).click();
+        const held = page.getByRole("row").filter({hasText:"Retained benchmark"});
+        await held.getByText(/CPU inactive since/).waitFor();
+        await held.getByText("active",{exact:true}).waitFor();
+        await held.getByRole("button",{name:"Release"}).click();
+        await held.getByText("released",{exact:true}).waitFor();
+        console.log("PASS browser CPU reservation opt-in, inactive status and release");
     }
     if (process.env.DTM_TEST_SCALE) {
         const action=page.getByRole("combobox",{name:"Action"});

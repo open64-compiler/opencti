@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; available:number; processes:number[]; containers:string[]};
+type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; inactive:number; available:number; processes:number[]; containers:string[]};
 type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
 type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
 type CPUPlan = {id:string; compiler:string; toolchain:string; platform:string; units:string[]; test_count:number};
@@ -17,7 +17,7 @@ type HardwareHost = {label:string; profiles:string[]; identity_type:string; iden
 type Grant = {slots:number; expires:number};
 type Task = {gpu_result?:unknown; identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
 type Job = {retry_lost?:boolean; retry_pending?:boolean; retry_error?:string; cancel_requested?:boolean; resume_pending?:boolean; resume_unstarted?:boolean; queue_restores?:number; ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
-type Reservation = {source_machine?:string; gpu_uuid?:string; priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
+type Reservation = {keep_after_return?:boolean; inactive_since?:number; source_machine?:string; gpu_uuid?:string; priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
     state:string; deadline:number; expires?:number; ended?:number};
 type Campaign = {state:string; totals:number[]|null; jobs:string[]; completed_units:number; unit_count:number};
 type Snapshot = {
@@ -218,6 +218,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 const priority = form.get("reservationPriority");
                 void send("reservations",{operation:crypto.randomUUID(),reason:form.get("reason"),
                     machine:form.get("host"),
+                    ...(assignment?.device==="CPU" && form.get("afterReturn")==="keep" ? {keep_after_return:true} : {}),
                     ...(assignment ? {task:assignment.ref} : priority ? {priority:Number(priority)} : {}),
                     wait_seconds:Number(form.get("wait")),duration_seconds:Number(form.get("duration"))});
             }}>
@@ -231,9 +232,13 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                     {targets.map(h=><option key={h}>{h}</option>)}
                 </select></label>
                 {binding ? <span>{!targets.length ? "No compatible performance host" :
-                    "Uses job priority and ends with the task. The task stays on its assigned machine."}</span> :
+                    "Uses job priority. The task stays on its assigned machine."}</span> :
                     <label>Reservation priority<input type="number" min="0" max={own?.max_priority}
                         name="reservationPriority" placeholder={String(own?.priority)}/></label>}
+                {assignment?.device==="CPU" && <label>After verified CPU return<select key={binding} name="afterReturn">
+                    <option value="release">Release reservation</option>
+                    <option value="keep">Keep until release or expiry</option>
+                </select></label>}
                 <label>Wait limit (seconds)<input name="wait" required type="number" min="1" max="86400" defaultValue="300"/></label>
                 <label>Duration (seconds)<input name="duration" required type="number" min="1" max="86400" defaultValue="600"/></label>
                 <label>Reservation reason<input required name="reason" maxLength={240}/></label>
@@ -244,6 +249,9 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 <tbody>{data.reservations.slice().reverse().map(r=><tr key={r.operation}>
                     <th>{r.machine}<small>{r.profiles.join(", ")}</small></th><td>{r.owner}<small>Priority {r.priority??2}</small></td>
                     <td>{r.reason}{r.task && <small>{r.gpu_uuid?"GPU":"CPU"} · {r.task.run_key} · {r.task.identity} on {r.source_machine??r.machine}</small>}
+                        {r.keep_after_return && !r.ended && <small>{r.inactive_since ?
+                            "CPU inactive since "+when(r.inactive_since)+" · worker released" :
+                            "Keep after verified CPU return"}</small>}
                         {!!r.mail_pending?.length && <small>Mail pending</small>}</td>
                     <td>{r.state}</td><td>{when(r.ended??r.expires??r.deadline)}</td>
                     <td>{!r.ended && <button disabled={pending||!!error} onClick={()=>send("reservations/"+r.operation+"/release",{})}>Release</button>}</td>
@@ -251,7 +259,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             </table></div>}
         </section>}
         <section className="panel"><div className="panel-head"><h2>Machine capacity</h2><span>{data.platform}{data.offline_seconds>0 && " · Offline window "+data.offline_seconds+"s"}</span></div>
-        <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <div className="table-scroll"><table><thead><tr>{["Machine",data.backend==="linux"?"Worker PIDs":"Docker containers","Pools","Status","Load sample","Free memory / disk","Granted / limit","Active","Inactive","Free","Grant expires"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
@@ -262,9 +270,9 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <td>{load ? <>{load.idle}% CPU idle · {load.swap_used}% swap used<small>{when(load.at)}</small></> : "Unavailable"}</td>
             <td>{load ? load.memory_mib+" / "+load.disk_mib+" MiB" : "—"}</td>
             <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
-            <td>{m.active}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
+            <td>{m.active}</td><td>{m.inactive}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. Inactive tasks retain a benchmark request after the worker has stopped. Only the reserved host stays blocked. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>
