@@ -133,6 +133,8 @@ async function submit(page, request) {
 async function replay(page, {attempt, revision, diff}) {
     // Reopen the exact failed attempt after the restored version passes and Git goes offline.
     await page.goto(failures.get(attempt));
+    // Let Attempt details finish loading its saved rerun recipe before navigating away.
+    await page.locator("#native-rerun").waitFor();
     await link(page, "Triage failure").click();
     await page.waitForURL(origin + "/triage?attempt=" + attempt);
     await page.locator(".facts").getByText(revision.slice(0, 12), {exact: true}).waitFor();
