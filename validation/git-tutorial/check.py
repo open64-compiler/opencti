@@ -352,6 +352,20 @@ def reopen_failure(lab, failure, records, previous_session):
     print("Restarted dashboard reopened the original GSL failure from Run history and replayed it independently.")
 
 
+def retry_interrupted_replay(lab, failure, records, interrupted_session):
+    """Retry in a new dashboard only after the interrupted lab is safe to reuse."""
+    registry = lab.store.root / "debug-sessions"
+    # Cleanup is scoped to this disposable store. Never sweep a different session.
+    if any(path.name != interrupted_session for path in registry.glob("*")):
+        raise RuntimeError("Unexpected session in the interrupted replay lab")
+    if not release_resources(lab.store):
+        raise RuntimeError("Cannot retry while interrupted replay resources are unconfirmed")
+    assert not list(registry.glob("*")), "Interrupted replay workspace still present"
+    assert lab.store.records() == records, "Cleanup changed the original evidence before retry"
+    reopen_failure(lab, failure, records, interrupted_session)
+    assert not list(registry.glob("*")), "Retry retained a replay workspace"
+
+
 def application(lab):
     # Enroll the full suite. Only the small GSLConst unit fits the tutorial worker.
     full = "Applications/gsl-1.14"

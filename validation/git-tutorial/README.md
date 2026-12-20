@@ -50,13 +50,21 @@ The lab saves the failed `Applications/GSLConst` attempt before restoring the pa
 
 The lab verifies the stored records and their referenced objects before and after the restart and both replays. Neither replay may create a submission or change an attempt, its inputs, baseline or artifacts.
 
+### Retry an interrupted replay
+
+If a replay stops before it produces a receipt, restart the dashboard on the same results store with replay enabled. From **Run history**, choose the original failed run, open **Triage failure** and choose **Replay in a fresh workspace** again. A successful reproduction of this example still reports a failed run with the original diagnostic.
+
+The full CI check exercises this retry in a separate lab. It records the interrupted session ID while Docker volume creation is stalled. After cancellation it verifies that the command stopped and that the browser profile and temporary bundle are gone. It releases the partial session and checks the saved evidence before starting a fresh dashboard and browser with the real Docker client. The Git checkout and enrollment cache stay offline.
+
+The retry must use a different session and reproduce the same `DiffPgmOut` diagnostic for the original attempt. The lab checks the attempt, phases, manifest, replay inputs and stored objects against the snapshot from before the interruption. It rejects unconfirmed cleanup, an unrelated workspace or changed evidence. Only the test's injected interruption triggers a retry. An operator's stop request still stops the runner.
+
 ## Reproduce the complete CI check
 
 With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises three faults in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
 - Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
-- Interrupt the restarted dashboard while replaying the saved GSL failure. A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. Before the lab is deleted, check that the command has stopped, the browser profile and unpacked replay bundle are gone, and the saved records are unchanged. The runner must still exit with status 143.
+- [Interrupt and retry the saved GSL failure](#retry-an-interrupted-replay). A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. The test verifies the retry, then checks that the interrupted runner still returns status 143.
 
 GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 
