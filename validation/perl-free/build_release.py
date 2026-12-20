@@ -31,6 +31,7 @@ FILES = (
     "cti_regression/native_local_schedule.py",
     "lib/cti_dashboard_metadata.py", "lib/cti_artifacts.py",
     "tools/cti-gpu", "tools/cti-session", "tools/cti-dashboard", "tools/setup-opencti",
+    "tools/open64-rvcc", "tools/open64-rvcc.Dockerfile",
     "tools/native-worker.Dockerfile", "tools/dtm-provider.Dockerfile", "tools/dtm-provider-worker",
     "dtm/conf/dTM_conf.xml", "dtm/bin/dtm.py", "dtm/bin/cleanup_by_day.py", "tools/cti_reservation/README.md",
     "doc/guide/adding-tests.md", "doc/guide/adding-tests.html",

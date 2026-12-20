@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,8 @@ ASSET = "opencti-native.tar.gz"
 SETUP = "setup-opencti"
 DOCKER_CLI = "docker@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d"
 INPUTS = "opencti/cti_regression/lno-inputs.tar"
+RV64_WRAPPER = "tools/open64-rvcc"
+RV64_TOOLS = {RV64_WRAPPER: 0o755, "tools/open64-rvcc.Dockerfile": 0o644}
 PERL_FREE = r"""
 if command -v perl; then exit 1; fi
 perl_file=$(find / -xdev \( -type f -o -type l \) \( -iname '*.pl' -o -iname '*.pm' \
@@ -39,6 +42,27 @@ test ! -e /opt/cti/bin/TM.pl
 """
 
 
+def verify_rv64_file(name, mode, data):
+    if mode != RV64_TOOLS[name] or data != (ROOT / name).read_bytes():
+        raise ValueError(f"Wrong permissions or contents for RV64 tool: {name}")
+
+
+def verify_installed_rv64(checkout):
+    digests = {}
+    for name in RV64_TOOLS:
+        path = checkout / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing regular RV64 tool: {name}")
+        data = path.read_bytes()
+        verify_rv64_file(name, stat.S_IMODE(path.stat().st_mode), data)
+        digests[name] = sha256(data)
+    # This path does not require a compiler, a target machine or a sysroot.
+    target = subprocess.check_output([checkout / RV64_WRAPPER, "-dumpmachine"], text=True, timeout=10).strip()
+    if target != "riscv64-unknown-linux-gnu":
+        raise ValueError("Incorrect target reported by the installed RV64 wrapper")
+    return {"dumpmachine": target, "sha256": digests}
+
+
 def verify_assets(assets):
     archive = assets / ASSET
     bootstrap = assets / SETUP
@@ -46,6 +70,7 @@ def verify_assets(assets):
     if (assets / (ASSET + ".sha256")).read_text(encoding="ascii").split() != [digest, ASSET]:
         raise ValueError("The staged release archive does not match its SHA-256 sidecar")
     packets = 0
+    missing = set(RV64_TOOLS)
     with tarfile.open(archive, mode="r:gz") as contents:
         for member in contents:
             if not member.isfile():
@@ -53,9 +78,17 @@ def verify_assets(assets):
             with contents.extractfile(member) as stream:
                 raw = stream.read()
             BUILDER["verify_perl_free_entry"](member.name, raw)
+            name = member.name.removeprefix("opencti/")
+            if member.name.startswith("opencti/") and name in RV64_TOOLS:
+                if name not in missing:
+                    raise ValueError(f"Duplicate RV64 tool: {name}")
+                verify_rv64_file(name, member.mode, raw)
+                missing.remove(name)
             if member.name.endswith(".tar"):
                 BUILDER["verify_campaign_packet"](member.name, raw)
                 packets += 1
+        if missing:
+            raise ValueError("Missing RV64 tools: " + ", ".join(sorted(missing)))
         assert packets and contents.extractfile("opencti/tools/setup-opencti").read() == bootstrap.read_bytes()
         assert bootstrap.read_bytes() == (ROOT / "tools/setup-opencti").read_bytes()
         inputs = archive_entries(contents.extractfile(INPUTS).read())
@@ -111,7 +144,9 @@ def verify_install(assets, worker, work):
     subprocess.run(["docker", "run", "--rm", "--pull=never", "--platform", "linux/arm64", "--network", "none",
                     "--read-only", "--entrypoint", "/bin/sh", worker, "-ec", PERL_FREE], check=True)
     digest, packets, inputs = verify_assets(assets)
-    tag = verify_default_download(assets, work / "default-install", digest)
+    default = work / "default-install"
+    tag = verify_default_download(assets, default, digest)
+    rv64 = verify_installed_rv64(default / "releases" / tag)
     stored = work / "state"
     offline = work / "offline"
     offline.mkdir()
@@ -123,6 +158,7 @@ def verify_install(assets, worker, work):
         "perl_free_campaign_packets": packets,
         "controller_and_worker_without_perl": True,
         "release_download_checked_against_staged_assets": True,
+        "installed_rv64_tools": rv64,
         "worker_image": worker,
         "b02": "separate_verification_computer",
         "local_workflow": workflow,

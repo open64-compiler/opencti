@@ -1,4 +1,12 @@
-# Perl retirement plan
+# OpenCTI Native 0.1.0 RC3
+
+[Install the package](#install-and-run-the-native-release) · [Build an RV64 worker](#build-a-compile-only-open64-rv64-worker) · [Verify the release](#release-gate-for-rc3)
+
+RC3 ships the Open64 RV64 compile-only wrapper and its Dockerfile alongside
+the Perl-free dashboard, launcher and replay tools. The compiler image and
+private test inputs stay with the operator.
+
+## Perl retirement plan
 
 The release target is a laptop OpenCTI package that installs and runs with
 Perl absent. Supported workflows cover Git-owned suites, local Open64 CPU
@@ -25,16 +33,34 @@ campaign whose native migration still needs qualification.
 
 ## Native web boundary
 
-The release builder includes the shared read-only artifact reader and excludes the Classic CGI adapter and PHP deployment. The installation check requests each historical and current Classic endpoint on the local server and expects HTTP 404. See the [cutover decisions](../../doc/audits/classic-web-cutover.md) for the remaining compatibility sites.
+The release builder includes the shared read-only artifact reader and excludes the Classic CGI adapter and PHP deployment. The installation check requests each historical and current Classic endpoint on the local server and expects HTTP 404. See the [cutover decisions](https://github.com/open64-compiler/opencti/blob/master/doc/audits/classic-web-cutover.md) for the remaining compatibility sites.
 
 ## Install and run the native release
 
-Download **setup-opencti** from the [pinned native prerelease](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.2)
-and run **python3 setup-opencti --start**. The installer downloads the
-versioned archive and verifies the published SHA-256 before installation.
-Alternatively, pass **--archive PATH --sha256 DIGEST** for an offline install,
-or extract the release and run its bundled **tools/setup-opencti**. Use
-**--state-dir** to reuse an existing private results store.
+The RC3 installer targets `native-v0.1.0-rc.3`. Until that tag has published
+assets, use the staged files below to try RC3. The [published RC2 release](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.2)
+remains available for installation and rollback.
+
+For an offline trial, put `setup-opencti`, `opencti-native.tar.gz` and
+`opencti-native.tar.gz.sha256` from the same trusted RC3 build in a fresh
+directory. From that directory, run the following commands. The installer
+verifies the archive against the supplied SHA-256 before extraction.
+
+```sh
+read -r digest archive < opencti-native.tar.gz.sha256 &&
+  test "$archive" = opencti-native.tar.gz &&
+  python3 setup-opencti --archive "$archive" --sha256 "$digest" \
+    --install-dir "$PWD/rc3-check" --port 0 --start
+```
+
+Stop the trial with Ctrl-C. This installation has its own launcher and
+results store. To return to your existing installation, run its original
+`start-dashboard`. To reinstall RC2, run its own installer in a separate
+installation directory. Keep the older store intact while testing RC3.
+
+After publication, download `setup-opencti` from the RC3 release and run
+`python3 setup-opencti --start`. The installer downloads the pinned archive
+and checksum. Use `--state-dir` to select an existing private results store.
 
 Run `./tools/setup-opencti --demo --start` to try **Submit tests** with sample plans and
 simulated results. Check **AI Optimization**, select **Submit demo run**, then
@@ -71,11 +97,42 @@ The packaged local GCC campaigns include the full tracked SYNC unit and the
 qualified FE, WOPT and LNO slices. Their pinned Git packets work with the
 native daily schedule entry points. [Campaign guide](https://github.com/open64-compiler/opencti/tree/master/cti_regression)
 
-## Release gate for RC2
+## Build a compile-only Open64 RV64 worker
+
+RC3 includes `tools/open64-rvcc` and `tools/open64-rvcc.Dockerfile`. Supply
+your own test inputs and a locally cached Linux ARM64 worker with the
+compatible Open64 driver, phases and target headers under `/opt/open64-rv`,
+Python 3 and `/usr/bin/clang-19`. The overlay adds only the wrapper.
+It does not install the compiler or change the base image.
+
+Change to the **Checkout** directory printed by setup. Set `BASE_IMAGE`
+to the local worker tag and `BASE_IMAGE_ID` to its previously approved
+`sha256:…` image ID. Build a separate image and probe the compiler.
+
+```sh
+(
+  set -eu
+  test "$(docker image inspect --format '{{.Id}}' "$BASE_IMAGE")" = "$BASE_IMAGE_ID"
+  image=$(docker build --quiet --pull=false --network none --platform linux/arm64 \
+    --build-arg BASE_IMAGE="$BASE_IMAGE" -f tools/open64-rvcc.Dockerfile tools)
+  docker run --rm --pull=never --network none --platform linux/arm64 \
+    --entrypoint /usr/local/bin/open64-rvcc "$image" \
+    -Q --help=target -march=rv64gc -mabi=lp64d --sysroot=/opt/open64-rv/target-include
+  printf 'Worker image ID %s\n' "$image"
+)
+```
+
+The probe compiles a small object without running target code. Retain the
+image ID for the compile-only plan. The [RV64 qualification guide](https://github.com/open64-compiler/opencti/blob/master/validation/rv64-compiler/README.md)
+covers the seven scalar profiles, retained input packets and assembly checks.
+
+## Release gate for RC3
 
 GitHub Actions runs the gate on an ARM64 runner and uploads an artifact named
 `opencti-native-<commit>` after it passes. The gate checks the archive and every
-bundled campaign packet for Perl files and Classic CGI entry points. It tests the
+bundled campaign packet for Perl files and Classic CGI entry points. It verifies
+the contents and permissions of both RV64 files in the archive and the clean
+installation, then queries the installed wrapper for its target. It tests the
 default installer's pinned download paths against a loopback mirror of the staged
 assets. A separate clean install verifies checksum rejection, submits a case
 through the dashboard, collects a deliberate comparison failure, and replays it
@@ -104,8 +161,8 @@ The controller uses the local Docker socket to run sibling workers in disposable
 workspaces. Controller and worker networking are disabled during the check.
 Use the successful artifact from the exact merged commit to publish
 `opencti-native.tar.gz`, `opencti-native.tar.gz.sha256`, and `setup-opencti` under
-`native-v0.1.0-rc.2`. After publication, verify the real GitHub download with the
-default installer. RC1 remains available for rollback. B02 live verification runs
+`native-v0.1.0-rc.3`. After publication, verify the real GitHub download with the
+default installer. RC2 remains available for rollback. B02 live verification runs
 on the separate verification computer.
 
 ## Reproduce release acceptance
