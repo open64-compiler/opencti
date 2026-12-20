@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -73,49 +74,69 @@ class DockerRegressionTest(unittest.TestCase):
         self.assertIsNone(worker.inspect(name, owner, scope, identifier))
         self.assertFalse(self.root.exists())
 
+    def check_interrupted_replay(self):
+        """Verify the stopped command, saved failure and identity of the unfinished session."""
+        # A dead grandchild can still have a PID in the controller, but cannot hold a lock.
+        with self.marker.open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertTrue(lock.read().strip().isdigit(), "Volume request timed out before cancellation")
+        self.assertEqual(len(self.bundles), 1)
+        self.assertEqual(len(self.scratch), 2)
+        self.assertFalse(list(self.lab.root.glob("replay-*")))
+        self.assertFalse([path for path in self.scratch + self.bundles if path.exists()])
+        self.assertEqual(self.lab.store.records(), self.saved)
+        self.assertEqual(check.attempt_snapshot(self.lab.store, self.attempt), self.original)
+        self.assertEqual(len(self.sessions), 1)
+        previous, raw = self.sessions[0]
+        session = json.loads(raw)
+        self.assertEqual(session["session_id"], previous)
+        self.assertEqual(session["attempt_id"], self.attempt)
+        self.assertIs(session["initialized"], False)
+        return previous
+
     def test_interrupted_replay_after_restart(self):
-        scratch = []
-        bundles = []
-        sessions = []
+        self.scratch = []
+        self.bundles = []
+        self.sessions = []
         injected = threading.Event()
-        interruption = None
+        self.interruption = None
         retried = False
 
         def observe_scratch(**options):
             directory = TemporaryDirectory(**options)
-            scratch.append(Path(directory.name))
+            self.scratch.append(Path(directory.name))
             return directory
 
         def record_termination(signum, frame):
             # Identify the injected exception at delivery. Another SIGTERM
             # during process cleanup must stop the runner, not start a retry.
-            nonlocal interruption
             try:
                 check.terminate(signum, frame)
             except SystemExit as stopped:
-                if injected.is_set() and interruption is None:
-                    interruption = stopped
+                if injected.is_set() and self.interruption is None:
+                    self.interruption = stopped
                 raise
 
         def restart(lab):
             nonlocal retried
-            self.root = lab.root
+            self.lab = lab
             lab.setup()
             failure = check.application(lab)
-            saved = lab.store.records()
-            original = check.attempt_snapshot(lab.store, failure[0])
-            marker = stall_volume_create(lab)
+            self.attempt = failure[0]
+            self.saved = lab.store.records()
+            self.original = check.attempt_snapshot(lab.store, self.attempt)
+            self.marker = stall_volume_create(lab)
             done = threading.Event()
 
             def interrupt():
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline and not done.wait(0.05):
-                    if marker.exists() and marker.stat().st_size:
-                        bundles.extend(lab.root.glob("replay-*/opencti-capsule-*"))
+                    if self.marker.exists() and self.marker.stat().st_size:
+                        self.bundles.extend(lab.root.glob("replay-*/opencti-capsule-*"))
                         # Cancellation returns no receipt. Record the real session
                         # while the server is waiting for the first volume.
                         registry = lab.store.root / "debug-sessions"
-                        sessions.extend((p.parent.name, p.read_bytes()) for p in registry.glob("*/session.json"))
+                        self.sessions.extend((p.parent.name, p.read_bytes()) for p in registry.glob("*/session.json"))
                         injected.set()
                         signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
                         return
@@ -126,9 +147,9 @@ class DockerRegressionTest(unittest.TestCase):
                 watcher.start()
                 with patch.dict(lab.env, PATH=str(lab.root) + os.pathsep + lab.env["PATH"]), \
                         patch("dashboard.TemporaryDirectory", observe_scratch):
-                    check.reopen_failure(lab, failure, saved, None)
+                    check.reopen_failure(lab, failure, self.saved, None)
             except SystemExit as stopped:
-                if stopped is not interruption or lab.unconfirmed_groups:
+                if stopped is not self.interruption or lab.unconfirmed_groups:
                     raise
                 self.assertEqual(stopped.code, 143)
             else:
@@ -139,42 +160,47 @@ class DockerRegressionTest(unittest.TestCase):
                 if watcher.ident is not None:
                     watcher.join()
 
-            # Check before Lab.close can remove the evidence. A dead grandchild
-            # can still have a PID in the controller, but cannot hold a lock.
-            with marker.open() as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.assertTrue(lock.read().strip().isdigit(), "Volume request timed out before cancellation")
-            self.assertEqual(len(bundles), 1)
-            self.assertEqual(len(scratch), 2)
-            self.assertFalse(list(lab.root.glob("replay-*")))
-            self.assertFalse([path for path in scratch + bundles if path.exists()])
-            self.assertEqual(lab.store.records(), saved)
-            self.assertEqual(check.attempt_snapshot(lab.store, failure[0]), original)
-
             # The watcher has stopped and PATH is restored. Only the injected
             # interruption is retried, with real Docker and the same store.
-            self.assertEqual(len(sessions), 1)
-            previous, raw = sessions[0]
-            session = json.loads(raw)
-            self.assertEqual(session["session_id"], previous)
-            self.assertEqual(session["attempt_id"], failure[0])
-            self.assertIs(session["initialized"], False)
+            previous = self.check_interrupted_replay()
             with patch("dashboard.TemporaryDirectory", observe_scratch):
-                check.retry_interrupted_replay(lab, failure, saved, previous)
-            self.assertEqual(len(set(scratch)), 4)
-            self.assertFalse([path for path in scratch if path.exists()])
-            self.assertEqual(check.attempt_snapshot(lab.store, failure[0]), original)
+                check.retry_interrupted_replay(lab, failure, self.saved, previous)
+            self.assertEqual(len(set(self.scratch)), 4)
+            self.assertFalse([path for path in self.scratch if path.exists()])
+            self.assertEqual(check.attempt_snapshot(lab.store, self.attempt), self.original)
             retried = True
             print("Retry after interruption reproduced the original GSL failure in a new session.", flush=True)
-            raise interruption
+            raise self.interruption
 
         with patch.object(check, "run_examples", restart), self.assertRaises(SystemExit) as result:
             check.main(dashboard=True)
         # Propagate an unsafe shutdown or a second SIGTERM with its original status.
-        if not retried or result.exception is not interruption:
+        if not retried or result.exception is not self.interruption:
             raise result.exception
         self.assertEqual(result.exception.code, 143)
-        self.assertFalse(self.root.exists())
+        self.assertFalse(self.lab.root.exists())
+
+    def check_shutdown_timeout(self, role):
+        # Observe the controller's process exit, including unittest's handling of SystemExit.
+        # An unrelated SIGTERM cannot pass without the child's post-verification receipt.
+        with TemporaryDirectory(prefix="cti-timeout-") as directory:
+            receipt = Path(directory) / "verified"
+            command = [sys.executable, "-Bu", check.HERE / "shutdown_timeout.py", role, receipt]
+            with subprocess.Popen(command) as controller:
+                try:
+                    status = controller.wait(timeout=300)
+                except BaseException:
+                    controller.terminate()
+                    raise
+            self.assertEqual(status, 143)
+            self.assertEqual(receipt.read_text(), role)
+        print(f"{role} shutdown timeout verified: exit 143, zero retries, original evidence retained.", flush=True)
+
+    def test_browser_shutdown_timeout(self):
+        self.check_shutdown_timeout("browser")
+
+    def test_server_shutdown_timeout(self):
+        self.check_shutdown_timeout("server")
 
     def test_dashboard_rejects_unfinished_run(self):
         # The attempt already has a success tag and artifacts at this boundary.
