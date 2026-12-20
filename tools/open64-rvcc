@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""Compile one saved C/C++ translation unit with the Open64 RV64 worker image."""
+
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path("/opt/open64-rv")
+DRIVER = ROOT / "bin/opencc"
+PHASE = ROOT / "phase"
+ASSEMBLER = "/usr/bin/clang-19"
+TRIPLE = "riscv64-unknown-linux-gnu"
+FLOAT_ABI = {"lp64": 0, "lp64f": 2, "lp64d": 4}
+
+
+def run(stage, command, *, host=False):
+    argv = list(map(str, command))
+    print(f"Open64 {stage}: {shlex.join(argv)}", file=sys.stderr, flush=True)
+    env = {**os.environ, "LC_ALL": "C"}
+    if host:
+        env["LD_LIBRARY_PATH"] = f"{ROOT / 'hostlibs'}:{PHASE}"
+    code = subprocess.run(argv, env=env).returncode
+    if code:
+        raise SystemExit(code if code > 0 else 128 - code)
+
+
+def check_object(path, abi):
+    with path.open("rb") as stream:
+        header = stream.read(64)
+    # ELF64, little-endian, current version, ET_REL, EM_RISCV, current e_version.
+    flags = int.from_bytes(header[48:52], "little")
+    if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+            or header[16:24] != b"\x01\x00\xf3\x00\x01\x00\x00\x00"
+            or int.from_bytes(header[52:54], "little") != 64
+            or flags & 6 != FLOAT_ABI[abi]):
+        raise SystemExit(f"Expected a RISC-V ELF64 relocatable object for {abi}")
+    print(f"Open64 ELF64 RISC-V: {abi} e_flags={flags:#x}", file=sys.stderr)
+
+
+def parse(argv):
+    options = {}
+    includes = []
+    args = iter(argv)
+
+    def put(key, value):
+        if key in options or not value:
+            raise SystemExit(f"Missing or repeated {key}")
+        options[key] = value
+
+    for arg in args:
+        if arg.startswith("-march=") and re.fullmatch(r"rv64[a-z0-9_]{1,100}", arg[7:]):
+            put("march", arg[7:])
+        elif arg.startswith("-mabi=") and arg[6:] in FLOAT_ABI:
+            put("abi", arg[6:])
+        elif arg.startswith("--sysroot=") or arg == "--sysroot":
+            value = next(args, "") if arg == "--sysroot" else arg.split("=", 1)[1]
+            if not value.startswith("/") or ".." in Path(value).parts:
+                raise SystemExit("Expected an absolute worker sysroot")
+            put("sysroot", value)
+        elif arg in ("-c", "-S"):
+            put("mode", arg)
+        elif arg == "-o":
+            put("output", next(args, ""))
+        elif re.fullmatch(r"-O[0-3]", arg):
+            put("optimization", arg)
+        elif re.fullmatch(r"-std=(?:gnu|c)(?:89|90|99|11|17|18|23|2x|\+\+(?:98|03|11|14|17|20|23))", arg):
+            put("dialect", arg)
+        elif arg in ("-fpic", "-fPIC"):
+            put("pic", arg)
+        elif arg == "-ffreestanding":
+            put("freestanding", arg)
+        elif arg.startswith(("-I", "-isystem")):
+            switch = "-I" if arg.startswith("-I") else "-isystem"
+            value = arg[len(switch):] or next(args, "")
+            if not value or value.startswith(("-", "@")):
+                raise SystemExit(f"Missing {switch} directory")
+            includes.append(switch + value)
+        elif not arg.startswith(("-", "@")) and Path(arg).suffix in (".c", ".C", ".cc", ".cpp", ".cxx"):
+            put("source", arg)
+        else:
+            raise SystemExit(f"Unsupported compile-only argument: {arg}")
+    return options, includes
+
+
+def output_file(value):
+    path = Path(value)
+    if (path.name != value or value.startswith(("-", "@")) or path.is_symlink()
+            or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1))):
+        raise SystemExit(f"Expected a private work file: {value}")
+    return path
+
+
+def compile_source(opts, includes):
+    if not {"source", "mode", "optimization"} <= opts.keys():
+        raise SystemExit("Specify one source, optimization level, and -c or -S")
+    source = Path(opts["source"])
+    if not source.is_file() or source.is_symlink():
+        raise SystemExit(f"Missing regular source: {source}")
+    assembly_only = opts["mode"] == "-S"
+    assembly = output_file(opts.get("output", source.stem + ".s") if assembly_only else source.stem + ".s")
+    obj = None if assembly_only else output_file(opts.get("output", source.stem + ".o"))
+    if source.resolve() in (p.resolve() for p in (assembly, obj) if p) or obj == assembly:
+        raise SystemExit("Source, assembly and object paths must be distinct")
+
+    # Open64 -keep also writes intermediates in the current directory.
+    for suffix in (".B", ".t"):
+        if output_file(source.stem + suffix) in (assembly, obj):
+            raise SystemExit("An output would overwrite a driver intermediate")
+
+    target = ["-march=" + opts["march"], "-mabi=" + opts["abi"]]
+    flags = [opts[k] for k in ("optimization", "dialect", "pic", "freestanding") if k in opts]
+    if opts["optimization"] == "-O0":
+        flags.append("-fno-inline")
+    sysroot = opts.get("sysroot")
+    if sysroot:
+        # The Open64 driver forwards the '=' in --sysroot=... literally to cc1.
+        flags.append("-isysroot" + sysroot)
+    if source.suffix != ".c":
+        includes.append("-I" + str(ROOT / "cxx"))
+    includes.extend(["-I" + str(ROOT / "resource/include"), "-I" + str(ROOT / "compat")])
+    if sysroot:
+        # This worker's sysroot may itself be a target header tree.
+        headers = Path(sysroot)
+        if (headers / "usr/include").is_dir():
+            headers = headers / "usr/include"
+        stubs = headers / "gnu/stubs.h"
+        if not stubs.exists() or (headers / f"gnu/stubs-{opts['abi']}.h").is_file():
+            includes.append("-isystem" + str(headers))
+    # Each invocation has a private output location. A later -S check may
+    # regenerate the same assembly file in this attempt's work directory.
+    with tempfile.TemporaryDirectory(prefix=".rvcc-", dir=".") as temp:
+        pending = Path(temp) / "output.s"
+        run("driver", [DRIVER, "-clang", "-show", *target, *flags, "-S", "-keep",
+                       *includes, f"-Yf,{ROOT / 'bin'}", f"-Yb,{PHASE}", source, "-o", pending], host=True)
+        if not pending.is_file() or not pending.stat().st_size:
+            raise SystemExit("The driver did not produce assembly")
+        if assembly_only:
+            pending.replace(assembly)
+            return
+        staged = Path(temp) / "output.o"
+        try:
+            run("assembler", [ASSEMBLER, "--target=" + TRIPLE, "-fintegrated-as", "-x", "assembler",
+                              *target, *(["--sysroot=" + sysroot] if sysroot else []),
+                              "-c", pending, "-o", staged])
+            check_object(staged, opts["abi"])
+        finally:
+            pending.replace(assembly)
+        staged.replace(obj)
+
+
+def main(argv):
+    if argv == ["-dumpmachine"]:
+        print(TRIPLE)
+        return
+    if argv == ["--version"]:
+        # This driver looks for ./riscv64-linux-gnu-gcc during version discovery.
+        os.chdir(ROOT)
+        run("driver", [DRIVER, "--version"], host=True)
+        return
+    probe = argv[:2] == ["-Q", "--help=target"]
+    opts, includes = parse(argv[2:] if probe else argv)
+    if not {"march", "abi"} <= opts.keys():
+        raise SystemExit("A pinned -march and -mabi are required")
+    if probe:
+        if includes or opts.keys() - {"march", "abi", "sysroot"}:
+            raise SystemExit("Unexpected target probe options")
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            Path("probe.c").write_text("int probe(void) { return 0; }\n")
+            compile_source(dict(opts, mode="-c", optimization="-O0", source="probe.c"), [])
+        print(f"Open64 RV64 {opts['march']}/{opts['abi']}")
+        return
+    compile_source(opts, includes)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except OSError as error:
+        raise SystemExit(f"open64-rvcc: {error}")
