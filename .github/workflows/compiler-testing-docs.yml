@@ -43,14 +43,21 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Exercise Git tutorial examples, Start tests, Submit tests, failure replay and shutdown timeouts
+      - name: Exercise Git tutorial examples, dashboard, replay, shutdown timeouts and parent-only cancellation
         run: |
           # Give the controller and its workers the same owner for private mounts.
           # Only the controller receives the disposable runner's Docker socket.
           docker build -t opencti:tutorial-controller \
             -f validation/git-tutorial/controller.Dockerfile web
-          scratch="$RUNNER_TEMP/tutorial-lab"
-          tar -cf - . | docker run --init --rm -i --cap-drop ALL --security-opt no-new-privileges \
-            --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
-            --volume "$scratch:$scratch" --env TMPDIR="$scratch" \
-            --env DOCKER_HOST=unix:///var/run/docker.sock opencti:tutorial-controller
+          run_controller() {
+            local scratch="$RUNNER_TEMP/$1"
+            shift
+            tar -cf - . | docker run --init --rm -i --cap-drop ALL --security-opt no-new-privileges \
+              --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
+              --volume "$scratch:$scratch" --env TMPDIR="$scratch" \
+              --env DOCKER_HOST=unix:///var/run/docker.sock opencti:tutorial-controller "$@"
+          }
+          # Observe even detached descendants before Docker destroys this PID namespace.
+          run_controller parent-cancellation \
+            'tar --no-same-owner -xf - && exec python3 -Bu validation/git-tutorial/parent_cancel.py'
+          run_controller tutorial-lab
