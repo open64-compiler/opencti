@@ -28,6 +28,7 @@ The [browser test](browser.cjs) opens a private loopback dashboard in a fresh br
 3. Run `Regression/lno/bug15841.c` a second time from **Start tests** using the same approved plan. Check both schedule paths described below.
 4. Follow each submitted run through **Run matrix → Run progress → Attempt details**. Require **Completed** and the correct totals for the submitted run. A passing attempt can appear before the launcher finishes cleanup. Check the saved run for launcher errors and match the verdict, phases, Git revision, input packet and image to the plan.
 5. Open the saved GSL failure after the passing commit has been restored and the checkout and cache have gone offline. Use **Triage failure → Replay in a fresh workspace** and check the original diff, replay receipt and evidence integrity.
+6. Close the browser and stop the dashboard. Start a new dashboard process on the same results store and find the original failure from **Run history** in a fresh browser. Replay it again as described below.
 
 ### Start tests
 
@@ -37,14 +38,25 @@ The browser pass covers both [Start tests workflows](../../doc/guide/scheduling.
 - **Native plan.** The `unbound` registration offers no native plan. Only `lno` has a `--classic-launch` binding. Site launch stays disabled for both. Choose **Start tests → lno → Review native plan**. In **Submit tests**, verify the plan ID prefix, `Classic schedule · lno` preset and single preselected case. Review must leave the store unchanged. **Submit run** must create exactly one new submission and a distinct attempt using the original Git review, image, inputs, `-O3` and padded master.
 - **Classic site.** A [separate fixture](../classic-web-cutover/start_browser.py) replaces SSH with a local recorder. Chromium checks row and account selection, **Validate schedule**, **Site dry run** and **Run**. Preview and edit must make zero site calls. Each confirmation must make one call and return the reviewed command and request ID. Reloading the receipt must restore the output without repeating the command. This fixture uses its own store and sends no email.
 
-Expect nine native submissions in Chromium, including the extra LNO run. Eight pass and the intentional GSL failure is replayed. The three mock site confirmations exercise the schedule form separately.
+Expect nine native submissions in Chromium, including the extra LNO run. Eight pass. The three mock site confirmations exercise the schedule form separately.
+
+### Reopen a failure after restart
+
+The lab saves the failed `Applications/GSLConst` attempt before restoring the passing revision. Both revisions have the same test name. After the first replay, the lab starts the dashboard in a new Python process with replay enabled and Git enrollment and submission disabled. The practice checkout and enrollment cache stay offline.
+
+1. Open **Run history** from the dashboard home page. Choose the failed run by its label, then choose `Applications/GSLConst` in **Attempts**. Check the run and attempt IDs, the failed verdict and `DiffPgmOut`.
+2. Preview `compare.results` and open **Triage failure**. The displayed Git revision and diagnostic must match the original failure.
+3. Choose **Replay in a fresh workspace**. Compilation must succeed and the run must reproduce the saved diff. The receipt must identify a different session from the first replay. Both sessions must be cleaned up.
+
+The lab verifies the stored records and their referenced objects before and after the restart and both replays. Neither replay may create a submission or change an attempt, its inputs, baseline or artifacts.
 
 ## Reproduce the complete CI check
 
-With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises two faults with `bug15841.c` in separate labs before running both tutorial passes.
+With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises three faults in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
 - Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
+- Interrupt the restarted dashboard while replaying the saved GSL failure. A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. Before the lab is deleted, check that the command has stopped, the browser profile and unpacked replay bundle are gone, and the saved records are unchanged. The runner must still exit with status 143.
 
 GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 
@@ -62,7 +74,9 @@ The stand-in uses synthetic files. It needs no licensed SPEC installation and pr
 
 ## Cleanup and interruptions
 
-On normal exit, Ctrl-C or SIGTERM, the lab waits for active dashboard requests and launchers. It checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
+On normal exit, the lab lets active requests and launchers finish. If you interrupt a replay after restart, the runner tells Playwright to close Chromium and stops the restarted server and its Docker commands. It force-stops any remaining processes in their private groups. The runner owns the temporary browser profile and the directory where the server unpacks replay bundles, so it can remove both even if the server cannot finish cleanup. When running the controller in Docker, use `docker run --init` as in the workflow so orphaned processes are reaped.
+
+The lab checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
 
 If Docker cannot confirm that these resources are gone, the check fails and reports the private lab path. Keep that directory and its image tags until the reported resources can be inspected and cleaned up. The results store and replay registry contain their ownership records.
 

@@ -1,13 +1,17 @@
 """Run the real dashboard on loopback for one private tutorial lab."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import json
+import os
 from pathlib import Path
+import re
 import select
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
+import time
 
 from cti.serve import make_server
 from lib.classic_data import perl_literal
@@ -37,14 +41,13 @@ def schedule_options(lab, plan):
 
 
 @contextmanager
-def lab_server(lab, **settings):
+def lab_server(state, **settings):
     # The tutorial process owns a single server. Capture only the launcher
     # threads it starts, before accepting any HTTP requests.
     previous = set(threading.enumerate())
     launchers = []
     try:
-        with make_server(0, lab.store.root, adoption_config=lab.root / "adoption.json",
-                         enable_launcher=True, enable_replay=True, **settings) as server:
+        with make_server(0, state, enable_replay=True, **settings) as server:
             launchers = [thread for thread in threading.enumerate()
                          if thread not in previous and thread.name.startswith("opencti-launch-")]
             # server_close must wait for replay handlers to release their sessions.
@@ -63,14 +66,92 @@ def lab_server(lab, **settings):
             thread.join()
 
 
+def cancel_group(child):
+    """Stop only this lab's process group, including a CLI still starting a session."""
+    try:
+        # Playwright owns a separate Chromium group. Its SIGTERM handler closes
+        # the browser on the first signal and forces it to quit on the second.
+        for _ in range(2):
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGTERM)
+            try:
+                child.wait(timeout=2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        # The group leader can exit while a descendant ignores SIGTERM.
+        with suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        # wait() only covers the leader. Wait for the last command to release
+        # its files before deleting scratch or checking Docker ownership.
+        deadline = time.monotonic() + 2
+        with suppress(ProcessLookupError):
+            while True:
+                os.killpg(child.pid, 0)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Process group {child.pid} is still present after SIGKILL")
+                time.sleep(0.01)
+
+
 @contextmanager
-def browser_session(lab, **settings):
-    """Keep the enrollment receipt open while the operator CLI pins the plan."""
+def lab_process(command, env, *, directory, prefix, timeout, cwd=None):
+    """Own the child's temporary files even if the child cannot run its finalizers."""
+    scratch = TemporaryDirectory(dir=directory, prefix=prefix)
+    try:
+        with subprocess.Popen(command, cwd=cwd, env=dict(env, TMPDIR=scratch.name), start_new_session=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+            try:
+                yield child
+                child.stdin.close()
+                if child.wait(timeout=timeout):
+                    raise subprocess.CalledProcessError(child.returncode, command)
+            except BaseException:
+                # An interruption must not wait for an outstanding browser POST
+                # or the normal shutdown deadline, or lose its original status.
+                try:
+                    cancel_group(child)
+                except OSError as exc:
+                    print(f"Could not confirm shutdown of {child.pid}: {exc}", file=sys.stderr)
+                # Popen.__exit__ otherwise flushes a partially written request
+                # to the closed pipe and can replace SystemExit with EPIPE.
+                with suppress(BrokenPipeError):
+                    child.stdin.close()
+                raise
+    except BaseException:
+        try:
+            scratch.cleanup()
+        except OSError as exc:
+            print(f"Could not remove {scratch.name} during shutdown: {exc}", file=sys.stderr)
+        raise
+    else:
+        scratch.cleanup()
+
+
+@contextmanager
+def replay_server(lab):
+    """Open just the retained results in a new interpreter, without adoption or submission."""
+    command = [sys.executable, "-Bu", "-m", "validation.git-tutorial.dashboard", lab.store.root]
+    with lab_process(command, lab.env, directory=lab.root, prefix="replay-", timeout=180,
+                     cwd=lab.env["cti"]) as server:
+        if not select.select([server.stdout], [], [], 30)[0]:
+            raise TimeoutError("Restarted dashboard did not report a listening address")
+        address = server.stdout.readline().strip()
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+", address):
+            raise RuntimeError(f"Unexpected dashboard startup response: {address!r}")
+        yield address
+
+
+@contextmanager
+def browser_session(lab, *, replay_only=False, **settings):
+    """Give each dashboard a fresh browser process and profile."""
+    server = replay_server(lab) if replay_only else lab_server(
+        lab.store.root, adoption_config=lab.root / "adoption.json", enable_launcher=True, **settings)
     # Long Docker bind paths can exceed Chromium's Unix socket limit.
-    with lab_server(lab, **settings) as origin, TemporaryDirectory(dir="/tmp", prefix="cti-") as scratch:
+    with server as origin:
         command = ["node", Path(__file__).with_name("browser.cjs"), origin]
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, env=dict(lab.env, TMPDIR=scratch)) as driver:
+        with lab_process(command, lab.env, directory="/tmp", prefix="cti-", timeout=15) as driver:
             def request(action, **params):
                 print("Dashboard", action, params.get("test", params.get("attempt")), flush=True)
                 print(json.dumps(dict(action=action, **params)), file=driver.stdin, flush=True)
@@ -84,14 +165,12 @@ def browser_session(lab, **settings):
                     raise RuntimeError(f"Dashboard {action} failed: {response['browser_error']}")
                 return response
 
-            try:
-                yield request
-            finally:
-                driver.stdin.close()
-                try:
-                    driver.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    driver.kill()
-                    driver.wait()
-            if driver.returncode:
-                raise subprocess.CalledProcessError(driver.returncode, command)
+            yield request
+
+
+if __name__ == "__main__":
+    # Unwind lab_server and let handlers release sessions on a group stop.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    with lab_server(Path(sys.argv[1])) as origin:
+        print(origin, flush=True)
+        sys.stdin.read()
