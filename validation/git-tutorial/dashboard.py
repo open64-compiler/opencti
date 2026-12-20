@@ -1,0 +1,72 @@
+"""Run the real dashboard on loopback for one private tutorial lab."""
+
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import select
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+
+from cti.serve import make_server
+
+
+@contextmanager
+def lab_server(lab):
+    # The tutorial process owns a single server. Capture only the launcher
+    # threads it starts, before accepting any HTTP requests.
+    previous = set(threading.enumerate())
+    launchers = []
+    try:
+        with make_server(0, lab.store.root, adoption_config=lab.root / "adoption.json",
+                         enable_launcher=True, enable_replay=True) as server:
+            launchers = [thread for thread in threading.enumerate()
+                         if thread not in previous and thread.name.startswith("opencti-launch-")]
+            # server_close must wait for replay handlers to release their sessions.
+            server.daemon_threads = False
+            listener = threading.Thread(target=server.serve_forever, daemon=True)
+            listener.start()
+            try:
+                yield f"http://127.0.0.1:{server.server_address[1]}"
+            finally:
+                server.shutdown()
+                listener.join()
+    finally:
+        # server_close signals TestLauncher.close. A running job may still be
+        # collecting evidence or removing its container when that call returns.
+        for thread in launchers:
+            thread.join()
+
+
+@contextmanager
+def browser_session(lab):
+    """Keep the enrollment receipt open while the operator CLI pins the plan."""
+    # Long Docker bind paths can exceed Chromium's Unix socket limit.
+    with lab_server(lab) as origin, TemporaryDirectory(dir="/tmp", prefix="cti-") as scratch:
+        command = ["node", Path(__file__).with_name("browser.cjs"), origin]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, env=dict(lab.env, TMPDIR=scratch)) as driver:
+            def request(action, **params):
+                print("Dashboard", action, params.get("test", params.get("attempt")), flush=True)
+                print(json.dumps(dict(action=action, **params)), file=driver.stdin, flush=True)
+                if not select.select([driver.stdout], [], [], 180)[0]:
+                    raise TimeoutError(f"Dashboard {action} did not finish")
+                line = driver.stdout.readline()
+                if not line:
+                    raise RuntimeError(f"Browser exited during {action}. See Playwright output above.")
+                response = json.loads(line)
+                if "browser_error" in response:
+                    raise RuntimeError(f"Dashboard {action} failed: {response['browser_error']}")
+                return response
+
+            try:
+                yield request
+            finally:
+                driver.stdin.close()
+                try:
+                    driver.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    driver.kill()
+                    driver.wait()
+            if driver.returncode:
+                raise subprocess.CalledProcessError(driver.returncode, command)

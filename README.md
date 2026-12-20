@@ -52,7 +52,7 @@ Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guid
 - [Installation and platform requirements](doc/guide/installation.md)
 - [Local runs and failure triage](doc/guide/running-tests.md)
 - [Options and hierarchical customization](doc/guide/configuration.md)
-- [Add tests from Git with GCC, GSL and SPEC CPU2017](doc/guide/git-test-tutorial.md) ([PDF](output/pdf/git-test-tutorial.pdf))
+- [Add tests from Git with GCC, GSL and SPEC CPU2017](doc/guide/git-test-tutorial.md) ([PDF](output/pdf/git-test-tutorial.pdf)) · [Run the CI examples locally](validation/git-tutorial/README.md)
 - [Adding regression and application tests](doc/guide/adding-tests.md)
 - [Distributed testing and schedules](doc/guide/distributed.md)
 - [Development and maintenance](doc/guide/development.md)

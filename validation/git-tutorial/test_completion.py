@@ -1,0 +1,73 @@
+"""Check tutorial verdicts against a private results store without Docker."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+import uuid
+
+import check
+from cti.ingest import row
+from cti.native_catalog import CAMPAIGN
+from cti.records import identity
+from cti.test_launcher import TICKET
+
+
+class CompletionTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.lab = check.Lab(Path(directory.name))
+        self.lab.store = check.Store.create(self.lab.root / "results")
+        self.lab.store.commit("suite", [
+            row("campaign", [CAMPAIGN], {}),
+            row("test", [CAMPAIGN, check.GSL], {}),
+        ])
+
+    def record(self, state, totals, *, failure=False, error=None):
+        key = f"web-{uuid.uuid4().hex}-1"
+        run = [CAMPAIGN, key]
+        attempt = [*run, check.GSL, "original"]
+        records = [
+            row("run", run, {"label": key, "state": state, "totals": totals}),
+            row("attempt", attempt, {"status": "failed" if failure else "passed",
+                                     "raw_tag": "DiffPgmOut" if failure else "SuccessExec"}),
+        ]
+        if error:
+            records.append(row("annotation", [TICKET + "error:" + key], {"message": error}))
+        self.lab.store.commit(key, records)
+        return {"run_id": identity("run", run), "run_key": key, "attempt": identity("attempt", attempt)}
+
+    def test_terminal_attempt_cannot_hide_launcher_error(self):
+        run = self.record("running", None, error="stopped after collection")
+        self.lab.browser = Mock(return_value=run)
+        plan = {"tests": [{"id": check.GSL}], "git_source": {"review": "review"}, "image_id": "image"}
+        with self.assertRaisesRegex(AssertionError, "Launcher error .*stopped after collection"):
+            self.lab.run(plan, ["compile", "run"])
+
+    def test_cli_verdict_cannot_replace_persisted_completion(self):
+        run = self.record("running", None)
+        attempt = {"id": run["attempt"], "test": check.GSL}
+        result = {"state": "completed", "totals": [1, 1, 0],
+                  "attempts": [dict(attempt, status="passed", tag="SuccessExec")]}
+        with patch.object(check, "prepare", return_value=dict(run, attempts=[attempt])), \
+                patch.object(check, "execute", return_value=result), self.assertRaisesRegex(AssertionError, "running"):
+            self.lab.run({"id": "plan", "tests": [{"id": check.GSL}]}, ["compile", "run"])
+
+    def test_exact_run_state_totals_and_error(self):
+        passing = self.record("completed", [1, 1, 0])
+        failed = self.record("completed", [1, 0, 1], failure=True)
+        unfinished = self.record("running", [1, 1, 0])
+        missing = self.record("completed", None)
+        broken = self.record("completed", [1, 1, 0], error="launcher crashed")
+        catalog = check.Catalog(self.lab.store)
+        check.check_completion(catalog, passing, "passed")
+        check.check_completion(catalog, failed, "failed")
+        for run, status in ((passing, "failed"), (failed, "passed"), (unfinished, "passed"),
+                            (missing, "passed"), (broken, "passed")):
+            with self.subTest(run=run, status=status), self.assertRaises(AssertionError):
+                check.check_completion(catalog, run, status)
+
+
+if __name__ == "__main__":
+    unittest.main()
