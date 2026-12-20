@@ -22,7 +22,7 @@ from cti.backends.docker import DockerWorker
 from cti.catalog import Catalog
 from cti.native_catalog import prepare, retained_plan
 from cti.native_harness import execute
-from cti.store import Store, sha256
+from cti.store import Store, canonical, sha256
 from cti.test_launcher import TestLauncher
 from lab_cleanup import release_resources
 
@@ -364,6 +364,17 @@ def application(lab):
     replay(lab.store, failed, bad["revision"], diff, lab.browser)
 
 
+def attempt_snapshot(store, aid):
+    """Freeze the original attempt after the store verifies its referenced objects."""
+    catalog = Catalog(store)
+    return canonical({
+        "attempt": catalog.items["attempt"][aid],
+        "phases": {key: phase for key, phase in catalog.items["phase"].items() if phase["attempt_id"] == aid},
+        "manifest": catalog.manifests[aid],
+        "replay": catalog.portable[aid],
+    })
+
+
 def run_examples(lab):
     lab.setup()
     if lab.dashboard:
@@ -372,15 +383,18 @@ def run_examples(lab):
     with (browser_session(lab) if lab.dashboard else nullcontext()) as lab.browser:
         regressions(lab)
         plan, first = lno(lab)
+        if lab.dashboard:
+            original = attempt_snapshot(lab.store, first)
     # Schedule bindings are read at startup. Drain the first server before
     # reopening the same private store with the Git plan registered above.
     session = browser_session(lab, **schedule_options(lab, plan)) if lab.dashboard else nullcontext()
     with session as lab.browser:
-        if lab.browser:
-            original = Catalog(lab.store).manifests[first]
+        if lab.dashboard:
+            assert attempt_snapshot(lab.store, first) == original, "Original LNO evidence changed during dashboard restart"
+            print("Dashboard restart preserved the original LNO attempt, phases, manifest and replay inputs.", flush=True)
             second = run_lno(lab, plan, scheduled=True)
             assert second != first
-            assert Catalog(lab.store).manifests[first] == original
+            assert attempt_snapshot(lab.store, first) == original, "Original LNO evidence changed during Start tests"
             print("Start tests submitted one fresh Git attempt and preserved the original.", flush=True)
         perf(lab)
         spec_wrapper(lab)

@@ -1,5 +1,6 @@
 """Check tutorial verdicts against a private results store without Docker."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 import check
+import dashboard
 from cti.ingest import row
 from cti.native_catalog import CAMPAIGN
 from cti.records import identity
@@ -67,6 +69,29 @@ class CompletionTest(unittest.TestCase):
                             (missing, "passed"), (broken, "passed")):
             with self.subTest(run=run, status=status), self.assertRaises(AssertionError):
                 check.check_completion(catalog, run, status)
+
+    def test_restart_detects_changed_evidence_before_scheduled_run(self):
+        self.lab.dashboard = True
+        first = self.record("completed", [1, 1, 0])["attempt"]
+        catalog = check.Catalog(self.lab.store)
+        catalog.manifests[first] = {"entries": [{"path": "observation.json", "sha256": "a" * 64}]}
+        catalog.portable[first] = ((), {}, {"inputs.tar": "b" * 64})
+
+        @contextmanager
+        def session(lab):
+            yield Mock()
+            # Change only the in-memory fixture as the first dashboard closes.
+            catalog.manifests[first]["entries"][0]["sha256"] = "c" * 64
+
+        rerun = Mock(side_effect=AssertionError("Scheduled run reached with changed evidence"))
+        with patch.object(self.lab, "setup"), \
+                patch.multiple(dashboard, site_start=Mock(), browser_session=session,
+                               schedule_options=Mock(return_value={})), \
+                patch.multiple(check, regressions=Mock(), lno=Mock(return_value=({}, first)),
+                               Catalog=Mock(return_value=catalog), run_lno=rerun):
+            with self.assertRaisesRegex(AssertionError, "changed during dashboard restart"):
+                check.run_examples(self.lab)
+        rerun.assert_not_called()
 
     def test_schedule_review_cannot_submit_before_confirmation(self):
         def enqueue(action, **_):
