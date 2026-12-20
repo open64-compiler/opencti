@@ -4,4 +4,4 @@ RUN apk add --no-cache bash curl perl-utils python3 tar \
     && command -v shasum
 WORKDIR /checkout
 ENTRYPOINT ["/bin/bash", "-ec"]
-CMD ["tar --no-same-owner -xf - && python3 -Bu validation/git-tutorial/check.py"]
+CMD ["tar --no-same-owner -xf - && python3 -B validation/git-tutorial/test_check.py -v && exec python3 -Bu validation/git-tutorial/check.py"]

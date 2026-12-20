@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -40,7 +41,7 @@ def snippet(marker):
 class Lab:
     def __init__(self, root):
         self.root = root
-        self.built = []
+        self.image_tags = []
         tag = "opencti:git-tutorial-" + uuid.uuid4().hex
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(
@@ -56,11 +57,34 @@ class Lab:
         subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT, env=self.env,
                        input=reply, text=True, check=True)
 
+    def build_image(self, key, command):
+        # Docker may have tagged the image before the build client was interrupted.
+        self.image_tags.append(self.env[key])
+        self.shell(command)
+
+    def remove_images(self):
+        """Try every lab tag without forcing removal of an image held by a worker."""
+        clean = True
+        for tag in reversed(self.image_tags):
+            try:
+                result = subprocess.run(["docker", "image", "rm", tag], timeout=5,
+                                        capture_output=True, text=True, errors="replace")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                reason = str(exc)
+            else:
+                if result.returncode == 0 or "No such image:" in result.stderr:
+                    continue
+                reason = f"exit {result.returncode} {result.stderr.strip()}"
+            clean = False
+            print(f"Docker image cleanup failed for {tag} ({reason}). "
+                  f"Check for a retained worker before retrying docker image rm {tag}.",
+                  file=sys.stderr, flush=True)
+        return clean
+
     def setup(self):
         # Keep the guide's worker tag and any existing practice dashboard untouched.
         tag = "worker=opencti:git-tutorial-arm64"
-        self.shell(snippet(tag).replace(tag, ""))
-        self.built.append(self.env["worker"])
+        self.build_image("worker", snippet(tag).replace(tag, ""))
         self.shell(snippet("gcc -dumpfullversion") + '\nprintf %s "$image" > "$lab/image"\n')
         self.env["image"] = (self.root / "image").read_text()
         # Check private bind access before creating the practice repo or any credentials.
@@ -84,9 +108,8 @@ class Lab:
         (context / "prep").write_text(snippet("cfg=/tmp/cpu2017-config"))
         with (context / "Dockerfile").open("a") as stream:
             stream.write("\n" + snippet("RUN test -f /opt/cpu2017/config/site.cfg"))
-        self.shell('docker build --network none --platform linux/arm64 --build-arg WORKER="$worker" '
-                   '-t "$site_worker" "$lab/site"')
-        self.built.append(self.env["site_worker"])
+        self.build_image("site_worker", 'docker build --network none --platform linux/arm64 '
+                         '--build-arg WORKER="$worker" -t "$site_worker" "$lab/site"')
 
     def enroll(self, alias, path, test, destination="", ref="HEAD"):
         revision = self.repos.browse(alias, ref, "")["revision"]
@@ -123,6 +146,15 @@ class Lab:
         return aid, files
 
 
+def check_compile(files, source, optimization):
+    step, = json.loads(files["observation.json"])["phases"][0]["steps"]
+    argv = step["argv"]
+    assert argv[0] == "/usr/bin/gcc" and "-c" in argv and argv[-1] == source, argv
+    # Another -O option could override the one inherited from the case settings.
+    levels = [arg for arg in argv if arg.startswith("-O")]
+    assert levels == [optimization], f"Expected {source} at {optimization}, observed {argv}"
+
+
 def regressions(lab):
     # Bound transient HTTP failures while keeping the tutorial's checksum check.
     lab.shell('curl() { command curl --retry 3 --max-time 30 "$@"; }\n'
@@ -130,14 +162,14 @@ def regressions(lab):
     review = lab.enroll("practice", "gcc/compile", "Regression/GCCCompile/complex-1.c",
                         "Regression/GCCCompile")
     _, files = lab.run(lab.register("gcc", review), ["compile"])
-    argv = json.loads(files["observation.json"])["phases"][0]["steps"][0]["argv"]
-    assert argv[:4] == ["/usr/bin/gcc", "-O0", "-c", "complex-1.c"], argv
+    check_compile(files, "complex-1.c", "-O0")
     assert sha256(files["complex-1.c"]) == "f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685"
     assert files["complex-1.o"].startswith(b"\x7fELF")
 
     case = "Regression/lno/bug15841.c"
     review = lab.enroll("default", "cti_groups/Regression/lno/Src/bug15841.c", case)
     _, files = lab.run(lab.register("lno", review), ["compile", "link", "run", "compare"])
+    check_compile(files, "bug15841.c", "-O3")
     assert files["bug15841.out"] == files["bug15841.out.master"] == b"\n3\n\n"
 
 
@@ -222,6 +254,14 @@ def application(lab):
     replay(lab.store, failed, bad["revision"], diff)
 
 
+def run_examples(lab):
+    lab.setup()
+    regressions(lab)
+    perf(lab)
+    spec_wrapper(lab)
+    application(lab)
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable validation checks.")
@@ -229,16 +269,19 @@ def main():
     with TemporaryDirectory(prefix="opencti-git-", dir=os.environ.get("TMPDIR", "/tmp")) as directory:
         lab = Lab(Path(directory).resolve())
         try:
-            lab.setup()
-            regressions(lab)
-            perf(lab)
-            spec_wrapper(lab)
-            application(lab)
+            run_examples(lab)
         finally:
-            for tag in reversed(lab.built):
-                subprocess.run(["docker", "image", "rm", tag], check=False,
-                               stdout=subprocess.DEVNULL)
+            clean = lab.remove_images()
+    # A test failure or interruption keeps its original traceback and exit status.
+    if not clean:
+        raise SystemExit(1)
+
+
+def terminate(signum, frame):
+    # Let the same finally block run on SIGTERM as on Ctrl-C.
+    raise SystemExit(128 + signum)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     main()
