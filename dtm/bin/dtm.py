@@ -67,11 +67,31 @@ def main():
         operation.add_argument("--port", type=int, required=True, help="local dashboard port")
         if name != "capabilities":
             operation.add_argument("ticket")
+    for name in ("pause", "resume"):
+        operation = commands.add_parser(name, help=f"{name} a streaming managed CPU unit between cases")
+        operation.add_argument("run_key", help="managed job run key")
+        operation.add_argument("task", type=int, help="positive unit task number")
+        operation.add_argument("--dtm-port", type=int, default=os.getenv("OPENCTI_DTM_PORT"),
+                               help="managed controller port on loopback, using OPENCTI_DTM_TOKEN")
+        operation.add_argument("--sequence", type=int, default=1, help="pause and resume pair number, starting at 1")
     args = parser.parse_args()
     if getattr(args, "ticket", None) is not None and not re.fullmatch(TICKET_PATTERN, args.ticket):
         parser.error("use a 32-character dTM submission ID")
     try:
-        if args.action == "history":
+        if args.action in ("pause", "resume"):
+            sys.path.insert(0, str(ROOT / "dtm/lib"))
+            from dtm_reservation_client import request
+            if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.run_key)
+                    or args.task < 1 or args.sequence < 1 or not args.dtm_port):
+                parser.error("Supply a run key, positive task and sequence, and managed port")
+            route = "jobs/" + args.run_key
+            job = request(args.dtm_port, route)
+            task = job["tasks"].get(str(args.task))
+            if not task or not task.get("identity"):
+                parser.error("Unknown managed CPU assignment")
+            result = request(args.dtm_port, route + "/" + args.action,
+                             dict(ticket=job["ticket"], identity=task["identity"], sequence=args.sequence))
+        elif args.action == "history":
             if args.run_id is not None and not SHA256.fullmatch(args.run_id):
                 parser.error("use a 64-character run ID")
             if args.limit < 1:

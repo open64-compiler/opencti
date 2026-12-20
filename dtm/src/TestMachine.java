@@ -405,7 +405,7 @@ public class TestMachine implements Comparable
    {
       if (isPerf && perfTask != null) 
          return true;
-      if (! thePool.isEmpty())
+      if (ManagedPool.enabled || ! thePool.isEmpty())
          return !theCurrentTaskList.isEmpty() || !theInactiveTaskList.isEmpty();
       return false;
    }
@@ -525,7 +525,7 @@ public class TestMachine implements Comparable
       int activeTasks = theCurrentTaskList.size();
       if (isPerf) return false;
       if (ManagedPool.enabled)
-         return ManagedPool.admits(this, activeTasks + theInactiveTaskList.size(), threshold);
+         return ManagedPool.admits(this, activeTasks, threshold);
       if (NativePilot.enabled())
          return available() && activeTasks < numberCpus();
       int totalTasks = activeTasks + theInactiveTaskList.size();

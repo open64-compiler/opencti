@@ -3,6 +3,7 @@ import json
 import os
 
 from .dtm_mailbox import Mailbox
+from .dtm_pause import PAUSE_SECONDS, boundary
 from .dtm_pools import check, save
 from .ingest import BINARY_LIMIT
 from .native_harness import NativeHarness, WORKER_SOURCE, get_run, latest, observation, update
@@ -28,6 +29,7 @@ class UnitTransfer(NativeHarness):
             self.target = os.fdopen(pipes[1], "wb", closefd=False)
         self.resuming = bool(self.mailbox and self.mailbox.collect_only)
         self.transfers = []
+        self.pause_budget = PAUSE_SECONDS
         self.offline = self.bound.get("offline_seconds", 0)
 
     def case_recipes(self):
@@ -119,7 +121,10 @@ class UnitTransfer(NativeHarness):
         attempt = latest(self.store.records(), "attempt", key)
         status = attempt["data"]["status"]
         check(status == "planned" or self.resuming, "Refusing to redispatch an existing attempt")
-        if self.cancelled() and not self.offline:
+        if self.transfers and not self.offline and self.pause_budget and not self.cancelled():
+            self.pause_budget = boundary(self.directory, self.binding, len(self.transfers),
+                                         self.pause_budget, self.cancelled)
+        if (not self.pause_budget or self.cancelled()) and not self.offline:
             self.install(attempt, {"verdict": "cancelled", "phases": [], "tag": "Cancelled"}, {}, None, recipe, harness)
             return
         raw = canonical(recipe)

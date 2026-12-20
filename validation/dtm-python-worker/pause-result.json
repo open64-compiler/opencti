@@ -1,0 +1,165 @@
+{
+  "base": "9b9a15c46dca4c24921c6448a1667bc27f225ccb",
+  "scope": "Local Docker workers on one engine. Physical Linux and SSH recovery, live GPU, mixed physical architectures and B02 remain operator checks.",
+  "protocol": 6,
+  "scheduler": "sha256:2968507c60b5f279b117a7bcf7e83652fc32724dcc296421bd3600064ec7b096",
+  "pause_worker": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+  "focused_tests": 83,
+  "pause_policy_tests": 11,
+  "pause_budget_seconds": 240,
+  "expiry_test": "Simulated monotonic clock. All unsent cases marked cancelled.",
+  "java_admission": [
+    "ticket and host binding",
+    "release and reacquire a single slot",
+    "hold, stale health, changed membership and disabled grant block resume",
+    "no duplicate START",
+    "simulated architecture eligibility"
+  ],
+  "installed_cli_and_api": {
+    "pipe": {
+      "mailbox": false,
+      "slots": 1,
+      "distinct_containers": 2,
+      "totals": [
+        [
+          2,
+          2,
+          0
+        ],
+        [
+          2,
+          2,
+          0
+        ]
+      ],
+      "transfer_digests": [
+        "c8084c651b2316ea7ca090a17f2ef169de3da9ffc1a94b71f9e7894288b5085e",
+        "84bb2eda230ba9dc85caef28b798144e1222c65895e94495e39022af0fc0ba12"
+      ],
+      "verified_case_order": true,
+      "handover": true,
+      "exclusive_hold": true,
+      "cancellation": [
+        "passed",
+        "cancelled"
+      ],
+      "browser": false
+    },
+    "mailbox": {
+      "mailbox": true,
+      "slots": 1,
+      "distinct_containers": 2,
+      "totals": [
+        [
+          2,
+          2,
+          0
+        ],
+        [
+          2,
+          2,
+          0
+        ]
+      ],
+      "transfer_digests": [
+        "2fdb26b78d08beea1dce3a78d6ec621be882d2e2a7b9ec711a47571df55be28c",
+        "d09ab1e5a7e70c77b00387ed5146a3f391a99bb8404498f7336341db10da66ea"
+      ],
+      "verified_case_order": true,
+      "handover": true,
+      "exclusive_hold": true,
+      "cancellation": [
+        "passed",
+        "cancelled"
+      ],
+      "browser": true
+    }
+  },
+  "reservation_and_browser_checks": [
+    "PASS handover, ownership, alias fencing, FIFO, wait and lease expiry",
+    "PASS disconnected completion, verified reconnect and duplicate collection",
+    "PASS application and script execution",
+    "PASS browser CPU reservation opt-in, inactive status and release",
+    "Browser sign-in, inventory read, load samples, pool and policy edits, mobile layout and sign-out passed",
+    "PASS cancellation after rejoining two active workers",
+    "PASS Classic lock clients and managed queue share one reservation",
+    "PASS priority ceiling, non-preemption, FIFO ties and private mail outbox",
+    "PASS owned running task upgrade and automatic release before pending work",
+    "PASS verified CPU return retained the benchmark without holding a worker",
+    "PASS inactive reservation survived restart and released from the original task CLI",
+    "PASS opt-in queue restoration with original identities under an existing hold",
+    "PASS repeated restart preserved completed results and manual retry",
+    "PASS lease and completed jobs survived restart"
+  ],
+  "controller_loss": {
+    "totals": [
+      4,
+      4,
+      0
+    ],
+    "duplicate_restart_unchanged": true,
+    "worker_release_confirmed": true,
+    "original_assignment_recovered": true
+  },
+  "combined_loss": {
+    "attempts": 2,
+    "duplicate_restart_unchanged": true,
+    "queue_restores": 1,
+    "restored_identity": true,
+    "retried_units": [
+      "ScriptSuites/Check"
+    ],
+    "totals": [
+      4,
+      4,
+      0
+    ],
+    "transfers": [
+      "5f5177fae89b8fa26b35abd48cfb78f4ba35b51fcc1b404bc2d9c640cfb9e3f0",
+      "d87bed5d4e6140c76e1f1f533b71c525c2a3a5203fb3d88af7a282e5f90507d8"
+    ]
+  },
+  "saved_verdict": {
+    "automatic_retries": 0,
+    "partial_journal_preserved": true,
+    "queue_restores": 0,
+    "state": "incomplete"
+  },
+  "regression": {
+    "plans": 7,
+    "SuccessExec": 87,
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "overlap_ms": 2043,
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "verified_import": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    },
+    "retry": {
+      "attempts": 2,
+      "retried_cases": 1,
+      "sibling_preserved": true,
+      "totals": [
+        2,
+        1,
+        1
+      ],
+      "owner_checked": true,
+      "duplicate_retry_rejected": true,
+      "limit": {
+        "state": "incomplete",
+        "attempts": 3
+      },
+      "withdraw": {
+        "state": "cancelled",
+        "attempts": 2
+      }
+    }
+  }
+}
