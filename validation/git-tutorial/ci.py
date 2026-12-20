@@ -79,6 +79,7 @@ class DockerRegressionTest(unittest.TestCase):
         sessions = []
         injected = threading.Event()
         interruption = None
+        retried = False
 
         def observe_scratch(**options):
             directory = TemporaryDirectory(**options)
@@ -97,6 +98,7 @@ class DockerRegressionTest(unittest.TestCase):
                 raise
 
         def restart(lab):
+            nonlocal retried
             self.root = lab.root
             lab.setup()
             failure = check.application(lab)
@@ -126,7 +128,7 @@ class DockerRegressionTest(unittest.TestCase):
                         patch("dashboard.TemporaryDirectory", observe_scratch):
                     check.reopen_failure(lab, failure, saved, None)
             except SystemExit as stopped:
-                if stopped is not interruption:
+                if stopped is not interruption or lab.unconfirmed_groups:
                     raise
                 self.assertEqual(stopped.code, 143)
             else:
@@ -162,13 +164,14 @@ class DockerRegressionTest(unittest.TestCase):
             self.assertEqual(len(set(scratch)), 4)
             self.assertFalse([path for path in scratch if path.exists()])
             self.assertEqual(check.attempt_snapshot(lab.store, failure[0]), original)
+            retried = True
             print("Retry after interruption reproduced the original GSL failure in a new session.", flush=True)
             raise interruption
 
         with patch.object(check, "run_examples", restart), self.assertRaises(SystemExit) as result:
             check.main(dashboard=True)
-        # A different SIGTERM during the retry must never count as a passing test.
-        if result.exception is not interruption:
+        # Propagate an unsafe shutdown or a second SIGTERM with its original status.
+        if not retried or result.exception is not interruption:
             raise result.exception
         self.assertEqual(result.exception.code, 143)
         self.assertFalse(self.root.exists())

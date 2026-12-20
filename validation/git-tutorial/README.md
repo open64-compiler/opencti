@@ -54,7 +54,7 @@ The lab verifies the stored records and their referenced objects before and afte
 
 If a replay stops before it produces a receipt, restart the dashboard on the same results store with replay enabled. From **Run history**, choose the original failed run, open **Triage failure** and choose **Replay in a fresh workspace** again. A successful reproduction of this example still reports a failed run with the original diagnostic.
 
-The full CI check exercises this retry in a separate lab. It records the interrupted session ID while Docker volume creation is stalled. After cancellation it verifies that the command stopped and that the browser profile and temporary bundle are gone. It releases the partial session and checks the saved evidence before starting a fresh dashboard and browser with the real Docker client. The Git checkout and enrollment cache stay offline.
+The full CI check exercises this retry in a separate lab. It records the interrupted session ID while Docker volume creation is stalled. After cancellation it must confirm that both the browser driver and dashboard server process groups have exited. A released command lock or an empty session registry alone is insufficient. The check verifies that the browser profile and temporary bundle are gone, releases the partial session and checks the saved evidence before starting a fresh dashboard and browser with the real Docker client. The Git checkout and enrollment cache stay offline.
 
 The retry must use a different session and reproduce the same `DiffPgmOut` diagnostic for the original attempt. The lab checks the attempt, phases, manifest, replay inputs and stored objects against the snapshot from before the interruption. It rejects unconfirmed cleanup, an unrelated workspace or changed evidence. Only the test's injected interruption triggers a retry. An operator's stop request still stops the runner.
 
@@ -83,6 +83,8 @@ The stand-in uses synthetic files. It needs no licensed SPEC installation and pr
 ## Cleanup and interruptions
 
 On normal exit, the lab lets active requests and launchers finish. If you interrupt a replay after restart, the runner tells Playwright to close Chromium and stops the restarted server and its Docker commands. It force-stops any remaining processes in their private groups. The runner owns the temporary browser profile and the directory where the server unpacks replay bundles, so it can remove both even if the server cannot finish cleanup. When running the controller in Docker, use `docker run --init` as in the workflow so orphaned processes are reaped.
+
+If a process group is still present after the shutdown deadline or the runner cannot check it, the runner reports the group ID and retains the private lab, session registry and image tags. It skips Docker cleanup and retry. A `SIGTERM` still exits with status 143. Inspect the reported group and confirm it has stopped before cleaning up the lab.
 
 The lab checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
 
