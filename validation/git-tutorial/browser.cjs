@@ -79,10 +79,39 @@ async function unregistered(page, request) {
     return {};
 }
 
+async function start(page, {test, plan, options}) {
+    await page.goto(origin);
+    await link(page, "Start tests").click();
+    await page.waitForURL(origin + "/classic-start");
+    const schedule = page.getByRole("combobox", {name: "Schedule", exact: true});
+    await schedule.selectOption("unbound");
+    await page.getByText(/No site launch approval/).waitFor();
+    assert(await button(page, "Preview schedule").isDisabled());
+    const native = link(page, "Review native plan");
+    assert.equal(await native.count(), 0);
+
+    await schedule.selectOption("lno");
+    await page.getByText(options, {exact: true}).waitFor();
+    assert.equal(await native.getAttribute("href"), "/launch?classic=lno");
+    assert(await button(page, "Preview schedule").isDisabled());
+    await native.click();
+    await page.waitForURL(origin + "/launch?classic=lno");
+    await page.locator("#launch-intro").filter({hasText: "Approved plan " + plan.slice(0, 12)}).waitFor();
+    assert.equal(await page.locator("#preset").inputValue(), "Classic schedule · lno");
+    assert.equal(await page.locator("#count").innerText(), "1 selected");
+    // Filter across catalog pages. The schedule must have selected the case itself.
+    await page.locator("#search").fill(test);
+    const choice = page.getByRole("checkbox", {name: "Select " + test, exact: true});
+    assert(await choice.isEnabled() && await choice.isChecked());
+    return {};
+}
+
 async function submit(page, request) {
     const {test, image, tag, phases, status} = request;
-    const choice = await selectCase(page, request);
-    await choice.check();
+    if (!request.scheduled) {
+        const choice = await selectCase(page, request);
+        await choice.check();
+    }
     assert.equal(await page.locator("#target").inputValue(), "local");
     assert.equal(await page.locator("#compiler").inputValue(), image);
     const submitted = await post(page, "Submit run", "/v1/test-launch/submissions");
@@ -118,7 +147,7 @@ async function submit(page, request) {
     const recipes = await page.locator("#phases li").allTextContents();
     assert.deepEqual(recipes.map(line => line.split(" · ")[0]), phases);
     await link(page.locator("#artifacts"), "observation.json").waitFor();
-    const receipt = {run_id: run, run_key: job.run_key, attempt};
+    const receipt = {submission: submitted.id, run_id: run, run_key: job.run_key, attempt};
     if (status === "failed") {
         failures.set(attempt, page.url());
         const artifact = page.locator("#artifacts li").filter({has: link(page, "compare.results")});
@@ -160,7 +189,7 @@ async function main() {
         await context.route("**/*", route => new URL(route.request().url()).origin === origin
             ? route.continue() : route.abort());
         const page = await context.newPage();
-        const actions = {enroll, submit, unregistered, replay};
+        const actions = {enroll, start, submit, unregistered, replay};
         for await (const line of readline.createInterface({input: process.stdin})) {
             const request = JSON.parse(line);
             try {

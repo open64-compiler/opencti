@@ -68,6 +68,36 @@ class CompletionTest(unittest.TestCase):
             with self.subTest(run=run, status=status), self.assertRaises(AssertionError):
                 check.check_completion(catalog, run, status)
 
+    def test_schedule_review_cannot_submit_before_confirmation(self):
+        def enqueue(action, **_):
+            self.assertEqual(action, "start")
+            self.lab.store.commit("unexpected", [row("annotation", [TICKET + "a" * 32], {})])
+
+        self.lab.browser = enqueue
+        plan = {"id": "lno", "tests": [{"id": "Regression/lno/bug15841.c"}]}
+        with self.assertRaisesRegex(AssertionError, "Reviewing a schedule"):
+            self.lab.run(plan, ["compile"], scheduled=True)
+
+    def test_schedule_rejects_reused_or_duplicate_tickets_and_default_preset(self):
+        case = "Regression/lno/bug15841.c"
+        preset = "Classic schedule · lno"
+        receipt = {"submission": "b" * 32, "run_id": "scheduled-run"}
+        job = {"run_id": receipt["run_id"], "tests": [case]}
+        plan = {"launch_settings": {"options": {"Preset": preset}}}
+
+        def ticket(letter):
+            return row("annotation", [TICKET + letter * 32], {"jobs": [job], "selection": {"preset": preset}})
+
+        before = [ticket("a")]
+        after = before + [ticket("b")]
+        check.check_scheduled_submission(before, after, receipt, case, plan)
+        for records, result in ((before, dict(receipt, submission="a" * 32)), (after + [ticket("c")], receipt)):
+            with self.assertRaisesRegex(AssertionError, "one new schedule submission"):
+                check.check_scheduled_submission(before, records, result, case, plan)
+        plan["launch_settings"]["options"]["Preset"] = "Default"
+        with self.assertRaises(AssertionError):
+            check.check_scheduled_submission(before, after, receipt, case, plan)
+
 
 if __name__ == "__main__":
     unittest.main()

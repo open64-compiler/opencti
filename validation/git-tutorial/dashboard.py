@@ -5,21 +5,46 @@ import json
 from pathlib import Path
 import select
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import threading
 
 from cti.serve import make_server
+from lib.classic_data import perl_literal
+from lib.classic_exports import export
+
+
+def site_start(lab):
+    """Keep site commands in the existing mock-SSH fixture's independent store."""
+    fixture = Path(__file__).resolve().parents[1] / "classic-web-cutover/start_browser.py"
+    print("Start tests: Classic site actions with mock SSH", flush=True)
+    # Own the child fixture's journal and Chromium profile even on interruption.
+    with TemporaryDirectory(dir="/tmp", prefix="cti-site-") as scratch:
+        subprocess.run([sys.executable, "-B", fixture], check=True, env=dict(lab.env, TMPDIR=scratch))
+
+
+def schedule_options(lab, plan):
+    """Register the tutorial options with and without a native binding. No site approval."""
+    schedule = lab.root / "tutorial.sched"
+    definition = lab.root / "tutorial.json"
+    options = perl_literal(str(lab.root / "lno/run.opt"))
+    log = perl_literal(str(lab.root / "log.DAY"))
+    schedule.write_text(f"new TestInfo OPTIONS=>{options}, DAYS=>[qw(mon)], LOGNAME=>{log};\n1;\n",
+                        encoding="latin-1")
+    definition.write_text(json.dumps(export("", schedule, Path(lab.env["cti"]))))
+    return {"classic_schedules": [f"unbound={definition}", f"lno={definition}"],
+            "classic_launch": ["lno=" + plan["id"]]}
 
 
 @contextmanager
-def lab_server(lab):
+def lab_server(lab, **settings):
     # The tutorial process owns a single server. Capture only the launcher
     # threads it starts, before accepting any HTTP requests.
     previous = set(threading.enumerate())
     launchers = []
     try:
         with make_server(0, lab.store.root, adoption_config=lab.root / "adoption.json",
-                         enable_launcher=True, enable_replay=True) as server:
+                         enable_launcher=True, enable_replay=True, **settings) as server:
             launchers = [thread for thread in threading.enumerate()
                          if thread not in previous and thread.name.startswith("opencti-launch-")]
             # server_close must wait for replay handlers to release their sessions.
@@ -39,10 +64,10 @@ def lab_server(lab):
 
 
 @contextmanager
-def browser_session(lab):
+def browser_session(lab, **settings):
     """Keep the enrollment receipt open while the operator CLI pins the plan."""
     # Long Docker bind paths can exceed Chromium's Unix socket limit.
-    with lab_server(lab) as origin, TemporaryDirectory(dir="/tmp", prefix="cti-") as scratch:
+    with lab_server(lab, **settings) as origin, TemporaryDirectory(dir="/tmp", prefix="cti-") as scratch:
         command = ["node", Path(__file__).with_name("browser.cjs"), origin]
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, env=dict(lab.env, TMPDIR=scratch)) as driver:
