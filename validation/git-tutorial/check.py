@@ -10,7 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -23,6 +23,8 @@ from cti.catalog import Catalog
 from cti.native_catalog import prepare, retained_plan
 from cti.native_harness import execute
 from cti.store import Store, sha256
+from cti.test_launcher import TestLauncher
+from lab_cleanup import release_resources
 
 GUIDE = (ROOT / "doc/guide/git-test-tutorial.md").read_text()
 GSL = "Applications/GSLConst"
@@ -45,16 +47,20 @@ class Lab:
         self.root = root
         self.dashboard = dashboard
         self.browser = None
+        self.store = None
         self.image_tags = []
         tag = "opencti:git-tutorial-" + uuid.uuid4().hex
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.expected_paths = {
+            "cti": ROOT, "suite": root / "suite", "state": root / "results",
+            "adoption": root / "adoption.json", "config": root / "config.json",
+        }
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("GIT_") and k not in self.expected_paths}
         self.env.update(
             GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
             GIT_AUTHOR_NAME="Tutorial", GIT_COMMITTER_NAME="Tutorial",
             GIT_AUTHOR_EMAIL="tutorial@example.invalid", GIT_COMMITTER_EMAIL="tutorial@example.invalid",
-            worker=tag, site_worker=tag + "-site", cti=str(ROOT), lab=str(root),
-            suite=str(root / "suite"), state=str(root / "results"),
-            adoption=str(root / "adoption.json"), config=str(root / "config.json"),
+            worker=tag, site_worker=tag + "-site", lab=str(root),
         )
 
     def shell(self, script, reply=""):
@@ -85,6 +91,20 @@ class Lab:
                   file=sys.stderr, flush=True)
         return clean
 
+    def close(self):
+        """Keep the dispatch and session registries until their Docker users are gone."""
+        try:
+            if self.store is not None and not release_resources(self.store):
+                print(f"Retained private lab at {self.root} and tags {self.image_tags}", file=sys.stderr)
+                return False
+            clean = self.remove_images()
+            shutil.rmtree(self.root)
+            return clean
+        except Exception as exc:
+            # A cleanup error must not replace the original failure or interruption.
+            print(f"Cleanup failed for {self.root} (tags {self.image_tags}): {exc}", file=sys.stderr)
+            return False
+
     def setup(self):
         # Keep the guide's worker tag and any existing practice dashboard untouched.
         tag = "worker=opencti:git-tutorial-arm64"
@@ -100,11 +120,27 @@ class Lab:
                 exit 1
               }
         """)
-        temp = "lab=$(mktemp -d /tmp/opencti-git.XXXXXXXX)"
-        self.shell(snippet(temp).replace(temp, ""))
-        service, _ = load_config(self.root / "adoption.json")
+        self.setup_repository()
+        service, _ = load_config(Path(self.env["adoption"]))
         self.repos = service.repositories
-        self.store = Store(self.root / "results")
+        self.store = Store(self.env["state"])
+
+    def setup_repository(self):
+        # Check the guide's assignments before Git writes to the practice checkout.
+        temp = "lab=$(mktemp -d /tmp/opencti-git.XXXXXXXX)"
+        setup = snippet(temp).replace(temp, "")
+        start = setup.index("git init")
+        # Prefix each value with NUL to separate paths from the guide's printed output.
+        args = " ".join(f'"${name}"' for name in self.expected_paths)
+        script = f"{setup[:start]}\nprintf '\\0%s' {args}"
+        output = subprocess.check_output(["bash", "-eo", "pipefail", "-c", script],
+                                         cwd=ROOT, env=self.env)
+        values = dict(zip(self.expected_paths, os.fsdecode(output).split("\0")[1:]))
+        for name, path in self.expected_paths.items():
+            if values.get(name) != str(path):
+                raise ValueError(f"Expected tutorial ${name} to be {path}, got {values.get(name)!r}")
+        self.env.update(values)
+        self.shell(setup[start:])
 
     def build_site(self):
         context = self.root / "site"
@@ -146,33 +182,45 @@ class Lab:
         status = "failed" if failure else "passed"
         tag = "DiffPgmOut" if failure else "SuccessExec"
         if self.browser:
-            receipt = self.browser("submit", test=test, review=plan["git_source"]["review"],
-                                   image=plan["image_id"], phases=phases, status=status, tag=tag)
-            aid = receipt["attempt"]
-            catalog = Catalog(self.store)
-            saved = catalog.items["attempt"][aid]
-            assert (saved["run_id"], saved["test"], saved["status"], saved["raw_tag"]) == (
-                receipt["run"], test, status, tag), saved
+            run = self.browser("submit", test=test, review=plan["git_source"]["review"],
+                               image=plan["image_id"], phases=phases, status=status, tag=tag)
+            aid = run["attempt"]
+        else:
+            run = prepare(self.store, plan["id"])
+            attempt, = execute(self.store, run["run_key"])["attempts"]
+            aid = attempt["id"]
+            assert attempt == dict(run["attempts"][0], status=status, tag=tag), attempt
+        catalog = Catalog(self.store)
+        saved = catalog.items["attempt"][aid]
+        assert (saved["run_id"], saved["test"], saved["status"], saved["raw_tag"]) == (
+            run["run_id"], test, status, tag), saved
+        check_completion(catalog, run, status)
+        if self.browser:
             # Submit tests derives a new plan from the selected operator plan.
             launched = retained_plan(self.store, catalog.portable[aid][2]["plan.json"])
             assert launched["launch_parent_plan"] == plan["id"]
             for key in ("git_source", "inputs_sha256", "image_id"):
                 assert launched[key] == plan[key], key
         else:
-            run = prepare(self.store, plan["id"])
-            attempt, = execute(self.store, run["run_key"])["attempts"]
-            aid = attempt["id"]
-            assert attempt == dict(run["attempts"][0], status=status, tag=tag), attempt
-            catalog = Catalog(self.store)
             assert catalog.portable[aid][2]["plan.json"] == plan["id"]
         files = {entry["path"]: self.store.read_object(entry["sha256"])
                  for entry in catalog.manifests[aid]["entries"]}
         observed = json.loads(files["observation.json"])["phases"]
         assert [p["phase"] for p in observed] == phases, observed
         if self.browser and failure:
-            assert receipt["preview"] == files["compare.results"].decode()
+            assert run["preview"] == files["compare.results"].decode()
         print(f"{test} {tag} ({', '.join(phases)})", flush=True)
         return aid, files
+
+
+def check_completion(catalog, run, status):
+    """Check the submitted run independently of the attempt verdict and browser."""
+    key = run["run_key"]
+    _, _, errors, _ = TestLauncher.index(catalog.records)
+    assert key not in errors, f"Launcher error for {key}: {errors[key]}"
+    saved = catalog.items["run"][run["run_id"]]
+    totals = [1, 0, 1] if status == "failed" else [1, 1, 0]
+    assert (saved["label"], saved["state"], saved["totals"]) == (key, "completed", totals), saved
 
 
 def check_compile(files, source, optimization):
@@ -195,6 +243,8 @@ def regressions(lab):
     assert sha256(files["complex-1.c"]) == "f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685"
     assert files["complex-1.o"].startswith(b"\x7fELF")
 
+
+def lno(lab):
     case = "Regression/lno/bug15841.c"
     review = lab.enroll("default", "cti_groups/Regression/lno/Src/bug15841.c", case)
     _, files = lab.run(lab.register("lno", review), ["compile", "link", "run", "compare"])
@@ -298,6 +348,7 @@ def run_examples(lab):
         session = browser_session(lab)
     with session as lab.browser:
         regressions(lab)
+        lno(lab)
         perf(lab)
         spec_wrapper(lab)
         application(lab)
@@ -307,12 +358,12 @@ def main(dashboard=False):
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable validation checks.")
     DockerWorker.require_local()
-    with TemporaryDirectory(prefix="opencti-git-", dir=os.environ.get("TMPDIR", "/tmp")) as directory:
-        lab = Lab(Path(directory).resolve(), dashboard)
-        try:
-            run_examples(lab)
-        finally:
-            clean = lab.remove_images()
+    directory = mkdtemp(prefix="opencti-git-", dir=os.environ.get("TMPDIR", "/tmp"))
+    lab = Lab(Path(directory).resolve(), dashboard)
+    try:
+        run_examples(lab)
+    finally:
+        clean = lab.close()
     # A test failure or interruption keeps its original traceback and exit status.
     if not clean:
         raise SystemExit(1)

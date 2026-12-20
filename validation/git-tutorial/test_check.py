@@ -3,12 +3,54 @@
 from contextlib import redirect_stderr
 from io import StringIO
 import json
+import os
+from pathlib import Path
 import signal
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import check
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory(prefix="tutorial paths ")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.paths = {
+            "cti": str(check.ROOT), "suite": str(self.root / "suite"),
+            "state": str(self.root / "results"), "adoption": str(self.root / "adoption.json"),
+            "config": str(self.root / "config.json"),
+        }
+        # Run the guide's Bash assignments without requiring a Git checkout.
+        self.guide = check.GUIDE.replace("git rev-parse --show-toplevel", "pwd -P")
+
+    def test_setup_carries_paths_into_later_commands(self):
+        lab = check.Lab(self.root)
+        with patch.object(check, "GUIDE", self.guide), patch.object(lab, "shell") as initialize:
+            lab.setup_repository()
+        initialize.assert_called_once()
+        self.assertEqual({name: lab.env[name] for name in self.paths}, self.paths)
+
+    def test_parent_environment_cannot_replace_missing_assignments(self):
+        for name in self.paths:
+            line = next(line for line in self.guide.splitlines() if line.startswith(name + "="))
+            guide = self.guide.replace(line + "\n", "", 1)
+            with self.subTest(name=name), patch.dict(os.environ, self.paths), \
+                    patch.object(check, "GUIDE", guide):
+                lab = check.Lab(self.root)
+                with patch.object(lab, "shell") as initialize, self.assertRaisesRegex(ValueError, name):
+                    lab.setup_repository()
+                initialize.assert_not_called()
+
+    def test_incorrect_config_path(self):
+        guide = self.guide.replace('config="$lab/config.json"', 'config="$lab/typo.json"')
+        lab = check.Lab(self.root)
+        with patch.object(check, "GUIDE", guide), patch.object(lab, "shell"), \
+                self.assertRaisesRegex(ValueError, "config.*typo.json"):
+            lab.setup_repository()
 
 
 class CompileTest(unittest.TestCase):

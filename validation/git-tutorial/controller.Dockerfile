@@ -8,4 +8,4 @@ RUN npm ci --prefix /opt/browser --ignore-scripts --no-fund --no-audit --omit=op
 ENV NODE_PATH=/opt/browser/node_modules CTI_CHROME_PATH=/usr/bin/chromium
 WORKDIR /checkout
 ENTRYPOINT ["/bin/bash", "-ec"]
-CMD ["tar --no-same-owner -xf - && python3 -B validation/git-tutorial/test_check.py -v && python3 -Bu validation/git-tutorial/check.py && exec python3 -Bu validation/git-tutorial/check.py --dashboard"]
+CMD ["tar --no-same-owner -xf - && exec python3 -Bu validation/git-tutorial/ci.py"]

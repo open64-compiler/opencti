@@ -87,13 +87,26 @@ async function submit(page, request) {
     assert.equal(await page.locator("#compiler").inputValue(), image);
     const submitted = await post(page, "Submit run", "/v1/test-launch/submissions");
     assert.equal(submitted.jobs.length, 1);
-    const run = submitted.jobs[0].run_id;
+    const [job] = submitted.jobs;
+    assert.deepEqual(job.tests, [test]);
+    const run = job.run_id;
     await link(page, "View run in Run matrix").click();
+    await page.waitForURL(url => url.pathname === "/run-matrix" && url.searchParams.get("submission") === submitted.id);
+    // The launcher may still fail after committing a terminal attempt.
+    const activity = page.locator(".matrix-activity:not([data-refresh])");
+    await activity.waitFor({timeout: 90000});
+    const passed = Number(status === "passed");
+    assert(await activity.getByText(`${passed} / 1 passed`, {exact: true}).isVisible(),
+        `Launcher error for ${run}: ${await activity.innerText()}`);
     const progress = "/run-progress?run=" + run;
-    await page.locator(`.matrix-activity a[href="${progress}"]`).click({timeout: 90000});
+    await activity.locator(`a[href="${progress}"]`).click();
     await page.waitForURL(origin + progress);
+    const summary = page.locator(".progress-summary");
+    await summary.getByText("Completed · 1 of 1 attempts finished", {exact: true}).waitFor();
+    assert.equal(await summary.locator("#run-progress-label").innerText(), job.run_key);
+    assert.deepEqual(await summary.locator(".progress-counts span").allTextContents(),
+        ["0 queued", "0 running", `${passed} passed`, `${1 - passed} failed`]);
     const row = page.getByRole("row").filter({hasText: test});
-    await row.locator(".progress-tag").waitFor({timeout: 90000});
     assert.equal(await row.locator(".progress-test").innerText(), test);
     assert.equal(await row.locator("td > .progress-status").getAttribute("data-state"), status);
     assert.equal(await row.locator(".progress-tag").innerText(), tag);
@@ -105,15 +118,16 @@ async function submit(page, request) {
     const recipes = await page.locator("#phases li").allTextContents();
     assert.deepEqual(recipes.map(line => line.split(" · ")[0]), phases);
     await link(page.locator("#artifacts"), "observation.json").waitFor();
+    const receipt = {run_id: run, run_key: job.run_key, attempt};
     if (status === "failed") {
         failures.set(attempt, page.url());
         const artifact = page.locator("#artifacts li").filter({has: link(page, "compare.results")});
         await button(artifact, "Preview").click();
         const preview = page.locator("#preview");
         await preview.waitFor();
-        return {run, attempt, preview: await preview.textContent()};
+        receipt.preview = await preview.textContent();
     }
-    return {run, attempt};
+    return receipt;
 }
 
 async function replay(page, {attempt, revision, diff}) {
@@ -147,9 +161,15 @@ async function main() {
         const actions = {enroll, submit, unregistered, replay};
         for await (const line of readline.createInterface({input: process.stdin})) {
             const request = JSON.parse(line);
-            const result = await actions[request.action](page, request);
-            assert.deepEqual(errors, []);
-            console.log(JSON.stringify(result));
+            try {
+                const result = await actions[request.action](page, request);
+                assert.deepEqual(errors, []);
+                console.log(JSON.stringify(result));
+            } catch (error) {
+                console.log(JSON.stringify({browser_error: error.stack || error.message}));
+                process.exitCode = 1;
+                break;
+            }
         }
     } finally {
         process.stdin.destroy();

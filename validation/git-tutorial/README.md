@@ -3,11 +3,13 @@
 Run the same checks as [GitHub Actions](../../.github/workflows/compiler-testing-docs.yml) from the root of a trusted OpenCTI checkout. Each pass creates its own temporary Git repository, results store, enrollment cache, session directory and unique Docker tags.
 
 ```sh
-python3 -B validation/git-tutorial/test_check.py -v
+python3 -B -m unittest discover -s validation/git-tutorial -v
 python3 -Bu validation/git-tutorial/check.py
 ```
 
-The first command checks flag handling and cleanup errors without Docker. The second runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+The first command checks the guide's setup variables, compiler flags, saved run state and cleanup behavior without Docker. The second runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+
+The runner clears inherited values of `cti`, `suite`, `state`, `adoption` and `config`. It runs the guide's assignments, checks each path before `git init` and passes the verified values to later commands. A missing assignment fails even if your shell already has the right value.
 
 ## Exercise the dashboard in Chromium
 
@@ -23,10 +25,17 @@ The [browser test](browser.cjs) opens a private loopback dashboard in a fresh br
 
 1. Open **Add tests → From Git**, browse the repository and commit, discover the expected case and enroll it. Confirm the case is listed in **All tests**. The full GSL unit must remain visible in **Submit tests** with a reason while it has no plan.
 2. Use the tutorial's operator CLI to register the plan for the exact source review. Follow the enrollment receipt to **Submit tests**. Check the local target and image, select the case and submit it.
-3. Follow the submitted run through **Run matrix → Run progress → Attempt details**. Match the verdict, phases and artifacts to the saved attempt. Verify the launched plan retains the operator plan's Git revision, input packet and image.
+3. Follow the submitted run through **Run matrix → Run progress → Attempt details**. Require **Completed** and the correct totals for the submitted run. A passing attempt can appear before the launcher finishes cleanup. Check the saved run for launcher errors and match the verdict, phases, Git revision, input packet and image to the plan.
 4. Open the saved GSL failure after the passing commit has been restored and the checkout and cache have gone offline. Use **Triage failure → Replay in a fresh workspace** and check the original diff, replay receipt and evidence integrity.
 
-GitHub Actions runs both passes in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
+## Reproduce the complete CI check
+
+With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises two faults with `bug15841.c` in separate labs before running both tutorial passes.
+
+- After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
+- Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
+
+GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 
 ## Expected results in both passes
 
@@ -38,8 +47,14 @@ GitHub Actions runs both passes in a [controller container](controller.Dockerfil
 | CPU2017 wrapper | Run the tutorial Makefile against a [stand-in](spec/mock.py) that builds a tiny C program. Each attempt must keep its own writable configuration and binary through validation. Missing or linked comparison markers and a reset configuration must fail. |
 | Failure replay | Change the GSL output on a practice branch, confirm `DiffPgmOut` and restore the passing revision. Take the checkout and enrollment cache offline. Reproduce the saved diff in a fresh session, verify cleanup and recheck all stored evidence. |
 
-The stand-in uses synthetic files. It needs no licensed SPEC installation and produces no benchmark score. The check removes its temporary directory and attempts to remove both private Docker tags, including after Ctrl-C or SIGTERM.
+The stand-in uses synthetic files. It needs no licensed SPEC installation and produces no benchmark score.
 
-If Docker cannot remove a tag, the runner reports the tag and reason on standard error. A cleanup failure makes an otherwise successful check fail. An earlier test failure or interruption keeps its original status. Inspect any retained worker with `docker ps -a --filter ancestor=TAG` before retrying `docker image rm TAG` with the reported tag. The check never forces removal.
+## Cleanup and interruptions
+
+On normal exit, Ctrl-C or SIGTERM, the lab waits for active dashboard requests and launchers. It checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
+
+If Docker cannot confirm that these resources are gone, the check fails and reports the private lab path. Keep that directory and its image tags until the reported resources can be inspected and cleaned up. The results store and replay registry contain their ownership records.
+
+If Docker cannot remove a tag, the runner reports the tag and reason on standard error. A cleanup failure makes an otherwise successful check fail. An earlier test failure or interruption keeps its original status. Inspect any retained worker with `docker ps -a --filter ancestor=TAG` before retrying `docker image rm TAG` with the reported tag. The check never forces image removal.
 
 When changing a tutorial command, keep the matching snippet selector in [check.py](check.py) unique. A missing or ambiguous selector fails the job. Review the expected results separately when changing an example.
