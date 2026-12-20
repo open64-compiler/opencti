@@ -58,13 +58,41 @@ The full CI check exercises this retry in a separate lab. It records the interru
 
 The retry must use a different session and reproduce the same `DiffPgmOut` diagnostic for the original attempt. The lab checks the attempt, phases, manifest, replay inputs and stored objects against the snapshot from before the interruption. It rejects unconfirmed cleanup, an unrelated workspace or changed evidence. Only the test's injected interruption triggers a retry. An operator's stop request still stops the runner.
 
+### Browser and server shutdown timeouts
+
+Two [timeout scenarios](shutdown_timeout.py) run the same interrupted GSL replay in separate controller processes. One simulates a browser driver group that still exists at the shutdown deadline. The other does the same for the restarted dashboard server. Both send the real termination signals. Only the selected group's final existence check has a simulated response.
+
+Each controller must exit with status 143 after one replay request and zero retries. Before accepting that status, CI requires a separate confirmation that the interruption came from the fixture and that the following checks passed.
+
+- The runner skipped Docker cleanup and kept the private lab, original worker image tag and unfinished session record.
+- The saved results and referenced objects still match the pre-interruption snapshot, including the failed attempt, phases, manifest, baseline and replay inputs.
+- Both real process groups are gone, the stalled volume command released its lock and the browser profile and temporary bundle are gone.
+
+Only after confirming real shutdown and evidence retention does the fixture release its own session and image through normal ownership checks. A missing confirmation fails the test even if the controller exited 143.
+
+With the browser setup above, run just these two cases from the checkout root.
+
+```sh
+NODE_PATH="$PWD/web/node_modules" PYTHONPATH="$PWD/validation/git-tutorial" \
+  python3 -Bu -m unittest -v ci.DockerRegressionTest.test_browser_shutdown_timeout \
+    ci.DockerRegressionTest.test_server_shutdown_timeout
+```
+
+To cancel either run, send `SIGTERM` to the parent Python process. It stops the active controller and its helpers, removes the temporary receipt directory and exits 143 without starting the next case. A receipt arriving during cancellation cannot turn the stop into a passing test.
+
+The GCC version and mount checks each use a named Docker worker with a unique owner label. If cancellation arrives during creation, the controller lets the current probe and its cleanup finish before acting on the stop. Each probe has a five-second run budget. No test starts in that interval.
+
+Each timeout scenario has a 300-second limit. On cancellation or expiry the parent sends `SIGTERM` to the controller and allows up to 15 seconds for it to close the browser and server. It sends `SIGKILL` to any remaining members of the controller's private process group and waits up to two more seconds to confirm shutdown. A missed deadline fails the test even if the controller exits 143 during cleanup. If the group cannot be confirmed gone, the runner reports its ID for inspection.
+
 ## Reproduce the complete CI check
 
-With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises three faults in separate labs before running both tutorial passes.
+With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises six scenarios in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
+- Interrupt the GCC version and mount checks during container creation. Let Docker finish creating each probe without starting it. Confirm the exact container was removed and the runner exited 143.
 - Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
 - [Interrupt and retry the saved GSL failure](#retry-an-interrupted-replay). A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. The test verifies the retry, then checks that the interrupted runner still returns status 143.
+- [Time out the browser and server shutdown checks](#browser-and-server-shutdown-timeouts) independently. Neither run may retry or discard the original evidence.
 
 GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 

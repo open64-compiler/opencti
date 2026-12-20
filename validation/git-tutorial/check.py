@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -110,21 +111,35 @@ class Lab:
             print(f"Cleanup failed for {self.root} (tags {self.image_tags}): {exc}", file=sys.stderr)
             return False
 
+    def probe(self, kind, command, mounts=()):
+        # An interrupted docker run --rm can leave a created, never-started
+        # container. Use the worker's named, ownership-checked cleanup here too.
+        worker = DockerWorker(self.env["image"], platform="linux/arm64")
+        # Docker may finish creation after an interrupted client has already
+        # checked for the container. Deliver a pending stop after the bounded
+        # probe and its cleanup, before creating the practice repository.
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        try:
+            status, output, state = worker.run(uuid.uuid4().hex, f"tutorial-{kind}-probe",
+                                               command, mounts, timeout=5)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        if status or state != "exited":
+            hint = " Use rootless Docker on Linux." if kind == "mount" else ""
+            raise RuntimeError(f"{kind} probe failed ({state}, exit {status}).{hint} {output.decode(errors='replace')}")
+        return output
+
     def setup(self):
         # Keep the guide's worker tag and any existing practice dashboard untouched.
         tag = "worker=opencti:git-tutorial-arm64"
         self.build_image("worker", snippet(tag).replace(tag, ""))
-        self.shell(snippet("gcc -dumpfullversion") + '\nprintf %s "$image" > "$lab/image"\n')
+        inspect, version = snippet("gcc -dumpfullversion").split('docker run --rm --network none "$image" ')
+        self.shell(inspect + '\nprintf %s "$image" > "$lab/image"\n')
         self.env["image"] = (self.root / "image").read_text()
-        # Check private bind access before creating the practice repo or any credentials.
-        self.shell(r"""
-            docker run --rm --network none --read-only --cap-drop ALL \
-              --mount "type=bind,src=$lab,dst=/probe" "$image" \
-              sh -ec 'cat /probe/image > /probe/copy' || {
-                echo "The worker cannot access the private lab. Use rootless Docker on Linux." >&2
-                exit 1
-              }
-        """)
+        print(self.probe("gcc", shlex.split(version)).decode().strip(), flush=True)
+        self.probe("mount", ["/bin/sh", "-ec", "cat /probe/image > /probe/copy"], [(self.root, "/probe", False)])
+        if (self.root / "copy").read_text() != self.env["image"]:
+            raise RuntimeError("The worker could not copy the private lab's image ID")
         self.setup_repository()
         service, _ = load_config(Path(self.env["adoption"]))
         self.repos = service.repositories
