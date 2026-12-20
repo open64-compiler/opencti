@@ -1,0 +1,488 @@
+<!--
+Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
+All Rights Reserved.
+Open64 is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. Distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From a Git commit to a running OpenCTI test — OpenCTI</title><style>body{margin:0;background:#f4f6f8;color:#18232e;font:17px/1.6 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:2rem;background:white;min-height:100vh}
+a{color:#075ca8}nav{padding:.7rem 0;border-bottom:1px solid #ccd5dd}
+h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}h2{margin-top:2rem}
+pre{padding:1rem;background:#eff3f7;overflow:auto;border:1px solid #d5dce3}
+code{font: .88em/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;display:block;overflow:auto}
+th,td{padding:.6rem;border:1px solid #ccd5dd;text-align:left;vertical-align:top}
+th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid #ccd5dd;margin-top:2rem;color:#52606b}
+@media(max-width:640px){main{padding:1rem}body{font-size:16px}}
+.copy-controls:not([hidden]){display:flex;align-items:center;justify-content:flex-end;gap:.6rem}
+.copy-controls button{font:inherit;border:1px solid #71849a;border-radius:.3rem;padding:.15rem .6rem;background:white;color:#18232e;cursor:pointer}
+.copy-controls button:hover{background:#eff3f7}
+.copy-command pre{margin-top:.4rem}
+</style></head><body><main>
+<nav><a href="index.html">CTI documentation</a></nav>
+<h1 id="from-a-git-commit-to-a-running-opencti-test">From a Git commit to a running OpenCTI test</h1>
+<p><a href="index.html">Documentation home</a> · <a href="../../output/pdf/git-test-tutorial.pdf">Download PDF</a> · <a href="#1-add-a-gcc-regression">Regression</a> · <a href="#2-add-an-application">Application</a> · <a href="#3-add-a-benchmark">Benchmark</a> · <a href="#change-a-test-without-changing-its-history">Update a test</a></p>
+<p>Start with a source file in Git. Finish with a result you can trace to the source revision, compiler and inputs. You can complete the first two lessons and the benchmark rehearsal with a local Docker worker. The benchmark lesson shows where a site with a licensed SPEC CPU2017 installation connects its own tools.</p>
+<table><thead><tr><th>What you want to add</th><th>What the user selects</th><th>How to tell it worked</th></tr></thead><tbody>
+<tr><td>One GCC regression</td><td><code>Regression/GCCCompile/complex-1.c</code></td><td>GCC compiles the source at <code>-O0</code>. This case has no link or execution step.</td></tr>
+<tr><td>A program with its own build</td><td><code>Applications/GSLConst</code></td><td>GNU Make builds an example from OpenCTI&#x27;s GSL application and compares its output with the saved answer.</td></tr>
+<tr><td>A benchmark</td><td><code>Perf/ex1</code>, then <code>Perf/CPU2017/505.mcf_r</code></td><td>First verify the dataset and comparison locally. Then qualify the site wrapper with SPEC&#x27;s tools.</td></tr>
+</tbody></table>
+<h2 id="who-does-what">Who does what</h2>
+<p>The test author commits the source, settings and expected answers. A dashboard user chooses <code>Add tests → From Git</code> and enrolls the cases. The worker operator registers an execution plan for that source review and compiler image. You can play all three roles in the practice setup below.</p>
+<pre><code>Git checkout on the dashboard host
+  → Browse revision and Discover tests     save a private snapshot
+  → Enroll selected tests                 list cases in All tests and Submit tests
+  → Resolve a worker plan                 pin snapshot, options and image
+  → Submit run                            create one fresh workspace per attempt
+  → Run progress and Attempt details      inspect the verdict and saved files</code></pre>
+<p>Keep three identifiers separate. The Git commit identifies the revision. The <code>Source review</code> identifies the snapshot of the selected paths at that revision. The <code>plan ID</code> identifies how the worker will test it. A case can be visible before a compatible plan exists.</p>
+<h3 id="already-have-a-dashboard">Already have a dashboard?</h3>
+<p>If the operator has registered the repositories and worker plans, go straight to <a href="#enroll-in-the-browser">enrollment</a>. The table gives the exact form values used here. The practice rows require the commits created in the lessons. Substitute your registered repository names. For a first run with an existing OpenCTI checkout, start with <code>bug15841.c</code>.</p>
+<table><thead><tr><th>Lesson</th><th>Repository</th><th>Source path</th><th>External destination</th></tr></thead><tbody>
+<tr><td><a href="#import-a-standalone-upstream-case">GCC compile only</a></td><td><code>practice</code></td><td><code>gcc/compile</code></td><td><code>Regression/GCCCompile</code></td></tr>
+<tr><td><a href="#add-execution-and-output-comparison">GCC run and compare</a></td><td><code>default</code></td><td><code>cti_groups/Regression/lno/Src/bug15841.c</code></td><td>Leave blank</td></tr>
+<tr><td><a href="#see-how-opencti-stores-gsl">Full GSL enrollment</a></td><td><code>default</code></td><td><code>cti_groups/Applications/gsl-1.14</code></td><td>Leave blank</td></tr>
+<tr><td><a href="#prepare-the-smaller-unit-in-git">GSL example run</a></td><td><code>practice</code></td><td><code>cti_groups/Applications/GSLConst</code></td><td>Leave blank</td></tr>
+<tr><td><a href="#rehearse-the-benchmark-workflow">Benchmark rehearsal</a></td><td><code>default</code></td><td><code>cti_groups/Perf/ex1</code></td><td>Leave blank</td></tr>
+<tr><td><a href="#enroll-a-spec-cpu2017-benchmark">CPU2017 wrapper</a></td><td><code>practice</code></td><td><code>wrappers/cpu2017/505.mcf_r</code></td><td><code>Perf/CPU2017/505.mcf_r</code></td></tr>
+</tbody></table>
+<p>If you are starting from scratch, <a href="#set-up-a-private-practice-dashboard">set up the lab</a> and <a href="#register-the-worker-plan">define the registration function</a> once. Then follow any lesson. The optional <a href="#practice-a-failed-update">failure exercise</a> builds on the GSL example.</p>
+<h2 id="set-up-a-private-practice-dashboard">Set up a private practice dashboard</h2>
+<p>Use a current <a href="https://github.com/open64-compiler/opencti">OpenCTI source checkout</a>, Git, Bash, Python 3.9 or later, curl, <code>shasum</code> and local Docker. Start in the checkout root. Stay in one Bash session so the variables below remain available. Use a checkout that includes <code>cti/repositories.py</code> and <code>validation/dashboard-triage/</code>. This example targets Linux ARM64 on Apple silicon. It uses new directories and a free loopback port. Your usual dashboard can keep running.</p>
+<h3 id="prepare-the-worker">Prepare the worker</h3>
+<p>Build the ARM64 Linux image with the <a href="../../validation/dashboard-triage/Dockerfile">practice Dockerfile</a>. To reuse a compatible image, set <code>worker</code> to its tag and skip the build. Check for Python 3.9+ at <code>/usr/bin/python3</code>, <code>/bin/bash</code>, <code>tar</code> and the compiler tools. The examples use <code>gcc</code>, <code>g++</code>, GNU <code>make</code> 3.82 or newer, GNU <code>diff</code> and <code>cmp</code> under <code>/usr/bin/</code>.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>worker=opencti:git-tutorial-arm64
+docker build --platform linux/arm64 -t &quot;$worker&quot; \
+  -f validation/dashboard-triage/Dockerfile validation/dashboard-triage</code></pre></div>
+<p>Check that the worker reports <code>linux/arm64</code>. On native Linux x86-64, use <code>linux/amd64</code> consistently in the build, configuration and regression manifests, and <code>x86_64</code> for <code>CTI_TARGET_ARCH</code>.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>docker image inspect &quot;$worker&quot; --format &#x27;{{.Os}}/{{.Architecture}}&#x27;
+image=$(docker image inspect &quot;$worker&quot; --format &#x27;{{.Id}}&#x27;)
+docker run --rm --network none &quot;$image&quot; /usr/bin/gcc -dumpfullversion</code></pre></div>
+<h3 id="create-a-results-store-and-register-two-repositories">Create a results store and register two repositories</h3>
+<p>The <code>default</code> repository is this OpenCTI checkout. The new <code>practice</code> repository will hold the files you add. Use your normal Git identity for local commits. If your Git identity is configured per repository, set <code>user.name</code> and <code>user.email</code> for the new repository after <code>git init</code> and before the first commit. Nothing here pushes a branch or writes to your usual results store. Keep the printed lab path to find your work later.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>cti=$(git rev-parse --show-toplevel)
+lab=$(mktemp -d /tmp/opencti-git.XXXXXXXX)
+lab=$(cd &quot;$lab&quot; &amp;&amp; pwd -P)
+suite=&quot;$lab/suite&quot;
+state=&quot;$lab/results&quot;
+adoption=&quot;$lab/adoption.json&quot;
+config=&quot;$lab/config.json&quot;
+printf &#x27;Practice directory: %s\n&#x27; &quot;$lab&quot;
+git init -q &quot;$suite&quot;
+git -C &quot;$suite&quot; commit --allow-empty -qm &quot;Start the private tutorial suite&quot;
+python3 -B - &quot;$cti&quot; &quot;$lab&quot; &lt;&lt;&#x27;PY&#x27;
+import json, secrets, sys
+from pathlib import Path
+from cti.store import Store
+
+checkout, lab = map(Path, sys.argv[1:])
+Store.create(lab / &quot;results&quot;)
+(lab / &quot;drafts&quot;).mkdir(mode=0o700)
+settings = {
+    &quot;checkout&quot;: str(checkout), &quot;state&quot;: str(lab / &quot;enrollment&quot;),
+    &quot;drafts&quot;: str(lab / &quot;drafts&quot;), &quot;client_token&quot;: secrets.token_urlsafe(32),
+    &quot;repositories&quot;: {&quot;practice&quot;: {&quot;checkout&quot;: str(lab / &quot;suite&quot;)}}
+}
+path = lab / &quot;adoption.json&quot;
+path.write_text(json.dumps(settings))
+path.chmod(0o600)
+(lab / &quot;config.json&quot;).write_text(json.dumps({
+    &quot;resources&quot;: {&quot;local-docker&quot;: {&quot;platform&quot;: &quot;linux/arm64&quot;}}
+}))
+PY</code></pre></div>
+<p>Keep the private configuration, tokens, enrollment cache, results and debugging sessions outside Git. In a team installation, ask the operator to <a href="adding-tests.html#register-repositories">register your existing checkout</a>. The browser chooses a registered name. It never needs your repository password.</p>
+<h3 id="start-the-dashboard">Start the dashboard</h3>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>python3 -Bu -m cti.serve --state-dir &quot;$state&quot; --config &quot;$config&quot; \
+  --adoption-config &quot;$adoption&quot; --port 0 --enable-launcher --enable-replay &amp;
+tutorial_pid=$!</code></pre></div>
+<p>Open the <code>http://127.0.0.1:…</code> address it prints. Leave the process running. To stop only this practice dashboard later in the same shell, use <code>kill -TERM &quot;$tutorial_pid&quot;</code>. The lab is temporary. Move anything you want to keep into a managed repository or durable store before cleaning up.</p>
+<h2 id="repeat-these-steps-for-each-example">Repeat these steps for each example</h2>
+<h3 id="enroll-in-the-browser">Enroll in the browser</h3>
+<ol>
+<li>Choose <code>Add tests</code>. Expand <code>From Git · add a test, suite or benchmark</code>.</li>
+<li>Choose the repository given in the lesson. Use <code>HEAD</code> for <code>Branch, tag or commit</code>, then <code>Browse revision</code>. Compare the displayed commit with <code>git -C &quot;$suite&quot; rev-parse HEAD</code> for <code>practice</code> or <code>git -C &quot;$cti&quot; rev-parse HEAD</code> for <code>default</code>.</li>
+<li>Enter <code>Source path</code> relative to that repository. Leave <code>External destination</code> blank for a tree already under <code>cti_groups/</code>. For a plain directory, supply the unit name given in the lesson. OpenCTI maps them to the unit’s <code>Src/</code> in the snapshot. The repository stays in its original layout.</li>
+<li>Choose <code>Discover tests</code>. Review the names and file count. All cases start selected. To enroll a subset, use <code>Clear selection</code>, filter, then <code>Select matching</code>. Filtering alone leaves the other cases selected.</li>
+<li>Choose <code>Enroll selected tests</code> and copy the full <code>Source review</code> ID. You can recover it from <code>Registered sources</code>. Check <code>All tests</code>. A disabled row in <code>Submit tests</code> is expected until you register its plan.</li>
+</ol>
+<h3 id="register-the-worker-plan">Register the worker plan</h3>
+<p>Define this convenience function once in Bash. Each lesson creates a directory with <code>run.opt</code> and any extra worker files. The function packs those files, combines them with the enrolled Git snapshot and prints a summary of the resulting plan. Enter the source review when prompted. Run each registration block on its own so the prompt can read your reply. Keep <code>groups/</code> out of this archive because Git supplies that tree.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>register_tutorial_plan() {
+  local packet=&quot;$1&quot; selector=&quot;$2&quot; test_id=&quot;$3&quot; review
+  read -r -p &#x27;Paste the Source review ID: &#x27; review
+  python3 -B - &quot;$lab/$packet&quot; &lt;&lt;&#x27;PY&#x27; || return 1
+import sys, tarfile
+from pathlib import Path
+root = Path(sys.argv[1])
+with tarfile.open(root.with_suffix(&quot;.tar&quot;), &quot;w&quot;) as archive:
+    for item in sorted(root.iterdir()):
+        archive.add(item, arcname=item.name)
+PY
+  python3 -B -m cti.native_catalog --state-dir &quot;$state&quot; --config &quot;$config&quot; \
+    resolve --native-only --archive &quot;$lab/$packet.tar&quot; --image &quot;$image&quot; \
+    --adoption-config &quot;$adoption&quot; --source-review &quot;$review&quot; \
+    &quot;$selector&quot; &quot;$test_id&quot; &gt; &quot;$lab/$packet.plan.json&quot; &amp;&amp;
+  python3 -B - &quot;$lab/$packet.plan.json&quot; &lt;&lt;&#x27;PY&#x27;
+import json, sys
+from pathlib import Path
+plan = json.loads(Path(sys.argv[1]).read_bytes())
+print(&quot;Git commit&quot;, plan[&quot;git_source&quot;][&quot;revision&quot;])
+print(&quot;Plan&quot;, plan[&quot;id&quot;])
+print(&quot;Cases&quot;, [test[&quot;id&quot;] for test in plan[&quot;tests&quot;]])
+PY
+}</code></pre></div>
+<h3 id="submit-and-check-the-result">Submit and check the result</h3>
+<p>Return to <code>Submit tests</code> from the enrollment receipt, or reload the page and search for the exact test ID. Confirm <code>Target machine</code> is the local worker and <code>Compiler version</code> matches the pinned image. Keep the plan&#x27;s options, select the checkbox and choose <code>Submit run</code>. Follow <code>View run in Run matrix → Run progress</code>. Open <code>Attempt details</code> to inspect phases, commands, artifacts and the original master where applicable.</p>
+<h2 id="1-add-a-gcc-regression">1. Add a GCC regression</h2>
+<h3 id="import-a-standalone-upstream-case">Import a standalone upstream case</h3>
+<p>This <a href="https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/gcc/testsuite/gcc.c-torture/compile/complex-1.c">GCC 13.3.0 test</a> exercises complex arguments. Its external functions have no definitions here. Compiling the translation unit is the intended check. Use a private copy for practice. In a shared suite, retain upstream notices, provenance and any local patches under your normal review process.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>(
+  set -e
+  cd &quot;$suite&quot;
+  mkdir -p gcc/compile
+  base=https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13.3.0
+  url=&quot;$base/gcc/testsuite/gcc.c-torture/compile/complex-1.c&quot;
+  curl -fsSL &quot;$url&quot; -o gcc/compile/complex-1.c
+  printf &#x27;%s  %s\n&#x27; f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685 \
+    gcc/compile/complex-1.c | shasum -a 256 -c -
+  printf &#x27;%s\n&#x27; &quot;$url&quot; &gt; gcc/UPSTREAM
+  git add -- gcc/UPSTREAM gcc/compile/complex-1.c
+  git commit -m &quot;Import GCC 13.3.0 complex argument compile regression&quot;
+)</code></pre></div>
+<h4 id="check-the-import-before-enrollment">Check the import before enrollment</h4>
+<p>Run <code>git -C &quot;$suite&quot; show HEAD:gcc/UPSTREAM</code> to see where the file came from. Use <code>git -C &quot;$suite&quot; ls-tree -r --name-only HEAD -- gcc</code> to check the committed paths.</p>
+<pre><code>gcc/
+  UPSTREAM              provenance retained in Git
+  compile/
+    complex-1.c         file selected for the regression unit</code></pre>
+<p>Enroll with repository <code>practice</code>, source path <code>gcc/compile</code> and external destination <code>Regression/GCCCompile</code>. Expect <code>Regression/GCCCompile/complex-1.c</code>. The <code>UPSTREAM</code> record stays outside the selected directory. It will not become a test.</p>
+<p>If you maintain a GCC Git mirror, you can instead select the individual file at <code>gcc/testsuite/gcc.c-torture/compile/complex-1.c</code> there, using the same destination in a fresh catalog.</p>
+<p>For cases with local headers, enroll the containing directory and add <code>export INCLUDE_PATH=.</code> to <code>run.opt</code>. GCC then searches the captured <code>Src/</code> tree. The worker copies only the selected sources and declared auxiliary files into the build directory.</p>
+<h3 id="register-the-compile-only-case">Register the compile-only case</h3>
+<p>The options disable linking and execution. The registration manifest identifies the exact C compiler, worker architecture and cases permitted in this plan.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>mkdir -p &quot;$lab/gcc&quot;
+cat &gt; &quot;$lab/gcc/run.opt&quot; &lt;&lt;&#x27;EOF&#x27;
+export SELECTIONS=Regression/GCCCompile
+export TESTS=complex-1.c
+export CC=/usr/bin/gcc
+export CTI_TARGET_ARCH=aarch64
+export CTI_TARGET_COMPILER=GCC
+export DATA_MODE=
+export DATA_MODE_CHECK=false
+export OPT_LEVEL=0
+export LINK_TESTS=false
+export RUN_TESTS=false
+export OUTPUT_COMPARE=false
+EOF
+cat &gt; &quot;$lab/gcc/regression-suite.json&quot; &lt;&lt;&#x27;EOF&#x27;
+{
+  &quot;schema&quot;: &quot;opencti.regression-suite/v1&quot;,
+  &quot;unit&quot;: &quot;Regression/GCCCompile&quot;,
+  &quot;worker&quot;: {&quot;platform&quot;: &quot;linux/arm64&quot;, &quot;compiler&quot;: &quot;/usr/bin/gcc&quot;},
+  &quot;cases&quot;: {&quot;complex-1.c&quot;: {&quot;allow_overrides&quot;: false}}
+}
+EOF
+register_tutorial_plan gcc --source-case Regression/GCCCompile/complex-1.c</code></pre></div>
+<p>Submit the case. Look for <code>Compile</code> and the equivalent of <code>/usr/bin/gcc -O0 -c complex-1.c</code>. A pass here covers compilation only. Keep the GCC source revision and the compiler under test separate. Changing the image or compiler can change the outcome of this same source. OpenCTI does not translate <a href="https://gcc.gnu.org/onlinedocs/gccint/Test-Directives.html">GCC&#x27;s DejaGNU directives</a>. For target restrictions, expected diagnostics, generated assembly checks or multiple optimization levels, preserve those checks in a qualified plan or run the suite&#x27;s own harness.</p>
+<h3 id="follow-the-file-into-the-test-directory">Follow the file into the test directory</h3>
+<table><thead><tr><th>Location</th><th>What happens</th></tr></thead><tbody>
+<tr><td>Git <code>gcc/compile/complex-1.c</code></td><td>The dashboard reads a committed blob. Uncommitted edits stay in your checkout.</td></tr>
+<tr><td><code>$lab/enrollment/sources/</code></td><td>Discovery saves the review and content-addressed blobs. Enrollment records which review owns the test ID.</td></tr>
+<tr><td><code>$state/native-work/&lt;attempt-id&gt;/input/</code></td><td>The controller stages <code>inputs.tar</code>, <code>recipe.json</code> and the worker program for this attempt.</td></tr>
+<tr><td><code>/tmp/opencti/input/groups/Regression/GCCCompile/Src/</code></td><td>The worker unpacks the pinned input archive inside Docker.</td></tr>
+<tr><td><code>/tmp/opencti/output/work/Regression/GCCCompile/</code></td><td>The worker creates the directory, copies <code>complex-1.c</code>, writes <code>complex-1.env</code> and <code>complex-1.compile.sh</code>, and invokes GCC here.</td></tr>
+</tbody></table>
+<p>The worker receives a read-only input mount at <code>/cti-input/</code> and has networking disabled. It never runs <code>git pull</code>. Each attempt gets a fresh container workspace even when the path inside the container is the same. After verified collection, the temporary workspace can disappear. Use <code>Attempt details</code> to find retained evidence.</p>
+<h3 id="add-execution-and-output-comparison">Add execution and output comparison</h3>
+<p>For a complete compile, link, run and compare cycle, use a second case shipped with OpenCTI. This is an OpenCTI regression compiled with GCC. Inspect its <a href="../../cti_groups/Regression/lno/Src/bug15841.c">source</a>, <a href="../../cti_groups/Regression/lno/Src/bug15841.tmconfig">test settings</a> and <a href="../../cti_groups/Regression/lno/Masters/bug15841.out">expected output</a>.</p>
+<pre><code>cti_groups/Regression/
+  tmconfig                      shared driver, include and master settings
+  lno/
+    Src/bug15841.c              program
+    Src/bug15841.tmconfig       -O3 and execution settings
+    Masters/bug15841.out        reviewed answer</code></pre>
+<p>Enroll <code>default</code> → <code>cti_groups/Regression/lno/Src/bug15841.c</code> with the external destination blank. The review includes the surrounding unit and inherited settings. The plan below selects the standalone source. Use <code>--source-unit</code> for multi-file cases with <code>.list</code> files or <code>tmconfig.list</code>.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>mkdir -p &quot;$lab/lno&quot;
+cat &gt; &quot;$lab/lno/run.opt&quot; &lt;&lt;&#x27;EOF&#x27;
+export SELECTIONS=Regression/lno
+export TESTS=bug15841.c
+export CC=/usr/bin/gcc
+export CTI_TARGET_ARCH=aarch64
+export CTI_TARGET_COMPILER=GCC
+export DATA_MODE=
+export DATA_MODE_CHECK=false
+export MASTER_FILE_PATH=&quot;../Masters&quot;
+export RUN_TESTS_CHECK_EXIT=true
+export RUN_TESTS_PAD_OUTPUT=true
+EOF
+cat &gt; &quot;$lab/lno/regression-suite.json&quot; &lt;&lt;&#x27;EOF&#x27;
+{
+  &quot;schema&quot;: &quot;opencti.regression-suite/v1&quot;,
+  &quot;unit&quot;: &quot;Regression/lno&quot;,
+  &quot;worker&quot;: {&quot;platform&quot;: &quot;linux/arm64&quot;, &quot;compiler&quot;: &quot;/usr/bin/gcc&quot;},
+  &quot;cases&quot;: {&quot;bug15841.c&quot;: {&quot;allow_overrides&quot;: false}}
+}
+EOF
+register_tutorial_plan lno --source-case Regression/lno/bug15841.c</code></pre></div>
+<p>Submit <code>Regression/lno/bug15841.c</code>. The worker takes the master from <code>../Masters</code> relative to <code>Src</code> and writes a read-only <code>bug15841.out.master</code> in the work directory. The program prints <code>3</code> to stderr. With padding enabled, the combined output is <code>\n3\n\n</code>. Look for all four successful phases. When adding a new regression, commit its source, test settings and reviewed master together. Add new units to the parent <code>CHILDREN</code> list for group-wide discovery.</p>
+<h2 id="2-add-an-application">2. Add an application</h2>
+<h3 id="see-how-opencti-stores-gsl">See how OpenCTI stores GSL</h3>
+<p>Enroll repository <code>default</code>, source path <code>cti_groups/Applications/gsl-1.14</code>, external destination blank. Expect one case, <code>Applications/gsl-1.14</code>. An application owns its build and validation. You select the unit once, even though it contains hundreds of source files.</p>
+<pre><code>cti_groups/Applications/
+  tmconfig                           application driver and child units
+  gsl-1.14/
+    tmconfig                         MAKEWRAPPER=Makefile.CTI
+    Src/
+      Makefile.CTI                   OpenCTI entry points
+      configure                      upstream configuration
+      doc/examples/const.c           one example program
+      doc/examples/const.out         expected output
+      const/gsl_const_mksa.h         constants used by the example
+      ...                            rest of the library</code></pre>
+<p>Read the <a href="../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI">GSL wrapper</a>. Its <code>compile</code> target configures and builds the project. Its <code>validate</code> target runs the upstream checks. The historical <code>UNIT_DRIVER=application.pl</code> setting selects the application contract in the native Python resolver. It does not require running the old Perl driver.</p>
+<p>The full GSL source fits the Git review limit of 25,000 files and 128 MiB. It exceeds the native execution packet limit of 256 entries and 2 MiB of expanded files, including worker inputs. Leave the full unit enrolled. The same enrollment steps work for <code>cti_groups/Applications/hmmer-2.3.2</code>, whose full source also exceeds the byte limit. The following exercise runs a single GSL example from the same revision under a separate test ID. A passing example covers just this program.</p>
+<h3 id="prepare-the-smaller-unit-in-git">Prepare the smaller unit in Git</h3>
+<p>Read committed files with <code>git show</code> so local edits cannot enter the example. Preserve the license, record the source revision, and put the header where the program&#x27;s include expects it. The local wrapper uses GNU Make&#x27;s <code>.RECIPEPREFIX</code> so the copied commands need no tab characters.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>(
+  set -e
+  rev=$(git -C &quot;$cti&quot; rev-parse HEAD)
+  upstream=cti_groups/Applications/gsl-1.14/Src
+  cd &quot;$suite&quot;
+  unit=cti_groups/Applications/GSLConst
+  mkdir -p &quot;$unit/Src/gsl&quot;
+  printf &#x27;CHILDREN=GSLConst\nUNIT_DRIVER=application.pl\n&#x27; &gt; cti_groups/Applications/tmconfig
+  printf &#x27;MAKEWRAPPER=Makefile.CTI\n&#x27; &gt; &quot;$unit/tmconfig&quot;
+  printf &#x27;OpenCTI %s %s\n&#x27; &quot;$rev&quot; &quot;$upstream&quot; &gt; &quot;$unit/UPSTREAM&quot;
+  git -C &quot;$cti&quot; show &quot;$rev:$upstream/doc/examples/const.c&quot; &gt; &quot;$unit/Src/const.c&quot;
+  git -C &quot;$cti&quot; show &quot;$rev:$upstream/doc/examples/const.out&quot; &gt; &quot;$unit/Src/const.out&quot;
+  git -C &quot;$cti&quot; show &quot;$rev:$upstream/const/gsl_const_mksa.h&quot; &gt; &quot;$unit/Src/gsl/gsl_const_mksa.h&quot;
+  git -C &quot;$cti&quot; show &quot;$rev:$upstream/COPYING&quot; &gt; &quot;$unit/Src/COPYING&quot;
+  cat &gt; &quot;$unit/Src/Makefile.CTI&quot; &lt;&lt;&#x27;MAKE&#x27;
+.RECIPEPREFIX := &gt;
+.PHONY: compile validate
+compile:
+&gt;$(CC) $(EXTRA_FLAGS) $(EXTRA_CFLAGS) -I. const.c -o light
+validate:
+&gt;./light &gt; actual.out
+&gt;diff -u --label=const.out --label=actual.out const.out actual.out &gt; compare.results || test $$? -eq 1
+MAKE
+  git add -- cti_groups/Applications
+  git commit -m &quot;Test the GSL light travel time example as one application&quot;
+)</code></pre></div>
+<h3 id="enroll-and-run-the-smaller-application">Enroll and run the smaller application</h3>
+<p>Enroll <code>practice</code> → <code>cti_groups/Applications/GSLConst</code>, leaving external destination blank. If the dashboard still shows the previous commit, choose <code>Browse revision</code> again. Expect <code>Applications/GSLConst</code>.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>mkdir -p &quot;$lab/gsl&quot;
+cat &gt; &quot;$lab/gsl/run.opt&quot; &lt;&lt;&#x27;EOF&#x27;
+export SELECTIONS=Applications/GSLConst
+export CTI_TARGET_ARCH=aarch64
+export CTI_TARGET_COMPILER=GCC
+export APP_LANG=C
+export CC=/usr/bin/gcc
+export RUN_TESTS=true
+EOF
+register_tutorial_plan gsl --source-unit Applications/GSLConst</code></pre></div>
+<h3 id="inspect-the-application-run">Inspect the application run</h3>
+<p>Submit <code>Applications/GSLConst</code>. The worker copies the reviewed <code>Src/</code> tree into <code>/tmp/opencti/output/work/Applications/GSLConst/</code>. The directory contains <code>Makefile.CTI</code>, <code>const.c</code>, <code>const.out</code>, <code>COPYING</code> and <code>gsl/gsl_const_mksa.h</code>. The contents of <code>Src/</code> land directly in the work directory. The unit settings and <code>UPSTREAM</code> stay in the input packet.</p>
+<ol>
+<li><code>Compile</code> runs <code>/usr/bin/make -f Makefile.CTI compile</code> with the plan&#x27;s compiler and flags. It creates <code>light</code>.</li>
+<li><code>Run</code> invokes <code>/usr/bin/make -f Makefile.CTI validate</code>. This writes <code>actual.out</code> and compares it with the committed <code>const.out</code>. The expected minimum is 4.3 minutes and the maximum is 21.0 minutes.</li>
+<li><code>Attempt details</code> should show a successful run and an empty <code>compare.results</code>. In this contract the comparison happens inside <code>validate</code>.</li>
+</ol>
+<table><thead><tr><th>What the wrapper returns</th><th>Meaning to OpenCTI</th></tr></thead><tbody>
+<tr><td>Zero and a regular, empty <code>compare.results</code></td><td>Validation passed.</td></tr>
+<tr><td>Zero and a nonempty <code>compare.results</code></td><td>Output mismatch, <code>DiffPgmOut</code>. The file should explain the difference.</td></tr>
+<tr><td>Nonzero, or a missing or linked marker</td><td>Validation failed to complete correctly. Inspect the execution log.</td></tr>
+</tbody></table>
+<p>The two GNU diff labels suppress changing timestamps so a replay of the same mismatch produces the same diagnostic. The wrapper accepts <code>diff</code> exit 1 as a completed comparison with differences. A higher exit code fails the recipe. Never create an empty marker after a failed command.</p>
+<h2 id="3-add-a-benchmark">3. Add a benchmark</h2>
+<h3 id="rehearse-the-benchmark-workflow">Rehearse the benchmark workflow</h3>
+<p>Use this small benchmark to check that your worker can select an input, build a program, run it and compare the answer. It uses the application contract. No SPEC files are needed.</p>
+<p>Enroll <code>default</code> → <code>cti_groups/Perf/ex1</code>, leaving the destination blank. Expect <code>Perf/ex1</code>. Inspect <a href="../../cti_groups/Perf/ex1/Src/Makefile.perf">the unit in Git</a> and its <a href="../../cti_groups/Perf/tmconfig">parent settings</a>.</p>
+<pre><code>cti_groups/Perf/
+  tmconfig                            selects Makefile.perf
+  bin/                                shared run and comparison helpers
+  ex1/Src/
+    bin -&gt; ../../bin                  tracked link to the shared helpers
+    Makefile.perf, Makefile, ex1.cc    build and validation
+    data/test/input/ex1.in            input 10
+    data/test/output/ex1.out          expected answer 98</code></pre>
+<p>The shared directory link is expanded from the same Git commit. The setup hook below gives the existing <a href="../../cti_groups/Perf/bin/run_utils/gen_spec_run_script.sh">recipe generator</a> the path to the captured sources. It creates a new recipe in the private work directory. Keep <code>SPECIN</code> and <code>SPECOUT</code> on the same dataset for this run.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>mkdir -p &quot;$lab/perf/dependencies&quot;
+cat &gt; &quot;$lab/perf/run.opt&quot; &lt;&lt;&#x27;EOF&#x27;
+export SELECTIONS=Perf/ex1
+export RUN_TESTS=true
+export CTI_TARGET_ARCH=aarch64
+export CTI_TARGET_COMPILER=GCC
+export APP_LANG=CXX
+export CXX=/usr/bin/g++
+export UNIT_MAKEVARS=&quot;SPECIN SPECOUT&quot;
+export APPLICATION_SETUP_HOOKS=/tmp/opencti/input/dependencies/setup-perf.py
+export Perf_ex1_SPECIN=test
+export Perf_ex1_SPECOUT=test
+EOF
+cat &gt; &quot;$lab/perf/dependencies/setup-perf.py&quot; &lt;&lt;&#x27;PY&#x27;
+#!/usr/bin/python3
+import os, subprocess, sys
+from pathlib import Path
+unit, workspace = sys.argv[1:]
+if unit != &quot;Perf/ex1&quot; or Path.cwd() != Path(workspace):
+    raise SystemExit(&quot;Unexpected Perf workspace&quot;)
+src = Path(os.environ[&quot;CTI_GROUPS&quot;]) / unit / &quot;Src&quot;
+data = subprocess.check_output(
+    [src / &quot;bin/run_utils/gen_spec_run_script.sh&quot;],
+    env=dict(os.environ, UNITSRCPATH=str(src), SPECIN=&quot;test&quot;, SPECOUT=&quot;test&quot;))
+recipe = Path(&quot;run.test.sh&quot;)
+with recipe.open(&quot;xb&quot;) as stream:
+    stream.write(data)
+recipe.chmod(0o755)
+PY
+chmod 755 &quot;$lab/perf/dependencies/setup-perf.py&quot;
+register_tutorial_plan perf --source-unit Perf/ex1</code></pre></div>
+<p>Submit <code>Perf/ex1</code>. In <code>/tmp/opencti/output/work/Perf/ex1/</code>, the worker stages the contents of <code>Src/</code>, generates <code>run.test.sh</code> and builds <code>ex1</code>. The validation recipe creates a fresh <code>run/</code>, copies the program and inputs, and compares the result against the committed answer. Look for <code>98</code> in <code>run/00000001/ex1.out</code> and an empty <code>compare.results</code>. Keep inputs and expected answers paired under version control. Reusing a previous <code>run/</code> directory would mix results from different attempts.</p>
+<h3 id="enroll-a-spec-cpu2017-benchmark">Enroll a SPEC CPU2017 benchmark</h3>
+<p>Use <a href="https://www.spec.org/cpu2017/Docs/benchmarks/505.mcf_r.html">505.mcf_r</a>, a C benchmark, as the first case. You can practice Git enrollment with the files below. Running the real benchmark requires an authorized CPU2017 installation and a site adapter. OpenCTI does not supply either. This example checks correctness on the small test dataset. It produces no reportable SPEC score.</p>
+<h4 id="decide-what-belongs-in-git">Decide what belongs in Git</h4>
+<table><thead><tr><th>Location</th><th>Keep here</th><th>How the worker gets it</th></tr></thead><tbody>
+<tr><td>Team Git repository</td><td>One wrapper per benchmark, dataset choice, adapter revision, reviewed compiler settings and a manifest identifying the suite release and content digest</td><td>OpenCTI snapshots the selected directory and copies it into the attempt.</td></tr>
+<tr><td>Restricted site storage</td><td>Licensed sources, headers, datasets, reference answers, suite tools and any restricted configuration</td><td>The operator provisions and verifies these on the approved worker before execution.</td></tr>
+<tr><td>Private results store</td><td>Git review, plan, image ID, approved logs, comparison summary and replay prerequisites</td><td>The collector saves the work directory and phase output. Review what the wrapper prints and leaves there.</td></tr>
+</tbody></table>
+<p>If your terms permit a restricted Git mirror of the licensed tree, keep it separate, restrict access and pin its full commit in the site manifest. Otherwise record the release and checksum of the approved installation. The operator materializes that exact version when preparing the worker. Keep credentials, licensed files, build trees and raw run directories out of the shared test repository. Never enroll a directory containing the licensed installation just to pick up its wrapper.</p>
+<h4 id="prepare-an-approved-worker">Prepare an approved worker</h4>
+<p>For a local Docker plan, use an approved, pinned image provisioned with the installation, site compiler configuration and adapter. The ordinary tutorial image lacks these files. This worker has no network access or automatic mount of a host SPEC directory. Check <a href="resource-policy.html">resource limits</a> for temporary space, maximum file size, memory, time and captured evidence before resolving the plan. If the approved installation cannot run under these constraints, keep the case enrolled until an appropriate worker is available.</p>
+<h3 id="create-a-small-wrapper-repository-entry">Create a small wrapper repository entry</h3>
+<p>This practice wrapper declares a contract for a site program at <code>/opt/site/bin/cpu2017-case</code>. It deliberately fails if the program is absent. Before real use, replace the example installation ID with one that the site adapter verifies against its immutable installation manifest.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>(
+  set -e
+  cd &quot;$suite&quot;
+  unit=wrappers/cpu2017/505.mcf_r
+  mkdir -p &quot;$unit&quot;
+  cat &gt; &quot;$unit/profile.json&quot; &lt;&lt;&#x27;JSON&#x27;
+{
+  &quot;installation&quot;: &quot;example-cpu2017-installation&quot;,
+  &quot;benchmark&quot;: &quot;505.mcf_r&quot;,
+  &quot;size&quot;: &quot;test&quot;,
+  &quot;tune&quot;: &quot;base&quot;,
+  &quot;iterations&quot;: 1,
+  &quot;copies&quot;: 1
+}
+JSON
+  cat &gt; &quot;$unit/Makefile.CTI&quot; &lt;&lt;&#x27;MAKE&#x27;
+.RECIPEPREFIX := &gt;
+.PHONY: compile validate
+export CC EXTRA_FLAGS EXTRA_CFLAGS
+compile:
+&gt;/opt/site/bin/cpu2017-case build profile.json
+validate:
+&gt;/opt/site/bin/cpu2017-case validate profile.json
+&gt;test -f compare.results &amp;&amp; test ! -L compare.results
+MAKE
+  git add -- &quot;$unit&quot;
+  git commit -m &quot;Register the CPU2017 505.mcf_r validation wrapper and test profile&quot;
+)</code></pre></div>
+<p>Choose <code>Add tests → From Git</code>. Set repository to <code>practice</code>, source path to <code>wrappers/cpu2017/505.mcf_r</code> and external destination to <code>Perf/CPU2017/505.mcf_r</code>. Discover and enroll the single case. The review maps both files to <code>groups/Perf/CPU2017/505.mcf_r/Src/</code> and supplies a <code>tmconfig</code> selecting the application driver and <code>Makefile.CTI</code>. Verify the case appears in both catalogs. Leave it disabled until the site worker is ready.</p>
+<p>The reviewed input and the site installation meet inside the container. Keep the writable suite output separate so the collector can retain the wrapper and shareable diagnostic without copying the full benchmark tree.</p>
+<pre><code>OpenCTI work directory       Makefile.CTI, profile.json, compare.results
+Site installation           approved sources, inputs, answers and tools
+/tmp/cpu2017-work/           private build and run directories</code></pre>
+<h3 id="provide-the-site-adapter">Provide the site adapter</h3>
+<p>On each submission the wrapper and profile start in <code>/tmp/opencti/output/work/Perf/CPU2017/505.mcf_r/</code>. The adapter must do the following.</p>
+<ol>
+<li>Check the installation ID, benchmark, dataset and compiler against the site configuration. Reject unsupported choices. Initialize the suite environment, including <code>shrc</code> on a Unix installation. Confirm the configuration actually uses the plan&#x27;s <code>CC</code> and flags by inspecting the build log.</li>
+<li>During <code>build</code> create a fresh, private output root outside the collected tree, for example <code>/tmp/cpu2017-work</code> inside this one-attempt container. Keep the original installation read-only. Use the suite&#x27;s own tools to populate the build directory from its versioned sources.</li>
+<li>During <code>validate</code> reuse that output root and binary. Let the suite stage the test inputs in its own run directory and check the outputs using its reference answers and tolerances.</li>
+<li>Verify the benchmark and validation outcome in the suite results. Write an empty regular <code>compare.results</code> in the OpenCTI work directory only on confirmed success. For a completed numerical mismatch write a nonempty, shareable difference summary and return zero. Return a failure for setup, build, execution or ambiguous validation errors. Preserve approved diagnostics, including the installation ID and effective compiler version. Avoid printing restricted data into captured stdout or stderr.</li>
+</ol>
+<p>These are examples of the <a href="https://www.spec.org/cpu2017/Docs/runcpu.html">runcpu options</a> inside the site adapter. The operator supplies <code>site.cfg</code>, initializes the environment and validates the results. Keep the output root identical across the two invocations.</p>
+<pre><code>runcpu --config=site.cfg --output_root=/tmp/cpu2017-work --tune=base \
+  --action=build --size=test --noreportable 505.mcf_r
+runcpu --config=site.cfg --output_root=/tmp/cpu2017-work --tune=base \
+  --action=validate --nobuild --size=test --copies=1 --iterations=1 \
+  --noreportable 505.mcf_r</code></pre>
+<h4 id="register-the-approved-plan">Register the approved plan</h4>
+<p>Use this step only after the site checks above. For this example the site image must match the lab&#x27;s ARM64 platform and provide the selected GCC. Set <code>site_worker</code> to its approved local image tag. The subshell keeps your practice image selection unchanged.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>(
+  set -e
+  image=$(docker image inspect &quot;${site_worker:?Set site_worker to the approved image}&quot; \
+    --format &#x27;{{.Id}}&#x27;)
+  mkdir -p &quot;$lab/spec&quot;
+  cat &gt; &quot;$lab/spec/run.opt&quot; &lt;&lt;&#x27;EOF&#x27;
+export SELECTIONS=Perf/CPU2017/505.mcf_r
+export CTI_TARGET_ARCH=aarch64
+export CTI_TARGET_COMPILER=GCC
+export APP_LANG=C
+export CC=/usr/bin/gcc
+export RUN_TESTS=true
+EOF
+  register_tutorial_plan spec --source-unit Perf/CPU2017/505.mcf_r
+)</code></pre></div>
+<p>Submit one case. Check the revision, compiler, <code>test</code> dataset, attempt-specific build and run directories, suite validation and collected summary. Keep the exact approved image available for replay. If a licensed prerequisite cannot be restored, treat the saved files as inspection evidence. Follow the <a href="https://www.spec.org/cpu2017/Docs/runrules.html">SPEC run and reporting rules</a> before undertaking a performance campaign.</p>
+<h2 id="change-a-test-without-changing-its-history">Change a test without changing its history</h2>
+<h3 id="practice-a-failed-update">Practice a failed update</h3>
+<p>Start with the successful <code>Applications/GSLConst</code> attempt. Save its run link and note the Git commit. In the private practice repository, change the program on a new branch while keeping its expected answer unchanged.</p>
+<div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>(
+  set -e
+  cd &quot;$suite&quot;
+  git switch -c practice-output-change
+  file=cti_groups/Applications/GSLConst/Src/const.c
+  python3 -B - &quot;$file&quot; &lt;&lt;&#x27;PY&#x27;
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+assert source.count(&quot;minimum =&quot;) == 1
+path.write_text(source.replace(&quot;minimum =&quot;, &quot;minimum time =&quot;))
+PY
+  git add -- &quot;$file&quot;
+  git diff --cached
+  git commit -m &quot;Demonstrate a changed application answer in the tutorial&quot;
+)</code></pre></div>
+<ol>
+<li>Reopen <code>Add tests → From Git</code>. Choose <code>practice</code>, <code>HEAD</code> and <code>cti_groups/Applications/GSLConst</code>. Browse the new commit, discover the same case, enroll it and copy the new source review.</li>
+<li>Run <code>register_tutorial_plan gsl --source-unit Applications/GSLConst</code> again with that review. The existing <code>$lab/gsl/run.opt</code> still applies. Check the new commit and plan ID, then submit the same case.</li>
+<li>Expect <code>DiffPgmOut</code>. Choose <code>Triage failure</code>. Compare <code>const.out</code> with <code>actual.out</code> and read <code>compare.results</code>. Try <code>Replay in a fresh workspace</code> if available. Look for the removed line <code>minimum = 4.3 minutes</code> and the added line <code>minimum time = 4.3 minutes</code>. The earlier passing attempt should still show the original files.</li>
+<li>To restore the passing version in the lab, select the full earlier Git commit in <code>Branch, tag or commit</code>, enroll the same unit again and register its plan. A change of Git branch alone cannot change an enrolled snapshot.</li>
+</ol>
+<h3 id="keep-a-team-suite-current">Keep a team suite current</h3>
+<p>On the dashboard host, register the suite checkout once using <a href="adding-tests.html#register-repositories">Register repositories</a>. For a team repository, use a dedicated clone of the approved remote. Contributors keep their own clones. They can use <code>git switch -c add-case</code>, <code>git add -- &lt;paths&gt;</code>, <code>git diff --cached</code> and <code>git commit</code>, then submit that branch for review through the project’s usual pull request process. Avoid committing generated outputs or local credentials.</p>
+<ul>
+<li>For a new regression, commit the source, any case-specific <code>tmconfig</code> or auxiliary inputs, and the reviewed answer when comparison applies. Extend the plan&#x27;s test selection and manifest. For a new application or benchmark, test its <code>compile</code> and <code>validate</code> targets before adding the unit to a shared campaign.</li>
+<li>Record the upstream revision, local edits and reason for any new master. Keep plan templates and hooks in a reviewed operator repository as well. Avoid accepting a new answer solely because the current compiler produced it.</li>
+<li>After merge, update the registered checkout. On an extra repository registered with <code>--allow-fetch</code>, choose <code>Fetch origin</code> and then <code>refs/remotes/origin/main</code>, substituting the actual branch name. Fetch updates remote-tracking refs. Local <code>HEAD</code> can still point to an older commit.</li>
+<li>Re-enroll from the same registered repository, register a matching plan and run one case before expanding the selection. Keep the old image and approved dependencies for failure replay. A Git commit alone cannot reproduce a compiler environment.</li>
+</ul>
+<h2 id="if-a-case-does-not-run">If a case does not run</h2>
+<table><thead><tr><th>Symptom</th><th>First check</th></tr></thead><tbody>
+<tr><td>My file is missing from discovery</td><td>Check <code>git -C &quot;$suite&quot; ls-tree -r --name-only HEAD</code>. Select the committed path with its exact spelling. Check parent <code>CHILDREN</code> for a group.</td></tr>
+<tr><td>The case is listed but disabled</td><td>Check the source review, test ID, worker platform, image and prerequisites in <code>Submit tests</code>. Register the plan for the active review.</td></tr>
+<tr><td>A header, helper or master is missing</td><td>Check the snapshot boundary. Include the full unit or its reviewed dependencies. A file on the dashboard host is invisible inside the container unless staged.</td></tr>
+<tr><td>A large suite enrolls but plan resolution fails</td><td>Check expanded file count and bytes. Split it into independently valid units or qualify a worker with pinned dependencies. Increasing the artifact capture limit changes output retention only.</td></tr>
+<tr><td>The build passed and validation failed</td><td>Check the selected dataset, wrapper exit status and <code>compare.results</code>. Inspect the saved failure before changing any expected answer.</td></tr>
+</tbody></table>
+<p>For details see <a href="adding-tests.html#add-tests-from-git">Add tests and Git enrollment</a>, <a href="web-dashboard-quickstart.html">submission and triage</a>, <a href="../../cti/repositories.py">Git snapshot handling</a>, <a href="../../cti/native_catalog.py">plan resolution</a>, <a href="../../cti/adapters/native_wrappers.py">application recipes</a> and <a href="../../cti/phase_worker.py">worker staging</a>.</p>
+<footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
+</main><script>
+for (const block of document.querySelectorAll('.copy-command')) {
+  const controls = block.querySelector('.copy-controls');
+  const code = block.querySelector('code');
+  const status = controls.querySelector('[role="status"]');
+  controls.querySelector('button').addEventListener('click', async () => {
+    status.textContent = '';
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      status.textContent = 'Copied';
+    } catch {
+      window.getSelection().selectAllChildren(code);
+      status.textContent = 'Command selected. Press Ctrl+C or Command+C to copy.';
+    }
+  });
+  controls.hidden = false;
+}
+</script></body></html>

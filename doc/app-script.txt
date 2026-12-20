@@ -18,6 +18,8 @@ Read doc/guide/adding-tests.html for clickable source links.
 
 To enroll an existing case, suite or benchmark, [add tests from Git](#add-tests-from-git). To add one regression from your computer, [open Add tests in the dashboard](#review-git-enrollment-in-the-dashboard). If you used the Classic form, [compare the two workflows](#classic-and-react-add-tests).
 
+For a hands-on tutorial, follow [a GCC regression, a GSL application and a SPEC CPU2017 wrapper from Git to the dashboard](git-test-tutorial.md). The examples show which files each attempt receives and how to verify them.
+
 ## Try the add-test demo on your laptop
 
 With Git and Python 3.9 or later, run this from your OpenCTI checkout.

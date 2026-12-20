@@ -10,8 +10,10 @@ Start with one known-passing test. Have a compiler build, the test source and de
 
 ### Bring in a suite
 
-1. Prepare a copy in the [OpenCTI unit layout](adding-tests.md#layout-and-enrollment), keeping the upstream revision and test expectations. If the suite uses its own harness, qualify an adapter for case selection and verdicts.
-2. Use [Add tests](adding-tests.md#review-git-enrollment-in-the-dashboard) to review and stage the Git draft for each unit. Resolve a plan from the staged generation and verify one case before expanding coverage.
+1. Commit the source, supporting files and reviewed answers in a registered Git repository. Keep an existing [OpenCTI unit layout](adding-tests.md#layout-and-enrollment) or map a plain source directory to a unit during discovery.
+2. In [Add tests → From Git](adding-tests.md#add-tests-from-git), review the revision, discover the cases and enroll the intended selection. Register a plan for the source review and verify one case before expanding coverage.
+
+Try the [GCC, GSL and SPEC CPU2017 tutorial](git-test-tutorial.md) for sample repositories, worker plans and a failure you can replay. For a new upload or proposed change, use the [Git draft workflow](adding-tests.md#review-git-enrollment-in-the-dashboard).
 
 The [compiler-testing standard](compiler-testing-standard.md) covers adapter qualification and baseline comparisons.
 

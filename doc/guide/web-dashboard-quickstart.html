@@ -32,9 +32,10 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </ol>
 <h3 id="bring-in-a-suite">Bring in a suite</h3>
 <ol>
-<li>Prepare a copy in the <a href="adding-tests.html#layout-and-enrollment">OpenCTI unit layout</a>, keeping the upstream revision and test expectations. If the suite uses its own harness, qualify an adapter for case selection and verdicts.</li>
-<li>Use <a href="adding-tests.html#review-git-enrollment-in-the-dashboard">Add tests</a> to review and stage the Git draft for each unit. Resolve a plan from the staged generation and verify one case before expanding coverage.</li>
+<li>Commit the source, supporting files and reviewed answers in a registered Git repository. Keep an existing <a href="adding-tests.html#layout-and-enrollment">OpenCTI unit layout</a> or map a plain source directory to a unit during discovery.</li>
+<li>In <a href="adding-tests.html#add-tests-from-git">Add tests → From Git</a>, review the revision, discover the cases and enroll the intended selection. Register a plan for the source review and verify one case before expanding coverage.</li>
 </ol>
+<p>Try the <a href="git-test-tutorial.html">GCC, GSL and SPEC CPU2017 tutorial</a> for sample repositories, worker plans and a failure you can replay. For a new upload or proposed change, use the <a href="adding-tests.html#review-git-enrollment-in-the-dashboard">Git draft workflow</a>.</p>
 <p>The <a href="compiler-testing-standard.html">compiler-testing standard</a> covers adapter qualification and baseline comparisons.</p>
 <h2 id="1-install-opencti">1. Install OpenCTI</h2>
 <p>On the machine that will host your dashboard, open a terminal with Git, <code>curl</code>, and Python 3.9 or later. Run this once to download the framework and create a private results store.</p>
