@@ -208,3 +208,13 @@ and one `sc.w`. The result retains the RISC-V object, compiler assembly
 and check log. Cases with other GCC directives or toolchain requirements
 need a separately qualified plan. Local compile-only results carry their
 own scope, and the original retained results remain available.
+
+## Qualify the Open64 RV64 worker
+
+For the seven scalar GCC cases that require individual ISA, ABI or
+language settings, use the [Open64 worker qualification](../../validation/rv64-compiler/README.md).
+It builds a separate image with the normal Open64 driver and registers
+one plan per case under `Compile only · open64-o0-qualified` in a
+private results store. The Java dTM run checks the saved RISC-V objects,
+ABI flags and assembly against the original profiles. The frozen screen
+and GCC baseline remain available with their original verdicts.

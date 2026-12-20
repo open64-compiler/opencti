@@ -1,0 +1,73 @@
+{
+  "gcc.target/riscv/cmo-zicbom-1.c": {
+    "abi": "lp64",
+    "flags": [],
+    "instructions": {
+      "cbo.clean": 3,
+      "cbo.flush": 3,
+      "cbo.inval": 3
+    },
+    "march": "rv64gc_zicbom",
+    "sha256": "50c2a032b87a01ee9e1dc23db2684679bf382608340ebcd542f8065e0e828068"
+  },
+  "gcc.target/riscv/cmo-zicbop-1.c": {
+    "abi": "lp64",
+    "flags": [],
+    "instructions": {
+      "prefetch.i": 1,
+      "prefetch.r": 4,
+      "prefetch.w": 4
+    },
+    "march": "rv64gc_zicbop",
+    "sha256": "87b001c23b6920063f2ab9f8438435bd5cc8909327427536d8b3a46cf75b1485"
+  },
+  "gcc.target/riscv/cmo-zicboz-1.c": {
+    "abi": "lp64",
+    "flags": [],
+    "instructions": {
+      "cbo.zero": 3
+    },
+    "march": "rv64gc_zicboz",
+    "sha256": "d1e7417a3da3e774069249a1a62e51c74d7749df53a0e69479656408421ac6e6"
+  },
+  "gcc.target/riscv/pr114639-1.c": {
+    "abi": "lp64d",
+    "flags": [
+      "-std=gnu89"
+    ],
+    "instructions": {},
+    "march": "rv64gc",
+    "sha256": "d12d552285c7fce5454e1b2b26da10993dbb79909d256ff87746ee0bcc361a1b"
+  },
+  "gcc.target/riscv/pr114639-2.c": {
+    "abi": "lp64",
+    "flags": [
+      "-std=gnu89"
+    ],
+    "instructions": {},
+    "march": "rv64imac",
+    "sha256": "7ca7f1dd46702e86575762385bae9da4c12951af36cd9ddd58c9d6ae042e4020"
+  },
+  "gcc.target/riscv/predef-6.c": {
+    "abi": "lp64d",
+    "flags": [
+      "-fpic"
+    ],
+    "instructions": {},
+    "march": "rv64gc",
+    "sha256": "32afefcb6ef6683f0b510cbb1b01c126404ac01fab35ea8670812cb4e93a90d3"
+  },
+  "gcc.target/riscv/zbkb64.c": {
+    "abi": "lp64",
+    "flags": [
+      "-ffreestanding"
+    ],
+    "instructions": {
+      "pack": 1,
+      "packh": 1,
+      "packw": 1
+    },
+    "march": "rv64gc_zbkb",
+    "sha256": "4bd430c8c584c21a771c1ae1ba3c47c9bf901dc63e1a667db11acd797698a2e9"
+  }
+}

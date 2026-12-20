@@ -1,0 +1,119 @@
+{
+  "revision": "c53aec4faa2c2f575fb05aec82aab45a945d5036",
+  "gcc_index_sha256": "8f1e89d2f8e43edb3725c6cdd92d1cc5dd8cdade92a09d03ff98d3fa0a60444d",
+  "original_image": "sha256:8054577fabd338077414f9d53a02072a9df3e8d9e8e59c470d0de8db8afe68a9",
+  "worker_image": "sha256:0d760a6df45e381b18d45553c7a41d1945bbdd8c2d610313ed4e46c07812b15f",
+  "binaries": {
+    "/usr/local/bin/open64-rvcc": "0535dfdb992c26fcc69b95ddd4c46583b08a166212a3ce623ee1587ee6fc1c53",
+    "/opt/open64-rv/bin/opencc": "a32c755a25e0e149360715e2427c3ee7702f27d30b510e0999b6102cb93d3ac2",
+    "/opt/open64-rv/bin/mapclang": "3d8d378e117dfb6251b97b69f9644c10bb6de8644039c3f4446fbe716e8bbf67",
+    "/opt/open64-rv/phase/be": "5d994c0a56ea4984908f8aac8920ffa9194a93a5eac6b1168a57aa6aa248c558",
+    "/usr/bin/clang-19": "4060e277c6c20c389669d58a15505ba6e663c358020a0a32700a63b9169173c1"
+  },
+  "preset": "Compile only · open64-o0-qualified",
+  "verified_objects": 96,
+  "scheduler_image": "sha256:46842dd8ce962749b05ea35a382e7b31646cf28439f9d5a883116ada5aa5d097",
+  "platform": "linux/arm64",
+  "provider": "java-dtm",
+  "optimization": "-O0",
+  "cases": [
+    {
+      "source": "gcc.target/riscv/cmo-zicbom-1.c",
+      "target": "rv64gc_zicbom/lp64",
+      "status": "passed",
+      "elf_flags": "0x1",
+      "instructions": {
+        "cbo.clean": 3,
+        "cbo.flush": 3,
+        "cbo.inval": 3
+      },
+      "source_sha256": "50c2a032b87a01ee9e1dc23db2684679bf382608340ebcd542f8065e0e828068",
+      "inputs_sha256": "ddb55940dcf58ead55b2c605c8115f3fb53ea509bf7e117fdadf7cea795f0253",
+      "object_sha256": "6edca1ff9c776291557872133de88ac464f89476c94150690c76625ca74fff7e",
+      "assembly_sha256": "f1fb46df24695678370e6e33daea80f48c7b6c25765c0009f4900c9a2194eb73",
+      "text_sha256": "e708564327a4034474179f386376e6daddd7fb969babe3b8ea423d872abbd1a9"
+    },
+    {
+      "source": "gcc.target/riscv/cmo-zicbop-1.c",
+      "target": "rv64gc_zicbop/lp64",
+      "status": "passed",
+      "elf_flags": "0x1",
+      "instructions": {
+        "prefetch.i": 1,
+        "prefetch.r": 4,
+        "prefetch.w": 4
+      },
+      "source_sha256": "87b001c23b6920063f2ab9f8438435bd5cc8909327427536d8b3a46cf75b1485",
+      "inputs_sha256": "ddb55940dcf58ead55b2c605c8115f3fb53ea509bf7e117fdadf7cea795f0253",
+      "object_sha256": "8b7a21357638cf5897ee9fcf0c7b565cbdbc99a9edb84fa1b775d4b58f009530",
+      "assembly_sha256": "8d8c3a62f11411c75def732da5082fc949c8f4727d61946d638ffce7e50b8760",
+      "text_sha256": "8524f76da0f60457f908e13da633209affc02f275000f8dcf0ce2cfc0a41a57a"
+    },
+    {
+      "source": "gcc.target/riscv/cmo-zicboz-1.c",
+      "target": "rv64gc_zicboz/lp64",
+      "status": "passed",
+      "elf_flags": "0x1",
+      "instructions": {
+        "cbo.zero": 3
+      },
+      "source_sha256": "d1e7417a3da3e774069249a1a62e51c74d7749df53a0e69479656408421ac6e6",
+      "inputs_sha256": "ddb55940dcf58ead55b2c605c8115f3fb53ea509bf7e117fdadf7cea795f0253",
+      "object_sha256": "ade5cf40ebeb61ac33f1a6db637240ff3c691ec921f1bcbf0b8739495b1cf1a3",
+      "assembly_sha256": "0d36574d44fbb9e526e7b7f92e1bfc20b4e7f5b7e03608a2b2f10fad572d5842",
+      "text_sha256": "7d7c6917721918749cb3760c363bfd187573120d8698eea554af871a78a65d61"
+    },
+    {
+      "source": "gcc.target/riscv/pr114639-1.c",
+      "target": "rv64gc/lp64d",
+      "status": "passed",
+      "elf_flags": "0x5",
+      "instructions": {},
+      "source_sha256": "d12d552285c7fce5454e1b2b26da10993dbb79909d256ff87746ee0bcc361a1b",
+      "inputs_sha256": "c3aad717965ac0ac6b61fa3270c17360b941c724f82bfecc4cde8c2cf3336f91",
+      "object_sha256": "c05ae87abb4ce987d7cb95a27c75e22d473f7e593bf35dd40dda348a3be2e20a",
+      "assembly_sha256": "4f95881ad7ca56ad107e8cadc8029e6793dd60cce21cdacfdae6ac0713dc7aac",
+      "text_sha256": "e638ad87f0eea7d9c65d194bcad40083f4faf90ea69570fdcd206a720084ee94"
+    },
+    {
+      "source": "gcc.target/riscv/pr114639-2.c",
+      "target": "rv64imac/lp64",
+      "status": "passed",
+      "elf_flags": "0x1",
+      "instructions": {},
+      "source_sha256": "7ca7f1dd46702e86575762385bae9da4c12951af36cd9ddd58c9d6ae042e4020",
+      "inputs_sha256": "c3aad717965ac0ac6b61fa3270c17360b941c724f82bfecc4cde8c2cf3336f91",
+      "object_sha256": "ff6df0055c17fd49efb6bb1ccac241b65f12ee9668828dfdd4de2d20a102b34a",
+      "assembly_sha256": "1e58d8d7f2d1d5fc4d6f58fb0e3bd0b589c6df98cc7352d1fe4af83be930f9e6",
+      "text_sha256": "a397ce8583c59f5ea308c96e7ff5772e5e99d5d72834bb5257140bcbe3144f3d"
+    },
+    {
+      "source": "gcc.target/riscv/predef-6.c",
+      "target": "rv64gc/lp64d",
+      "status": "passed",
+      "elf_flags": "0x5",
+      "instructions": {},
+      "source_sha256": "32afefcb6ef6683f0b510cbb1b01c126404ac01fab35ea8670812cb4e93a90d3",
+      "inputs_sha256": "6511581336a278d4256ac5226a28cd20899dda1da8d491e830ca160154b03bc0",
+      "object_sha256": "be40ab5f54be332f92673c0e1336a67adadd2b35869d3a129442fa12000b83a4",
+      "assembly_sha256": "a962c0ddf48000e62806cef31f2b0a51d0a87f4963ae573e0ef9645e90996245",
+      "text_sha256": "2e8ab2fd183cf2ac45b1e80ff998960ad69c56fa08b7be8e05226a3b6d2319ee"
+    },
+    {
+      "source": "gcc.target/riscv/zbkb64.c",
+      "target": "rv64gc_zbkb/lp64",
+      "status": "passed",
+      "elf_flags": "0x1",
+      "instructions": {
+        "pack": 1,
+        "packh": 1,
+        "packw": 1
+      },
+      "source_sha256": "4bd430c8c584c21a771c1ae1ba3c47c9bf901dc63e1a667db11acd797698a2e9",
+      "inputs_sha256": "ec12765a4edff5083596a4e1ce8c2afe2d0ae93382961faa463d61583725d869",
+      "object_sha256": "02c2a7f94750b5369052f5815a85083ca2cbed5a8c7a8f2f66148b11d2bffc68",
+      "assembly_sha256": "6d2fe0160cd9e7be41e80166748a8cceb28b97f3a1bb75cc85216bc1878d2f65",
+      "text_sha256": "21554b65afaf2026a17aaf3aa2602aff4611f0bd290d13deef4e13ee0452d5b6"
+    }
+  ]
+}
