@@ -1,0 +1,23 @@
+# Run the Git tutorial examples
+
+Run the [GitHub Actions check](../../.github/workflows/compiler-testing-docs.yml) from the root of a trusted OpenCTI checkout.
+
+```sh
+python3 -Bu validation/git-tutorial/check.py
+```
+
+Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+
+The check executes shell and Dockerfile examples from the [Git tutorial](../../doc/guide/git-test-tutorial.md). It uses a temporary Git repository, results store, enrollment cache, session directory and unique Docker tags. It calls the dashboard's Git and triage services directly and submits the registered plans through the native harness. No dashboard server, browser, remote worker or existing OpenCTI configuration is needed.
+
+| Example | What must happen |
+| --- | --- |
+| GCC | Compile `complex-1.c` at `-O0` without linking or running it. Compile, link, run and compare `bug15841.c` with its original padded master. |
+| GSL | Enroll the full `gsl-1.14` unit and run the smaller `GSLConst` example within the tutorial worker limits. Compare the output byte for byte. |
+| `Perf/ex1` | Resolve shared helpers from Git, run the setup hook, produce `98` and match the test dataset. |
+| CPU2017 wrapper | Run the tutorial Makefile against a [stand-in](spec/mock.py) that builds a tiny C program. Each attempt must keep its own writable configuration and binary through validation. Missing or linked comparison markers and a reset configuration must fail. |
+| Failure replay | Change the GSL output on a practice branch, confirm `DiffPgmOut` and restore the passing revision. Take the checkout and enrollment cache offline. Reproduce the saved diff in a fresh session, verify cleanup and recheck all stored evidence. |
+
+The stand-in uses synthetic files. It needs no licensed SPEC installation and produces no benchmark score. The check removes its temporary directory and Docker tags on exit.
+
+When changing a tutorial command, keep the matching snippet selector in [check.py](check.py) unique. A missing or ambiguous selector fails the job. Review the expected results separately when changing an example.

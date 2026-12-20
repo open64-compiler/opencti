@@ -1,0 +1,231 @@
+"""Run the Git tutorial's published commands and the dashboard services they use."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import uuid
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+
+from cti.adoption import load_config
+from cti.backends.docker import DockerWorker
+from cti.catalog import Catalog
+from cti.native_catalog import prepare
+from cti.native_harness import execute
+from cti.store import Store, sha256
+
+GUIDE = (ROOT / "doc/guide/git-test-tutorial.md").read_text()
+GSL = "Applications/GSLConst"
+SPEC = "Perf/CPU2017/505.mcf_r"
+ANSWER = (b"light travel time from Earth to Mars:\n"
+          b"minimum = 4.3 minutes\nmaximum = 21.0 minutes\n")
+
+
+def snippet(marker):
+    """Identify a fenced example by content so reordering the lessons is safe."""
+    blocks = re.findall(r"^```(?:sh|dockerfile)\n(.*?)^```$", GUIDE, re.M | re.S)
+    matches = [block for block in blocks if marker in block]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one tutorial example containing {marker!r}, found {len(matches)}")
+    return matches[0]
+
+
+class Lab:
+    def __init__(self, root):
+        self.root = root
+        tag = "opencti:git-tutorial-" + uuid.uuid4().hex
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Tutorial", GIT_COMMITTER_NAME="Tutorial",
+            GIT_AUTHOR_EMAIL="tutorial@example.invalid", GIT_COMMITTER_EMAIL="tutorial@example.invalid",
+            worker=tag, site_worker=tag + "-site", cti=str(ROOT), lab=str(root),
+            suite=str(root / "suite"), state=str(root / "results"),
+            adoption=str(root / "adoption.json"), config=str(root / "config.json"),
+        )
+
+    def shell(self, script, reply=""):
+        subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT, env=self.env,
+                       input=reply, text=True, check=True)
+
+    def setup(self):
+        # Keep the guide's worker tag and any existing practice dashboard untouched.
+        tag = "worker=opencti:git-tutorial-arm64"
+        self.shell(snippet(tag).replace(tag, ""))
+        self.shell(snippet("gcc -dumpfullversion") + '\nprintf %s "$image" > "$lab/image"\n')
+        self.env["image"] = (self.root / "image").read_text()
+        temp = "lab=$(mktemp -d /tmp/opencti-git.XXXXXXXX)"
+        self.shell(snippet(temp).replace(temp, ""))
+        service, _ = load_config(self.root / "adoption.json")
+        self.repos = service.repositories
+        self.store = Store(self.root / "results")
+
+    def build_site(self):
+        context = self.root / "site"
+        shutil.copytree(HERE / "spec", context)
+        (context / "prep").write_text(snippet("cfg=/tmp/cpu2017-config"))
+        with (context / "Dockerfile").open("a") as stream:
+            stream.write("\n" + snippet("RUN test -f /opt/cpu2017/config/site.cfg"))
+        self.shell('docker build --network none --platform linux/arm64 --build-arg WORKER="$worker" '
+                   '-t "$site_worker" "$lab/site"')
+
+    def enroll(self, alias, path, test, destination="", ref="HEAD"):
+        revision = self.repos.browse(alias, ref, "")["revision"]
+        review = self.repos.preview(alias, ref, revision, path, destination)
+        assert review["tests"] == [test], review
+        self.repos.enroll(review["id"], [test])
+        assert self.repos.active()[test]["review"] == review["id"]
+        print(f"Enrolled {test} from {alias} at {revision} ({review['files']} files)", flush=True)
+        return review
+
+    def register(self, packet, review):
+        helper = snippet("register_tutorial_plan()")
+        commands = snippet(f"register_tutorial_plan {packet} --")
+        self.shell(helper + "\n" + commands, review["id"] + "\n")
+        plan = json.loads((self.root / f"{packet}.plan.json").read_bytes())
+        source = plan["git_source"]
+        assert source["revision"] == review["revision"] and source["review"] == review["id"]
+        assert [test["id"] for test in plan["tests"]] == review["tests"]
+        return plan
+
+    def run(self, plan, phases, *, failure=False):
+        run = prepare(self.store, plan["id"])
+        attempt, = execute(self.store, run["run_key"])["attempts"]
+        aid = attempt["id"]
+        assert attempt == dict(run["attempts"][0], status="failed" if failure else "passed",
+                               tag="DiffPgmOut" if failure else "SuccessExec"), attempt
+        catalog = Catalog(self.store)
+        assert catalog.portable[aid][2]["plan.json"] == plan["id"]
+        files = {entry["path"]: self.store.read_object(entry["sha256"])
+                 for entry in catalog.manifests[aid]["entries"]}
+        observed = json.loads(files["observation.json"])["phases"]
+        assert [p["phase"] for p in observed] == phases, observed
+        print(f"{attempt['test']} {attempt['tag']} ({', '.join(phases)})", flush=True)
+        return aid, files
+
+
+def regressions(lab):
+    # Bound transient HTTP failures while keeping the tutorial's checksum check.
+    lab.shell('curl() { command curl --retry 3 --max-time 30 "$@"; }\n'
+              + snippet("gcc-mirror/gcc/releases/gcc-13.3.0"))
+    review = lab.enroll("practice", "gcc/compile", "Regression/GCCCompile/complex-1.c",
+                        "Regression/GCCCompile")
+    _, files = lab.run(lab.register("gcc", review), ["compile"])
+    argv = json.loads(files["observation.json"])["phases"][0]["steps"][0]["argv"]
+    assert argv[:4] == ["/usr/bin/gcc", "-O0", "-c", "complex-1.c"], argv
+    assert sha256(files["complex-1.c"]) == "f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685"
+    assert files["complex-1.o"].startswith(b"\x7fELF")
+
+    case = "Regression/lno/bug15841.c"
+    review = lab.enroll("default", "cti_groups/Regression/lno/Src/bug15841.c", case)
+    _, files = lab.run(lab.register("lno", review), ["compile", "link", "run", "compare"])
+    assert files["bug15841.out"] == files["bug15841.out.master"] == b"\n3\n\n"
+
+
+def perf(lab):
+    review = lab.enroll("default", "cti_groups/Perf/ex1", "Perf/ex1")
+    plan = lab.register("perf", review)
+    assert plan["git_source"]["directory_links"]["groups/Perf/ex1/Src/bin"] == "../../bin"
+    _, files = lab.run(plan, ["setup", "compile", "run"])
+    assert files["run/00000001/ex1.out"] == files["data/test/output/ex1.out"] == b"98\n"
+    assert files["compare.results"] == b""
+
+
+def spec_wrapper(lab):
+    lab.build_site()
+    lab.shell(snippet("unit=wrappers/cpu2017/505.mcf_r"))
+    review = lab.enroll("practice", "wrappers/cpu2017/505.mcf_r", SPEC, SPEC)
+    plan = lab.register("spec", review)
+    # Also exercise the Makefile directly, so the harness's own marker checks
+    # cannot hide a wrapper that accepts an absent or symlinked comparison.
+    lab.shell(r"""
+        git -C "$suite" archive HEAD:wrappers/cpu2017/505.mcf_r |
+          docker run --rm -i --read-only --network none --cap-drop ALL --user 1200:1200 \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=64m "$site_worker" \
+            sh -ec 'cd /tmp && tar xf - && python3 /opt/site/guards.py'
+    """)
+    tokens = set()
+    for _ in range(2):
+        _, files = lab.run(plan, ["compile", "run"])
+        assert files["compare.results"] == b""
+        token, = re.findall(rb"^SPEC stand-in build ([a-f0-9]{32})$", files["compile.0.stdout"], re.M)
+        assert b"SPEC stand-in validate " + token in files["run.0.stdout"].splitlines()
+        assert token not in tokens, "SPEC configuration reused between attempts"
+        tokens.add(token)
+        assert not any(Path(name).name in {"site.cfg", "site.cfg.bak", ".flags", "example"}
+                       for name in files), "Private site files were collected"
+
+
+def replay(store, aid, revision, diff):
+    """Use the dashboard's fresh-session action with only the saved evidence."""
+    before = Catalog(store, session_state=store.root / "debug-sessions")
+    route = f"/v1/attempts/{aid}/triage"
+    page = before.resolve(route, "", {}, enable_replay=True).read()
+    assert page["replay_available"] and page["terminal_available"] and not page["missing"], page
+    assert page["revision"] == revision and page["diagnostic"] == diff.decode(), page
+    result = before.resolve(route + "-replay", "", {}, enable_replay=True).write({})
+    assert result["cleaned_up"] and result["diagnostic_match"], result
+    assert (result["outcome"], result["failure_phase"]) == ("failed", "run"), result
+    assert diff.decode() in result["phases"][-1]["output"], result
+    store.recover()
+    after = Catalog(store)
+    assert after.items["attempt"] == before.items["attempt"]
+    assert after.manifests == before.manifests and after.portable == before.portable
+    print("Fresh GSL replay matched the saved diff and left all attempts unchanged.")
+
+
+def application(lab):
+    # Enroll the full suite. Only the small GSLConst unit fits the tutorial worker.
+    lab.enroll("default", "cti_groups/Applications/gsl-1.14", "Applications/gsl-1.14")
+    lab.shell(snippet("unit=cti_groups/Applications/GSLConst"))
+    path = "cti_groups/" + GSL
+    good = lab.enroll("practice", path, GSL)
+    first, files = lab.run(lab.register("gsl", good), ["compile", "run"])
+    assert files["const.out"] == files["actual.out"] == ANSWER and files["compare.results"] == b""
+    original = Catalog(lab.store).manifests[first]
+
+    lab.shell(snippet("git switch -c practice-output-change"))
+    bad = lab.enroll("practice", path, GSL)
+    assert bad["revision"] != good["revision"]
+    failed, files = lab.run(lab.register("gsl", bad), ["compile", "run"], failure=True)
+    assert files["const.out"] == ANSWER
+    assert files["actual.out"] == ANSWER.replace(b"minimum =", b"minimum time =")
+    diff = files["compare.results"]
+    assert b"-minimum = 4.3 minutes\n+minimum time = 4.3 minutes\n" in diff, diff
+
+    restored = lab.enroll("practice", path, GSL, ref=good["revision"])
+    last, files = lab.run(lab.register("gsl", restored), ["compile", "run"])
+    assert last != first and files["actual.out"] == ANSWER and files["compare.results"] == b""
+    assert Catalog(lab.store).manifests[first] == original
+    # Replay after restoring the passing revision and taking the practice checkout offline.
+    (lab.root / "suite").rename(lab.root / "offline")
+    (lab.root / "enrollment").rename(lab.root / "offline-enrollment")
+    replay(lab.store, failed, bad["revision"], diff)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without Python optimization to enable validation checks.")
+    DockerWorker.require_local()
+    with TemporaryDirectory(prefix="opencti-git-", dir="/tmp") as directory:
+        lab = Lab(Path(directory).resolve())
+        try:
+            lab.setup()
+            regressions(lab)
+            perf(lab)
+            spec_wrapper(lab)
+            application(lab)
+        finally:
+            for tag in ("site_worker", "worker"):
+                subprocess.run(["docker", "image", "rm", lab.env[tag]], check=False)
+
+
+if __name__ == "__main__":
+    main()
