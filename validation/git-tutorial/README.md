@@ -84,9 +84,22 @@ The GCC version and mount checks each use a named Docker worker with a unique ow
 
 Each timeout scenario has a 300-second limit. On cancellation or expiry the parent sends `SIGTERM` to the controller and allows up to 15 seconds for it to close the browser and server. It sends `SIGKILL` to any remaining members of the controller's private process group and waits up to two more seconds to confirm shutdown. A missed deadline fails the test even if the controller exits 143 during cleanup. If the group cannot be confirmed gone, the runner reports its ID for inspection.
 
+### Cancel only the standalone parent
+
+The [parent cancellation checks](parent_cancel.py) run the two-case `python3 -m unittest` command above twice. Each time the observer sends one `SIGTERM` to the parent PID. The controller and its children receive no signals from the observer.
+
+| When the observer sends the signal | What CI checks |
+| --- | --- |
+| Docker setup, while the named GCC probe runs | The runner stops before enrolling a case. Even a created container that never started counts as a leak. |
+| Browser launch, with the dashboard server, Node driver and Chromium executable running | The lab has reproduced the GSL `DiffPgmOut` failure. Cancellation precedes the fixture's replay interruption and leaves no browser profile. |
+
+Both runs must exit 143 within 25 seconds, skip the second case and leave the shared scratch directory empty. The observer checks every PID in its private Linux namespace before Docker removes the controller. This catches detached and reparented helpers. It also compares Docker inventories before and after each run for new containers in any state, volumes and tutorial image tags. Use a disposable engine without concurrent jobs. The checks never remove unrelated Docker resources.
+
 ## Reproduce the complete CI check
 
-With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises six scenarios in separate labs before running both tutorial passes.
+To reproduce both controller runs, use the `examples` step in the [workflow](../../.github/workflows/compiler-testing-docs.yml) from a trusted checkout on a disposable Linux ARM64 runner. Set `RUNNER_TEMP` to a fresh absolute directory. The first invocation runs the parent cancellation checks under `docker run --init` with its own PID namespace and scratch directory.
+
+To run the second invocation directly with the browser setup above, use `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises six scenarios in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
 - Interrupt the GCC version and mount checks during container creation. Let Docker finish creating each probe without starting it. Confirm the exact container was removed and the runner exited 143.
