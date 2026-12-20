@@ -36,19 +36,19 @@ jobs:
         run: python3 -B "${{ matrix.builder }}" --check
 
   examples:
-    name: Verify Git tutorial examples and failure replay
+    name: Verify Git tutorial examples, dashboard and failure replay
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Exercise GCC, GSL, Perf/ex1 and the SPEC wrapper in a private lab
+      - name: Exercise GCC, GSL, Perf/ex1 and the SPEC wrapper directly and in Chromium
         run: |
           # Give the controller and its workers the same owner for private mounts.
           # Only the controller receives the disposable runner's Docker socket.
           docker build -t opencti:tutorial-controller \
-            -f validation/git-tutorial/controller.Dockerfile validation/git-tutorial
+            -f validation/git-tutorial/controller.Dockerfile web
           scratch="$RUNNER_TEMP/tutorial-lab"
           tar -cf - . | docker run --rm -i --cap-drop ALL --security-opt no-new-privileges \
             --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \

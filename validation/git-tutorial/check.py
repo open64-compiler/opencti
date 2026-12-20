@@ -1,5 +1,7 @@
 """Run the Git tutorial's published commands and the dashboard services they use."""
 
+import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from cti.adoption import load_config
 from cti.backends.docker import DockerWorker
 from cti.catalog import Catalog
-from cti.native_catalog import prepare
+from cti.native_catalog import prepare, retained_plan
 from cti.native_harness import execute
 from cti.store import Store, sha256
 
@@ -39,8 +41,10 @@ def snippet(marker):
 
 
 class Lab:
-    def __init__(self, root):
+    def __init__(self, root, dashboard=False):
         self.root = root
+        self.dashboard = dashboard
+        self.browser = None
         self.image_tags = []
         tag = "opencti:git-tutorial-" + uuid.uuid4().hex
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -112,10 +116,17 @@ class Lab:
                          '--build-arg WORKER="$worker" -t "$site_worker" "$lab/site"')
 
     def enroll(self, alias, path, test, destination="", ref="HEAD"):
-        revision = self.repos.browse(alias, ref, "")["revision"]
-        review = self.repos.preview(alias, ref, revision, path, destination)
+        checkout = ROOT if alias == "default" else self.root / "suite"
+        revision = subprocess.check_output(["git", "rev-parse", ref + "^{commit}"],
+                                           cwd=checkout, env=self.env, text=True).strip()
+        if self.browser:
+            review = self.browser("enroll", alias=alias, ref=ref, revision=revision,
+                                  path=path, destination=destination, test=test)
+        else:
+            review = self.repos.preview(alias, ref, revision, path, destination)
+            self.repos.enroll(review["id"], [test])
         assert review["tests"] == [test], review
-        self.repos.enroll(review["id"], [test])
+        assert review["revision"] == revision, review
         assert self.repos.active()[test]["review"] == review["id"]
         print(f"Enrolled {test} from {alias} at {revision} ({review['files']} files)", flush=True)
         return review
@@ -131,18 +142,36 @@ class Lab:
         return plan
 
     def run(self, plan, phases, *, failure=False):
-        run = prepare(self.store, plan["id"])
-        attempt, = execute(self.store, run["run_key"])["attempts"]
-        aid = attempt["id"]
-        assert attempt == dict(run["attempts"][0], status="failed" if failure else "passed",
-                               tag="DiffPgmOut" if failure else "SuccessExec"), attempt
-        catalog = Catalog(self.store)
-        assert catalog.portable[aid][2]["plan.json"] == plan["id"]
+        test = plan["tests"][0]["id"]
+        status = "failed" if failure else "passed"
+        tag = "DiffPgmOut" if failure else "SuccessExec"
+        if self.browser:
+            receipt = self.browser("submit", test=test, review=plan["git_source"]["review"],
+                                   image=plan["image_id"], phases=phases, status=status, tag=tag)
+            aid = receipt["attempt"]
+            catalog = Catalog(self.store)
+            saved = catalog.items["attempt"][aid]
+            assert (saved["run_id"], saved["test"], saved["status"], saved["raw_tag"]) == (
+                receipt["run"], test, status, tag), saved
+            # Submit tests derives a new plan from the selected operator plan.
+            launched = retained_plan(self.store, catalog.portable[aid][2]["plan.json"])
+            assert launched["launch_parent_plan"] == plan["id"]
+            for key in ("git_source", "inputs_sha256", "image_id"):
+                assert launched[key] == plan[key], key
+        else:
+            run = prepare(self.store, plan["id"])
+            attempt, = execute(self.store, run["run_key"])["attempts"]
+            aid = attempt["id"]
+            assert attempt == dict(run["attempts"][0], status=status, tag=tag), attempt
+            catalog = Catalog(self.store)
+            assert catalog.portable[aid][2]["plan.json"] == plan["id"]
         files = {entry["path"]: self.store.read_object(entry["sha256"])
                  for entry in catalog.manifests[aid]["entries"]}
         observed = json.loads(files["observation.json"])["phases"]
         assert [p["phase"] for p in observed] == phases, observed
-        print(f"{attempt['test']} {attempt['tag']} ({', '.join(phases)})", flush=True)
+        if self.browser and failure:
+            assert receipt["preview"] == files["compare.results"].decode()
+        print(f"{test} {tag} ({', '.join(phases)})", flush=True)
         return aid, files
 
 
@@ -207,14 +236,17 @@ def spec_wrapper(lab):
                        for name in files), "Private site files were collected"
 
 
-def replay(store, aid, revision, diff):
+def replay(store, aid, revision, diff, browser=None):
     """Use the dashboard's fresh-session action with only the saved evidence."""
     before = Catalog(store, session_state=store.root / "debug-sessions")
     route = f"/v1/attempts/{aid}/triage"
     page = before.resolve(route, "", {}, enable_replay=True).read()
     assert page["replay_available"] and page["terminal_available"] and not page["missing"], page
     assert page["revision"] == revision and page["diagnostic"] == diff.decode(), page
-    result = before.resolve(route + "-replay", "", {}, enable_replay=True).write({})
+    if browser:
+        result = browser("replay", attempt=aid, revision=revision, diff=diff.decode())
+    else:
+        result = before.resolve(route + "-replay", "", {}, enable_replay=True).write({})
     assert result["cleaned_up"] and result["diagnostic_match"], result
     assert (result["outcome"], result["failure_phase"]) == ("failed", "run"), result
     assert diff.decode() in result["phases"][-1]["output"], result
@@ -227,7 +259,10 @@ def replay(store, aid, revision, diff):
 
 def application(lab):
     # Enroll the full suite. Only the small GSLConst unit fits the tutorial worker.
-    lab.enroll("default", "cti_groups/Applications/gsl-1.14", "Applications/gsl-1.14")
+    full = "Applications/gsl-1.14"
+    review = lab.enroll("default", "cti_groups/" + full, full)
+    if lab.browser:
+        lab.browser("unregistered", test=full, review=review["id"])
     lab.shell(snippet("unit=cti_groups/Applications/GSLConst"))
     path = "cti_groups/" + GSL
     good = lab.enroll("practice", path, GSL)
@@ -245,29 +280,35 @@ def application(lab):
     assert b"-minimum = 4.3 minutes\n+minimum time = 4.3 minutes\n" in diff, diff
 
     restored = lab.enroll("practice", path, GSL, ref=good["revision"])
+    assert restored["revision"] == good["revision"]
     last, files = lab.run(lab.register("gsl", restored), ["compile", "run"])
     assert last != first and files["actual.out"] == ANSWER and files["compare.results"] == b""
     assert Catalog(lab.store).manifests[first] == original
     # Replay after restoring the passing revision and taking the practice checkout offline.
     (lab.root / "suite").rename(lab.root / "offline")
     (lab.root / "enrollment").rename(lab.root / "offline-enrollment")
-    replay(lab.store, failed, bad["revision"], diff)
+    replay(lab.store, failed, bad["revision"], diff, lab.browser)
 
 
 def run_examples(lab):
     lab.setup()
-    regressions(lab)
-    perf(lab)
-    spec_wrapper(lab)
-    application(lab)
+    session = nullcontext()
+    if lab.dashboard:
+        from dashboard import browser_session
+        session = browser_session(lab)
+    with session as lab.browser:
+        regressions(lab)
+        perf(lab)
+        spec_wrapper(lab)
+        application(lab)
 
 
-def main():
+def main(dashboard=False):
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable validation checks.")
     DockerWorker.require_local()
     with TemporaryDirectory(prefix="opencti-git-", dir=os.environ.get("TMPDIR", "/tmp")) as directory:
-        lab = Lab(Path(directory).resolve())
+        lab = Lab(Path(directory).resolve(), dashboard)
         try:
             run_examples(lab)
         finally:
@@ -284,4 +325,7 @@ def terminate(signum, frame):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dashboard", action="store_true",
+                        help="Use Chromium for enrollment, submission, results and replay")
+    main(parser.parse_args().dashboard)
