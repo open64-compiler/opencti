@@ -499,20 +499,64 @@ The reviewed input and the site installation meet inside the container. Keep the
 
 ```text
 OpenCTI work directory       Makefile.CTI, profile.json, compare.results
-Site installation           approved sources, inputs, answers and tools
+Site installation           read-only sources, tools and configuration template
+/tmp/cpu2017-config/        writable site.cfg, includes and backups
 /tmp/cpu2017-work/           private build and run directories
 ```
+
+### Give each attempt a private SPEC configuration
+
+`--output_root` moves build and run outputs. SPEC still [requires a writable configuration directory](https://www.spec.org/cpu2017/Docs/runcpu.html) because its tools [update hashes and back up configuration files](https://www.spec.org/cpu2017/Docs/config.html). In Local Docker, build and validation run as separate processes in one container. They share its private `/tmp` until that attempt ends.
+
+#### Prepare the image once
+
+In this example `$SPEC` is `/opt/cpu2017`. In the approved image, keep the entire reviewed `config/` tree, including `site.cfg` and its includes, as a read-only template. Use only directories and regular files. Reject links and references to shared writable files. Add these lines to the site Dockerfile after installing the suite.
+
+```dockerfile
+RUN test -f /opt/cpu2017/config/site.cfg && \
+    test -z "$(find /opt/cpu2017/config ! -type d ! -type f -print -quit)" && \
+    mv /opt/cpu2017/config /opt/cpu2017-config-template && \
+    ln -s /tmp/cpu2017-config /opt/cpu2017/config
+```
+
+#### Copy once during build
+
+Have `cpu2017-case` run this helper with `build` or `validate` before loading the suite environment. Stop on any helper error. The image supplies the link. The first invocation creates its target and copies the template, including hidden files.
+
+```sh
+#!/bin/sh
+set -eu
+umask 077
+cfg=/tmp/cpu2017-config
+out=/tmp/cpu2017-work
+test "$(readlink /opt/cpu2017/config)" = "$cfg"
+case "$1" in
+  build)
+    mkdir -m 700 "$cfg" "$out"
+    cp -R /opt/cpu2017-config-template/. "$cfg/"
+    chmod -R u+rwX,go-rwx "$cfg"
+    ;;
+  validate)
+    test -d "$out" && test ! -L "$out" || exit 1
+    ;;
+  *) exit 2 ;;
+esac
+test -d "$cfg" && test ! -L "$cfg" && test -w "$cfg" || exit 1
+test -f "$cfg/site.cfg" && test ! -L "$cfg/site.cfg" && test -w "$cfg/site.cfg" || exit 1
+```
+
+`mkdir` rejects stale directories. Validation reuses the exact copy, including build-time hash updates and backups. Never refresh it between phases. Keep both temporary directories outside the collected workspace. A fresh attempt or replay starts with a new `/tmp`. For manual replay, run the saved compile step before validation.
 
 ### Provide the site adapter
 
 On each submission the wrapper and profile start in `/tmp/opencti/output/work/Perf/CPU2017/505.mcf_r/`. The adapter must do the following.
 
-1. Check the installation ID, benchmark, dataset and compiler against the site configuration. Reject unsupported choices. Initialize the suite environment, including `shrc` on a Unix installation. Confirm the configuration actually uses the plan's `CC` and flags by inspecting the build log.
-2. During `build` create a fresh, private output root outside the collected tree, for example `/tmp/cpu2017-work` inside this one-attempt container. Keep the original installation read-only. Use the suite's own tools to populate the build directory from its versioned sources.
-3. During `validate` reuse that output root and binary. Let the suite stage the test inputs in its own run directory and check the outputs using its reference answers and tolerances.
+1. Check the installation ID, benchmark, dataset and compiler against the approved profile. Reject unsupported choices. In each invocation, run the [private configuration helper](#give-each-attempt-a-private-spec-configuration), then initialize the suite environment with `shrc` on Unix. Return to the wrapper directory to write results.
+2. During `build` use the suite tools to build from the read-only sources. Verify the effective compiler and flags in the build log.
+3. During `validate` require the same configuration, output root and binary. Fail if any is missing. Let the suite stage the test inputs and apply its reference answers and tolerances.
 4. Verify the benchmark and validation outcome in the suite results. Write an empty regular `compare.results` in the OpenCTI work directory only on confirmed success. For a completed numerical mismatch write a nonempty, shareable difference summary and return zero. Return a failure for setup, build, execution or ambiguous validation errors. Preserve approved diagnostics, including the installation ID and effective compiler version. Avoid printing restricted data into captured stdout or stderr.
 
-These are examples of the [runcpu options](https://www.spec.org/cpu2017/Docs/runcpu.html) inside the site adapter. The operator supplies `site.cfg`, initializes the environment and validates the results. Keep the output root identical across the two invocations.
+These are examples of the [runcpu options](https://www.spec.org/cpu2017/Docs/runcpu.html) inside the site adapter. Both phases use the same private `$SPEC/config/site.cfg` and output root.
 
 ```text
 runcpu --config=site.cfg --output_root=/tmp/cpu2017-work --tune=base \

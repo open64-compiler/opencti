@@ -38,7 +38,8 @@ STARTS = {
     "Repeat these steps for each example", "1. Add a GCC regression",
     "Register the compile-only case", "Add execution and output comparison", "2. Add an application",
     "Enroll and run the smaller application", "3. Add a benchmark",
-    "Enroll a SPEC CPU2017 benchmark", "Create a small wrapper repository entry", "Provide the site adapter",
+    "Enroll a SPEC CPU2017 benchmark", "Create a small wrapper repository entry",
+    "Give each attempt a private SPEC configuration", "Provide the site adapter",
     "Change a test without changing its history", "Keep a team suite current",
 }
 
