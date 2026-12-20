@@ -61,7 +61,7 @@ os.execv(binary, [binary, *args])
     os.environ["PATH"] = str(root) + os.pathsep + os.environ["PATH"]
 
 
-def check(root, scheduler, worker, platform="linux/arm64"):
+def check(root, scheduler, worker, platform="linux/arm64", shared=False):
     interrupt_script_unit(root)
     store = Store.create(root / "submitter")
     spool = root / "pool"
@@ -69,7 +69,10 @@ def check(root, scheduler, worker, platform="linux/arm64"):
     admin, client = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     extra = secrets.token_urlsafe(32)
     authority = spool / "authority.txt"
-    authority.write_text("classic legacy\nmanaged a b\n")
+    authority.write_text("classic legacy\n" + ("shared" if shared else "managed") + " a b\n")
+    if shared:
+        owner_marker = spool / "authority.txt.claims" / "a"
+        owner_marker.parent.mkdir(mode=0o700)
     save(spool / "config.json", {"host_authority_file": str(authority),
          "scheduler_image": scheduler, "worker_image": worker,
          "platform": platform, "local_hosts": ["a", "b"], "offline_seconds": 45,
@@ -129,6 +132,10 @@ def check(root, scheduler, worker, platform="linux/arm64"):
             try:
                 assert request()["host_authority"] == {"a": "a", "b": "a"}
                 assert "host_authority" not in request(token=client)
+                if shared and iteration:
+                    assert request()["host_claims"] == {"a": "Managed", "b": "Managed"}
+                    assert owner_marker.read_bytes() == original_claim
+                    print("PASS original shared claim across controller restart", iteration, flush=True)
                 if iteration == 2:
                     assert request("jobs/restart-queue") == resumed
                     assert request("jobs/manual-queue")["state"] == "incomplete"
@@ -160,6 +167,9 @@ def check(root, scheduler, worker, platform="linux/arm64"):
                 for host in ("a", "b"):
                     change("machines/" + host + "/enable")
                 change("capacity-grants", machine="a", slots=1, expires=0)
+                if shared:
+                    original_claim = owner_marker.read_bytes()
+                    assert original_claim.startswith(b"managed ")
                 request("jobs", {"plan": plan, "run_key": "test", "pool": "Default"}, client)
                 first = wait_for("jobs/test", lambda j: any(t["state"] == "running" for t in j["tasks"].values()))
                 active = next(t for t in first["tasks"].values() if t["state"] == "running")
@@ -324,6 +334,7 @@ if __name__ == "__main__":
     parser.add_argument("scheduler", help="full scheduler image ID")
     parser.add_argument("worker", help="full GCC/Make worker image ID")
     parser.add_argument("--platform", choices=("linux/arm64", "linux/amd64"), default="linux/arm64")
+    parser.add_argument("--shared", action="store_true", help="Verify shared claims across controller restarts")
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        check(Path(tmp), args.scheduler, args.worker, args.platform)
+        check(Path(tmp).resolve(), args.scheduler, args.worker, args.platform, args.shared)

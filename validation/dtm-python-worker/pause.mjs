@@ -14,6 +14,10 @@ try {
     await page.getByRole("link",{name:"dTM pools"}).click();
     await page.getByLabel("Pool credential").fill(readFileSync(0,"utf8"));
     await page.getByRole("button",{name:"Connect"}).click();
+    if (process.argv[4]==="shared") {
+        await page.getByText("Shared host · engine",{exact:true}).waitFor();
+        await page.getByText("Owner · Managed",{exact:true}).waitFor();
+    }
     await page.getByLabel("Plan ID",{exact:true}).fill(process.argv[3]);
     await page.getByLabel("Run key",{exact:true}).fill("pause-browser");
     await page.getByRole("button",{name:"Queue plan"}).click();

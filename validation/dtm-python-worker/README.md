@@ -2,6 +2,17 @@
 
 Run from the repository root. The [worker guide](../../doc/guide/dtm-native-provider.md) describes the entry point. The [recovery plan](../../doc/audits/dtm-recovery-plan.md) compares Classic dTM, the earlier dashboard and the current managed Docker workflow.
 
+## Classic and managed host transfers
+
+The [shared-host results](shared-result.json) cover both directions of transfer on one local Docker engine. Build the updated scheduler and use the GCC/Make worker from the P2 fixture. Follow the [operator setup](../../doc/guide/dtm-native-provider.md#transfer-a-shared-host-between-running-schedulers) for deployments. Tests create their own site and claims directory.
+
+    python3 -B validation/dtm-python-worker/claims.py
+    python3 -B validation/dtm-python-worker/p2.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE" --shared
+    python3 -B validation/dtm-python-worker/pause.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE" --shared
+    python3 -B validation/dtm-python-worker/pause.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE" --shared --mailbox
+
+The P2 check verifies that the same claim survives two full controller restarts while preserving the retained reservation and queued work. The Classic fixture compiles Java in an isolated container. Only the temporary authority directory is mounted writable. Classic holds a performance reservation, then releases it while a managed unit waits. A second Classic request must stay queued across a paused managed assignment, a drain and JVM replacement. The managed grant must wait for two actual Classic Python workers to return before reclaiming their host. The Classic transport uses two local aliases. The managed test uses two independent worker containers. Supply the browser and package variables below to check the ownership display and installed controller.
+
 ## Live CPU pause checks
 
 Build a protocol 6 scheduler from this checkout. Use local Docker images and the GCC/Make worker from the P2 fixture. The [pause record](pause-result.json) covers a private pipe and a streaming mailbox.

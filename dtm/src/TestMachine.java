@@ -537,7 +537,10 @@ public class TestMachine implements Comparable
             theDiskUsedPercentage < theMaxDiskUsedPercentage &&
             theSwapUsedPercentage < theMaxSwapUsedPercentage &&
             theIdlePercentage >= compareThreshold ) {
-                theIdlePercentage -= CpuPercentage();
+         // A failed claim must not consume this load sample.
+         HostClaim claim = PoolAdmin.claim(this);
+         if (claim != null && !claim.acquire(false)) return false;
+         theIdlePercentage -= CpuPercentage();
          return true;
       }
       return false;

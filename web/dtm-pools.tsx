@@ -23,6 +23,7 @@ type Reservation = {keep_after_return?:boolean; inactive_since?:number; source_m
 type Campaign = {state:string; totals:number[]|null; jobs:string[]; completed_units:number; unit_count:number};
 type Snapshot = {
     host_authority?:Record<string,string>;
+    host_claims?:Record<string,string>;
     campaigns:Record<string,Campaign>;
     reservation_mail_enabled?:boolean; performance_hosts:string[]; reservations:Reservation[]; offline_seconds:number;
     backend:"linux"|"docker"; platform:string; actor:string; policies:Record<string,Policy>; revision:number; applied:number; sample:number; scheduler:string; role:string;
@@ -284,7 +285,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
         <tbody>{machines.map(([host,m])=>{
             const g=data.grants[host];
             const load = m.load;
-            return <tr key={host}><th>{host}{data.host_authority?.[host] && <small>Managed host · {data.host_authority[host]}</small>}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
+            return <tr key={host}><th>{host}{data.host_authority?.[host] && <small>{data.host_claims?.[host] ? "Shared host" : "Managed host"} · {data.host_authority[host]}</small>}{data.host_claims?.[host] && <small>Owner · {data.host_claims[host]}</small>}<small>{m.os??"Linux"} · {m.arch} · CPU · {load?.transport.toUpperCase()??"Awaiting probe"}</small>{m.compiler && <small title={m.linux_toolchain}>{m.compiler}</small>}</th>
             <td>{data.backend==="linux" ? (m.processes.join(", ")||"—") : m.containers.length ? m.containers.map(id=><div key={id}><code title={id}>{id.slice(0,12)}</code></div>) : "—"}</td>
             <td>{pools.filter(([,members])=>members.includes(host)).map(([p])=>p).join(", ")||"None"}</td>
             <td className={m.status==="ready"?"ready":""}>{m.status}</td>
@@ -293,6 +294,7 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
             <td>{m.active}</td><td>{m.inactive}{m.paused>0 && <small>{m.paused} paused</small>}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
+        {data.host_claims && <p className="notice">An enabled grant requests the entire shared host. Drain every profile on that host to return it to Classic. Finish paused work and release reservations first.</p>}
         <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. Inactive counts include paused workers and retained benchmark requests. A paused worker frees its CPU slot and keeps its user allocation. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">

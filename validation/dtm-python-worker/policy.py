@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from cti.api import APIError
 from cti.dtm_hosts import Engine, Hosts, execution_arch, execution_backend, pressure, thresholds
 from cti.dtm_probe import elf_arch
 from cti.dtm_linux import LinuxHost
@@ -143,6 +144,7 @@ class Admission(unittest.TestCase):
             controller.fleet.hosts.blocked.return_value = False
             controller.fleet.faults = set()
             controller.command.return_value = "HELD%"
+            controller.inventory.unavailable = {"gcc"}
             controller.inventory.healthy_until = time.time() + 60
             expiry = time.time() + 20
             controller.inventory.state = {"profiles": profiles, "machines": dict.fromkeys(profiles, "enabled"),
@@ -152,6 +154,9 @@ class Admission(unittest.TestCase):
             controller.gpu.claims.return_value = claims
             leases = controller.reservations = Reservations(controller)
             request = dict(operation="perf", machine="gcc", wait_seconds=30, duration_seconds=60, reason="test")
+            with self.assertRaises(APIError):
+                leases.change("reservations", request, "user", False)
+            controller.inventory.unavailable.clear()
             row = leases.change("reservations", request, "user", False)
             self.assertEqual(leases.blocked, {"gcc", "cuda"})
             self.assertEqual(row["state"], "waiting")
@@ -178,6 +183,9 @@ class Admission(unittest.TestCase):
             self.assertIn("queue_reason", job)
             leases.change("reservations/perf/release", {}, "user", False)
             controller.command.assert_called_with("HOLD")
+            controller.inventory.unavailable.add("cuda")
+            GpuScheduler.admit(gpu, job)
+            controller.hardware.gpu.assert_not_called()
 
     def test_recovery_never_sends_another_unit(self):
         from cti.dtm_linux import LinuxMailbox

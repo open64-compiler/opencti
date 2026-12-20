@@ -1,0 +1,203 @@
+{
+  "base": "7d25d1fce366c5218fef7e2002e9c8324328eee6",
+  "scope": "One local Docker engine. Classic used its private loopback server and simulated transport. Managed workers ran in independent containers. Physical Linux, SSH recovery, live GPU, mixed hardware and B02 were excluded.",
+  "scheduler": "sha256:1254e206aa6a29f6a572ed87f82aa28866c3ea4bdb67a76832304b849f461efa",
+  "protocol": 6,
+  "shared_host_command": "DRAINED",
+  "package_sha256": "f8c9c37a0f0a741ff2d1e3b8796ca0e15d32dff85f15d0daa5f93e35373b654f",
+  "focused_tests": {
+    "claims": 7,
+    "policy": 15,
+    "campaign": 9,
+    "pause_policy": 11,
+    "reservations": 13,
+    "classic": 12,
+    "dispatch": 5,
+    "hardware": 3,
+    "compiler_profiles": 4,
+    "gpu_frontend": 4,
+    "gpu_scheduler": 3,
+    "receipts": 4
+  },
+  "java": [
+    "Classic startup, signed administration, missing claims directory and conflicting aliases",
+    "Fresh load, grant, membership, inactive units and DRAINED admission checks"
+  ],
+  "shared_worker": "sha256:2e449e4d6df6e4c999f6c7e1c363f7eb0b1eb3372e1299ea81502c2dffd3ee5f",
+  "shared_checks": [
+    "Classic performance lock blocked managed placement until release",
+    "one slot, two containers, no overlapping cases, handover and verified resume",
+    "exclusive benchmark blocked resume until release",
+    "cancellation preserved the first verdict and skipped the second case",
+    "browser pause, inactive count, mobile layout, resume and both verdicts",
+    "Classic CPU dispatch, both aliases, reacquisition and final return"
+  ],
+  "pipe": {
+    "shared": true,
+    "mailbox": false,
+    "slots": 1,
+    "distinct_containers": 2,
+    "totals": [
+      [
+        2,
+        2,
+        0
+      ],
+      [
+        2,
+        2,
+        0
+      ]
+    ],
+    "transfer_digests": [
+      "f4fcaf537e931c79b6a9956ba75ffe138c9824c234480c4927ab255f4b8a5a3c",
+      "2e213630aa9a19861f961e7d0582698acf551af550235b80dbd56f8cad1a2b67"
+    ],
+    "verified_case_order": true,
+    "handover": true,
+    "exclusive_hold": true,
+    "cancellation": [
+      "passed",
+      "cancelled"
+    ],
+    "browser": true
+  },
+  "mailbox": {
+    "shared": true,
+    "mailbox": true,
+    "slots": 1,
+    "distinct_containers": 2,
+    "totals": [
+      [
+        2,
+        2,
+        0
+      ],
+      [
+        2,
+        2,
+        0
+      ]
+    ],
+    "transfer_digests": [
+      "7ddfc74d0f40db03834a584fcb0a2193a401fe176c14a2396b391fe7f3c79698",
+      "d3ab620fa6dcf8e3a53e16235314581c09333c3406cc82cb18a87e38a4cf08f1"
+    ],
+    "verified_case_order": true,
+    "handover": true,
+    "exclusive_hold": true,
+    "cancellation": [
+      "passed",
+      "cancelled"
+    ],
+    "browser": true
+  },
+  "shared_restarts": [
+    "handover, ownership, alias fencing, FIFO, wait and lease expiry",
+    "disconnected completion, verified reconnect and duplicate collection",
+    "application and script execution",
+    "cancellation after rejoining two active workers",
+    "Classic lock clients and managed queue share one reservation",
+    "priority ceiling, non-preemption, FIFO ties and private mail outbox",
+    "owned running task upgrade and automatic release before pending work",
+    "verified CPU return retained the benchmark without holding a worker",
+    "original shared claim across controller restart 1",
+    "inactive reservation survived restart and released from the original task CLI",
+    "opt-in queue restoration with original identities under an existing hold",
+    "original shared claim across controller restart 2",
+    "repeated restart preserved completed results and manual retry",
+    "lease and completed jobs survived restart"
+  ],
+  "static_inventory": [
+    "handover, ownership, alias fencing, FIFO, wait and lease expiry",
+    "disconnected completion, verified reconnect and duplicate collection",
+    "application and script execution",
+    "browser CPU reservation opt-in, inactive status and release",
+    "cancellation after rejoining two active workers",
+    "Classic lock clients and managed queue share one reservation",
+    "priority ceiling, non-preemption, FIFO ties and private mail outbox",
+    "owned running task upgrade and automatic release before pending work",
+    "verified CPU return retained the benchmark without holding a worker",
+    "inactive reservation survived restart and released from the original task CLI",
+    "opt-in queue restoration with original identities under an existing hold",
+    "repeated restart preserved completed results and manual retry",
+    "lease and completed jobs survived restart"
+  ],
+  "package_regression": {
+    "worker": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12",
+    "distinct_engines": 1,
+    "overlap_ms": 2033,
+    "browser_checked": true,
+    "cancellation": {
+      "running": "6f7751dd83f69bcf36f4ee325e113ef0ebcd10f4b2065c2edcb569959f3f3787",
+      "phase": "run",
+      "dispatch": 5,
+      "retained": "Cancelled",
+      "queued_never_started": true
+    },
+    "replay": {
+      "compile": 0,
+      "run": 0,
+      "compare": 1,
+      "original_workers_removed": true
+    },
+    "integrity": {
+      "corrupt_receipt_rejected": true,
+      "corrupt_archive_rejected": true,
+      "duplicate_import_unchanged": true
+    },
+    "plans": 7,
+    "SuccessExec": 87,
+    "transfers": [
+      {
+        "input": "lno-inputs.tar",
+        "cases": 2,
+        "sha256": [
+          "a04d43773b12cd2b1d47e8468b3480560b9ed45af69759fc441c5c47486e2f61"
+        ]
+      },
+      {
+        "input": "regression-fe-c-compile-gcc-inputs.tar",
+        "cases": 2,
+        "sha256": [
+          "6c69ce2dd88c9075d0c008d7227d64b88f5280dfc263b583658171f3954cd6d1"
+        ]
+      },
+      {
+        "input": "regression-lno-case1-gcc-inputs.tar",
+        "cases": 1,
+        "sha256": [
+          "6841c169016d8ea60a7907f89203daedec0ffb829015b7d7b6528b7fb6ee3aef"
+        ]
+      },
+      {
+        "input": "regression-sync-remaining-gcc-inputs.tar",
+        "cases": 71,
+        "sha256": [
+          "3c8ea9e5f9121abc25073883bf4790e7dd7ac89ac9c84c8f193e63ea9b536eec"
+        ]
+      },
+      {
+        "input": "regression-wopt-compile-gcc-inputs.tar",
+        "cases": 1,
+        "sha256": [
+          "a8cb4acb1aa59c95b7bf05d3608cd468280711a58f6e95d9d88cf187f486bbe1"
+        ]
+      },
+      {
+        "input": "sync-add-fetch-inputs.tar",
+        "cases": 5,
+        "sha256": [
+          "2ab74327f16124b05cc6da56be07856a6710408341d68c1023e5972cf0c543a8"
+        ]
+      },
+      {
+        "input": "sync-fetch-add-inputs.tar",
+        "cases": 5,
+        "sha256": [
+          "6cb637238df47341e1ff7efaaa8c8e7bae45e449e51c4f9cafa4389feb3b9094"
+        ]
+      }
+    ]
+  }
+}

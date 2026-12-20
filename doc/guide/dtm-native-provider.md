@@ -350,7 +350,19 @@ managed builder-b bench-b
 
 The first name after the scheduler identifies the host. Include every XML profile, performance profile and SSH host alias on its host's line. Omit the username in `account@host`. Names are case insensitive and trailing dots are ignored. Unlisted profiles, duplicate names and profiles assigned to the other scheduler are rejected. The Classic check also covers signed dynamic registrations. Administrators see each managed profile's host under **Machine capacity**. Managed reservations cover all aliases on a line in addition to detected hardware groups.
 
-The file assigns ownership at startup. The daemons keep their own queues and do not exchange live leases. Missing aliases, differing files or a controller without this check can still allow conflicting assignments. Drain the affected hosts, release reservations and stop both controllers before changing ownership. Reconcile the managed inventory when changing site XML. Restart both with matching lists.
+The `classic` and `managed` rows make static assignments. Use them when the schedulers run on different computers. Missing aliases, differing files or a controller without this check can still allow conflicting assignments. Drain the affected hosts, release reservations and stop both controllers before editing the inventory. Reconcile the managed inventory when changing site XML.
+
+### Transfer a shared host between running schedulers
+
+For controllers running under one trusted account on the same computer, a `shared` row lets the schedulers take turns using a physical worker. The queues remain separate. The entire host belongs to one scheduler at a time, including compiler aliases, performance profiles and GPU claims.
+
+1. Rebuild Classic and the managed scheduler from the same checkout. Docker sites need the updated protocol 6 image with the `DRAINED` command. Direct Linux compiles these sources at startup.
+2. Use the same absolute, local inventory file for both controllers. Include every alias on one row, for example `shared builder-a builder-a.example classic-a perf-a gcc-a clang-a`. Keep Classic and managed XML inventories separate.
+3. Before starting either scheduler, create the private sibling directory with `mkdir -m 700 "${DTM_HOST_AUTHORITY_FILE}.claims"` as the scheduler account. Use durable local storage with atomic exclusive file creation. Keep the directory and its parent under operator control. Never give test workers access to the directory. Avoid replicated files, network shares and separate copies. Use a fresh private managed spool for the initial switch to sharing. Preserve the previous spool and results. Subsequent starts must reuse the original shared spool and path.
+4. In **Machine capacity**, check the owner for each shared host. **Enable** a managed profile and grant slots to request the host. An existing Classic unit or performance lock takes precedence until it finishes. A waiting grant offers zero slots. The controller retries automatically. Classic can continue scheduling on other hosts.
+5. To return the host, finish or cancel paused work and release benchmark reservations. **Drain** every managed profile on that row. Disabling profiles or revoking or expiring the last enabled grant also starts a drain. Wait for **Free**, **Classic** or **Classic benchmark**. Java checks for pending starts and inactive assignments. The controller checks worker cleanup, uncertainties and reservations. An enabled permanent grant keeps the host even between jobs.
+
+Claims survive controller exit. Restart managed dTM with its original spool to reconcile its own claim. Release Classic benchmark locks before a Classic server handover. An unconfirmed Classic return, an interrupted Classic server or a transferred Classic benchmark can leave a marker requiring operator review. There is no timeout takeover. If a claim remains unexplained, stop both schedulers, verify all workers and reservations on every alias have ended, and reconcile the journals and evidence before archiving a stale marker. Never clear a claim based on age alone.
 
 ### Reserve a host for a benchmark
 

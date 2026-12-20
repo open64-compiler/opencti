@@ -47,8 +47,8 @@ def worker_limits(state, samples, percent):
     return limits
 
 
-def host_authority(config, profiles):
-    """Validate the same optional scheduler partition as Classic PoolAdmin."""
+def host_authority(config, profiles, *, shared=None):
+    """Read the same scheduler assignments and shared aliases as Classic PoolAdmin."""
     if "host_authority_file" not in config:
         return {}
     path = config["host_authority_file"]
@@ -59,7 +59,7 @@ def host_authority(config, profiles):
         fields = line.partition("#")[0].split()
         if not fields:
             continue
-        check(len(fields) >= 2 and fields[0] in ("classic", "managed"), "Expected scheduler and host aliases")
+        check(len(fields) >= 2 and fields[0] in ("classic", "managed", "shared"), "Expected scheduler and host aliases")
         for host in fields[1:]:
             check(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}", host), "Invalid host alias")
             alias = host.rstrip(".").lower()
@@ -68,14 +68,17 @@ def host_authority(config, profiles):
     groups = {}
     for host in profiles:
         scheduler, group = owners.get(host.rstrip(".").lower(), (None, None))
-        check(scheduler == "managed", f"Host not assigned to managed dTM: {host}")
+        check(scheduler in ("managed", "shared"), f"Host not assigned to managed dTM: {host}")
         for key in ("linux_hosts", "ssh_hosts"):
             targets = config.get(key, {})
             check(isinstance(targets, dict) and isinstance(targets.get(host, {}), dict), "Invalid host configuration")
             ssh = targets.get(host, {}).get("ssh")
             if ssh is not None:
-                check(isinstance(ssh, str) and owners.get(ssh.rsplit("@", 1)[-1].rstrip(".").lower()) == ("managed", group),
+                check(isinstance(ssh, str) and owners.get(ssh.rsplit("@", 1)[-1].rstrip(".").lower()) == (scheduler, group),
                       f"Declare the SSH alias alongside its managed profile: {host}")
+        if scheduler == "shared":
+            check(shared is not None, "Shared hosts require claim coordination")
+            shared[host] = group
         groups[host] = group
     return groups
 
@@ -146,8 +149,10 @@ def policy(data, pools):
 
 
 class Inventory:
-    def __init__(self, root, command, fleet=None, actors=(), arch="aarch64", capacity_percent=80):
+    def __init__(self, root, command, fleet=None, actors=(), arch="aarch64", capacity_percent=80, claims=None):
         check(type(capacity_percent) is int and 1 <= capacity_percent <= 100, "Invalid capacity_percent")
+        self.claims = claims
+        self.unavailable = set()
         self.percent = capacity_percent
         self.arch = arch
         self.fleet = fleet
@@ -177,7 +182,11 @@ class Inventory:
         state = self.state
         if self.fleet:
             self.limits = worker_limits(state, self.fleet.hosts.samples, self.percent)
-            self.fleet.reconcile(state, self.limits)
+            limits = self.limits
+            if self.claims:
+                self.unavailable = self.claims.prepare(state, self.fleet.hosts.samples)
+                limits = {h: 0 if h in self.unavailable else n for h, n in limits.items()}
+            self.fleet.reconcile(state, limits)
         else:
             self.limits = {h: worker_limit(n, self.percent) for h, n in state["profiles"].items()}
         fields = []
@@ -189,7 +198,7 @@ class Inventory:
             sample = ""
             if self.fleet:
                 hosts = self.fleet.hosts
-                if host in self.fleet.faults or hosts.blocked(host):
+                if host in self.unavailable or host in self.fleet.faults or hosts.blocked(host):
                     slots = 0
                 metrics = hosts.samples.get(host, {})
                 cores = metrics.get("cores", 1)
@@ -321,6 +330,8 @@ class Inventory:
                 reason = self.fleet.hosts.blocked(host) or reason
             if self.fleet and host in self.fleet.faults:
                 reason = "worker unavailable"
+            if host in self.unavailable and reason in ("ready", "busy"):
+                reason = "waiting for host ownership"
             machines[host] = {"os": "Linux", "arch": state["architectures"][host], "service": "native",
                               "device_type": "cpu", "mode": mode, "status": reason, "active": active,
                               "available": slots - active if reason == "ready" else 0}

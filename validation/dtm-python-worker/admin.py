@@ -25,6 +25,7 @@ def test(home):
     os.environ["DTM_HOST_AUTHORITY_FILE"] = str(authority)
     command = ["java", "-cp", home, "AdminFixture", config]
     for data, reason in [("classic worker-a\nmanaged worker-b", "not assigned to Classic"),
+                         ("shared worker-a worker-b", "private host claims directory"),
                          ("classic worker-a worker-b\nmanaged WORKER-B.", "Duplicate host")]:
         authority.write_text(data)
         rejected = subprocess.run(command, cwd=home, capture_output=True, timeout=8, text=True)

@@ -19,8 +19,7 @@ final class PoolAdmin {
       if (!ok) throw new IllegalArgumentException(message);
    }
 
-   // Optional shared inventory. Both controllers read the same static
-   // partition before registering any ordinary or performance host.
+   // Both controllers validate aliases before registering a machine.
    private static Set<String> classicHosts;
 
    static void loadAuthority() throws java.io.IOException {
@@ -29,19 +28,30 @@ final class PoolAdmin {
       Path path = Path.of(file);
       require(path.isAbsolute() && Files.isRegularFile(path), "Expected absolute host authority file");
       Set<String> all = new HashSet<>(), owned = new HashSet<>();
+      Map<String,HostClaim> shared = new HashMap<>();
       for (String line : Files.readAllLines(path, StandardCharsets.US_ASCII)) {
          String content = line.split("#", 2)[0].trim();
          if (content.isEmpty()) continue;
          String[] fields = content.split("[ \\t]+");
-         require(fields.length >= 2 && (fields[0].equals("classic") || fields[0].equals("managed")),
+         require(fields.length >= 2 && Set.of("classic", "managed", "shared").contains(fields[0]),
                  "Expected scheduler and host aliases");
+         HostClaim claim = fields[0].equals("shared")
+            ? new HostClaim(path, authorityName(fields[1])) : null;
          for (int i=1; i<fields.length; i++) {
             String alias = authorityName(fields[i]);
             require(all.add(alias), "Duplicate host authority alias: " + alias);
-            if (fields[0].equals("classic")) owned.add(alias);
+            if (claim != null) shared.put(alias, claim);
+            if (claim != null || fields[0].equals("classic")) owned.add(alias);
          }
       }
       classicHosts = owned;
+      sharedHosts = shared;
+   }
+
+   private static Map<String,HostClaim> sharedHosts = Map.of();
+
+   static HostClaim claim(TestMachine machine) {
+      return sharedHosts.isEmpty() ? null : sharedHosts.get(authorityName(machine.name()));
    }
 
    private static String authorityName(String host) {

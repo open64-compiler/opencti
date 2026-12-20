@@ -18,6 +18,7 @@ from .api import APIError, Route, equal, header
 from .backends.docker import DockerWorker, LIMITS, WorkerError
 from . import dtm_pause
 from .dtm_campaign import campaign, interrupted_unit, schedule_retry
+from .dtm_claims import HostClaims
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
 from .dtm_hardware import HardwareInventory
@@ -220,7 +221,8 @@ class Managed:
             scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
             scheduler.verify_runtime()
         profiles = bootstrap((root / "site.xml").read_bytes(), {ARCH[p] for p in self.profiles})["profiles"]
-        self.authority = host_authority(self.config, profiles)
+        shared = {}
+        self.authority = host_authority(self.config, profiles, shared=shared)
         self.owner = (root / "controller.lock").open("a")
         fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         binding = root / "binding.json"
@@ -229,6 +231,9 @@ class Managed:
             expected.update(linux_hosts=sha256(canonical(self.config["linux_hosts"])), toolchains=tools)
         elif self.config.get("ssh_hosts"):
             expected["ssh_hosts"] = sha256(canonical(self.config["ssh_hosts"]))
+        self.claims = HostClaims(root, shared, self.config, self.direct) if shared else None
+        if self.claims:
+            expected["shared"] = {"directory": str(self.claims.directory.resolve()), "profiles": shared}
         if binding.exists():
             check(json.loads(binding.read_bytes()) == expected, "Pool spool belongs to another store or worker image")
         else:
@@ -291,11 +296,13 @@ class Managed:
         self.last_handover = None
         try:
             check(self.command("VERSION") == "MANAGED%6", "Rebuild the managed scheduler")
+            if self.claims:
+                check(self.command("DRAINED") == "DRAINED", "Rebuild scheduler for shared hosts")
             # Group IDs survive controller restarts for queued assignments.
             high = max((int(j["group"]) for j in self.jobs.values() if j.get("group")), default=1)
             self.command("COUNTER", high)
             self.inventory = Inventory(root, self.command, self.fleet, self.users, {ARCH[p] for p in self.profiles},
-                                       self.config.get("capacity_percent", 80))
+                                       self.config.get("capacity_percent", 80), claims=self.claims)
             self.hardware = HardwareInventory(self.config, self.inventory.state["profiles"], self.direct)
             self.gpu = GpuScheduler(self)
             self.reservations = Reservations(self)
@@ -722,6 +729,8 @@ class Managed:
                 self.reconcile(job)
                 if job["state"] != "unknown":
                     self.probe()
+        if self.claims:
+            self.claims.tick(self)
         self.reservations.tick()
         if time.time() - self.inventory.sample > 10:
             self.probe()
@@ -1009,6 +1018,8 @@ class Managed:
                 for host in snapshot["hardware"]:
                     host["gpu"]["enabled"] = any(p in self.gpu.hosts for p in host["profiles"])
                 snapshot["host_authority"] = self.authority
+                if self.claims:
+                    snapshot["host_claims"] = self.claims.snapshot()
                 snapshot["gpu_claims"] = self.gpu.claims()
                 snapshot["pipeline_options"] = self.gpu.pipeline_options()
             campaigns = {}

@@ -232,6 +232,7 @@ class Reservations:
         grant = state["grants"].get(host)
         return (m.inventory.healthy_until > time.time() and state["machines"].get(host) == "enabled"
                 and grant and (not grant["expires"] or grant["expires"] > time.time())
+                and host not in m.inventory.unavailable
                 and not m.fleet.hosts.blocked(host) and host not in m.fleet.faults)
 
     def queue(self, now):
