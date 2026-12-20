@@ -22,7 +22,7 @@ from cti.backends.docker import DockerWorker
 from cti.catalog import Catalog
 from cti.native_catalog import prepare, retained_plan
 from cti.native_harness import execute
-from cti.store import Store, sha256
+from cti.store import Store, canonical, sha256
 from cti.test_launcher import TestLauncher
 from lab_cleanup import release_resources
 
@@ -177,13 +177,17 @@ class Lab:
         assert [test["id"] for test in plan["tests"]] == review["tests"]
         return plan
 
-    def run(self, plan, phases, *, failure=False):
+    def run(self, plan, phases, *, failure=False, scheduled=False):
         test = plan["tests"][0]["id"]
         status = "failed" if failure else "passed"
         tag = "DiffPgmOut" if failure else "SuccessExec"
         if self.browser:
+            if scheduled:
+                before = self.store.records()
+                self.browser("start", test=test, plan=plan["id"], options=str(self.root / "lno/run.opt"))
+                assert self.store.records() == before, "Reviewing a schedule changed the results store"
             run = self.browser("submit", test=test, review=plan["git_source"]["review"],
-                               image=plan["image_id"], phases=phases, status=status, tag=tag)
+                               image=plan["image_id"], phases=phases, status=status, tag=tag, scheduled=scheduled)
             aid = run["attempt"]
         else:
             run = prepare(self.store, plan["id"])
@@ -201,6 +205,8 @@ class Lab:
             assert launched["launch_parent_plan"] == plan["id"]
             for key in ("git_source", "inputs_sha256", "image_id"):
                 assert launched[key] == plan[key], key
+            if scheduled:
+                check_scheduled_submission(before, catalog.records, run, test, launched)
         else:
             assert catalog.portable[aid][2]["plan.json"] == plan["id"]
         files = {entry["path"]: self.store.read_object(entry["sha256"])
@@ -211,6 +217,18 @@ class Lab:
             assert run["preview"] == files["compare.results"].decode()
         print(f"{test} {tag} ({', '.join(phases)})", flush=True)
         return aid, files
+
+
+def check_scheduled_submission(before, after, run, test, launched):
+    """One confirmation must produce one new ticket for the approved preset."""
+    previous = dict(TestLauncher.tickets(before))
+    tickets = dict(TestLauncher.tickets(after))
+    added = tickets.keys() - previous.keys()
+    assert added == {run["submission"]}, f"Expected one new schedule submission, got {added}"
+    ticket = tickets[run["submission"]]
+    job, = ticket["jobs"]
+    assert job["run_id"] == run["run_id"] and job["tests"] == [test], job
+    assert ticket["selection"]["preset"] == launched["launch_settings"]["options"]["Preset"] == "Classic schedule · lno"
 
 
 def check_completion(catalog, run, status):
@@ -247,9 +265,15 @@ def regressions(lab):
 def lno(lab):
     case = "Regression/lno/bug15841.c"
     review = lab.enroll("default", "cti_groups/Regression/lno/Src/bug15841.c", case)
-    _, files = lab.run(lab.register("lno", review), ["compile", "link", "run", "compare"])
+    plan = lab.register("lno", review)
+    return plan, run_lno(lab, plan)
+
+
+def run_lno(lab, plan, *, scheduled=False):
+    aid, files = lab.run(plan, ["compile", "link", "run", "compare"], scheduled=scheduled)
     check_compile(files, "bug15841.c", "-O3")
     assert files["bug15841.out"] == files["bug15841.out.master"] == b"\n3\n\n"
+    return aid
 
 
 def perf(lab):
@@ -340,15 +364,38 @@ def application(lab):
     replay(lab.store, failed, bad["revision"], diff, lab.browser)
 
 
+def attempt_snapshot(store, aid):
+    """Freeze the original attempt after the store verifies its referenced objects."""
+    catalog = Catalog(store)
+    return canonical({
+        "attempt": catalog.items["attempt"][aid],
+        "phases": {key: phase for key, phase in catalog.items["phase"].items() if phase["attempt_id"] == aid},
+        "manifest": catalog.manifests[aid],
+        "replay": catalog.portable[aid],
+    })
+
+
 def run_examples(lab):
     lab.setup()
-    session = nullcontext()
     if lab.dashboard:
-        from dashboard import browser_session
-        session = browser_session(lab)
-    with session as lab.browser:
+        from dashboard import browser_session, schedule_options, site_start
+        site_start(lab)
+    with (browser_session(lab) if lab.dashboard else nullcontext()) as lab.browser:
         regressions(lab)
-        lno(lab)
+        plan, first = lno(lab)
+        if lab.dashboard:
+            original = attempt_snapshot(lab.store, first)
+    # Schedule bindings are read at startup. Drain the first server before
+    # reopening the same private store with the Git plan registered above.
+    session = browser_session(lab, **schedule_options(lab, plan)) if lab.dashboard else nullcontext()
+    with session as lab.browser:
+        if lab.dashboard:
+            assert attempt_snapshot(lab.store, first) == original, "Original LNO evidence changed during dashboard restart"
+            print("Dashboard restart preserved the original LNO attempt, phases, manifest and replay inputs.", flush=True)
+            second = run_lno(lab, plan, scheduled=True)
+            assert second != first
+            assert attempt_snapshot(lab.store, first) == original, "Original LNO evidence changed during Start tests"
+            print("Start tests submitted one fresh Git attempt and preserved the original.", flush=True)
         perf(lab)
         spec_wrapper(lab)
         application(lab)
@@ -378,5 +425,5 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dashboard", action="store_true",
-                        help="Use Chromium for enrollment, submission, results and replay")
+                        help="Use Chromium for enrollment, Start tests, submission, results and replay")
     main(parser.parse_args().dashboard)

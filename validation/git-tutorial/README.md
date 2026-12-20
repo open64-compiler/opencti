@@ -7,7 +7,7 @@ python3 -B -m unittest discover -s validation/git-tutorial -v
 python3 -Bu validation/git-tutorial/check.py
 ```
 
-The first command checks the guide's setup variables, compiler flags, saved run state and cleanup behavior without Docker. The second runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+The first command checks the guide's setup variables, compiler flags, saved run state and cleanup behavior without Docker. It also simulates a changed artifact digest at dashboard shutdown and requires the lab to stop before submitting the scheduled run. The second command runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
 
 The runner clears inherited values of `cti`, `suite`, `state`, `adoption` and `config`. It runs the guide's assignments, checks each path before `git init` and passes the verified values to later commands. A missing assignment fails even if your shell already has the right value.
 
@@ -25,8 +25,19 @@ The [browser test](browser.cjs) opens a private loopback dashboard in a fresh br
 
 1. Open **Add tests → From Git**, browse the repository and commit, discover the expected case and enroll it. Confirm the case is listed in **All tests**. The full GSL unit must remain visible in **Submit tests** with a reason while it has no plan.
 2. Use the tutorial's operator CLI to register the plan for the exact source review. Follow the enrollment receipt to **Submit tests**. Check the local target and image, select the case and submit it.
-3. Follow the submitted run through **Run matrix → Run progress → Attempt details**. Require **Completed** and the correct totals for the submitted run. A passing attempt can appear before the launcher finishes cleanup. Check the saved run for launcher errors and match the verdict, phases, Git revision, input packet and image to the plan.
-4. Open the saved GSL failure after the passing commit has been restored and the checkout and cache have gone offline. Use **Triage failure → Replay in a fresh workspace** and check the original diff, replay receipt and evidence integrity.
+3. Run `Regression/lno/bug15841.c` a second time from **Start tests** using the same approved plan. Check both schedule paths described below.
+4. Follow each submitted run through **Run matrix → Run progress → Attempt details**. Require **Completed** and the correct totals for the submitted run. A passing attempt can appear before the launcher finishes cleanup. Check the saved run for launcher errors and match the verdict, phases, Git revision, input packet and image to the plan.
+5. Open the saved GSL failure after the passing commit has been restored and the checkout and cache have gone offline. Use **Triage failure → Replay in a fresh workspace** and check the original diff, replay receipt and evidence integrity.
+
+### Start tests
+
+The browser pass covers both [Start tests workflows](../../doc/guide/scheduling.md#start-tests-from-a-schedule).
+
+- **Dashboard restart.** Before stopping the first dashboard, the lab snapshots the original LNO attempt, its phases, artifact manifest and replay information, including the input and baseline digests. It exports a schedule for `lno/run.opt` and restarts the dashboard on the same private results store. The lab checks the original snapshot immediately after restart, before opening the schedule, and again after the scheduled run. Each read verifies the stored objects against their digests.
+- **Native plan.** The `unbound` registration offers no native plan. Only `lno` has a `--classic-launch` binding. Site launch stays disabled for both. Choose **Start tests → lno → Review native plan**. In **Submit tests**, verify the plan ID prefix, `Classic schedule · lno` preset and single preselected case. Review must leave the store unchanged. **Submit run** must create exactly one new submission and a distinct attempt using the original Git review, image, inputs, `-O3` and padded master.
+- **Classic site.** A [separate fixture](../classic-web-cutover/start_browser.py) replaces SSH with a local recorder. Chromium checks row and account selection, **Validate schedule**, **Site dry run** and **Run**. Preview and edit must make zero site calls. Each confirmation must make one call and return the reviewed command and request ID. Reloading the receipt must restore the output without repeating the command. This fixture uses its own store and sends no email.
+
+Expect nine native submissions in Chromium, including the extra LNO run. Eight pass and the intentional GSL failure is replayed. The three mock site confirmations exercise the schedule form separately.
 
 ## Reproduce the complete CI check
 

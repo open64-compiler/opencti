@@ -1,5 +1,6 @@
 """Check tutorial verdicts against a private results store without Docker."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 import check
+import dashboard
 from cti.ingest import row
 from cti.native_catalog import CAMPAIGN
 from cti.records import identity
@@ -67,6 +69,59 @@ class CompletionTest(unittest.TestCase):
                             (missing, "passed"), (broken, "passed")):
             with self.subTest(run=run, status=status), self.assertRaises(AssertionError):
                 check.check_completion(catalog, run, status)
+
+    def test_restart_detects_changed_evidence_before_scheduled_run(self):
+        self.lab.dashboard = True
+        first = self.record("completed", [1, 1, 0])["attempt"]
+        catalog = check.Catalog(self.lab.store)
+        catalog.manifests[first] = {"entries": [{"path": "observation.json", "sha256": "a" * 64}]}
+        catalog.portable[first] = ((), {}, {"inputs.tar": "b" * 64})
+
+        @contextmanager
+        def session(lab):
+            yield Mock()
+            # Change only the in-memory fixture as the first dashboard closes.
+            catalog.manifests[first]["entries"][0]["sha256"] = "c" * 64
+
+        rerun = Mock(side_effect=AssertionError("Scheduled run reached with changed evidence"))
+        with patch.object(self.lab, "setup"), \
+                patch.multiple(dashboard, site_start=Mock(), browser_session=session,
+                               schedule_options=Mock(return_value={})), \
+                patch.multiple(check, regressions=Mock(), lno=Mock(return_value=({}, first)),
+                               Catalog=Mock(return_value=catalog), run_lno=rerun):
+            with self.assertRaisesRegex(AssertionError, "changed during dashboard restart"):
+                check.run_examples(self.lab)
+        rerun.assert_not_called()
+
+    def test_schedule_review_cannot_submit_before_confirmation(self):
+        def enqueue(action, **_):
+            self.assertEqual(action, "start")
+            self.lab.store.commit("unexpected", [row("annotation", [TICKET + "a" * 32], {})])
+
+        self.lab.browser = enqueue
+        plan = {"id": "lno", "tests": [{"id": "Regression/lno/bug15841.c"}]}
+        with self.assertRaisesRegex(AssertionError, "Reviewing a schedule"):
+            self.lab.run(plan, ["compile"], scheduled=True)
+
+    def test_schedule_rejects_reused_or_duplicate_tickets_and_default_preset(self):
+        case = "Regression/lno/bug15841.c"
+        preset = "Classic schedule · lno"
+        receipt = {"submission": "b" * 32, "run_id": "scheduled-run"}
+        job = {"run_id": receipt["run_id"], "tests": [case]}
+        plan = {"launch_settings": {"options": {"Preset": preset}}}
+
+        def ticket(letter):
+            return row("annotation", [TICKET + letter * 32], {"jobs": [job], "selection": {"preset": preset}})
+
+        before = [ticket("a")]
+        after = before + [ticket("b")]
+        check.check_scheduled_submission(before, after, receipt, case, plan)
+        for records, result in ((before, dict(receipt, submission="a" * 32)), (after + [ticket("c")], receipt)):
+            with self.assertRaisesRegex(AssertionError, "one new schedule submission"):
+                check.check_scheduled_submission(before, records, result, case, plan)
+        plan["launch_settings"]["options"]["Preset"] = "Default"
+        with self.assertRaises(AssertionError):
+            check.check_scheduled_submission(before, after, receipt, case, plan)
 
 
 if __name__ == "__main__":
