@@ -226,7 +226,7 @@ def main():
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable validation checks.")
     DockerWorker.require_local()
-    with TemporaryDirectory(prefix="opencti-git-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="opencti-git-", dir=os.environ.get("TMPDIR", "/tmp")) as directory:
         lab = Lab(Path(directory).resolve())
         try:
             lab.setup()

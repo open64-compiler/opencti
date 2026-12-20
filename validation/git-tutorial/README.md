@@ -6,7 +6,9 @@ Run the [GitHub Actions check](../../.github/workflows/compiler-testing-docs.yml
 python3 -Bu validation/git-tutorial/check.py
 ```
 
-Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux use rootless Docker so the worker can access the lab’s owner-only bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+
+GitHub Actions runs the check in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 
 The check executes shell and Dockerfile examples from the [Git tutorial](../../doc/guide/git-test-tutorial.md). It uses a temporary Git repository, results store, enrollment cache, session directory and unique Docker tags. It calls the dashboard's Git and triage services directly and submits the registered plans through the native harness. No dashboard server, browser, remote worker or existing OpenCTI configuration is needed.
 
