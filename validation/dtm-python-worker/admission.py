@@ -66,7 +66,7 @@ def verify(process):
     expect(f"START%fourth%{fourth}%a:3")
     command("COMPLETE", "fourth", fourth, 0)
     expect(f"FINISH%fourth%{fourth}%0")
-    assert command("VERSION") == "MANAGED%5"
+    assert command("VERSION") == "MANAGED%6"
     command("APPLY", 4, pools, a + ":96:1", b)
     urgent = submit("release", "urgent", "Default", 9000)
     blocked()
@@ -174,6 +174,34 @@ def verify(process):
     expect(f"START%waiting%{waiting}%bench:11")
     command("COMPLETE", "waiting", waiting, 0)
     expect(f"FINISH%waiting%{waiting}%0")
+    command("APPLY", 12, pools, a, b)
+    ident = submit("owner", "yield", "Default")
+    expect(f"START%yield%{ident}%a:1")
+    assert command("PAUSE", "a", "wrong", ident) == "UNKNOWN"
+    assert command("PAUSE", "b", "yield", ident) == "UNKNOWN"
+    assert command("PAUSE", "a", "yield", ident) == "PAUSED"
+    assert command("PAUSE", "a", "yield", ident) == "PAUSED"
+    second = submit("other", "slot", "Default")
+    expect(f"START%slot%{second}%a:1")
+    assert command("RESUME", "a", "yield", ident) == "BUSY"
+    assert command("PAUSE", "a", "slot", second) == "BUSY"
+    command("COMPLETE", "slot", second, 0)
+    expect(f"FINISH%slot%{second}%0")
+    assert command("HOLD", "a") == "HELD%"
+    assert command("SOLE", "a", "yield", ident) == "SOLE"
+    assert command("RESUME", "a", "yield", ident) == "BUSY"
+    command("HOLD")
+    for revision, spec in enumerate(["a:1:0:0:Default:2", "a:1:1:0:Other:3", a+":95:1"], 13):
+        command("APPLY", revision, pools, spec, b)
+        assert command("RESUME", "a", "yield", ident) == "BUSY"
+    command("APPLY", 16, pools, a, b)
+    assert command("RESUME", "a", "yield", ident) == "ACTIVE"
+    assert command("RESUME", "a", "yield", ident) == "ACTIVE"
+    blocked()
+    command("COMPLETE", "yield", ident, 0)
+    expect(f"FINISH%yield%{ident}%0")
+    assert command("RESUME", "a", "yield", ident) == "UNKNOWN"
+    print("Passed inactive assignment, slot reuse, identity, membership, grant, hold and freshness checks")
     print("Passed cross-host assignment, architecture and target exclusion")
     print("Passed competing task exclusion until the second slot drained")
     print("Passed x86-64, ARM64 and RISC-V placement, queueing and compatible fallback")

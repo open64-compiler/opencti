@@ -4,6 +4,7 @@ import re
 import time
 
 from .dtm_mail import publish
+from .dtm_pause import parked
 from .dtm_pools import check, name, save
 from .store import canonical
 
@@ -283,7 +284,7 @@ class Reservations:
                     changed = True
             # Only a current occupant can drain its own slot. Never preempt an
             # active lease. Python's stable sort retains FIFO within each rank.
-            upgrade = task and task["machine"] in self.aliases(row["machine"])
+            upgrade = task and not parked(task) and task["machine"] in self.aliases(row["machine"])
             queue.append(((not active, not upgrade, -row.get("priority", 2)), row, hosts, task))
 
         queue.sort(key=lambda entry: entry[0])
@@ -299,7 +300,7 @@ class Reservations:
         devices = self.m.gpu.claims()
         claims = devices.values()
         queue, changed = self.queue(now)
-        occupants = [t for j in self.m.jobs.values() for t in j["tasks"].values() if t["state"] == "running"]
+        occupants = [t for j in self.m.jobs.values() for t in j["tasks"].values() if t["state"] == "running" and not parked(t)]
         occupied = {t.get("machine") for t in occupants} | {c["machine"] for c in claims}
         for _, row, hosts, task in queue:
             active = row["state"] == "active"

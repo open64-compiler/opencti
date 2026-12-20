@@ -26,7 +26,7 @@ public final class ManagedPool {
          PoolAdmin.require(grants.keySet().containsAll(requested), "Unknown reservation host");
          StringJoiner busy = new StringJoiner(",");
          for (String host : requested)
-            if (TestMachine.get(host).hasTask()) busy.add(host);
+            if (!TestMachine.get(host).theCurrentTaskList.isEmpty()) busy.add(host);
          held = requested;
          return "HELD%" + busy;
       }
@@ -40,17 +40,50 @@ public final class ManagedPool {
          TestMachine destination = TestMachine.get(target);
          if (!held.contains(target) || machine == null || destination == null
              || !machine.arch().equals(destination.arch())) return "BUSY";
-         Vector<UnitTask> tasks = new Vector<>(machine.theCurrentTaskList);
-         if (source.equals(target)) {
-            if (tasks.size() != 1 || !machine.theInactiveTaskList.isEmpty()) return "BUSY";
-         } else if (destination.hasTask()) return "BUSY";
-         CompletableFuture<Integer> result = running.get(ticket + "%" + identity);
-         if (result == null || result.isDone()) return "BUSY";
-         for (UnitTask task : tasks) {
-            if (task.group() == jobs.get(ticket) && task.idString().equals(identity))
-               return source.equals(target) ? "SOLE" : "IDLE";
+         UnitTask task = assigned(machine, ticket, identity);
+         if (task == null) return "BUSY";
+         if (!source.equals(target))
+            return destination.theCurrentTaskList.isEmpty() ? "IDLE" : "BUSY";
+         for (UnitTask other : machine.theCurrentTaskList)
+            if (other != task) return "BUSY";
+         return "SOLE";
+      }
+   }
+
+   // Called under Pool.class. Inactive workers have acknowledged a case
+   // boundary. They retain their assignment and the user's concurrency charge.
+   private static UnitTask assigned(TestMachine machine, String ticket, String identity) {
+      CompletableFuture<Integer> result = running.get(ticket + "%" + identity);
+      if (result == null || result.isDone()) return null;
+      Vector<UnitTask> tasks = new Vector<>(machine.theCurrentTaskList);
+      tasks.addAll(machine.theInactiveTaskList);
+      for (UnitTask task : tasks)
+         if (task.group() == jobs.get(ticket) && task.idString().equals(identity)) return task;
+      return null;
+   }
+
+   private static String activity(String host, String ticket, String identity, boolean pause) {
+      synchronized (Pool.class) {
+         TestMachine machine = TestMachine.get(host);
+         UnitTask task = machine == null ? null : assigned(machine, ticket, identity);
+         if (task == null) return "UNKNOWN";
+         boolean inactive = machine.theInactiveTaskList.contains(task);
+         if (pause) {
+            if (!inactive) {
+               if (!machine.theInactiveTaskList.isEmpty()) return "BUSY";
+               machine.markInactive(task);
+            }
+            return "PAUSED";
          }
-         return "BUSY";
+         if (inactive) {
+            TaskGroup group = task.group();
+            String owner = group.user().name();
+            if (used.getOrDefault(owner, 0) > limits.getOrDefault(owner, 1024)
+                  || !group.canResume(machine)) return "BUSY";
+            machine.theInactiveTaskList.remove(task);
+            machine.addTask(task);
+         }
+         return "ACTIVE";
       }
    }
 
@@ -184,7 +217,9 @@ public final class ManagedPool {
 
    private static String command(String[] f) throws Exception {
       switch (f[0]) {
-      case "VERSION": return "MANAGED%5";
+      case "VERSION": return "MANAGED%6";
+      case "PAUSE": return activity(f[1], f[2], f[3], true);
+      case "RESUME": return activity(f[1], f[2], f[3], false);
       case "HOLD": return hold(f);
       case "SOLE": return taskLock(f[1], f[2], f[3], f[1]);
       case "BORROW": return taskLock(f[1], f[2], f[3], f[4]);

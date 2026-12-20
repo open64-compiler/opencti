@@ -2,6 +2,16 @@
 
 Run from the repository root. The [worker guide](../../doc/guide/dtm-native-provider.md) describes the entry point. The [recovery plan](../../doc/audits/dtm-recovery-plan.md) compares Classic dTM, the earlier dashboard and the current managed Docker workflow.
 
+## Live CPU pause checks
+
+Build a protocol 6 scheduler from this checkout. Use local Docker images and the GCC/Make worker from the P2 fixture. The [pause record](pause-result.json) covers a private pipe and a streaming mailbox.
+
+    python3 -B validation/dtm-python-worker/pause.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE"
+    python3 -B validation/dtm-python-worker/pause.py "$SCHEDULER_IMAGE" "$GCC_MAKE_IMAGE" --mailbox
+    python3 -B validation/dtm-python-worker/pause_policy.py
+
+Set `DTM_TEST_BROWSER` to a Chromium executable with the web dependencies installed to include the browser check. Set `DTM_TEST_RUNTIME` to an extracted native package to check installed commands. Pass `--report` with a fresh file path for JSON evidence. The fixture checks two distinct worker containers sharing one grant, verified case timestamps, scheduler handover, original worker identity, stale requests, authorization, exclusive holds and cancellation. The second unit must run entirely between cases of the first. For the operator procedure see [pause a CPU unit](../../doc/guide/dtm-native-provider.md#pause-a-cpu-unit-between-cases).
+
 ## Host ownership and worker loss
 
 The [local recovery record](recovery-result.json) covers the shared host file, bounded CPU retries and the seven packaged campaigns. Use local Docker images and a fresh spool. The retry fixture checks the container name and generation label before stopping the disposable worker during its executable phase. It checks the new assignment, unchanged sibling, aggregate CLI exit status, access control, duplicate submission and restart. It also checks that three losses stop recovery and that cancellation through the original run key reaches a replacement worker. The deliberate comparison failure is separate from the packaged cases.
@@ -67,7 +77,7 @@ python3 -B validation/dtm-python-worker/continuity.py \
 
 ## Managed reservation checks
 
-See the [task lock and queue recovery results](task-locks-result.json) for the local protocol 5 verification. The [earlier reservation and discovery record](reservations-result.json) covers protocol 4. Build the controller and Java scheduler from the same checkout for protocol version 5. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
+See the [task lock and queue recovery results](task-locks-result.json) for the local protocol 5 verification. The [earlier reservation and discovery record](reservations-result.json) covers protocol 4. Build the controller and Java scheduler from the same checkout for protocol version 6. Run the [offline tests](reservations.py) and [Java admission fixture](admission.py), followed by the P2 commands below.
 
     python3 -B validation/dtm-python-worker/reservations.py
     python3 -B validation/dtm-python-worker/policy.py
@@ -87,7 +97,9 @@ The offline tests cover alternative hosts, reduced priority ceilings, cancellati
 
 The single-host direct wrapper fixture also tests reviewed discovery with a synthetic, trusted collector. It rejects absent or incorrect approval, checks that the collector receives no inherited test secret and verifies the returned cases on the worker. Passing real SSH targets keeps the literal case list.
 
-### Site checks for protocol 5
+### Site checks for protocol 6
+
+For a streaming CPU unit, use a disposable pool with one slot, `offline_seconds` set to zero and at least two cases. Request a pause during the first case. Check that the slot becomes available after its return and run another short unit there. Request resume while the other unit is active. Check the first unit keeps its original worker and only continues after readmission. Keep this separate from the offline SSH recovery check below.
 
 Use an isolated test pool with a rebuilt scheduler, two authorized hosts of the same architecture and a long-running test unit. Select its assignment and the other performance host. Verify the reservation waits for existing work to finish, blocks new target assignments and releases when the source task ends. Repeat with the source profile as the target to verify exclusivity on the original host.
 

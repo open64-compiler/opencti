@@ -318,6 +318,14 @@ public class TaskGroup
       return true;
    }
 
+   // Recheck eligibility on the original worker under the scheduling lock.
+   boolean canResume(TestMachine machine) {
+      if (!refresh()) return false;
+      if (thePrimaryPool.contains(machine)) return machine.acceptingTasks(-1);
+      return theSecondaryPool != null && theSecondaryPool.contains(machine)
+         && machine.acceptingTasks(theThreshold.get(machine));
+   }
+
    public Vector primaryPool() {
       synchronized (Pool.class) {
          refresh();

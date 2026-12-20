@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 
 type Load = {cores:number; host_cores?:number; cpus:number; at:number; idle:number; memory_mib:number; disk_mib:number; swap_used:number; transport:string};
 type Policy = {priority:number; max_priority:number; slots:number; default_pool:string; pools:string[]};
-type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; inactive:number; available:number; processes:number[]; containers:string[]};
+type Machine = {compiler?:string; linux_toolchain?:string; os?:string; service?:string; device_type?:string; arch:string; load?:Load; status:string; mode:string; active:number; inactive:number; paused:number; available:number; processes:number[]; containers:string[]};
 type GPU = {uuid:string; model:string; target:string; memory_mib:number; used_mib:number|null; utilization:number|null; driver:string};
 type GPURequirements = {device_type:"gpu"; gpu_count:number; cpu_slots:number; target:string; memory_mib:number; model:string|null; platform:string; timeout_seconds:number};
 type CPUPlan = {id:string; compiler:string; toolchain:string; platform:string; units:string[]; test_count:number};
@@ -15,7 +15,8 @@ type GPUClaim = {run_key:string; machine:string; state:string};
 type HardwareHost = {label:string; profiles:string[]; identity_type:string; identities:string[]; nvcc:string|null; nsys?:string|null;
     gpu:{enabled?:boolean; at:number; observed_at?:number; state:"pending"|"detected"|"no_devices"|"unavailable"; devices:GPU[]; toolkit:string|null; nsys_version?:string}};
 type Grant = {slots:number; expires:number};
-type Task = {gpu_result?:unknown; identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
+type Pause = {sequence:number; state:string; completed?:number; expires?:number};
+type Task = {case_count?:number; pause?:Pause; gpu_result?:unknown; identity?:string; pending_finish?:number; gpu_uuid?:string; retryable?:boolean; error?:string; unit:string; machine?:string; endpoint?:{container?:string; process?:string; worker_pid:number}; transfer_sha256?:string; state:string; run_id?:string; attempts?:{tag:string}[]};
 type Job = {retry_lost?:boolean; retry_pending?:boolean; retry_error?:string; cancel_requested?:boolean; resume_pending?:boolean; resume_unstarted?:boolean; queue_restores?:number; ticket:string; gpu_job?:boolean; frontend?:Frontend; requirements?:GPURequirements|{device_type:"cpu"; cpu_slots:number; platform:string; compiler?:string; linux_toolchain?:string}; queue_reason?:string; arch?:string; priority?:number; retry_of?:string; retry_key?:string; attempt?:number; owner:string; pool:string; run_key:string; state:string; tasks:Record<string,Task>};
 type Reservation = {keep_after_return?:boolean; inactive_since?:number; source_machine?:string; gpu_uuid?:string; priority?:number; task?:{run_key:string; identity:string}; mail_pending?:string[]; operation:string; owner:string; machine:string; profiles:string[]; reason:string;
     state:string; deadline:number; expires?:number; ended?:number};
@@ -45,6 +46,24 @@ async function request(token:string, route:string, body?:Body) {
     const envelope = await response.json();
     if (!response.ok) throw new Error(envelope.error.message);
     return envelope.data;
+}
+
+function PauseControl({job,task,pending,send}:{job:Job; task:Task; pending:boolean; send:(path:string,body:Body)=>void}) {
+    const p = task.pause;
+    const resuming = p?.state==="resuming";
+    const resume = p?.state==="paused" || p?.state==="requested" || resuming;
+    const sequence = (p?.sequence??0) + (resume ? 0 : 1);
+    if (job.state!=="running" || task.state!=="running" || task.pending_finish!==undefined)
+        return p?.state==="expired" ? <span> · Pause expired, remaining cases cancelled</span> : null;
+    return <div className="actions">
+        {p?.state==="requested" && <span>Waiting for the current case to finish</span>}
+        {(resuming || p?.state==="paused") && <span>{resuming ? "Waiting for a slot" : "Paused"} · {p?.completed}/{task.case_count} cases complete · expires {when(p?.expires!)}</span>}
+        <button disabled={pending || resuming} onClick={()=>send("jobs/"+job.run_key+(resume?"/resume":"/pause"),
+            {ticket:job.ticket,identity:task.identity,sequence})}>
+            {p?.state==="requested" ? "Withdraw pause" : resume ? "Resume unit" : "Pause after case"}
+        </button>
+        {!resume && <small>Up to 4 minutes total. Unfinished cases are cancelled if time runs out.</small>}
+    </div>;
 }
 
 function CampaignStatus({campaign}:{campaign:Campaign}) {
@@ -128,6 +147,8 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 setNotice("Registered cross-compilation plan "+result.id.slice(0,12));
             } else if (path==="scheduler/handover") {
                 setNotice("Replaced Java scheduler · "+result.groups+" groups restored");
+            } else if (path.endsWith("/pause") || path.endsWith("/resume")) {
+                setNotice("Unit pause · "+result.state);
             } else if (path.startsWith("reservations")) {
                 setNotice("Reservation on "+result.machine+" · "+result.state);
             } else setNotice(result.revision ? "Applied revision "+result.revision : "Job "+result.run_key+" · "+result.state);
@@ -270,9 +291,9 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
             <td>{load ? <>{load.idle}% CPU idle · {load.swap_used}% swap used<small>{when(load.at)}</small></> : "Unavailable"}</td>
             <td>{load ? load.memory_mib+" / "+load.disk_mib+" MiB" : "—"}</td>
             <td>{g?.slots??0} / {data.worker_limits[host]}<small>{load ? load.cores+(data.backend==="linux"?" Linux cores":" engine cores") : "No core sample"}{load?.host_cores ? " · "+load.host_cores+" host cores":""}</small></td>
-            <td>{m.active}</td><td>{m.inactive}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
+            <td>{m.active}</td><td>{m.inactive}{m.paused>0 && <small>{m.paused} paused</small>}</td><td>{m.available}</td><td>{g ? g.expires ? when(g.expires) : "Permanent" : "—"}</td></tr>;
         })}</tbody></table></div>
-        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. One slot runs one worker. Inactive tasks retain a benchmark request after the worker has stopped. Only the reserved host stays blocked. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
+        <p className="notice">{pools.map(([p,members])=>p+" ("+members.length+")").join(" · ")}. Inactive counts include paused workers and retained benchmark requests. A paused worker frees its CPU slot and keeps its user allocation. The limit is {data.capacity_percent}% of detected cores, rounded down with a minimum of one. Profiles using the same Docker engine or native Linux host share that limit. Each machine shares its grant across all pools.</p>
         </section>
         {data.role==="admin" && <section className="panel">
             <div className="panel-head"><h2>Manage capacity</h2><span>Draining lets active work finish.</span></div>
@@ -381,7 +402,9 @@ function Console({token, logout}:{token:string; logout:()=>void}) {
                 {" · "}{t.state} {t.attempts?.map(a=>a.tag).join(", ")}
                 {t.error && <span> · {t.error}</span>}
                 {t.transfer_sha256 && <span title={t.transfer_sha256}> · Evidence verified </span>}
-                {t.run_id && <a href={"/?run="+t.run_id}>Results</a>}</li>)}</ul>
+                {t.run_id && <a href={"/?run="+t.run_id}>Results</a>}
+                {!job.gpu_job && !data.offline_seconds && (t.case_count??0)>1 &&
+                    <PauseControl job={job} task={t} pending={pending} send={send}/>}</li>)}</ul>
         </div>)}</section></>}
     </>;
 }

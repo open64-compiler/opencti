@@ -3,6 +3,7 @@ import subprocess
 import time
 from uuid import uuid4
 
+from .dtm_pause import parked
 from .dtm_pools import check, save
 
 
@@ -42,6 +43,8 @@ def restore_group(controller, job):
         else:
             check(cmd("REJOIN", ticket, tid, task["machine"], task["grant_generation"]) == "OK",
                   "Cannot rejoin worker", 503)
+            if parked(task):
+                check(cmd("PAUSE", task["machine"], ticket, ident) == "PAUSED", "Cannot restore paused slot", 503)
             # COMPLETE can be in flight in the old JVM. Its FINISH is consumed only once.
             if "pending_finish" in task or task.get("gpu_result"):
                 cmd("COMPLETE", ticket, ident, task.get("pending_finish", 0))
@@ -67,7 +70,7 @@ def handover(controller, actor, body):
         # Only the controller consumes START. Unread proposals have never launched a worker.
         controller.command("HEALTH", 0)
         controller.java = new
-        check(controller.command("VERSION") == "MANAGED%5", "Incompatible replacement scheduler", 503)
+        check(controller.command("VERSION") == "MANAGED%6", "Incompatible replacement scheduler", 503)
         high = max((int(j["group"]) for j in controller.jobs.values() if j.get("group")), default=1)
         controller.command("COUNTER", high)
         controller.inventory.apply()

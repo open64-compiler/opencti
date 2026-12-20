@@ -71,7 +71,7 @@ React pool page or TM.py → authenticated Python API on the controller
 
 The scheduler and worker containers have networking disabled. The controller uses private pipes for local workers and Docker over SSH for remote workers. Workers use a read-only root and private temporary storage. They receive no bind mounts, store access, credentials or Docker socket. SSH runs on the controller outside the containers. The example below starts locally. See the two-machine procedure below for SSH deployment.
 
-Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 5 verifies the running assignment and the requested performance host under the Java scheduling lock. Rebuild Docker scheduler images before upgrading the controller. Direct Linux compiles the matching Java sources at startup. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
+Rebuild the scheduler image from the same checkout as the controller. Managed protocol version 6 checks task reservations, pauses and slot readmission under the Java scheduling lock. Direct Linux compiles the matching Java sources at startup. Older managed scheduler images fail the startup check. Prepare a fresh directory outside the checkout and the results store. The following example defines two local profiles, initially disabled with no grants. The managed importer reads explicit machine profiles, pool memberships and protected user defaults. It ignores Classic commands and paths.
 
 ```sh
 umask 077
@@ -267,6 +267,7 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 | POST `capacity-grants`, `capacity-grants/HOST/renew`, `capacity-grants/HOST/revoke` | Use Unix expiry seconds. Omit `slots` on creation to use the current core budget. Supply it on renewal. |
 | GET `policies`, POST `policies/ACTOR` | Clients can read their own policy. Admins can set `priority`, `max_priority`, `default_pool`, `pools` and `slots` with the standard revision, operation and reason. |
 | POST `jobs`, GET `jobs/KEY`, POST `jobs/KEY/cancel` | Submit with `plan`, `run_key` and optional `pool`, `priority` and CPU options `resume_unstarted` and `retry_lost`. Read an individual attempt with GET. Cancel with an empty JSON object. |
+| POST `jobs/KEY/pause`, POST `jobs/KEY/resume` | Supply the current `ticket`, exact task `identity` and a positive `sequence`. The owner or administrator can pause a streaming CPU unit between cases. |
 | GET `reservations`, POST `reservations`, POST `reservations/OP/release` | Inspect, request or release an exclusive machine. Owners see their own requests. Administrators see all requests. |
 | POST `scheduler/handover` | An administrator supplies the current scheduler ID and a reason to replace the managed JVM. |
 | POST `jobs/KEY/reconcile` | Admins can recheck interrupted jobs using an empty JSON object. |
@@ -276,6 +277,25 @@ Non-browser clients send a bearer credential. All paths below are relative to `/
 Drain or cancel before stopping the controller. Retain the private spool. A changed site XML blocks startup. On restart the controller checks recorded assignments, the original Docker engine, ownership and evidence. The Java queue is volatile. By default, confirmed unstarted work becomes eligible for explicit retry. An uncertain start blocks fresh admission until resolved. Use **Reconcile** after restoring connectivity. Keep the original spool and investigate conflicting evidence. Never infer success from a missing return or resubmit because an HTTP response was lost.
 
 **Retry lost units** creates a linked job with fresh unit identities, up to three attempts including the original. Completed siblings and comparison failures keep their evidence. Use replay for a failed comparison.
+
+### Pause a CPU unit between cases
+
+Use `Pause after case` on a running CPU unit with at least two cases. The collector finishes the current case, checks its evidence and waits before sending the next case. A request during the last case ends with the unit. Until the page shows `Paused`, the assignment still consumes its machine slot. Use `Withdraw pause` to cancel a pending request.
+
+In `Machine capacity`, `Inactive` includes paused workers and retained benchmark requests. The `paused` count includes workers waiting for readmission. A paused unit releases its machine slot while retaining its worker, memory, original assignment and owner concurrency charge. A different eligible unit can use the slot. At most one worker can pause per machine profile. A pause alone provides no exclusive access. To run a benchmark, request a performance reservation and wait for `active`. Release the reservation before resuming.
+
+Choose `Resume unit` to request readmission on the same worker. The scheduler rechecks the current pool, user policy, grant, machine load, health and exclusive holds. The unit waits if the slot is busy. The worker receives the next case only after Java grants the slot. A planned scheduler handover preserves the pause.
+
+Each unit has four minutes of total pause time, including the wait for readmission. This leaves time to finish the exchange before the mailbox worker's five-minute idle limit. Expiry or cancellation preserves completed cases and cancels the rest. Use short pauses and check the displayed expiry. Resolve pauses before stopping the controller. Streaming pauses do not survive a controller crash. GPU tasks, single-case units and offline batches with `offline_seconds` above zero cannot pause. Offline workers already have their remaining cases.
+
+The managed CLI uses `OPENCTI_DTM_TOKEN` and the loopback port. For task 1 of run `nightly`, use the same sequence for a pause and its corresponding resume.
+
+```sh
+python3 -B dtm/bin/dtm.py pause nightly 1 --dtm-port "$PORT" --sequence 1
+python3 -B dtm/bin/dtm.py resume nightly 1 --dtm-port "$PORT" --sequence 1
+```
+
+For the API, read `GET jobs/nightly` and send `{"ticket":"TICKET","identity":"GROUP:1:UNIT","sequence":1}` to `POST jobs/nightly/pause`. Read `tasks["1"].pause.state` until it becomes `paused`. Send the same body to `POST jobs/nightly/resume`. Repeat the same sequence after a lost response. Increment it only for a new pause. The run key, ticket and identity must belong to the same assignment.
 
 ### Retry a lost CPU worker
 
@@ -359,7 +379,7 @@ Choose your running CPU or GPU assignment under **Reservation for**, then select
 
 An upgrade on the assigned host takes precedence over external waiters because the requesting task itself prevents the host from draining. Only one such upgrade can wait per physical host. Each task can have one pending or active reservation. The controller rejects circular waits between hosts.
 
-Wait for **active** before taking measurements. A reservation controls managed admission. The task stays on its original machine, keeps its device claim and continues executing. Any separate benchmark and its toolchain are the caller's responsibility. A host reservation cannot allocate a second GPU. By default, completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
+Wait for **active** before taking measurements. A reservation controls managed admission. The task stays on its original machine and keeps its device claim. A running task continues executing. A paused CPU unit waits for readmission. Any separate benchmark and its toolchain are the caller's responsibility. A host reservation cannot allocate a second GPU. By default, completion, cancellation, release or expiry ends the lease. During restart, an unresolved running assignment keeps its existing hold until reconciliation or expiry.
 
 ### Keep a benchmark reservation after CPU return
 

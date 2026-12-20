@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from .api import APIError, Route, equal, header
 from .backends.docker import DockerWorker, LIMITS, WorkerError
+from . import dtm_pause
 from .dtm_campaign import campaign, interrupted_unit, schedule_retry
 from .dtm_containers import Fleet
 from .dtm_hosts import ARCH, execution_backend, execution_arch
@@ -218,10 +219,8 @@ class Managed:
             self.profiles = {platform: self.worker}
             scheduler = DockerWorker(self.config.get("scheduler_image"), platform=platform)
             scheduler.verify_runtime()
-        self.authority = {}
-        if "host_authority_file" in self.config:
-            profiles = bootstrap((root / "site.xml").read_bytes(), {ARCH[p] for p in self.profiles})["profiles"]
-            self.authority = host_authority(self.config, profiles)
+        profiles = bootstrap((root / "site.xml").read_bytes(), {ARCH[p] for p in self.profiles})["profiles"]
+        self.authority = host_authority(self.config, profiles)
         self.owner = (root / "controller.lock").open("a")
         fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         binding = root / "binding.json"
@@ -268,7 +267,8 @@ class Managed:
                         schedule_retry(job)
             save(self.journal, self.jobs)
         self.error = None
-        self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS)
+        # One parked collector per profile may coexist with active workers.
+        self.pool = ThreadPoolExecutor(max_workers=MAX_SLOTS + len(profiles))
         self.fleet = (LinuxFleet(self.profiles, self.generation, self.config) if self.direct
                       else Fleet(self.worker, self.generation, self.config))
         if self.offline:
@@ -290,7 +290,7 @@ class Managed:
         self.epoch = self.generation
         self.last_handover = None
         try:
-            check(self.command("VERSION") == "MANAGED%5", "Rebuild the managed scheduler")
+            check(self.command("VERSION") == "MANAGED%6", "Rebuild the managed scheduler")
             # Group IDs survive controller restarts for queued assignments.
             high = max((int(j["group"]) for j in self.jobs.values() if j.get("group")), default=1)
             self.command("COUNTER", high)
@@ -693,7 +693,12 @@ class Managed:
             job.update(state="cancelling", cancel_requested=True)
             save(self.journal, self.jobs)
             self.command("KILL", job["ticket"])
-            for tid in job["tasks"]:
+            for tid, task in job["tasks"].items():
+                # A parked collector observes the durable cancel marker before
+                # its next send. No executable is running, and an extra remote
+                # cancel can race the idle worker's normal exit.
+                if dtm_pause.parked(task):
+                    continue
                 endpoint = self.fleet.active.get((job["ticket"], tid))
                 if endpoint and not self.offline:
                     endpoint.cancel()
@@ -778,10 +783,12 @@ class Managed:
                     task["endpoint"]["offline_seconds"] = self.offline
                 if not self.direct and endpoint.worker.image != worker.image:
                     task["endpoint"]["worker_image"] = endpoint.worker.image
+                count = task["case_count"] = sum(t["unit"] == task["unit"] for t in plan["tests"])
                 save(self.journal, self.jobs)
                 binding = allocation(job, task)
-                count = sum(t["unit"] == task["unit"] for t in plan["tests"])
                 timeout = 30 + self.offline + count * (worker.limits["timeout_seconds"] + 10)
+                if count > 1 and not self.offline:
+                    timeout += dtm_pause.PAUSE_SECONDS
                 self.executions[ticket, tid] = self.pool.submit(launch, work, tid, binding, endpoint, timeout)
             else:
                 if job.get("gpu_job"):
@@ -789,6 +796,7 @@ class Managed:
                     task["state"] = "returned"
                     save(self.journal, self.jobs)
                     continue
+                dtm_pause.finish(work / "units" / tid, task, job.get("cancel_requested"))
                 task.pop("pending_finish", None)
                 task.update(state="failed", finished=time.time(), dispatch=int(value))
                 try:
@@ -802,7 +810,9 @@ class Managed:
                     task["error"] = "Evidence verification failed. Retained the worker store."
                 save(self.journal, self.jobs)
         for (ticket, tid), result in list(self.executions.items()):
-            if result.done() and self.cleanup_after.get((ticket, tid), 0) <= time.monotonic():
+            if not result.done():
+                dtm_pause.advance(self, active[ticket], tid)
+            elif self.cleanup_after.get((ticket, tid), 0) <= time.monotonic():
                 task = active[ticket]["tasks"][tid]
                 code = -1 if result.exception() else result.result()
                 if code not in (0, 5) and (ticket, tid) not in self.cleanup_after:
@@ -867,6 +877,11 @@ class Managed:
         self.stop.set()
         if hasattr(self, "thread"):
             self.thread.join()
+        # No further re-admission is possible once the controller stops.
+        for job in self.jobs.values():
+            for tid, task in job["tasks"].items():
+                if (job["ticket"], tid) in self.executions and task.get("pause", {}).get("state") in dtm_pause.PENDING:
+                    (self.root / job["ticket"] / "TMmsgs" / ("dtm_cancel." + tid)).touch()
         shutdown(self.java)
         self.pool.shutdown(wait=True)
         if hasattr(self, "hardware"):
@@ -934,6 +949,8 @@ class Managed:
             check(job and (job["owner"] == actor or role == "admin"), "Unknown job", 404)
             if body is None and len(parts) == 2:
                 return job
+            if parts[2:] in (["pause"], ["resume"]) and body is not None:
+                return dtm_pause.control(self, job, body, parts[2], actor)
             if parts[2:] == ["campaign"] and body is None:
                 return campaign(self.jobs, job)
             if parts[2:] == ["retry"] and body is not None:
@@ -946,11 +963,14 @@ class Managed:
                 return job
             check(parts[2:] == ["cancel"] and body == {}, "Invalid cancellation")
             return self.cancel(job)
-        busy, referenced, visible = [], set(), []
+        busy, paused, referenced, visible = [], [], set(), []
         for job in self.jobs.values():
             if job["state"] not in TERMINAL or job["state"] == "unknown" or job.get("retry_pending"):
                 referenced.update(job["pool"].split("/"))
-                busy.extend(t["machine"] for t in job["tasks"].values() if t["state"] == "running")
+                for task in job["tasks"].values():
+                    if task["state"] == "running":
+                        slots = paused if job["state"] != "unknown" and dtm_pause.parked(task) else busy
+                        slots.append(task["machine"])
             if role == "admin" or actor == job["owner"]:
                 visible.append(job)
         inactive = [r["source_machine"] for r in self.reservations.rows
@@ -966,10 +986,11 @@ class Managed:
                           and body.get("machine") == claim["machine"] for claim in claims),
                   "Cancel or finish the GPU reservation before detaching its selected worker", 409)
             reserved = [claim["machine"] for claim in claims if claim["state"] == "queued"]
-            return self.inventory.change(route, body, actor, busy + reserved + inactive, referenced)
+            return self.inventory.change(route, body, actor, busy + paused + reserved + inactive, referenced)
         snapshot = self.inventory.snapshot(busy)
         for host, machine in snapshot["machines"].items():
-            machine["inactive"] = inactive.count(host)
+            machine["paused"] = paused.count(host)
+            machine["inactive"] = inactive.count(host) + machine["paused"]
         for host in self.reservations.held:
             if host in snapshot["machines"]:
                 snapshot["machines"][host].update(status="performance hold", available=0)
