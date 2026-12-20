@@ -68,23 +68,18 @@ The native package needs no Classic web service. [Connect site pages to React](d
 
 The [Classic shell audit closeout](doc/audits/classic-shell-audit.md#closeout-after-pr-97) lists retirement candidates and the hooks and launchers to verify in each deployment.
 
-Rebuild the documentation with Python 3 (standard library only):
-
-    python3 doc/tools/build_docs.py
-    python3 doc/tools/build_docs.py --check
-
-The compiler-testing PDF and skill ZIP have a separate builder. Install its build dependency in your documentation Python environment and run the builder.
+GitHub CI checks the Git tutorial PDF, the compiler-testing PDF and skill ZIP, and the generated HTML across the guide. The HTML check also verifies local links and section anchors. Run the same checks from the repository root in a documentation Python environment.
 
 ```sh
 python3 -m pip install -r doc/tools/compiler-testing-requirements.txt
-python3 doc/tools/build_compiler_testing_standard.py
-python3 doc/tools/build_compiler_testing_standard.py --check
+python3 -B doc/tools/build_git_test_tutorial.py --check
+python3 -B doc/tools/build_compiler_testing_standard.py --check
+python3 -B doc/tools/build_docs.py --check
 ```
 
-The build refreshes the reference catalog from conf/*.conf and renders the
-Markdown guides as static HTML. No CTI server or web server is needed to
-read the guides. The existing HTML and text documentation entry points are rebuilt from
-these guides, with implementation behavior taking precedence over old prose.
+To refresh stale files, run the affected builders without `--check`. After editing `doc/guide/git-test-tutorial.md`, rebuild its PDF first, then run `python3 -B doc/tools/build_docs.py` to regenerate the HTML. Only the PDF builders need ReportLab.
+
+The HTML builder refreshes the reference catalog from `conf/*.conf` and renders the Markdown guides and existing documentation entry points. You can read the HTML locally without a running CTI server.
 
 On case-insensitive filesystems, some OpenMP C/C++ test filenames collide.
 Use a case-sensitive filesystem for a complete test checkout. The Git object
