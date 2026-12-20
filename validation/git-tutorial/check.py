@@ -40,6 +40,7 @@ def snippet(marker):
 class Lab:
     def __init__(self, root):
         self.root = root
+        self.built = []
         tag = "opencti:git-tutorial-" + uuid.uuid4().hex
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(
@@ -59,8 +60,18 @@ class Lab:
         # Keep the guide's worker tag and any existing practice dashboard untouched.
         tag = "worker=opencti:git-tutorial-arm64"
         self.shell(snippet(tag).replace(tag, ""))
+        self.built.append(self.env["worker"])
         self.shell(snippet("gcc -dumpfullversion") + '\nprintf %s "$image" > "$lab/image"\n')
         self.env["image"] = (self.root / "image").read_text()
+        # Check private bind access before creating the practice repo or any credentials.
+        self.shell(r"""
+            docker run --rm --network none --read-only --cap-drop ALL \
+              --mount "type=bind,src=$lab,dst=/probe" "$image" \
+              sh -ec 'cat /probe/image > /probe/copy' || {
+                echo "The worker cannot access the private lab. Use rootless Docker on Linux." >&2
+                exit 1
+              }
+        """)
         temp = "lab=$(mktemp -d /tmp/opencti-git.XXXXXXXX)"
         self.shell(snippet(temp).replace(temp, ""))
         service, _ = load_config(self.root / "adoption.json")
@@ -75,6 +86,7 @@ class Lab:
             stream.write("\n" + snippet("RUN test -f /opt/cpu2017/config/site.cfg"))
         self.shell('docker build --network none --platform linux/arm64 --build-arg WORKER="$worker" '
                    '-t "$site_worker" "$lab/site"')
+        self.built.append(self.env["site_worker"])
 
     def enroll(self, alias, path, test, destination="", ref="HEAD"):
         revision = self.repos.browse(alias, ref, "")["revision"]
@@ -223,8 +235,9 @@ def main():
             spec_wrapper(lab)
             application(lab)
         finally:
-            for tag in ("site_worker", "worker"):
-                subprocess.run(["docker", "image", "rm", lab.env[tag]], check=False)
+            for tag in reversed(lab.built):
+                subprocess.run(["docker", "image", "rm", tag], check=False,
+                               stdout=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

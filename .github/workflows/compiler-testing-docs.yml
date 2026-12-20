@@ -43,5 +43,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      # Map container root to the owner of the lab's private bind mounts.
+      - name: Start rootless Docker
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: v29.5.3
+          rootless: true
+          set-host: true
       - name: Exercise GCC, GSL, Perf/ex1 and the SPEC wrapper in a private lab
         run: python3 -Bu validation/git-tutorial/check.py
