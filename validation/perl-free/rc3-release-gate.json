@@ -1,0 +1,50 @@
+{
+  "archive_bytes": 1493319,
+  "archive_files": 246,
+  "archive_sha256": "4509ed4a0d9c05e6cf1a1f59a85441ac3d3772c688cf38531a94dcd0bb236bd9",
+  "b02": "separate_verification_computer",
+  "controller_and_worker_without_perl": true,
+  "installed_rv64_tools": {
+    "dumpmachine": "riscv64-unknown-linux-gnu",
+    "sha256": {
+      "tools/open64-rvcc": "0535dfdb992c26fcc69b95ddd4c46583b08a166212a3ce623ee1587ee6fc1c53",
+      "tools/open64-rvcc.Dockerfile": "44db0fb9e95207c4a80d646dcd3b807cc5ed252419d720c4c184d583704cb744"
+    }
+  },
+  "installed_web_checks": {
+    "installed_start_tests_and_private_catalog": true,
+    "original_cgi_get_and_post_blocked": 21,
+    "original_log_unchanged": true
+  },
+  "installer_pin": "native-v0.1.0-rc.3",
+  "installer_sha256": "57d812494da3445ea9ecdfaba082f040d751576e2b0d064594e7d9d6beb1dc74",
+  "local_workflow": {
+    "archive_sha256": "4509ed4a0d9c05e6cf1a1f59a85441ac3d3772c688cf38531a94dcd0bb236bd9",
+    "checksum_rejection": true,
+    "classic_cgi_routes_absent": 21,
+    "classic_php_route_absent": true,
+    "collected_verdict": "DiffPgmOut",
+    "controller_perl_on_path": false,
+    "dashboard_submitted": "Regression/lno/bug15841.c",
+    "original_master_preserved": true,
+    "private_session_replayed": {
+      "compare": 1,
+      "compile": 0,
+      "run": 0
+    },
+    "python_launcher": true
+  },
+  "perl_free_campaign_packets": 7,
+  "release_download_checked_against_staged_assets": true,
+  "rv64_compile_only": {
+    "matching_objects": 7,
+    "mnemonic_counts_checked": 10,
+    "profiles_passed": 7,
+    "provider": "java-dtm",
+    "reference": "validation/rv64-compiler/result.json",
+    "revision": "c53aec4faa2c2f575fb05aec82aab45a945d5036",
+    "worker_image": "sha256:0d760a6df45e381b18d45553c7a41d1945bbdd8c2d610313ed4e46c07812b15f"
+  },
+  "two_builds_identical": true,
+  "worker_image": "sha256:82c0cae9d3db2821f66883e4d332d10bb503dacd2e41f9790b7cd6ddbd49ab12"
+}

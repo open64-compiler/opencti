@@ -4,11 +4,13 @@
 
 ## One-command laptop setup
 
-Use Python 3.9 or later with SQLite and curl. Run this in a macOS or Linux terminal to install the laptop framework and start the dashboard with sample submissions and saved example results.
+Use Python 3.9 or later with SQLite and curl on macOS or Linux. Until RC3 is published, download `setup-opencti` from the [published RC2 release](https://github.com/open64-compiler/opencti/releases/tag/native-v0.1.0-rc.2) and run `python3 setup-opencti --demo --start`. To try a staged RC3 build, use the offline instructions below.
+
+Once the [GitHub releases page](https://github.com/open64-compiler/opencti/releases) lists assets for `native-v0.1.0-rc.3`, run this command to install RC3 and start the dashboard with sample submissions and example results.
 
 ```sh
 (opencti_setup=$(mktemp) && trap 'rm -f "$opencti_setup"' EXIT &&
-  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.2/setup-opencti -o "$opencti_setup" &&
+  curl -fsSL https://github.com/open64-compiler/opencti/releases/download/native-v0.1.0-rc.3/setup-opencti -o "$opencti_setup" &&
   python3 "$opencti_setup" --demo --start)
 ```
 
@@ -20,13 +22,28 @@ From a checkout that includes the installer, use the local script to reuse that 
 ./tools/setup-opencti --checkout "$PWD" --demo --start
 ```
 
-Omit `--start` to finish setup and print the launcher command. Omit `--demo` to use your regular results and live submission configuration. Demo runs, groups, and example results live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup reuses the pinned release and results and refreshes the launcher. For an offline install, supply **--archive PATH --sha256 DIGEST**. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
+Omit `--start` to finish setup and print the launcher command. Omit `--demo` to use your regular results and live submission configuration. Demo runs, groups, and example results live in a separate store. Pass `--state-dir /absolute/path/to/state` to reuse your results or `--install-dir /absolute/path/to/opencti-laptop` to choose a different installation directory. Repeating setup reuses the pinned release and results and refreshes the launcher. Use `--port 0` if you want the dashboard to choose an available port. The service prints the assigned address when it starts.
 
 For a Classic campaign moving to a native release, qualify it with a copy of the results store before switching the launcher. The rehearsal covers offline installation, local submission and collection, and opening a candidate failure after restoring the previous release. [Campaign cutover and rollback](https://github.com/open64-compiler/opencti/blob/master/validation/classic-cutover-closeout/README.md#cut-over-and-restore-one-campaign)
 
 When using a source checkout, demo setup also prints the command for the laptop Add_test example. Try it to preview and enroll a sample test in a disposable Git suite. [Add_test walkthrough](adding-tests.md#try-the-add-test-demo-on-your-laptop)
 
 The installer verifies the published SHA-256 before unpacking the named release. The release includes the test catalog without requiring a checkout of the case-sensitive suites. Keep your test groups separately. For all bundled tests, use a full checkout on a case-sensitive filesystem. Docker and the matching compiler image are needed for local execution or replay. Demo mode prints a checklist for live H20 jobs. Confirm the SSH, Slurm, hardware and reservation settings with your site operator when you are ready to run on H20. [Live H20 prerequisites](h20-gemm-quickstart.md#before-submitting-live-h20-jobs)
+
+## Try RC3 offline
+
+Place `setup-opencti`, `opencti-native.tar.gz` and `opencti-native.tar.gz.sha256` from the same trusted RC3 build in a new directory. Run this command there to verify the archive and start a private demo on an available port.
+
+```sh
+read -r digest archive < opencti-native.tar.gz.sha256 &&
+  test "$archive" = opencti-native.tar.gz &&
+  python3 setup-opencti --archive "$archive" --sha256 "$digest" \
+    --install-dir "$PWD/rc3-check" --demo --port 0 --start
+```
+
+The installer checks the supplied SHA-256 before unpacking the archive. A mismatch stops installation. The trial uses its own results store and launcher. To roll back, stop the trial with Ctrl-C and use your original RC2 `start-dashboard` launcher.
+
+For RV64 compile-only plans, RC3 includes `tools/open64-rvcc` and `tools/open64-rvcc.Dockerfile`. Supply a compatible pinned Linux ARM64 Open64 worker and your RISC-V inputs separately. The [RV64 worker instructions](https://github.com/open64-compiler/opencti/blob/master/validation/perl-free/README.md#build-a-compile-only-open64-rv64-worker) describe the image layout and compiler probe.
 
 ## Practice submitting tests
 
