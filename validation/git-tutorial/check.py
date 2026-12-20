@@ -49,6 +49,7 @@ class Lab:
         self.browser = None
         self.store = None
         self.image_tags = []
+        self.unconfirmed_groups = set()
         tag = "opencti:git-tutorial-" + uuid.uuid4().hex
         self.expected_paths = {
             "cti": ROOT, "suite": root / "suite", "state": root / "results",
@@ -92,8 +93,12 @@ class Lab:
         return clean
 
     def close(self):
-        """Keep the dispatch and session registries until their Docker users are gone."""
+        """Keep the registries until both the local processes and Docker users are gone."""
         try:
+            if self.unconfirmed_groups:
+                print(f"Unconfirmed process groups {sorted(self.unconfirmed_groups)}. "
+                      f"Retained private lab at {self.root} and tags {self.image_tags}", file=sys.stderr)
+                return False
             if self.store is not None and not release_resources(self.store):
                 print(f"Retained private lab at {self.root} and tags {self.image_tags}", file=sys.stderr)
                 return False
@@ -350,6 +355,22 @@ def reopen_failure(lab, failure, records, previous_session):
     assert lab.store.records() == records, "Restarted dashboard changed the saved results"
     assert not any(map(os.path.lexists, offline)), "Replay restored a Git checkout or enrollment cache"
     print("Restarted dashboard reopened the original GSL failure from Run history and replayed it independently.")
+
+
+def retry_interrupted_replay(lab, failure, records, interrupted_session):
+    """Retry in a new dashboard only after the interrupted lab is safe to reuse."""
+    if lab.unconfirmed_groups:
+        raise RuntimeError(f"Cannot retry with unconfirmed process groups: {sorted(lab.unconfirmed_groups)}")
+    registry = lab.store.root / "debug-sessions"
+    # Cleanup is scoped to this disposable store. Never sweep a different session.
+    if any(path.name != interrupted_session for path in registry.glob("*")):
+        raise RuntimeError("Unexpected session in the interrupted replay lab")
+    if not release_resources(lab.store):
+        raise RuntimeError("Cannot retry while interrupted replay resources are unconfirmed")
+    assert not list(registry.glob("*")), "Interrupted replay workspace still present"
+    assert lab.store.records() == records, "Cleanup changed the original evidence before retry"
+    reopen_failure(lab, failure, records, interrupted_session)
+    assert not list(registry.glob("*")), "Retry retained a replay workspace"
 
 
 def application(lab):

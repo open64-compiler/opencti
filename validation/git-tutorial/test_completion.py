@@ -11,7 +11,7 @@ import check
 import dashboard
 from cti.ingest import row
 from cti.native_catalog import CAMPAIGN
-from cti.records import identity
+from cti.records import StoreError, identity
 from cti.test_launcher import TICKET
 
 
@@ -117,6 +117,51 @@ class CompletionTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "reused the earlier replay session"):
                 check.reopen_failure(self.lab, failure, self.lab.store.records(), "old")
         replay.assert_called_once_with(self.lab.store, *failure, browser=browser, reopen=True)
+
+    def test_retry_requires_confirmed_cleanup_of_only_the_interrupted_session(self):
+        failed = self.record("completed", [1, 0, 1], failure=True)
+        failure = (failed["attempt"], "revision", b"diff")
+        records = self.lab.store.records()
+        registry = self.lab.store.root / "debug-sessions"
+        previous = uuid.uuid4().hex
+        workspace = registry / previous
+        workspace.mkdir(parents=True)
+        with patch.object(check, "release_resources", return_value=False) as cleanup, \
+                patch.object(check, "reopen_failure") as reopen:
+            with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                check.retry_interrupted_replay(self.lab, failure, records, previous)
+            cleanup.return_value = True
+            with self.assertRaisesRegex(AssertionError, "workspace still present"):
+                check.retry_interrupted_replay(self.lab, failure, records, previous)
+            other = registry / uuid.uuid4().hex
+            other.mkdir()
+            cleanup.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "Unexpected session"):
+                check.retry_interrupted_replay(self.lab, failure, records, previous)
+            cleanup.assert_not_called()
+            reopen.assert_not_called()
+            self.assertTrue(other.is_dir())
+
+    def test_retry_rechecks_saved_bytes_after_cleanup(self):
+        failed = self.record("completed", [1, 0, 1], failure=True)
+        failure = (failed["attempt"], "revision", b"diff")
+        answer = b"original baseline"
+        digest = check.sha256(answer)
+        self.lab.store.commit("baseline", [row("baseline", ["answer"], {"sha256": digest}, [digest])],
+                              {digest: answer})
+        saved = self.lab.store.records()
+
+        def corrupt_copy(store):
+            # Keep the saved metadata intact but replace the private fixture's bytes.
+            path = store.object_file(digest)
+            path.unlink()
+            path.write_bytes(b"changed baseline")
+            return True
+
+        with patch.object(check, "release_resources", corrupt_copy), patch.object(check, "reopen_failure") as reopen:
+            with self.assertRaisesRegex(StoreError, "digest mismatch"):
+                check.retry_interrupted_replay(self.lab, failure, saved, uuid.uuid4().hex)
+        reopen.assert_not_called()
 
     def test_schedule_review_cannot_submit_before_confirmation(self):
         def enqueue(action, **_):

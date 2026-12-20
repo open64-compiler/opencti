@@ -66,8 +66,11 @@ def lab_server(state, **settings):
             thread.join()
 
 
-def cancel_group(child):
+def cancel_group(lab, child):
     """Stop only this lab's process group, including a CLI still starting a session."""
+    # A second signal can interrupt shutdown itself. Only a confirmed exit
+    # clears this group, independently of the other browser/server group.
+    lab.unconfirmed_groups.add(child.pid)
     try:
         # Playwright owns a separate Chromium group. Its SIGTERM handler closes
         # the browser on the first signal and forces it to quit on the second.
@@ -93,14 +96,15 @@ def cancel_group(child):
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Process group {child.pid} is still present after SIGKILL")
                 time.sleep(0.01)
+        lab.unconfirmed_groups.remove(child.pid)
 
 
 @contextmanager
-def lab_process(command, env, *, directory, prefix, timeout, cwd=None):
+def lab_process(lab, command, *, directory, prefix, timeout, cwd=None):
     """Own the child's temporary files even if the child cannot run its finalizers."""
     scratch = TemporaryDirectory(dir=directory, prefix=prefix)
     try:
-        with subprocess.Popen(command, cwd=cwd, env=dict(env, TMPDIR=scratch.name), start_new_session=True,
+        with subprocess.Popen(command, cwd=cwd, env=dict(lab.env, TMPDIR=scratch.name), start_new_session=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
             try:
                 yield child
@@ -111,13 +115,14 @@ def lab_process(command, env, *, directory, prefix, timeout, cwd=None):
                 # An interruption must not wait for an outstanding browser POST
                 # or the normal shutdown deadline, or lose its original status.
                 try:
-                    cancel_group(child)
+                    cancel_group(lab, child)
                 except OSError as exc:
                     print(f"Could not confirm shutdown of {child.pid}: {exc}", file=sys.stderr)
-                # Popen.__exit__ otherwise flushes a partially written request
-                # to the closed pipe and can replace SystemExit with EPIPE.
-                with suppress(BrokenPipeError):
-                    child.stdin.close()
+                finally:
+                    # Popen.__exit__ otherwise flushes a partially written request
+                    # to the closed pipe and can replace SystemExit with EPIPE.
+                    with suppress(BrokenPipeError):
+                        child.stdin.close()
                 raise
     except BaseException:
         try:
@@ -133,7 +138,7 @@ def lab_process(command, env, *, directory, prefix, timeout, cwd=None):
 def replay_server(lab):
     """Open just the retained results in a new interpreter, without adoption or submission."""
     command = [sys.executable, "-Bu", "-m", "validation.git-tutorial.dashboard", lab.store.root]
-    with lab_process(command, lab.env, directory=lab.root, prefix="replay-", timeout=180,
+    with lab_process(lab, command, directory=lab.root, prefix="replay-", timeout=180,
                      cwd=lab.env["cti"]) as server:
         if not select.select([server.stdout], [], [], 30)[0]:
             raise TimeoutError("Restarted dashboard did not report a listening address")
@@ -151,7 +156,7 @@ def browser_session(lab, *, replay_only=False, **settings):
     # Long Docker bind paths can exceed Chromium's Unix socket limit.
     with server as origin:
         command = ["node", Path(__file__).with_name("browser.cjs"), origin]
-        with lab_process(command, lab.env, directory="/tmp", prefix="cti-", timeout=15) as driver:
+        with lab_process(lab, command, directory="/tmp", prefix="cti-", timeout=15) as driver:
             def request(action, **params):
                 print("Dashboard", action, params.get("test", params.get("attempt")), flush=True)
                 print(json.dumps(dict(action=action, **params)), file=driver.stdin, flush=True)
