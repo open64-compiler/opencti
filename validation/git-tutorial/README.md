@@ -78,11 +78,18 @@ NODE_PATH="$PWD/web/node_modules" PYTHONPATH="$PWD/validation/git-tutorial" \
     ci.DockerRegressionTest.test_server_shutdown_timeout
 ```
 
+To cancel either run, send `SIGTERM` to the parent Python process. It stops the active controller and its helpers, removes the temporary receipt directory and exits 143 without starting the next case. A receipt arriving during cancellation cannot turn the stop into a passing test.
+
+The GCC version and mount checks each use a named Docker worker with a unique owner label. If cancellation arrives during creation, the controller lets the current probe and its cleanup finish before acting on the stop. Each probe has a five-second run budget. No test starts in that interval.
+
+Each timeout scenario has a 300-second limit. On cancellation or expiry the parent sends `SIGTERM` to the controller and allows up to 15 seconds for it to close the browser and server. It sends `SIGKILL` to any remaining members of the controller's private process group and waits up to two more seconds to confirm shutdown. A missed deadline fails the test even if the controller exits 143 during cleanup. If the group cannot be confirmed gone, the runner reports its ID for inspection.
+
 ## Reproduce the complete CI check
 
-With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises five scenarios in separate labs before running both tutorial passes.
+With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises six scenarios in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
+- Interrupt the GCC version and mount checks during container creation. Let Docker finish creating each probe without starting it. Confirm the exact container was removed and the runner exited 143.
 - Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
 - [Interrupt and retry the saved GSL failure](#retry-an-interrupted-replay). A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. The test verifies the retry, then checks that the interrupted runner still returns status 143.
 - [Time out the browser and server shutdown checks](#browser-and-server-shutdown-timeouts) independently. Neither run may retry or discard the original evidence.

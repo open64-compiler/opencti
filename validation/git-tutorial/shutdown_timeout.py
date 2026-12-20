@@ -28,7 +28,9 @@ def exercise(role, receipt):
         else:
             return cancel_group(lab, child)
         cancelled.append((name, child.pid))
-        if name != role:
+        # An operator can stop the standalone runner before the fixture's
+        # injection. In that case both groups need their real shutdown probes.
+        if name != role or case.interruption is None:
             return cancel_group(lab, child)
 
         probes = 0

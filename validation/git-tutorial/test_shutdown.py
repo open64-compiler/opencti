@@ -129,11 +129,17 @@ sys.stdin.read()
 
     def test_scratch_error_reports_path_and_preserves_exit_status(self):
         errors = StringIO()
-        with redirect_stderr(errors), self.assertRaises(SystemExit) as stopped, \
-                patch.object(TemporaryDirectory, "cleanup", side_effect=OSError("busy")):
+        # Fail only the runner's cleanup. The fixture still owns the real
+        # directory and removes it once the simulated failure is over.
+        with TemporaryDirectory(dir=self.root) as scratch, redirect_stderr(errors), \
+                self.assertRaises(SystemExit) as stopped, \
+                patch.object(dashboard, "TemporaryDirectory") as temporary:
+            temporary.return_value.name = scratch
+            temporary.return_value.cleanup.side_effect = OSError("busy")
             with self.process("import sys; sys.stdin.read()") as child:
                 check.terminate(signal.SIGTERM, None)
         self.assertEqual(stopped.exception.code, 143)
         self.assertIsNotNone(child.returncode)
-        self.assertIn(str(self.root), errors.getvalue())
+        self.assertFalse(Path(scratch).exists())
+        self.assertIn(scratch, errors.getvalue())
         self.assertIn("busy", errors.getvalue())

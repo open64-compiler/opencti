@@ -1,6 +1,6 @@
 """Run isolated fault injections and both tutorial passes in the ARM64 controller."""
 
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import fcntl
 import json
 import os
@@ -49,12 +49,127 @@ class ControllerResult(unittest.TextTestResult):
         super().addError(test, err)
 
 
+class ControllerCancelled(KeyboardInterrupt):
+    """Pass a parent stop through unittest without recording an error and continuing."""
+
+
+def stop_controller(controller, grace):
+    """Give the controller time to unwind its browser and server, then stop stragglers."""
+    try:
+        # Let the controller finish any in-flight Docker create request before
+        # it cleans up. Killing the Docker client here can orphan a container.
+        controller.terminate()
+        with suppress(subprocess.TimeoutExpired):
+            controller.wait(timeout=grace)
+    finally:
+        # The leader can exit first, leaving helpers that ignored TERM.
+        with suppress(ProcessLookupError):
+            os.killpg(controller.pid, signal.SIGKILL)
+        deadline = time.monotonic() + 2
+        controller.wait(timeout=2)
+        with suppress(ProcessLookupError):
+            while True:
+                os.killpg(controller.pid, 0)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Controller group {controller.pid} still present after SIGKILL")
+                time.sleep(0.01)
+
+
+def run_controller(command, *, timeout=300, grace=15):
+    """Supervise one timeout fixture under both ci.py and python -m unittest."""
+    cancelled = False
+
+    def request_stop(signum, frame):
+        # Never throw out of Popen before we own its PID, or interrupt teardown.
+        nonlocal cancelled
+        cancelled = True
+
+    previous = signal.signal(signal.SIGTERM, request_stop)
+    try:
+        # Popen.__exit__ would wait without a deadline after a timeout.
+        controller = subprocess.Popen(command, start_new_session=True)
+        try:
+            deadline = time.monotonic() + timeout
+            while not cancelled:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    return controller.wait(timeout=min(remaining, 0.05))
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if cancelled or controller.returncode is None:
+                try:
+                    stop_controller(controller, grace)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    print(f"Could not confirm controller shutdown for {controller.pid}: {exc}", file=sys.stderr)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if cancelled:
+            raise ControllerCancelled()
+
+
 class DockerRegressionTest(unittest.TestCase):
+    def run(self, result=None):
+        # Standard unittest catches SystemExit inside the test and starts the
+        # next case. Translate only the parent's SIGTERM outside that boundary.
+        try:
+            return super().run(result)
+        except ControllerCancelled:
+            raise SystemExit(143) from None
+
     def one_case(self, lab):
         self.root = lab.root
         lab.setup()
         with (browser_session(lab) if lab.dashboard else nullcontext()) as lab.browser:
             check.lno(lab)
+
+    def check_probe_interruption(self, kind):
+        # Split docker run at the creation boundary. A container that has
+        # never started cannot trigger Docker's automatic removal on exit.
+        with TemporaryDirectory() as directory:
+            marker = Path(directory) / "probe.id"
+            shim = Path(directory) / "docker"
+            shim.write_text(f"""#!{sys.executable}
+import os, signal, subprocess, sys, time
+docker = {shutil.which("docker")!r}
+if sys.argv[1:2] != ["run"] or not any(arg.startswith("opencti-tutorial-{kind}-probe-") for arg in sys.argv):
+    os.execv(docker, sys.argv)
+if os.getppid() == {os.getpid()}:
+    os.kill({os.getpid()}, signal.SIGTERM)
+# The daemon finishes the requested create after the stop arrives.
+time.sleep(0.1)
+identifier = subprocess.check_output([docker, "create", *sys.argv[2:]])
+with open({str(marker)!r}, "wb") as stream:
+    stream.write(identifier)
+sys.exit(1)
+""")
+            shim.chmod(0o700)
+
+            def setup(lab):
+                self.root = lab.root
+                with patch.dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]):
+                    lab.setup()
+
+            previous = signal.signal(signal.SIGTERM, check.terminate)
+            try:
+                with patch.object(check, "run_examples", setup), self.assertRaises(SystemExit) as stopped:
+                    check.main()
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+            if not marker.exists():
+                raise stopped.exception
+            self.assertEqual(stopped.exception.code, 143)
+            identifier = marker.read_text().strip()
+            self.assertRegex(identifier, r"^[0-9a-f]{64}$")
+            self.assertIsNone(DockerWorker.cli("container", "inspect", identifier, missing=True))
+            self.assertFalse(self.root.exists())
+
+    def test_interrupted_during_probe_creation(self):
+        for kind in ("gcc", "mount"):
+            with self.subTest(kind=kind):
+                self.check_probe_interruption(kind)
 
     def test_interrupted_before_container_id_commit(self):
         create = DockerWorker.create
@@ -186,12 +301,7 @@ class DockerRegressionTest(unittest.TestCase):
         with TemporaryDirectory(prefix="cti-timeout-") as directory:
             receipt = Path(directory) / "verified"
             command = [sys.executable, "-Bu", check.HERE / "shutdown_timeout.py", role, receipt]
-            with subprocess.Popen(command) as controller:
-                try:
-                    status = controller.wait(timeout=300)
-                except BaseException:
-                    controller.terminate()
-                    raise
+            status = run_controller(command)
             self.assertEqual(status, 143)
             self.assertEqual(receipt.read_text(), role)
         print(f"{role} shutdown timeout verified: exit 143, zero retries, original evidence retained.", flush=True)
