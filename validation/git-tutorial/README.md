@@ -52,10 +52,11 @@ The lab verifies the stored records and their referenced objects before and afte
 
 ## Reproduce the complete CI check
 
-With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises two faults with `bug15841.c` in separate labs before running both tutorial passes.
+With the same browser setup, run `NODE_PATH="$PWD/web/node_modules" python3 -Bu validation/git-tutorial/ci.py`. The [CI runner](ci.py) runs the offline tests, then exercises three faults in separate labs before running both tutorial passes.
 
 - After the worker records a passing attempt, inject a collection error. Chromium must reject the unfinished run and show the launcher error.
 - Send `SIGTERM` after Docker creates a worker and before the harness records its ID. The runner must preserve exit status 143 and remove the exact worker and its lab.
+- Interrupt the restarted dashboard while replaying the saved GSL failure. A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. Before the lab is deleted, check that the command has stopped, the browser profile and unpacked replay bundle are gone, and the saved records are unchanged. The runner must still exit with status 143.
 
 GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
 
@@ -73,7 +74,9 @@ The stand-in uses synthetic files. It needs no licensed SPEC installation and pr
 
 ## Cleanup and interruptions
 
-On normal exit, Ctrl-C or SIGTERM, the lab waits for active dashboard requests and launchers. It checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
+On normal exit, the lab lets active requests and launchers finish. If you interrupt a replay after restart, the runner tells Playwright to close Chromium and stops the restarted server and its Docker commands. It force-stops any remaining processes in their private groups. The runner owns the temporary browser profile and the directory where the server unpacks replay bundles, so it can remove both even if the server cannot finish cleanup. When running the controller in Docker, use `docker run --init` as in the workflow so orphaned processes are reaped.
+
+The lab checks each worker's store, attempt, image, engine and recorded identity before stopping or removing it. If the ID was never recorded, it looks up the expected worker name and verifies ownership before using the inspected ID. It also checks for leftover replay containers and volumes.
 
 If Docker cannot confirm that these resources are gone, the check fails and reports the private lab path. Keep that directory and its image tags until the reported resources can be inspected and cleaned up. The results store and replay registry contain their ownership records.
 

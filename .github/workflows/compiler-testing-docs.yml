@@ -50,7 +50,7 @@ jobs:
           docker build -t opencti:tutorial-controller \
             -f validation/git-tutorial/controller.Dockerfile web
           scratch="$RUNNER_TEMP/tutorial-lab"
-          tar -cf - . | docker run --rm -i --cap-drop ALL --security-opt no-new-privileges \
+          tar -cf - . | docker run --init --rm -i --cap-drop ALL --security-opt no-new-privileges \
             --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
             --volume "$scratch:$scratch" --env TMPDIR="$scratch" \
             --env DOCKER_HOST=unix:///var/run/docker.sock opencti:tutorial-controller

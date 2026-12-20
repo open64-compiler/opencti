@@ -1,7 +1,15 @@
 """Run isolated fault injections and both tutorial passes in the ARM64 controller."""
 
 from contextlib import nullcontext
+import fcntl
+import os
+from pathlib import Path
+import shutil
 import signal
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +17,26 @@ import check
 from cti import native_harness
 from cti.backends.docker import DockerWorker
 from dashboard import browser_session
+
+
+def stall_volume_create(lab):
+    """Keep the first replay volume request in flight without ever creating it."""
+    marker = lab.root / "volume.pid"
+    shim = lab.root / "docker"
+    shim.write_text(f"""#!{sys.executable}
+import fcntl, os, signal, sys, time
+if sys.argv[1:3] != ["volume", "create"]:
+    os.execv({shutil.which("docker")!r}, sys.argv)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open({str(marker)!r}, "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    print(os.getpid(), file=lock, flush=True)
+    time.sleep(40)
+    print("timed out", file=lock)
+sys.exit(1)
+""")
+    shim.chmod(0o700)
+    return marker
 
 
 class ControllerResult(unittest.TextTestResult):
@@ -42,6 +70,64 @@ class DockerRegressionTest(unittest.TestCase):
         self.assertEqual(result.exception.code, 143)
         (worker, name, owner, scope, identifier), = created
         self.assertIsNone(worker.inspect(name, owner, scope, identifier))
+        self.assertFalse(self.root.exists())
+
+    def test_interrupted_replay_after_restart(self):
+        scratch = []
+        bundles = []
+        injected = threading.Event()
+
+        def observe_scratch(**options):
+            directory = TemporaryDirectory(**options)
+            scratch.append(Path(directory.name))
+            return directory
+
+        def restart(lab):
+            self.root = lab.root
+            lab.setup()
+            failure = check.application(lab)
+            saved = lab.store.records()
+            marker = stall_volume_create(lab)
+            done = threading.Event()
+
+            def interrupt():
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline and not done.wait(0.05):
+                    if marker.exists() and marker.stat().st_size:
+                        bundles.extend(lab.root.glob("replay-*/opencti-capsule-*"))
+                        injected.set()
+                        signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+                        return
+
+            watcher = threading.Thread(target=interrupt)
+            watcher.start()
+            try:
+                with patch.dict(lab.env, PATH=str(lab.root) + os.pathsep + lab.env["PATH"]), \
+                        patch("dashboard.TemporaryDirectory", observe_scratch):
+                    check.reopen_failure(lab, failure, saved, "prior")
+            except SystemExit:
+                if not injected.is_set():
+                    raise
+                # Check before Lab.close can remove the evidence. A dead grandchild
+                # can still have a PID in the controller, but cannot hold a lock.
+                with marker.open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertTrue(lock.read().strip().isdigit(), "Volume request timed out before cancellation")
+                self.assertFalse(list(lab.root.glob("replay-*")))
+                self.assertFalse([path for path in scratch + bundles if path.exists()])
+                self.assertEqual(lab.store.records(), saved)
+                raise
+            finally:
+                done.set()
+                watcher.join()
+
+        with patch.object(check, "run_examples", restart), self.assertRaises(SystemExit) as result:
+            check.main(dashboard=True)
+        if not injected.is_set():
+            raise result.exception
+        self.assertEqual(result.exception.code, 143)
+        self.assertEqual(len(bundles), 1)
+        self.assertEqual(len(scratch), 2)
         self.assertFalse(self.root.exists())
 
     def test_dashboard_rejects_unfinished_run(self):
