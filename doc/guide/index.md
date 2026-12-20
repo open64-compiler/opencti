@@ -6,6 +6,8 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 ## Start here
 
+- [Add tests from Git with GCC, GSL and SPEC CPU2017](git-test-tutorial.md) ([PDF](../../output/pdf/git-test-tutorial.pdf)). Follow the source into a fresh workspace and replay an output mismatch.
+
 - [Compiler-testing standard](compiler-testing-standard.md) ([PDF](../../output/pdf/compiler-testing-standard.pdf), [skill ZIP](../../output/skills/opencti-compiler-testing.zip)): compiler onboarding, third-party adapters, per-test results and immutable baseline comparisons.
 
 - [Configure OpenCTI resource limits](resource-policy.md) for Local Docker and Open64 DSL.
