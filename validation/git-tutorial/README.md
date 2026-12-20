@@ -28,6 +28,7 @@ The [browser test](browser.cjs) opens a private loopback dashboard in a fresh br
 3. Run `Regression/lno/bug15841.c` a second time from **Start tests** using the same approved plan. Check both schedule paths described below.
 4. Follow each submitted run through **Run matrix → Run progress → Attempt details**. Require **Completed** and the correct totals for the submitted run. A passing attempt can appear before the launcher finishes cleanup. Check the saved run for launcher errors and match the verdict, phases, Git revision, input packet and image to the plan.
 5. Open the saved GSL failure after the passing commit has been restored and the checkout and cache have gone offline. Use **Triage failure → Replay in a fresh workspace** and check the original diff, replay receipt and evidence integrity.
+6. Close the browser and stop the dashboard. Start a new dashboard process on the same results store and find the original failure from **Run history** in a fresh browser. Replay it again as described below.
 
 ### Start tests
 
@@ -37,7 +38,17 @@ The browser pass covers both [Start tests workflows](../../doc/guide/scheduling.
 - **Native plan.** The `unbound` registration offers no native plan. Only `lno` has a `--classic-launch` binding. Site launch stays disabled for both. Choose **Start tests → lno → Review native plan**. In **Submit tests**, verify the plan ID prefix, `Classic schedule · lno` preset and single preselected case. Review must leave the store unchanged. **Submit run** must create exactly one new submission and a distinct attempt using the original Git review, image, inputs, `-O3` and padded master.
 - **Classic site.** A [separate fixture](../classic-web-cutover/start_browser.py) replaces SSH with a local recorder. Chromium checks row and account selection, **Validate schedule**, **Site dry run** and **Run**. Preview and edit must make zero site calls. Each confirmation must make one call and return the reviewed command and request ID. Reloading the receipt must restore the output without repeating the command. This fixture uses its own store and sends no email.
 
-Expect nine native submissions in Chromium, including the extra LNO run. Eight pass and the intentional GSL failure is replayed. The three mock site confirmations exercise the schedule form separately.
+Expect nine native submissions in Chromium, including the extra LNO run. Eight pass. The three mock site confirmations exercise the schedule form separately.
+
+### Reopen a failure after restart
+
+The lab saves the failed `Applications/GSLConst` attempt before restoring the passing revision. Both revisions have the same test name. After the first replay, the lab starts the dashboard in a new Python process with replay enabled and Git enrollment and submission disabled. The practice checkout and enrollment cache stay offline.
+
+1. Open **Run history** from the dashboard home page. Choose the failed run by its label, then choose `Applications/GSLConst` in **Attempts**. Check the run and attempt IDs, the failed verdict and `DiffPgmOut`.
+2. Preview `compare.results` and open **Triage failure**. The displayed Git revision and diagnostic must match the original failure.
+3. Choose **Replay in a fresh workspace**. Compilation must succeed and the run must reproduce the saved diff. The receipt must identify a different session from the first replay. Both sessions must be cleaned up.
+
+The lab verifies the stored records and their referenced objects before and after the restart and both replays. Neither replay may create a submission or change an attempt, its inputs, baseline or artifacts.
 
 ## Reproduce the complete CI check
 

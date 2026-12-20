@@ -1,6 +1,6 @@
 """Check tutorial verdicts against a private results store without Docker."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -92,6 +92,31 @@ class CompletionTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "changed during dashboard restart"):
                 check.run_examples(self.lab)
         rerun.assert_not_called()
+
+    def test_failure_restart_rejects_new_run_before_replay(self):
+        failed = self.record("completed", [1, 0, 1], failure=True)
+        saved = self.lab.store.records()
+
+        @contextmanager
+        def restart(lab, *, replay_only):
+            self.assertTrue(replay_only)
+            self.record("completed", [1, 1, 0])
+            yield Mock()
+
+        with patch.object(dashboard, "browser_session", restart), patch.object(check, "replay") as replay:
+            with self.assertRaisesRegex(AssertionError, "changed before reopening the failure"):
+                check.reopen_failure(self.lab, (failed["attempt"], "revision", b"diff"), saved, "old")
+        replay.assert_not_called()
+
+    def test_failure_restart_rejects_reused_replay_session(self):
+        failed = self.record("completed", [1, 0, 1], failure=True)
+        failure = (failed["attempt"], "revision", b"diff")
+        browser = Mock()
+        with patch.object(dashboard, "browser_session", return_value=nullcontext(browser)), \
+                patch.object(check, "replay", return_value="old") as replay:
+            with self.assertRaisesRegex(AssertionError, "reused the earlier replay session"):
+                check.reopen_failure(self.lab, failure, self.lab.store.records(), "old")
+        replay.assert_called_once_with(self.lab.store, *failure, browser=browser, reopen=True)
 
     def test_schedule_review_cannot_submit_before_confirmation(self):
         def enqueue(action, **_):

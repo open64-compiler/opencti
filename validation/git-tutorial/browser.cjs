@@ -6,7 +6,6 @@ const readline = require("node:readline");
 const {chromium} = require("playwright-core");
 const origin = process.argv[2];
 const submissions = new Map();
-const failures = new Map();
 
 const link = (root, name) => root.getByRole("link", {name, exact: true});
 const button = (root, name) => root.getByRole("button", {name, exact: true});
@@ -148,24 +147,51 @@ async function submit(page, request) {
     assert.deepEqual(recipes.map(line => line.split(" · ")[0]), phases);
     await link(page.locator("#artifacts"), "observation.json").waitFor();
     const receipt = {submission: submitted.id, run_id: run, run_key: job.run_key, attempt};
-    if (status === "failed") {
-        failures.set(attempt, page.url());
-        const artifact = page.locator("#artifacts li").filter({has: link(page, "compare.results")});
-        await button(artifact, "Preview").click();
-        const preview = page.locator("#preview");
-        await preview.waitFor();
-        receipt.preview = await preview.textContent();
-    }
+    if (status === "failed") receipt.preview = await comparison(page);
     return receipt;
 }
 
-async function replay(page, {attempt, revision, diff}) {
-    // Reopen the exact failed attempt after the restored version passes and Git goes offline.
-    await page.goto(failures.get(attempt));
-    // Let Attempt details finish loading its saved rerun recipe before navigating away.
+async function comparison(page) {
+    const artifact = page.locator("#artifacts li").filter({has: link(page, "compare.results")});
+    await button(artifact, "Preview").click();
+    const preview = page.locator("#preview");
+    await preview.waitFor();
+    return preview.textContent();
+}
+
+async function reopen(page, request) {
+    // The restored revision also has this test name. Follow the failed run in
+    // the new dashboard's history, without an old tab, bookmark or server URL.
+    assert.equal(page.url(), "about:blank");
+    await page.goto(origin);
+    const {run, label, test, attempt, diff} = request;
+    const history = link(page.locator("#run-rows"), label);
+    assert.equal(await history.getAttribute("href"), "/?run=" + run);
+    await page.locator("#attempt-rows tr").first().waitFor();
+    await history.click();
+    await page.waitForURL(origin + "/?run=" + run);
+    const failed = link(page.locator("#attempt-rows"), test);
+    assert.equal(await failed.getAttribute("href"), "#attempt-" + attempt);
+    await failed.click();
+    await page.waitForURL(origin + "/?run=" + run + "#attempt-" + attempt);
+    const fields = page.locator("#detail-fields");
+    for (const value of [label, test, attempt, "failed", "DiffPgmOut"]) {
+        await fields.getByText(value, {exact: true}).waitFor();
+    }
+    assert.equal(await comparison(page), diff);
+    return replayFailure(page, request);
+}
+
+async function replay(page, request) {
+    await page.goto(origin + "/?run=" + request.run + "#attempt-" + request.attempt);
     await page.locator("#native-rerun").waitFor();
+    return replayFailure(page, request);
+}
+
+async function replayFailure(page, {attempt, revision, diff, test}) {
     await link(page, "Triage failure").click();
     await page.waitForURL(origin + "/triage?attempt=" + attempt);
+    await page.getByRole("heading", {name: test, exact: true}).waitFor();
     await page.locator(".facts").getByText(revision.slice(0, 12), {exact: true}).waitFor();
     const log = page.locator(".diagnostic pre");
     if (!await log.isVisible()) await page.locator("details.diagnostic summary").click();
@@ -175,6 +201,7 @@ async function replay(page, {attempt, revision, diff}) {
     const summary = receipt.locator("summary");
     assert.match(await summary.innerText(), /Failed during run · Diagnostic matches the original/);
     await summary.click();
+    assert.equal(await receipt.locator("code").innerText(), result.session_id.slice(0, 12));
     assert((await receipt.innerText()).includes(diff.trim()));
     return result;
 }
@@ -189,7 +216,7 @@ async function main() {
         await context.route("**/*", route => new URL(route.request().url()).origin === origin
             ? route.continue() : route.abort());
         const page = await context.newPage();
-        const actions = {enroll, start, submit, unregistered, replay};
+        const actions = {enroll, start, submit, unregistered, replay, reopen};
         for await (const line of readline.createInterface({input: process.stdin})) {
             const request = JSON.parse(line);
             try {

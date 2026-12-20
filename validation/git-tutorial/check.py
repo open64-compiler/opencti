@@ -310,7 +310,7 @@ def spec_wrapper(lab):
                        for name in files), "Private site files were collected"
 
 
-def replay(store, aid, revision, diff, browser=None):
+def replay(store, aid, revision, diff, browser=None, *, reopen=False):
     """Use the dashboard's fresh-session action with only the saved evidence."""
     before = Catalog(store, session_state=store.root / "debug-sessions")
     route = f"/v1/attempts/{aid}/triage"
@@ -318,17 +318,38 @@ def replay(store, aid, revision, diff, browser=None):
     assert page["replay_available"] and page["terminal_available"] and not page["missing"], page
     assert page["revision"] == revision and page["diagnostic"] == diff.decode(), page
     if browser:
-        result = browser("replay", attempt=aid, revision=revision, diff=diff.decode())
+        attempt = before.items["attempt"][aid]
+        assert (attempt["test"], attempt["status"], attempt["raw_tag"]) == (GSL, "failed", "DiffPgmOut")
+        run = attempt["run_id"]
+        result = browser("reopen" if reopen else "replay", attempt=aid, run=run,
+                         label=before.items["run"][run]["label"], test=GSL, revision=revision, diff=diff.decode())
     else:
         result = before.resolve(route + "-replay", "", {}, enable_replay=True).write({})
     assert result["cleaned_up"] and result["diagnostic_match"], result
     assert (result["outcome"], result["failure_phase"]) == ("failed", "run"), result
+    assert [step["name"] for step in result["phases"]] == ["compile", "run"], result
+    assert result["phases"][0]["exit_code"] == 0 and result["phases"][1]["exit_code"] != 0, result
     assert diff.decode() in result["phases"][-1]["output"], result
+    assert not os.path.lexists(store.root / "debug-sessions" / result["session_id"]), "Replay session retained"
     store.recover()
-    after = Catalog(store)
-    assert after.items["attempt"] == before.items["attempt"]
-    assert after.manifests == before.manifests and after.portable == before.portable
+    assert store.records() == before.records, "Replay changed saved records or submitted a new run"
     print("Fresh GSL replay matched the saved diff and left all attempts unchanged.")
+    return result["session_id"]
+
+
+def reopen_failure(lab, failure, records, previous_session):
+    """Reopen the original failed run after the submitting dashboard has stopped."""
+    from dashboard import browser_session
+
+    offline = [lab.root / "suite", lab.root / "enrollment"]
+    with browser_session(lab, replay_only=True) as browser:
+        assert not any(map(os.path.lexists, offline)), "Restart restored a Git checkout or enrollment cache"
+        assert lab.store.records() == records, "Saved evidence changed before reopening the failure"
+        session = replay(lab.store, *failure, browser=browser, reopen=True)
+        assert session != previous_session, "Restarted dashboard reused the earlier replay session"
+    assert lab.store.records() == records, "Restarted dashboard changed the saved results"
+    assert not any(map(os.path.lexists, offline)), "Replay restored a Git checkout or enrollment cache"
+    print("Restarted dashboard reopened the original GSL failure from Run history and replayed it independently.")
 
 
 def application(lab):
@@ -348,6 +369,7 @@ def application(lab):
     bad = lab.enroll("practice", path, GSL)
     assert bad["revision"] != good["revision"]
     failed, files = lab.run(lab.register("gsl", bad), ["compile", "run"], failure=True)
+    captured = attempt_snapshot(lab.store, failed)
     assert files["const.out"] == ANSWER
     assert files["actual.out"] == ANSWER.replace(b"minimum =", b"minimum time =")
     diff = files["compare.results"]
@@ -358,10 +380,11 @@ def application(lab):
     last, files = lab.run(lab.register("gsl", restored), ["compile", "run"])
     assert last != first and files["actual.out"] == ANSWER and files["compare.results"] == b""
     assert Catalog(lab.store).manifests[first] == original
+    assert attempt_snapshot(lab.store, failed) == captured, "Restoring the passing revision changed the failure"
     # Replay after restoring the passing revision and taking the practice checkout offline.
     (lab.root / "suite").rename(lab.root / "offline")
     (lab.root / "enrollment").rename(lab.root / "offline-enrollment")
-    replay(lab.store, failed, bad["revision"], diff, lab.browser)
+    return failed, bad["revision"], diff
 
 
 def attempt_snapshot(store, aid):
@@ -398,7 +421,11 @@ def run_examples(lab):
             print("Start tests submitted one fresh Git attempt and preserved the original.", flush=True)
         perf(lab)
         spec_wrapper(lab)
-        application(lab)
+        failure = application(lab)
+        records = lab.store.records()
+        previous_session = replay(lab.store, *failure, browser=lab.browser)
+    if lab.dashboard:
+        reopen_failure(lab, failure, records, previous_session)
 
 
 def main(dashboard=False):
