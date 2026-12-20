@@ -43,11 +43,14 @@ def verify(process):
     pools = "Default,Other,Fallback"
     a, b = "a:1:1:0:Default,Other:1", "b:1:1:0:Fallback:1"
     command("APPLY", 1, pools, a, b)
+    assert command("DRAINED", "a") == "BUSY"
     command("HEALTH", now - 10)
     first = submit("user-a", "first", "Default")
     blocked()
     command("HEALTH", now + 100)
     expect(f"START%first%{first}%a:1")
+    command("APPLY", 1, pools, "a:1:0:0:Default,Other:1", b)
+    assert command("DRAINED", "a") == "BUSY"
     second = submit("user-b", "second", "Other")
     blocked()
     third = submit("user-c", "third", "Other/Fallback")
@@ -56,6 +59,8 @@ def verify(process):
     command("COMPLETE", "first", first, 0)
     expect(f"FINISH%first%{first}%0")
     blocked()
+    command("APPLY", 2, pools, "a:1:0:0:Default,Other:2", b)
+    assert command("DRAINED", "a") == "DRAINED"
     command("APPLY", 3, pools, "a:1:1:0:Default,Other:3", b)
     expect(f"START%second%{second}%a:3")
     command("COMPLETE", "second", second, -1)
@@ -193,6 +198,7 @@ def verify(process):
     command("HOLD")
     for revision, spec in enumerate(["a:1:0:0:Default:2", "a:1:1:0:Other:3", a+":95:1"], 13):
         command("APPLY", revision, pools, spec, b)
+        assert command("DRAINED", "a", "removed") == "BUSY"
         assert command("RESUME", "a", "yield", ident) == "BUSY"
     command("APPLY", 16, pools, a, b)
     assert command("RESUME", "a", "yield", ident) == "ACTIVE"

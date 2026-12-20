@@ -28,6 +28,7 @@ class Leases(unittest.TestCase):
         m.fleet.hosts.samples = {}
         m.fleet.hosts.blocked.return_value = False
         m.fleet.faults = set()
+        m.inventory.unavailable = set()
         m.inventory.healthy_until = time.time() + 60
         self.policy = dict(priority=2, max_priority=8, pools=["Default"])
         m.inventory.state = dict(architectures=dict.fromkeys(profiles, "x86_64"),

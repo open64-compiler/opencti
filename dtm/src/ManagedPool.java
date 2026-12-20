@@ -218,6 +218,17 @@ public final class ManagedPool {
    private static String command(String[] f) throws Exception {
       switch (f[0]) {
       case "VERSION": return "MANAGED%6";
+      // An earlier START can still be in flight to the controller. Prove
+      // zero admission and zero occupancy together before yielding to Classic.
+      case "DRAINED":
+         synchronized (Pool.class) {
+            for (int i=1; i<f.length; i++) {
+               Grant grant = grants.get(f[i]);
+               if (grant != null && (grant.slots != 0 || TestMachine.get(f[i]).hasTask()))
+                  return "BUSY";
+            }
+            return "DRAINED";
+         }
       case "PAUSE": return activity(f[1], f[2], f[3], true);
       case "RESUME": return activity(f[1], f[2], f[3], false);
       case "HOLD": return hold(f);

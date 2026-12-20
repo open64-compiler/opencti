@@ -45,6 +45,14 @@ public class PerfTask
    private       String      idString;
    private       boolean     mailout;
    private       TestMachine machineLocked;
+   private HostClaim claim;
+
+   private synchronized void releaseClaim() {
+      if (claim != null) {
+         claim.release(true);
+         claim = null;
+      }
+   }
    private       long        enQueueTime;
    private       long        startTime;
    private       LinkedList  machCandidates;
@@ -205,6 +213,7 @@ public class PerfTask
       }
       machineLocked.setPerfTask(null);
       machineLocked.appendPerfLog(false, this);
+      releaseClaim();
       machineLocked = null;
       // send message to user's TM process
       if (!killPs && isDtmType()) {
@@ -250,6 +259,7 @@ public class PerfTask
                                    +info +"%"+bgTaskId, result)) {
                   machineLocked = null;
                   pm.setPerfTask(null);
+                  releaseClaim();
                   return false;
                } 
             }
@@ -403,13 +413,16 @@ public class PerfTask
    
    public static PerfTask selectTaskFor(TestMachine pmach)
    {
-      for (Iterator e = perfTaskQueue.iterator();
-           e.hasNext(); )
-      {
-         PerfTask ptask = (PerfTask)e.next();
-         if (ptask.isInCandidateList(pmach)) {
-            e.remove();
-            return ptask;
+      synchronized (perfTaskQueue) {
+         for (Iterator e = perfTaskQueue.iterator(); e.hasNext(); ) {
+            PerfTask ptask = (PerfTask)e.next();
+            if (ptask.isInCandidateList(pmach)) {
+               HostClaim claim = PoolAdmin.claim(pmach);
+               if (claim != null && !claim.acquire(true)) return null;
+               ptask.claim = claim;
+               e.remove();
+               return ptask;
+            }
          }
       }
       return null;

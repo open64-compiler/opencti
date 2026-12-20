@@ -71,6 +71,8 @@ def handover(controller, actor, body):
         controller.command("HEALTH", 0)
         controller.java = new
         check(controller.command("VERSION") == "MANAGED%6", "Incompatible replacement scheduler", 503)
+        if controller.claims:
+            check(controller.command("DRAINED") == "DRAINED", "Rebuild scheduler for shared hosts", 503)
         high = max((int(j["group"]) for j in controller.jobs.values() if j.get("group")), default=1)
         controller.command("COUNTER", high)
         controller.inventory.apply()

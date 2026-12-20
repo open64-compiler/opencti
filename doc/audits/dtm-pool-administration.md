@@ -2,6 +2,8 @@
 
 **18 December 2026 · Investigation of [OpenCTI 6328def](https://github.com/open64-compiler/opencti/tree/6328def5258795ab5a571c671ffa899a00cc75c8) and the separate Python worker draft**
 
+For sites running Classic and managed dTM together, see [transfer a shared host](../guide/dtm-native-provider.md#transfer-a-shared-host-between-running-schedulers). A managed grant can take over an idle host and release it after a drain. The administration page shows ownership across aliases.
+
 This audit records the original behavior before the repairs. See [current recovery progress](dtm-recovery-plan.md#recovery-progress) for the updated Classic commands and managed Docker deployment.
 
 The full checkout still has the Java pool manager and a Python administration client. The packaged dashboard currently schedules on **one loopback machine with one to four slots**. It has no operator interface for managing a fleet. The Python worker draft preserves the boundary between placement and execution. It does not enable fleet administration.

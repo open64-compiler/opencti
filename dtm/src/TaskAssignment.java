@@ -46,6 +46,8 @@ class TaskAssignment extends Thread
             theTask.group().retryTask(theTask);
          } finally {
             if (ManagedPool.enabled) ManagedPool.release(theTask.group().user());
+            HostClaim claim = PoolAdmin.claim(theMachine);
+            if (claim != null) claim.release(true); // Thread never started.
             decTaskCount();
          }
          throw failure;

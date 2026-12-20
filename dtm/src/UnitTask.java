@@ -271,6 +271,10 @@ public class UnitTask
          LogWriter.log("SERVER ERROR", e);
       }
 
+      // Release only after the transport and worker have both returned.
+      HostClaim claim = PoolAdmin.claim(mach);
+      if (claim != null) claim.release(rexecRet == 0 && runUtmRet != -99);
+
       // Finished, break the machine and task connection right away
       mach.removeTask(this);
       machine(null);

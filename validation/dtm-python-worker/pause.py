@@ -1,5 +1,6 @@
 """Exercise cooperative CPU pauses on one local Docker grant with two real workers."""
 import argparse
+from contextlib import nullcontext
 from http.client import HTTPConnection
 import json
 import os
@@ -18,12 +19,13 @@ from cti.native_catalog import resolve_plan
 from cti.snapshots import archive_entries
 
 
-def check(root, scheduler, worker, platform, mailbox):
+def check(root, scheduler, worker, platform, mailbox, classic=None):
     store = Store.create(root / "store")
     spool = root / "pool"
     spool.mkdir(mode=0o700)
     admin, owner, other = [secrets.token_urlsafe(32) for _ in range(3)]
     save(spool / "config.json", dict(scheduler_image=scheduler, worker_image=worker, backend="docker",
+         **({"host_authority_file": str(root / "authority/hosts")} if classic else {}),
          local_hosts=["a"], platform=platform, resumable=mailbox, performance_hosts=["a"],
          admin=dict(actor="operator", token=admin), client=dict(actor="user", token=owner),
          clients=[dict(actor="peer", token=other)]))
@@ -90,12 +92,46 @@ def check(root, scheduler, worker, platform, mailbox):
             for path, data in (("machines/a/enable", {}), ("capacity-grants", dict(machine="a", slots=1, expires=0))):
                 request(path, dict(revision=request()["revision"], reason="fixture", operation=secrets.token_hex(12),
                                    **data), admin)
+            def mode(action):
+                request("machines/a/" + action, dict(revision=request()["revision"], reason="transfer",
+                                                     operation=secrets.token_hex(12)), admin)
+
+            def ownership(expected):
+                for _ in range(100):
+                    state = request(token=admin)
+                    if state["host_claims"]["a"] == expected:
+                        return state["machines"]["a"]
+                    time.sleep(.1)
+                raise AssertionError((expected, state["host_claims"]))
+
+            if classic:
+                assert "host_claims" not in request()
+                machine = ownership("Classic benchmark")
+                assert machine["available"] == 0 and not machine["containers"]
+                request("jobs", dict(plan=plan, run_key="waiting"))
+                time.sleep(1.2)
+                assert request("jobs/waiting")["state"] == "queued"
+                request("reservations", dict(operation="early", machine="a", wait_seconds=30,
+                                             duration_seconds=30, reason="blocked"), status=409)
+                classic("release", "released")
+                ownership("Managed")
+                classic("reserve", "busy")
+                assert wait("waiting", lambda j: j["state"] == "completed")["totals"] == [2, 2, 0]
+                print("PASS Classic performance lock blocked managed placement until release", flush=True)
             ref, endpoint = pause("first")
+            if classic:
+                mode("drain")
+                time.sleep(1.3)
+                assert ownership("Managed draining")["paused"] == 1
+                classic("reserve", "busy")
+                mode("enable")
             peer = start("other", other)
             machine = request("machines/a")
             assert machine["active"] == machine["paused"] == 1 and machine["available"] == 0
             request("scheduler/handover", dict(scheduler=request()["scheduler"], reason="paused handover"), admin)
             assert request("machines/a")["paused"] == 1
+            if classic:
+                classic("reserve", "busy")
             request("jobs/first/resume", ref, other, 404)
             assert cli("resume", "first")["state"] == "resuming"
             done = wait("other", lambda j: j["state"] == "completed", other)
@@ -134,9 +170,24 @@ def check(root, scheduler, worker, platform, mailbox):
             assert len(cases(ref)) == 1 and request("machines/a")["inactive"] == 0
             print("PASS cancellation preserved the first verdict and skipped the second case", flush=True)
             if os.getenv("DTM_TEST_BROWSER"):
-                subprocess.run(["node", Path(__file__).with_name("pause.mjs"), str(port), plan],
-                               input=owner, text=True, timeout=90, check=True)
-            return dict(mailbox=mailbox, slots=1, distinct_containers=2, totals=[job["totals"], done["totals"]],
+                subprocess.run(["node", Path(__file__).with_name("pause.mjs"), str(port), plan,
+                                "shared" if classic else "ordinary"], input=admin if classic else owner, text=True, timeout=90, check=True)
+            if classic:
+                classic("units", None)
+                time.sleep(1)
+                assert ownership("Managed")["available"] == 1
+                mode("drain")
+                ownership("Classic")
+                mode("enable")
+                assert request("machines/a")["available"] == 0
+                classic(None, "finished")
+                assert ownership("Managed")["available"] == 1
+                mode("disable")
+                ownership("Free")
+                classic("reserve", "acquired")
+                classic("release", "released")
+                print("PASS Classic CPU dispatch, both aliases, reacquisition and final return", flush=True)
+            return dict(shared=bool(classic), mailbox=mailbox, slots=1, distinct_containers=2, totals=[job["totals"], done["totals"]],
                         transfer_digests=[t["transfer_sha256"] for t in (first, second)],
                         verified_case_order=True, handover=True, exclusive_hold=True, cancellation=["passed", "cancelled"],
                         browser=bool(os.getenv("DTM_TEST_BROWSER")))
@@ -152,10 +203,15 @@ if __name__ == "__main__":
     parser.add_argument("worker")
     parser.add_argument("--platform", default="linux/arm64", choices=["linux/arm64", "linux/amd64"])
     parser.add_argument("--mailbox", action="store_true")
+    parser.add_argument("--shared", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        result = check(Path(tmp).resolve(), args.scheduler, args.worker, args.platform, args.mailbox)
+        if args.shared:
+            from shared import classic
+        root = Path(tmp).resolve()
+        with classic(root, args.scheduler) if args.shared else nullcontext() as peer:
+            result = check(root, args.scheduler, args.worker, args.platform, args.mailbox, peer)
     if args.report:
         with args.report.open("x") as stream:
             json.dump(result, stream, indent=2)
