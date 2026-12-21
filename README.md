@@ -8,6 +8,10 @@ Read the [18 December 2026 release notes](doc/release-notes/2026-12-18.md) for G
 
 Start with the [one-command laptop setup](doc/guide/installation.md#one-command-laptop-setup) to download OpenCTI, try **Submit tests**, and open the Run matrix with example results. The [remote GPU quickstart](doc/guide/h20-gemm-quickstart.md) covers SSH, site prerequisites, and how to submit a GEMM test and review its results.
 
+**[Git tutorial](doc/guide/git-test-tutorial.md)** · [Download the PDF](output/pdf/git-test-tutorial.pdf)
+
+Use **Add tests → From Git** to enroll a [GCC regression](doc/guide/git-test-tutorial.md#1-add-a-gcc-regression), a [GSL application](doc/guide/git-test-tutorial.md#2-add-an-application) or a benchmark with [Perf/ex1](doc/guide/git-test-tutorial.md#rehearse-the-benchmark-workflow) or [SPEC CPU2017](doc/guide/git-test-tutorial.md#enroll-a-spec-cpu2017-benchmark). Follow the source from a Git commit into a fresh test directory, submit a run and [replay a failure](doc/guide/git-test-tutorial.md#practice-a-failed-update).
+
 Use [Java dTM in Submit tests](doc/guide/dtm-native-provider.md) to schedule qualified native regressions on local ARM64 Docker.
 
 For retained Open64 RISC-V GCC results and SSH-only verification, use the [RISC-V dashboard guide](doc/guide/riscv-regression.md). Tests remain visible in Submit tests even when the worker is unavailable.
