@@ -246,7 +246,7 @@ register_tutorial_plan lno --source-case Regression/lno/bug15841.c</code></pre><
       doc/examples/const.out         expected output
       const/gsl_const_mksa.h         constants used by the example
       ...                            rest of the library</code></pre>
-<p>Read the <a href="../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI">GSL wrapper</a>. Its <code>compile</code> target configures and builds the project. Its <code>validate</code> target runs the upstream checks. The historical <code>UNIT_DRIVER=application.pl</code> setting selects the application contract in the native Python resolver. It does not require running the old Perl driver.</p>
+<p>Read the <a href="../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI">GSL wrapper</a>. Its <code>compile</code> target configures and builds the project. Its <code>validate</code> target runs the upstream checks. The <code>UNIT_DRIVER=application.py</code> setting selects the application contract in the native Python resolver.</p>
 <p>The full GSL source fits the Git review limit of 25,000 files and 128 MiB. It exceeds the native execution packet limit of 256 entries and 2 MiB of expanded files, including worker inputs. Leave the full unit enrolled. The same enrollment steps work for <code>cti_groups/Applications/hmmer-2.3.2</code>, whose full source also exceeds the byte limit. The following exercise runs a single GSL example from the same revision under a separate test ID. A passing example covers just this program.</p>
 <h3 id="prepare-the-smaller-unit-in-git">Prepare the smaller unit in Git</h3>
 <p>Read committed files with <code>git show</code> so local edits cannot enter the example. Preserve the license, record the source revision, and put the header where the program&#x27;s include expects it. The local wrapper uses GNU Make&#x27;s <code>.RECIPEPREFIX</code> so the copied commands need no tab characters.</p>
@@ -257,7 +257,7 @@ register_tutorial_plan lno --source-case Regression/lno/bug15841.c</code></pre><
   cd &quot;$suite&quot;
   unit=cti_groups/Applications/GSLConst
   mkdir -p &quot;$unit/Src/gsl&quot;
-  printf &#x27;CHILDREN=GSLConst\nUNIT_DRIVER=application.pl\n&#x27; &gt; cti_groups/Applications/tmconfig
+  printf &#x27;CHILDREN=GSLConst\nUNIT_DRIVER=application.py\n&#x27; &gt; cti_groups/Applications/tmconfig
   printf &#x27;MAKEWRAPPER=Makefile.CTI\n&#x27; &gt; &quot;$unit/tmconfig&quot;
   printf &#x27;OpenCTI %s %s\n&#x27; &quot;$rev&quot; &quot;$upstream&quot; &gt; &quot;$unit/UPSTREAM&quot;
   git -C &quot;$cti&quot; show &quot;$rev:$upstream/doc/examples/const.c&quot; &gt; &quot;$unit/Src/const.c&quot;

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def link_key(role, path, test=""):
-    """Use the same UTF-8 tuple in Classic PHP and Perl. No host paths in the index."""
+    """Use the same UTF-8 tuple in the Classic web interface. No host paths in the index."""
     return sha256(f"{role}\0{path}\0{test}".encode()).hexdigest()
 
 

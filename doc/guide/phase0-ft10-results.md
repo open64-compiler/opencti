@@ -68,7 +68,7 @@ The container has no network, added capabilities, privileged mode, home/reposito
 
 ## Legacy copy-back distinction
 
-Source review of [`cpioFiles`](../../Scripts/drivers/lib/metaDriver.pm) remains separate from the new collector fixture. Stock copy-back uses `cpio -pmd`; on error it checks available blocks reported by `df`. Zero available blocks select `CopyFailNoDisk`, otherwise `CopyFailUnknown`. For a failed work-directory copy with zero space, it removes the partial destination; the message-copy branch differs. Internal CPIO fault switches exist but were not exercised here.
+Source review of [`cpioFiles`](../../Scripts/drivers/meta-driver.py) remains separate from the new collector fixture. Stock copy-back uses `cpio -pmd`; on error it checks available blocks reported by `df`. Zero available blocks select `CopyFailNoDisk`, otherwise `CopyFailUnknown`. For a failed work-directory copy with zero space, it removes the partial destination; the message-copy branch differs. Internal CPIO fault switches exist but were not exercised here.
 
 Those tags are not substituted for this experiment's original `DiffPgmOut`. The new fixture records interrupted/corrupt/storage/unavailable collection separately from the test verdict. The [source trace](../../validation/phase0/legacy/evidence/ft10-003/legacy-copyback-source-trace.json) records source identity, lines and the runtime-characterization boundary. No stock copy-back behavior is claimed to have acquired retry-safe collection automatically.
 

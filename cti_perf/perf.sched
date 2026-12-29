@@ -25,9 +25,8 @@
 #
 # The order of tests in the list does not affect execution.
 #
-# This file is in perl format. Everything in the file should
-# follow perl language syntax. The file will be read in with a
-# perl "do" statement.
+# This file uses the Classic schedule format. Everything in the file should
+# follow the Classic schedule syntax accepted by the Python schedule reader.
 #
 # Follow the existing examples when adding new tests.  A couple of
 # syntactic items: days must be specified with square brackets and

@@ -12,9 +12,9 @@ Use `cti_regression.native_local_schedule` for the other qualified local GCC cam
 
 ## Schedule format
 
-A Classic schedule is executable Perl, loaded with `do`, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.
+A Classic schedule uses the legacy schedule syntax, which creates `TestInfo` objects. Copy [cti_regression.sched](../../cti_regression/cti_regression.sched) or [perf.sched](../../cti_perf/perf.sched), then update all site-specific paths and settings. Finish the file with `1;`.
 
-```perl
+```text
 TestInfo->new(
     DAYS        => ["mon", "tue", "wed", "thu", "fri"],
     MACHINE     => "",
@@ -28,7 +28,7 @@ TestInfo->new(
 1;
 ```
 
-`MACHINE` is the launch-host field for non-distributed tests; an empty value selects the current host. Distributed records construct a `TM.pl -d` command on the launcher. `DISTRIBUTED => 0` constructs `TM.pl -nod`. `ACTIONS` contains TM arguments and subcommands, not arbitrary newer test-runner commands. Unless actions explicitly request mail, `TestInfo` adds `-nomail`.
+`MACHINE` is the launch-host field for non-distributed tests; an empty value selects the current host. Distributed records construct a `TM.py -d` command on the launcher. `DISTRIBUTED => 0` constructs `TM.py -nod`. `ACTIONS` contains TM arguments and subcommands, not arbitrary newer test-runner commands. Unless actions explicitly request mail, `TestInfo` adds `-nomail`.
 
 `DAY` is replaced in the supported path positions with the selected weekday, not a full calendar date. Reusing a weekday can reuse and replace the same work directory. Keep separate copies when retaining multiple weeks of evidence.
 
@@ -40,11 +40,11 @@ python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run -dryrun
 python3 "$CTI_HOME/bin/tm-schedule.py" -s ./local.sched -no_match -run
 ```
 
-Validation reports missing options, work directories, and logs. The launcher stops on a schedule read or parse error. The Python exporter reads declarative Classic records, literal variables, arrays and the bounded option-list loops in the bundled schedules. Other executable site definitions use the retained trusted Perl reader even in validation or dry-run mode. Use only trusted Classic schedules. A dry run prints the command with \`test_setting\` in place of the run action and leaves the log directories alone.
+Validation reports missing options, work directories, and logs. The launcher stops on a schedule read or parse error. The Python exporter reads declarative Classic records, literal variables, arrays and the bounded option-list loops in the bundled schedules. Other site definitions are rejected in validation and dry-run mode until a Python reader supports them. Use only trusted Classic schedules. A dry run prints the command with \`test_setting\` in place of the run action and leaves the log directories alone.
 
 The scheduler filters records by day, view/work-root tag, and optional key. `-no_match` avoids requiring the current view/work-root tag to match a record. `-day mon` selects a day; `-key local` filters by key; `-ignore_days` bypasses the record's day constraint. A sibling `<schedule>.frozen` file prevents invocation. `-run` waits for the launched child commands. Launcher output is redirected to `<LOGNAME>.tmout`, separately from TM's summary log.
 
-The Python launcher invokes the configured Classic \`TM.pl\` for the test itself. For a Perl-free local Docker regression, use the [native TM entry point](../../bin/TM.py) with a qualified packet or retained plan. The full Classic checkout provides \`tm-schedule.py\` and the trusted schedule exporter. [Python launcher](../../bin/tm-schedule.py) · [Classic exporter](../../tools/export-classic-schedule)
+The Python launcher invokes the configured Classic \`TM.py\` for the test itself. For a Python-only local Docker regression, use the [native TM entry point](../../bin/TM.py) with a qualified packet or retained plan. The full Classic checkout provides \`tm-schedule.py\` and the trusted schedule exporter. [Python launcher](../../bin/tm-schedule.py) · [Classic exporter](../../tools/export-classic-schedule)
 
 ## Compare timings and failure caches
 
@@ -83,7 +83,7 @@ Start the dashboard with the exported file. Repeat `--classic-schedule NAME=PATH
 
 Open **Classic schedules** from the Run matrix or campaign dashboard. Choose a schedule and use **Display** to show older logs, setup gaps, compiler versions, run durations, the Actions column, or Classic row colors. You can bookmark the selected schedule and display settings. The matrix refreshes from the registered log files, which must be readable on the dashboard host. Run the export again and restart the dashboard when the schedule definition changes.
 
-The Python exporter reads supported declarative schedules without Perl. Unsupported executable site schedules use the retained trusted Perl compatibility exporter. The React view uses the resulting JSON and registered logs. **Show failures** opens the React report when the schedule has a matching failure registration. A configured Classic base URL provides fallback links for unregistered reports, files and actions. [Isolated parity check](../../validation/classic-schedule/README.md)
+The Python exporter reads supported declarative schedules using Python. Unsupported site schedules are rejected by the Python exporter. The React view uses the resulting JSON and registered logs. **Show failures** opens the React report when the schedule has a matching failure registration. A configured Classic base URL provides fallback links for unregistered reports, files and actions. [Isolated parity check](../../validation/classic-schedule/README.md)
 
 ## View Classic failures in React
 
@@ -114,7 +114,7 @@ To replace a `bucketize.cgi` bookmark, select **Group known failures** and choos
 
 For a captured case, **Details** opens the [React per-test details view](#view-saved-classic-failure-details-in-react). Other cases link to the Classic per-test page when a Classic base URL is configured. Run logs, rerun logs, cache refresh, and known-failure actions open their Classic pages by default. To edit and import annotations locally, [enable the React editor](known-failures.md#edit-and-import-classic-annotations-in-react). To add **Open in Terminal**, [install the native handler and register the preserved captures](debugging-sessions.md), then pass `--classic-failure-links /absolute/path/private/session-links.json` for the exported link catalog. Each Terminal link is bound to the Classic site, summary log, and case. The dashboard verifies the current log against the export and checks the recorded digest in the capture registration. If a weekday slot is reused, refresh the export and register the new capture when it is available.
 
-The dashboard reads JSON and summary logs. It does not execute the Perl schedule or caches, refresh Classic caches, or edit captured evidence. If Classic owns the cache, re-export after a refresh or edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. To let the dashboard manage updates, [move the report to React](#move-a-classic-report-to-react). [Isolated parity check](../../validation/classic-failures/README.md)
+The dashboard reads JSON and summary logs. It does not execute the Classic schedule or caches, refresh Classic caches, or edit captured evidence. If Classic owns the cache, re-export after a refresh or edit. Replace the failure JSON atomically as shown above and the open page will pick it up on its next refresh. To let the dashboard manage updates, [move the report to React](#move-a-classic-report-to-react). [Isolated parity check](../../validation/classic-failures/README.md)
 
 ## View saved Classic failure details in React
 
@@ -182,13 +182,13 @@ For filtered output, register the native regression's ordered `output_filters` a
 
 ### Promote a compiler diagnostic baseline
 
-This workflow also handles a checked negative C compile with one primary source and a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_NEG`, and `CT_CHECK_EXIT`, and set `LINK_TESTS` and `RUN_TESTS` to false. Use the stock `errDiff.pl` comparison with the default diagnostic filenames and leave include paths, hooks, iterations, and diagnostic filters unset. The Classic archive must retain the `DiffCcLdMsg` result, original master, compiler diagnostic, and generated compile, compare and driver scripts. These scripts establish that the diagnostic comparison directly followed the checked negative compile.
+This workflow also handles a checked negative C compile with one primary source and a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_NEG`, and `CT_CHECK_EXIT`, and set `LINK_TESTS` and `RUN_TESTS` to false. Use the stock `errDiff.py` comparison with the default diagnostic filenames and leave include paths, hooks, iterations, and diagnostic filters unset. The Classic archive must retain the `DiffCcLdMsg` result, original master, compiler diagnostic, and generated compile, compare and driver scripts. These scripts establish that the diagnostic comparison directly followed the checked negative compile.
 
-In the qualified native regression suite, declare `diagnostic` with the `<test>.err` baseline and the expected negative compiler exit. A retained `DiagnosticMismatch` qualifies when the compile reached that exit and the native compiler stderr matches the saved Classic diagnostic byte for byte. Classic `errDiff.pl` ignores whitespace, and the native diagnostic comparison uses exact stderr bytes. The archive must show a mismatch in each system. The React review shows the stderr artifact and expected compiler exit. A fresh plan using the staged generation must keep the same qualified comparison and exit code. The original attempt retains its original baseline. [Isolated diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
+In the qualified native regression suite, declare `diagnostic` with the `<test>.err` baseline and the expected negative compiler exit. A retained `DiagnosticMismatch` qualifies when the compile reached that exit and the native compiler stderr matches the saved Classic diagnostic byte for byte. Classic `errDiff.py` ignores whitespace, and the native diagnostic comparison uses exact stderr bytes. The archive must show a mismatch in each system. The React review shows the stderr artifact and expected compiler exit. A fresh plan using the staged generation must keep the same qualified comparison and exit code. The original attempt retains its original baseline. [Isolated diagnostic promotion qualification](../../validation/classic-diagnostic-promotion/README.md)
 
 ### Promote a linker diagnostic baseline
 
-For a checked executable link rejection after a successful single-source C compile, use a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_CHECK_EXIT`, `LT_NEG`, `LINK_TESTS` and `LINK_TESTS_EXE`. Set `CT_NEG` and `RUN_TESTS` to false. Use the stock `errDiff.pl` comparison, ordinary compiler-driver link and default diagnostic filenames. Keep the link, compile, comparison and driver scripts, the `DiffCcLdMsg` result, and the diagnostic and original master. Leave hooks, iterations, alternate linkers, explicit include and library search paths, and diagnostic filters unset.
+For a checked executable link rejection after a successful single-source C compile, use a tracked `Masters/<test>.err` master. In Classic, enable `CT_DIFF_TESTING`, `CT_DIFF`, `CT_CHECK_EXIT`, `LT_NEG`, `LINK_TESTS` and `LINK_TESTS_EXE`. Set `CT_NEG` and `RUN_TESTS` to false. Use the stock `errDiff.py` comparison, ordinary compiler-driver link and default diagnostic filenames. Keep the link, compile, comparison and driver scripts, the `DiffCcLdMsg` result, and the diagnostic and original master. Leave hooks, iterations, alternate linkers, explicit include and library search paths, and diagnostic filters unset.
 
 Set `phase` to `link` in the native regression suite's diagnostic declaration. An omitted phase still selects compiler diagnostics.
 
@@ -228,7 +228,7 @@ Use **Review native plan** if the operator has also registered a native campaign
 
 ### Register a site for Start tests
 
-A dashboard with the launcher enabled displays **Start tests** even before any schedules are registered. A schedule export on its own is read-only. To allow site requests, deploy the matching [Python schedule launcher](../../bin/tm-schedule.py) and its Classic dependencies on the launch machine. The site owns the trusted schedule, its options and its TM installation. Classic runs still invoke the site's TM.pl. The local dashboard and native package require no Perl.
+A dashboard with the launcher enabled displays **Start tests** even before any schedules are registered. A schedule export on its own is read-only. To allow site requests, deploy the matching [Python schedule launcher](../../bin/tm-schedule.py) and its Classic dependencies on the launch machine. The site owns the trusted schedule, its options and its TM installation. Classic runs still invoke the site's TM.py. The local dashboard and native package use Python only.
 
 On the site, export a trusted schedule with `./tools/export-classic-schedule /srv/cti/conf/nightly.sched` and run `python3 bin/tm-schedule.py -s /srv/cti/conf/nightly.sched --approval` in the launch account and environment. The command prints two digests without starting a test. Copy the JSON export privately to the dashboard host. Use an absolute path on the site and the same schedule name throughout. Create a private file outside the checkout, owned by the dashboard user with mode 0600. Copy both 64-digit lowercase hex values from the approval output. Existing site configurations need the second digest before the upgraded launcher will accept a request.
 
@@ -462,7 +462,7 @@ Register both outputs using the same name with `--classic-schedule` and `--class
 
 ## Web reports
 
-On a configured web deployment, open `cgi-bin/show-schedule.cgi?sched=/absolute/path/local.sched` or `cgi-bin/show-failures.cgi?sched=/absolute/path/local.sched`. The schedule must be readable by the web execution account, as must the relevant logs and cached results.
+Use the native React views or the Python schedule exporter with the absolute `.sched` path and readable logs/caches. The legacy CGI report endpoints are not included in the Python-only tree.
 
 Report controls include `%SCHED_Menu`, `$SCHED_known_failures`, `$SCHED_old_log`, and `$SCHED_Cache_dir`. They customize reports; a schedule file does not by itself register a periodic operating-system job. Invoke `tm-schedule.py` from your site's scheduler when recurring execution is required.
 

@@ -21,13 +21,13 @@ image_id=$(docker image inspect --format '{{.Id}}' your-compiler-image)
 
 `plan` checks the worker and prints the selected test IDs and the full `plan_id` to paste into `run`. It saves the packet in the result store, so the saved plan is sufficient to run later. For a single step, use `run --archive ./inputs.tar --image "$image_id"` in place of the two commands. With an archive, use `-px NAME=VALUE` for settings before the packet options and `-x NAME=VALUE` for settings after them. For example, add `-x 'SKIP_SELECTIONS=Regression/lno/bug16160.c'` to skip that case. Repeat a command with the same pinned plan and run key to resume an interrupted invocation or retrieve its recorded result. Use a new run key for a new attempt.
 
-The run prints JSON with the run ID, totals, per-test verdicts and a `dashboard_path` relative to your dashboard URL. Open the run and use its failed-test details to get the saved evidence or [reopen a debugging session](debugging-sessions.md). Exit status **0** means the selected tests completed successfully, **1** means the completed run contains at least one test failure, and **2** means the request failed or the run is incomplete. Legacy `TM.pl` can report a failed case while exiting successfully.
+The run prints JSON with the run ID, totals, per-test verdicts and a `dashboard_path` relative to your dashboard URL. Open the run and use its failed-test details to get the saved evidence or [reopen a debugging session](debugging-sessions.md). Exit status **0** means the selected tests completed successfully, **1** means the completed run contains at least one test failure, and **2** means the request failed or the run is incomplete. `TM.py` can report a failed case while exiting successfully in Classic mode.
 
 This command covers local Docker regression packets with native options. Keep using the corresponding existing routes for application and scripted suites, DSL tests, remote and distributed runs, and campaigns that still need shell-evaluated option files.
 
-## First local run with TM.pl
+## First Classic run with TM.py
 
-Start on a configured Linux deployment with a small regression unit. The following option file uses Open64 compilers supplied by the site; replace `/opt/open64/bin` with the actual installation. Save it outside the source tree as `local.opt`:
+Start on a configured Linux deployment with a running Java dTM server and a small regression unit. `TM.py -d` submits the selected Classic units to the configured dTM pool. The following option file uses Open64 compilers supplied by the site; replace `/opt/open64/bin` with the actual installation. Save it outside the source tree as `local.opt`:
 
 ```sh
 export CTI_GROUPS="$CTI_HOME/cti_groups"
@@ -51,7 +51,7 @@ From a separate scratch directory, set your installation path and inspect the ef
 
 ```sh
 export CTI_HOME=/absolute/path/to/opencti
-perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./local.opt \
+python3 "$CTI_HOME/bin/TM.py" -d -nomail -f ./local.opt \
   -w "$PWD/fe.work" -l "$PWD/fe.log" test_setting
 ```
 
@@ -60,7 +60,7 @@ perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./local.opt \
 Run the selected unit:
 
 ```sh
-perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./local.opt \
+python3 "$CTI_HOME/bin/TM.py" -d -nomail -f ./local.opt \
   -w "$PWD/fe.work" -l "$PWD/fe.log" run
 ```
 
@@ -68,40 +68,32 @@ perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./local.opt \
 
 ## TM command reference
 
-The parser in [TM.pl](../../bin/TM.pl) accepts these options. Its built-in help contains historical discrepancies listed below.
+The Classic Python entry point in [TM.py](../../bin/TM.py) accepts these options:
 
 | Option | Implemented purpose |
 | --- | --- |
 | `-f FILE` | Load a shell options file after defaults |
 | `-xf FILE` | Load another shell options file after `-f` |
-| `-px NAME=value` | Set an environment variable after defaults, before the user options file |
+| `-px NAME=value` | Set an environment variable before the user options file |
 | `-x NAME=value` or `NAME=value` | Set an environment variable after option files and CLI-derived adjustments |
-| `-nod` | Request local execution |
-| `-d` | Request distributed execution |
-| `-d=POOL:host1,host2` | Request distributed execution with a pool/host restriction |
+| `-d` | Submit the selected units to Java dTM |
+| `-d=POOL` | Submit with a pool restriction |
 | `-w DIR`, `-l FILE` | Set work directory and summary log |
-| `-id NAME` | Set `NAME.work` and `NAME.log`; explicit `-w`/`-l` take precedence regardless of argument order |
-| `-nomail` | Disable final log mail unless subsequently overridden by `-x SEND_LOG=...` |
-| `-m true`, `-m false`, `-m USER` | Choose final log recipients; absent a choice, mail defaults to the invoker |
-| `-skip FILE` | Read whitespace-separated fully qualified skip selections |
-| `-s` | Sort units using recorded timing information |
-| `-c` | Disable data-mode validation |
-| `-env DIR` | Set `TEST_ENV_DIR` before loading defaults; defaults may overwrite it |
-| `-native`, `-cross` | Apply historical IPF/PA simulator settings; do not use these as generic x86 switches |
-| `-h`, `-help` | Print usage and exit with status 1 |
+| `-id NAME` | Set `NAME.work` and `NAME.log`; explicit `-w`/`-l` take precedence |
+| `-nomail` | Accepted for Classic option compatibility |
+| `-m VALUE` | Accepted for Classic option compatibility |
+| `-s` | Accepted for Classic option compatibility |
+| `-c` | Accepted for Classic option compatibility |
+| `-h`, `-help`, `--help` | Print usage |
 
-When you use `TM.pl -s`, the launcher ranks the selected units by completion times in the configured dTM server log. It prefers the Python timing reader and can fall back to the Classic Perl reader on older installations. The Python reader preserves the historical timing calculation and uses the order produced by unit enumeration for ties. With no timing log, it uses that order for all selected units. The option changes scheduling order only. [Isolated verification](../../validation/classic-dtm-timings/README.md)
-
-The accepted subcommands are `run`, `clean`, and `test_setting`. With no subcommand the code selects `run`. `clean` is parsed but has no standalone action in the dispatch loop; cleanup happens inside `run`. The help text's claim that the default is `clean run` does not match the implementation.
-
-The script ends with `exit 0` after a completed run even when tests fail. Check the summary log and per-test results rather than treating the TM process exit code as the test verdict. Fatal infrastructure errors may still terminate the process earlier.
+Unsupported Classic options are rejected. The accepted subcommands are `run`, `clean`, and `test_setting`; `test_setting` prints the effective settings and exits without submitting work, while `run` submits the selected units. `TM.py -d` returns `0` when all selected tests pass and `1` when a test fails or no result is produced. Check the summary log and per-test results as well as the exit status.
 
 ## Select and narrow tests
 
 `SELECTIONS` names groups or units relative to `CTI_GROUPS`. Select a unit using `SELECTIONS="Regression/fe"`; use `TESTS` to narrow regression tests to exact unqualified test filenames, including extensions:
 
 ```sh
-perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./local.opt \
+python3 "$CTI_HOME/bin/TM.py" -d -nomail -f ./local.opt \
   -x 'TESTS=bug15191_4.c' -x 'SELECTIONS=Regression/cg' \
   -w "$PWD/one.work" -l "$PWD/one.log" run
 ```
@@ -127,7 +119,7 @@ Read each generated script, change to its working directory, and run it with the
 
 | Symptom | What to inspect |
 | --- | --- |
-| Missing `/usr/local/bin/perl` or `/bin/ksh` | Script shebangs and configured Perl path; explicitly invoking Perl only bypasses the first script's shebang |
+| Missing `/usr/bin/python3` or `/bin/ksh` | Script shebangs, executable permissions and Python availability; use the installed Python entry points directly |
 | Cannot load options, missing environment dump | `Scripts/saveOpt2Env`, Korn shell, option syntax, permissions, and temporary-file errors |
 | `CTI_GROUPS directory not found` | Resolved path and remaining configuration tokens |
 | No tests selected or unknown group/unit | `SELECTIONS`, `CHILDREN`, `Src/`, and the unit's real filename case |

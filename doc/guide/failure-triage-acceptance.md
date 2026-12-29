@@ -14,15 +14,15 @@ Separate two verdicts in every future execution record: the test outcome and pre
 
 | Area | Implementation and locator | Behavior to characterize |
 | --- | --- | --- |
-| Unit workspace lifecycle | [metaDriver.pm](../../Scripts/drivers/lib/metaDriver.pm), `metaDriver`, `cpioFiles` | Optional scratch work, unit pre/post hooks, message/artifact copy-back, copy failure results |
-| Regression phase scripts | [regressionDriver.pm](../../Scripts/drivers/lib/regressionDriver.pm), `processTest`, phase generators | Source links, compile/link/run/compare files, expected failure controls and successful-test cleanup |
-| Phase orchestration | [generateMetaScript.pm](../../Scripts/drivers/lib/generateMetaScript.pm), [emitScriptUtils.pm](../../Scripts/drivers/lib/emitScriptUtils.pm) | Environment restoration, ordered phases, limits and stop-on-failure behavior |
-| Masters and comparison | [locateMaster.pm](../../Scripts/drivers/lib/locateMaster.pm), [generateCompareScript.pm](../../Scripts/drivers/lib/generateCompareScript.pm) | Relative master search, suffixes/qualifiers, filters and comparison outcome |
-| Saved environment | [savedOptions.pm](../../Scripts/drivers/lib/savedOptions.pm), [saved registry](../../conf/SavedOptions.conf), [unsaved registry](../../conf/UnsavedOptions.conf) | Which values survive into generated reproduction files |
-| Application and scripts | [applicationDriver.pm](../../Scripts/drivers/lib/applicationDriver.pm), [scriptDriver.pm](../../Scripts/drivers/lib/scriptDriver.pm) | Make wrapper/marker contract, custom run hook and script-suite invoker/output comparison |
-| Support harness | [buildAuxiliaryModules.pl](https://github.com/open64-compiler/opencti/blob/e01d3ecaef7f95f0d3b9e29eae6ab95a69a74231/Scripts/utils/buildAuxiliaryModules.pl), [locateTools.pm](../../Scripts/drivers/lib/locateTools.pm) | Per-unit support objects, compiler/data-mode compatibility, hook/filter lookup |
-| Results and cleanup | [recordTestResult.pm](../../Scripts/drivers/lib/recordTestResult.pm), [TM.pl](../../bin/TM.pl) | Enumeration reconciliation, missing/cancelled results, top-level work replacement and message cleanup |
-| Distributed execution | [dtm_runUTM.pl](../../dtm/bin/dtm_runUTM.pl), [performance generator](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh) | Shared run environment, remote work, performance copy/run/diff and resource release |
+| Unit workspace lifecycle | [metaDriver.pm](../../Scripts/drivers/meta-driver.py), `metaDriver`, `cpioFiles` | Optional scratch work, unit pre/post hooks, message/artifact copy-back, copy failure results |
+| Regression phase scripts | [regressionDriver.pm](../../Scripts/drivers/regression.py), `processTest`, phase generators | Source links, compile/link/run/compare files, expected failure controls and successful-test cleanup |
+| Phase orchestration | [generateMetaScript.pm](../../cti/adapters/native_recipe.py), [emitScriptUtils.pm](../../cti/adapters/native_recipe.py) | Environment restoration, ordered phases, limits and stop-on-failure behavior |
+| Masters and comparison | [locateMaster.pm](../../Scripts/drivers/lib/locate_master.py), [generateCompareScript.pm](../../cti/adapters/native_recipe.py) | Relative master search, suffixes/qualifiers, filters and comparison outcome |
+| Saved environment | [savedOptions.pm](../../lib/classic_data.py), [saved registry](../../conf/SavedOptions.conf), [unsaved registry](../../conf/UnsavedOptions.conf) | Which values survive into generated reproduction files |
+| Application and scripts | [applicationDriver.pm](../../cti/adapters/native_wrappers.py), [scriptDriver.pm](../../cti/adapters/native_wrappers.py) | Make wrapper/marker contract, custom run hook and script-suite invoker/output comparison |
+| Support harness | [buildAuxiliaryModules.pl](https://github.com/open64-compiler/opencti/blob/e01d3ecaef7f95f0d3b9e29eae6ab95a69a74231/Scripts/utils/buildAuxiliaryModules.pl), [locateTools.pm](../../cti/adapters/native_regression.py) | Per-unit support objects, compiler/data-mode compatibility, hook/filter lookup |
+| Results and cleanup | [recordTestResult.pm](../../cti/phase_worker.py), [TM.pl](../../bin/TM.py) | Enumeration reconciliation, missing/cancelled results, top-level work replacement and message cleanup |
+| Distributed execution | [dtm_runUTM.pl](../../dtm/bin/dtm_runUTM.py), [performance generator](../../Scripts/real_hardware_scripts/cti_gen_real_hardware_run_log.sh) | Shared run environment, remote work, performance copy/run/diff and resource release |
 
 Legacy source links can depend on a moving checkout or external toolchain. The new snapshot/reconstruction requirement strengthens the existing triage workflow; it is not asserted to be implemented by the old scripts. Record a legacy failure of mount-independent replay as a characterized gap, not as a reason to weaken the new contract.
 

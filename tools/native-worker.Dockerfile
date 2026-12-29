@@ -9,7 +9,7 @@ RUN rm -rf /opt/cti /usr/bin/perl /usr/bin/perl5.* /usr/local/bin/perl \
     && find / -xdev \( -type f -o -type l \) \
       \( -iname "*.pl" -o -iname "*.pm" -o -name perl -o -name "libperl.so*" \) -delete \
     && ! command -v perl \
-    && test ! -e /opt/cti/bin/TM.pl \
+    && test ! -e /opt/cti/bin/TM.py \
     && python3 --version \
     && test -x "$COMPILER"
 

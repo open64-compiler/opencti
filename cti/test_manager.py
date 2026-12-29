@@ -14,7 +14,7 @@ UNAVAILABLE = {
 }
 
 def run_arguments(unit, filenames, *, input_root="/cti-input", output_root="/cti-output", use_real_workdir=False):
-    argv = ["/opt/cti/bin/TM.pl", "-nod", "-nomail", "-f", f"{input_root}/run.opt",
+    argv = ["/opt/cti/bin/TM.py", "-nod", "-nomail", "-f", f"{input_root}/run.opt",
             "-w", f"{output_root}/work", "-l", f"{output_root}/summary.log"]
     overrides = {
         "CTI_GROUPS": f"{input_root}/groups", "SELECTIONS": unit, "TESTS": " ".join(filenames),

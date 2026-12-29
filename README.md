@@ -64,7 +64,7 @@ Browse the [OpenCTI guide](doc/guide/index.md) or open the [HTML index](doc/guid
 
 ## Classic Deployment
 
-The classic OpenCTI setup includes Perl and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `python3 configure.py` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
+The Classic OpenCTI setup includes Python and shell drivers, optional Java dTM, and an optional CGI/PHP web interface. Review the [installation guide](doc/guide/installation.md) before running `python3 configure.py` on your deployment host. Configuration edits files in place and checks Java even for sites that plan to run tests locally. Compilers are supplied separately.
 
 Use [Start tests](doc/guide/scheduling.md#start-tests-from-a-schedule) to review a Classic schedule, select options and views, and request a site dry run, validation or launch. **Submit tests** still opens the native catalog. [Add tests](doc/guide/adding-tests.md#add-tests-from-git) can enroll a case, suite, application or performance benchmark at a specific Git commit. You can also upload a new regression for review.
 

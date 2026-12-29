@@ -65,7 +65,7 @@ def sort_units(log, units):
     for unit, times in elapsed.items():
         times.sort()
         scores[unit] = times[max(0, len(times) // 2 - 1)]
-    # Perl's hash order varied on ties. Keep the input selection order.
+    # Classic hash order varied on ties. Keep the input selection order.
     return b"\n".join(sorted(elapsed, key=scores.__getitem__, reverse=True))
 
 

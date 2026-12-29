@@ -1,4 +1,4 @@
-name: Perl-free native release
+name: Python-only native release
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   acceptance:
-    name: Verify Perl-free release
+    name: Verify Python-only release
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
@@ -39,12 +39,12 @@ jobs:
             -f validation/perl-free/arm64-gcc.Dockerfile validation/perl-free
           docker build --pull=false --network none --platform linux/arm64 \
             --build-arg OPEN64_IMAGE=opencti:rc-gcc-base --build-arg COMPILER=/usr/bin/gcc \
-            -t opencti:rc-gcc-perl-free -f tools/native-worker.Dockerfile tools
+            -t opencti:rc-gcc-python-only -f tools/native-worker.Dockerfile tools
           docker pull --platform linux/arm64 "$DOCKER_CLI"
-      - name: Run the Perl-free release gate
+      - name: Run the Python-only release gate
         run: |
           python3 -B validation/perl-free/release_gate.py \
-            --assets "$RUNNER_TEMP/opencti-release" --worker opencti:rc-gcc-perl-free \
+            --assets "$RUNNER_TEMP/opencti-release" --worker opencti:rc-gcc-python-only \
             --cli-image "$DOCKER_CLI" > "$RUNNER_TEMP/opencti-release/release-gate.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

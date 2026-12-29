@@ -22,7 +22,7 @@
 # ====================================================================
 #
 # This script is invoked via the SCRIPT_TEST_COLLECTION_HOOK mechanism
-# by "script-driver.pl" to collect all the tests except B*, E*, P* and X*
+# by "script-driver.py" to collect all the tests except B*, E*, P* and X*
 # test cases in a unit. First parameter is unit src dir.
 # 
 DIR=$1

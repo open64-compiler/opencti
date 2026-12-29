@@ -264,7 +264,7 @@ def native_cpu_packet(groups, unit, options):
 
 
 def cpu_results(args, tests, groups, output):
-    """Run the same immutable selections using the Perl-free native harness."""
+    """Run the same immutable selections using the Python-only native harness."""
     units = {}
     for test in tests:
         unit, filename = test.rsplit("/", 1)

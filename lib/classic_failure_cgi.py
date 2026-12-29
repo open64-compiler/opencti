@@ -32,7 +32,7 @@ def form(method):
         content = os.environ["CONTENT_TYPE"]
         kind = content.partition(";")[0].strip().lower()
         if kind == "multipart/form-data":
-            # The retired CGI.pm forms used multipart, including repeated selects.
+            # The retired CGI forms used multipart, including repeated selects.
             header = ("Content-Type: " + content + "\r\n\r\n").encode("ascii")
             message = BytesParser(policy=policy.default).parsebytes(header + raw)
             if not message.is_multipart() or message.defects:
@@ -43,7 +43,7 @@ def form(method):
                 if not name or part.is_multipart() or part.get_filename() is not None:
                     raise ValueError("Expected text fields.")
                 data = part.get_payload(decode=True)
-                # Pre-cutover CGI.pm forms declared ISO-8859-1. Some browsers
+                # Pre-cutover CGI forms declared ISO-8859-1. Some browsers
                 # submitted UTF-8 even without a per-part charset.
                 try:
                     value = data.decode("utf-8")
@@ -219,7 +219,7 @@ def dispatch(root, page):
         bulk = page == "update_all_known_failures"
         if method == "GET":
             return editor(campaign.context(scope, bulk=bulk), scope)
-        # Only the old CGI.pm multipart forms predate revision fields.
+        # Only the old CGI multipart forms predate revision fields.
         kind = os.environ["CONTENT_TYPE"].partition(";")[0].strip().lower()
         legacy = "revision" not in fields and kind == "multipart/form-data"
         campaign.edit(scope, fields, bulk=bulk, legacy=legacy)

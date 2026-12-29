@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Based on the Classic meta-driver, copyright (C) 2011 Hewlett-Packard Development Company, L.P.
-"""Run a trusted Classic site unit with a non-Perl driver and literal options."""
+"""Run a trusted Classic site unit with a Python driver and literal options."""
 
 import argparse
 import errno
@@ -121,7 +121,7 @@ def installed(env, folder, name):
     with path.open("rb") as script:
         header = script.readline(512).lower()
     if path.suffix.lower() in (".pl", ".pm") or (header.startswith(b"#!") and b"perl" in header):
-        raise ValueError(f"Perl entry {name!r} requires a Python replacement")
+        raise ValueError(f"Unsupported legacy entry {name!r}; provide a Python driver")
     return path
 
 
@@ -149,7 +149,7 @@ def hooks(phase, unit, task, env, result):
             if (report.parent.is_symlink() or report.is_symlink()
                     or report.exists() and (not report.is_file() or report.stat().st_nlink != 1)):
                 raise ValueError("Unsafe hook report")
-            hook = installed(env, "utils", "buildAuxiliaryModules.py" if name == "buildAuxiliaryModules.pl" else name)
+            hook = installed(env, "utils", name)
             work = Path(env["TEST_WORK_DIR"])
             code = invoke([hook, unit, work / unit, report], env)
             if not code:

@@ -5,7 +5,7 @@ CHILDREN=ex1
 #
 # Driver
 #
-UNIT_DRIVER=application.pl
+UNIT_DRIVER=application.py
 #
 # When performing a make in a SPEC dir, be sure to pass SPECIN
 # and SPECOUT to the makefile

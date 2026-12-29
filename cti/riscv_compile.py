@@ -56,7 +56,7 @@ def packet(retained, spec, profile):
     return pack({
         "run.opt": Entry(0o644, f"export SELECTIONS={unit} TESTS={name} OPT_LEVEL={level}\n".encode()),
         MANIFEST: Entry(0o644, json.dumps(manifest, sort_keys=True).encode()),
-        f"groups/{unit}/tmconfig": Entry(0o644, b"UNIT_DRIVER=regression.pl\n"),
+        f"groups/{unit}/tmconfig": Entry(0o644, b"UNIT_DRIVER=regression.py\n"),
         f"groups/{unit}/tmconfig.list": Entry(0o644, f"{name}: {filename}\n".encode()),
         f"groups/{unit}/Src/{filename}": Entry(0o644, source),
     })

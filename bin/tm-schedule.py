@@ -140,7 +140,7 @@ def invocation(row, data, args, work, log):
                          "test_setting", actions, count=1)
     if not re.search(r"(?:^|\s)(?:-m(?:\s|$)|-nomail(?:\s|$)|SEND_LOG=)", actions):
         actions += " -nomail"
-    launch = shlex.join([str(home / "bin/TM.pl"), "-d" if distributed else "-nod",
+    launch = shlex.join([str(home / "bin/TM.py"), "-d",
                          "-w", work, "-l", log, "-f", row["OPTIONS"]])
     # ACTIONS belongs to the trusted site schedule and can contain shell quoting.
     launch += " " + actions.strip()

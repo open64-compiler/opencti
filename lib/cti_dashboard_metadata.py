@@ -31,7 +31,7 @@ def unique_fields(pairs):
 
 
 def navigation_links(filename):
-    """Use the same write barrier for the Python forms and the Perl report/import."""
+    """Use the same write barrier for the Python forms and the classic report/import."""
     try:
         with open(filename, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK)) as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):

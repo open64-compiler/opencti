@@ -37,7 +37,6 @@
 #       TAHOE_SIM       location of simulator. we could get rid of this
 #       SIMDB_OPTS	Options for simulator. We could get rid of thisn
 #       TAHOE_DWD       location of dwarf dumper
-#       PERL		location of perl.
 #
 # Notes:
 #   - we currently ignore CG_OPTS
@@ -76,7 +75,6 @@ then
 fi
 #
 export TAHOE_DWD=/path/to/sdk/usr/local/bin/dwd
-export PERL="$CTI_PERL"
 #
 exec ./$1
 

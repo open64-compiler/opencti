@@ -22,7 +22,7 @@ def form_revision(ctx):
 
 
 def bucket_index(rows, scope, day, previous, legacy):
-    # CGI.pm used literal '+' in report URLs and passed the decoded spaces
+    # Legacy CGI used literal '+' in report URLs and passed the decoded spaces
     # through its hidden fields. Prefer exact names, including real spaces.
     candidates = {}
     for index, row in enumerate(rows):
@@ -91,7 +91,7 @@ class Campaign:
                 ctx.add(action, week(time.time())["prior"][ctx.day], result)
             else:
                 ctx.delete(action, result)
-            # Already-open CGI.pm forms have no revision. Accept a new note,
+            # Already-open CGI forms have no revision. Accept a new note,
             # but never let one remove, replace or expand into other notes.
             if legacy and (action["mode"] != "selected" or any(
                     result.get(key) is not item for key, item in ctx.annotations.items())):

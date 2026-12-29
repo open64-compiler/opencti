@@ -55,7 +55,7 @@ def preview(store, rules, now, names=()):
             continue
         plan = retained_plan(store, rule["plan"])
         if plan.get("options_reader") != NATIVE_OPTIONS and plan["schema"] != native_dsl.PLAN:
-            raise ValueError(f"Schedule {name} requires a Perl-free native run plan")
+            raise ValueError(f"Schedule {name} requires a Python-only native run plan")
         campaign = native_dsl.CAMPAIGN if plan["schema"] == native_dsl.PLAN else CAMPAIGN
         run_key = f"schedule-{name}-{now.date().isoformat()}"
         key = [campaign, run_key]

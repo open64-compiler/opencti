@@ -430,7 +430,7 @@ For a task reservation, run the client on the controller with `OPENCTI_DTM_RUN_K
 
 ### Run application and script units
 
-Use an image containing the required native toolchain and GNU Make for applications. In the captured unit configuration, `UNIT_DRIVER=application.pl` selects the Python adapter for Makefile compile and validate targets. `UNIT_DRIVER=script-driver.pl` selects the script adapter. Include an executable collection hook under `dependencies/` and a local invoker such as `./invoke` under the unit's `Src/` directory. The collection hook lists one case per line. Keep helpers and expected outputs inside the packet. These driver names select Python recipes. No Perl interpreter is required.
+Use an image containing the required native toolchain and GNU Make for applications. In the captured unit configuration, `UNIT_DRIVER=application.py` selects the Python adapter for Makefile compile and validate targets. `UNIT_DRIVER=script-driver.py` selects the script adapter. Include an executable collection hook under `dependencies/` and a local invoker such as `./invoke` under the unit's `Src/` directory. The collection hook lists one case per line. Keep helpers and expected outputs inside the packet. These driver names select Python recipes. No legacy interpreter is required.
 
 ```sh
 python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
@@ -444,7 +444,7 @@ python3 -B bin/TM.py --state-dir "$CTI_STATE" plan --archive wrappers.tar \
   --linux-toolchain "$TOOLCHAIN" --wrapper-platform linux/amd64
 ```
 
-For the default direct script workflow set literal `TESTS` in `tmconfig`, for example `TESTS="alpha.txt beta.txt"`. The submitter pins that list without running any packet code. An optional captured `SCRIPT_TEST_COLLECTION_HOOK` runs as a setup check on the approved worker for each script case. Its names must agree with the pinned list. A difference prevents invocation. Application setup and run hooks must also be captured non-Perl helpers. Review the entire packet, including scripts and Makefile commands, then add its plan ID to `approved_plans` before starting the controller. Direct workers have the account's privileges.
+For the default direct script workflow set literal `TESTS` in `tmconfig`, for example `TESTS="alpha.txt beta.txt"`. The submitter pins that list without running any packet code. An optional captured `SCRIPT_TEST_COLLECTION_HOOK` runs as a setup check on the approved worker for each script case. Its names must agree with the pinned list. A difference prevents invocation. Application setup and run hooks must also be captured Python helpers. Review the entire packet, including scripts and Makefile commands, then add its plan ID to `approved_plans` before starting the controller. Direct workers have the account's privileges.
 
 To discover cases without `TESTS`, first review the exact archive including every executable and record its SHA-256 separately. Use the following opt-in command only on a trusted, non-root Linux submitter.
 
@@ -677,6 +677,6 @@ Delivering the same completed native assignment again restores missing result fi
 
 ### Use an installed site driver
 
-For a trusted Classic site using `TMEnv`, set `DTM_WORKER_DRIVER=python` in the saved environment. Set `CTI_HOME`, `CTI_GROUPS` and `TEST_WORK_DIR` to the installed tree, group tree and exact scheduled directory. Select an installed non-Perl `UNIT_DRIVER` under `Scripts/drivers`. Use literal unit settings, installed hooks under `Scripts/utils` and a fresh unit directory. The driver takes `-unit NAME` and publishes results to `CTI_MSGS_FILE`. A failing pre-hook skips execution. A post-hook warning preserves the verdict. The worker reports the retained scratch path if collection fails.
+For a trusted Classic site using `TMEnv`, set `DTM_WORKER_DRIVER=python` in the saved environment. Set `CTI_HOME`, `CTI_GROUPS` and `TEST_WORK_DIR` to the installed tree, group tree and exact scheduled directory. Select an installed Python `UNIT_DRIVER` under `Scripts/drivers`. Use literal unit settings, installed hooks under `Scripts/utils` and a fresh unit directory. The driver takes `-unit NAME` and publishes results to `CTI_MSGS_FILE`. A failing pre-hook skips execution. A post-hook warning preserves the verdict. The worker reports the retained scratch path if collection fails.
 
-This mode is for administrator-controlled deployments. Keep untrusted job content out of `TMEnv`. Use staged native plans for the bundled regressions. A full Classic tree with its Perl driver installed still honors old unmarked site jobs. The native package always requires a non-Perl driver. Neither path converts a failed Python invocation into a Perl retry.
+This mode is for administrator-controlled deployments. Keep untrusted job content out of `TMEnv`. Use staged native plans for the bundled regressions. A full Classic tree with its Python driver installed still honors old unmarked site jobs. The native package always requires a Python driver. Neither path retries a failed Python invocation in a compatibility mode.

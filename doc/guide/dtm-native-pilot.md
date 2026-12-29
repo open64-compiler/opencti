@@ -1,4 +1,4 @@
-# Perl-free dTM native regression pilot
+# Python-only dTM native regression pilot
 
 [Documentation home](index.md) · [Execution providers](execution-providers.md) · [Distributed testing](distributed.md)
 
@@ -6,7 +6,7 @@ The pilot runs one native C regression suite through the Java dTM scheduler on a
 
 ## Try it in Docker
 
-From the checkout, build the validation image and run the end-to-end check. It uses a read-only checkout, a temporary spool and result store, and a container network with loopback only. The image removes the Perl interpreter after installing the JDK, Python, GCC and C headers.
+From the checkout, build the validation image and run the end-to-end check. It uses a read-only checkout, a temporary spool and result store, and a container network with loopback only. The image installs the JDK, Python, GCC and C headers and removes the legacy interpreter.
 
 ```sh
 docker build -t opencti:dtm-native-pilot validation/dtm-native-pilot
@@ -22,7 +22,7 @@ The check builds and starts the actual Java scheduler. It verifies a comparison 
 
 Use a dedicated Linux account and a private, canonical spool path owned by that account. Compile the Java sources in `dtm/src` into a scratch classes directory. Start `dTMServer -config=/absolute/pilot.xml -native-pilot-root=/absolute/spool` with those classes on the Java classpath. The [validation driver](../../validation/dtm-native-pilot/check.py) shows the complete XML configuration and Java command. Keep the scheduler, client and worker in the same isolated Linux environment.
 
-The configuration uses host `127.0.0.1` and one worker with one to four configured CPU slots in the `Default` pool, Linux and the worker's machine architecture (for example `aarch64`), and the `native` service. Set `dtmhome` to the checkout's `dtm` directory and use the fixed launcher in `dtm/bin`. Disable the Performance pool and reserve a separate port for this scheduler. The pilot uses the local worker launcher directly and skips the legacy load monitor, performance scheduler and Perl maintenance jobs. Use an isolated loopback namespace. The legacy wire protocol relies on that isolation for access control.
+The configuration uses host `127.0.0.1` and one worker with one to four configured CPU slots in the `Default` pool, Linux and the worker's machine architecture (for example `aarch64`), and the `native` service. Set `dtmhome` to the checkout's `dtm` directory and use the fixed launcher in `dtm/bin`. Disable the Performance pool and reserve a separate port for this scheduler. The pilot uses the local worker launcher directly and skips the legacy load monitor, performance scheduler and classic maintenance jobs. Use an isolated loopback namespace. The legacy wire protocol relies on that isolation for access control.
 
 Set `spool` and `port` to your scheduler configuration. Choose a new ticket for each attempt. Run these commands from the checkout on the worker:
 

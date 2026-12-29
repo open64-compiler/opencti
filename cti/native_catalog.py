@@ -42,12 +42,12 @@ OPEN64_DEFAULTS = {
     "OUTPUT_COMPARE": "true", "RUN_TESTS_PAD_OUTPUT": "true", "OUTPUT_MASTER_SUFFIX": "out",
     "OUTPUT_COMPARE_SCRIPT": "outDiff.py", "CTI_OPT_SIGN": "-", "MASTER_FILE_PATH": "../Masters",
 }
-READER = Path(__file__).with_name("adapters") / "legacy_options.pl"
+READER = Path(__file__).with_name("adapters") / "legacy_options.py"
 READ_OPTIONS = f"""\
 mkdir -p {INPUT_ROOT}
 tar --no-same-owner -xf /cti-options/inputs.tar -C {INPUT_ROOT}
 export CTI_HOME=/opt/cti LC_ALL=C
-exec /usr/bin/perl /cti-options/reader.pl
+exec /usr/bin/python3 /cti-options/reader.py
 """
 COLLECT_SCRIPTS = f"""\
 mkdir -p {INPUT_ROOT}
@@ -82,7 +82,7 @@ def read_stock_options(worker, packet, early, late, mode):
     with TemporaryDirectory(prefix="opencti-options-") as directory:
         root = Path(directory).resolve()
         (root / "inputs.tar").write_bytes(packet)
-        (root / "reader.pl").write_bytes(READER.read_bytes())
+        (root / "reader.py").write_bytes(READER.read_bytes())
         (root / "request.json").write_bytes(canonical({"mode": mode, "global": sorted(GLOBAL),
                                                        "early": early, "late": late}))
         code, output, state = worker.run(owner, "options", ["/bin/bash", "-ec", READ_OPTIONS],
@@ -194,11 +194,11 @@ def discover_linux_scripts(entries, hook, unit, opts):
         return data.decode().split()
 
 
-def reject_perl_inputs(entries):
+def reject_legacy_scripts(entries):
     for name, entry in entries.items():
         header = (entry.data or b"").partition(b"\n")[0]
         if name.lower().endswith((".pl", ".pm")) or (header.startswith(b"#!") and b"perl" in header.lower()):
-            fail("perl_input_unavailable", f"Use a non-Perl suite helper in place of {name}")
+            fail("legacy_helper_unavailable", f"Use a supported Python suite helper in place of {name}")
 
 
 def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options=False, generation=None,
@@ -250,7 +250,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
                 or {"run.opt", "extra.opt"} & entries.keys()):
             fail("mixed_dsl_options", "Use the DSL manifest without stock options or a Git overlay")
         if NATIVE_RELEASE:
-            reject_perl_inputs(entries)
+            reject_legacy_scripts(entries)
         profile = resource_policy.effective(OPEN64_DSL)
         phase_settings = ({"default_timeout": resource_policy.dsl_default_timeout(profile),
                            "phase_limit": profile["phase_timeout_seconds"]} if profile else {})
@@ -275,7 +275,7 @@ def resolve_plan(store, raw, image, early=(), late=(), *, trusted_legacy_options
         service, plan_id = generation
         entries = archive_entries(pack(service.overlay(plan_id, entries)), allow_links=True)
     if native_only:
-        reject_perl_inputs(entries)
+        reject_legacy_scripts(entries)
     qualification = None
     if regression_suite.MANIFEST in entries:
         if not native_only or resource_profile is not None:
@@ -538,7 +538,7 @@ def main(argv=None):
     reader.add_argument("--trusted-legacy-options", action="store_true")
     reader.add_argument("--native-only", action="store_true", help="explicitly select the default native options reader")
     reader.add_argument("--stock-defaults", action="store_true",
-                        help="read historical stock defaults with Perl, keeping packet options literal")
+                        help="read historical stock defaults with the legacy option reader")
     resolve.add_argument("--adoption-config", type=Path)
     resolve.add_argument("--source-review", help="Git source review enrolled in Add tests")
     resolve.add_argument("--source-case", help="Select a standalone regression from a large source directory")

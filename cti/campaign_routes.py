@@ -37,7 +37,7 @@ mkdir -p {INPUT_ROOT}
 tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}
 extra=()
 if test -f {INPUT_ROOT}/extra.opt; then extra=(-xf {INPUT_ROOT}/extra.opt); fi
-/usr/bin/perl /opt/cti/bin/TM.pl -nod -nomail -f {INPUT_ROOT}/run.opt "${{extra[@]}}" \\
+/usr/bin/python3 /opt/cti/bin/TM.py -nod -nomail -f {INPUT_ROOT}/run.opt "${{extra[@]}}" \\
  -x CTI_GROUPS={INPUT_ROOT}/groups -x CLEAN=false -x SEND_LOG=false -x CTI_REPORT_PASSES=true \\
  -w /tmp/tm-work -l /cti-output/summary.log run
 find /tmp/tm-work -type f '(' -name '*.result' -o -name '*.sh' -o -name '*.env' -o -name '*.out' -o -name 'compare.results' ')' \\
@@ -183,7 +183,7 @@ def dispatch(config, store, archive, image, run_key, requested=None, *, native_o
     plan = None
     if native_only:
         if requested == "legacy":
-            raise ValueError("Select the native route with the Perl-free profile")
+            raise ValueError("Select the native route with the Python-only profile")
         plan = resolve_plan(store, packet, image, native_only=True)
     else:
         worker.preflight("cpu-campaign-route")
@@ -198,7 +198,7 @@ def dispatch(config, store, archive, image, run_key, requested=None, *, native_o
         prepare(store, plan["id"], run_key)
         return {**route, "run": execute(store, run_key)}
     if native_only:
-        raise ValueError("Use --route native for this Perl-free plan until its exact campaign and image are approved")
+        raise ValueError("Use --route native for this Python-only plan until its exact campaign and image are approved")
     files, retained = stock_run(worker, packet)
     return {**route, "legacy_results": {path[:-7]: raw.decode().strip() for path, raw in files.items() if path.endswith(".result")},
             "compatibility_summary": retained["summary.log"].decode(errors="replace")}
@@ -214,7 +214,7 @@ def main(argv=None):
     run.add_argument("--image", required=True)
     run.add_argument("--run-key", required=True)
     run.add_argument("--route", choices=("legacy", "native"))
-    run.add_argument("--native-only", action="store_true", help="dispatch a Perl-free plan without a compatibility fallback")
+    run.add_argument("--native-only", action="store_true", help="dispatch a Python-only plan without a compatibility fallback")
     probe = commands.add_parser("prerequisite")
     probe.add_argument("capability", choices=sorted(PREREQUISITES))
     change = commands.add_parser("set-default")

@@ -5,10 +5,7 @@ ARG INSTALL_JAVA=1
 RUN if [ "$INSTALL_JAVA" = 1 ]; then \
       apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless python3 && \
       rm -rf /var/lib/apt/lists/*; \
-    fi \
-    && find / -xdev \( -type f -o -type l \) \
-       \( -iname "*.pl" -o -iname "*.pm" -o -name "perl" -o -name "perl5.*" -o -name "libperl.so*" \) -delete \
-    && ! command -v perl
+    fi
 WORKDIR /opt/opencti-dtm
 COPY dtm/src/*.java ./src/
 RUN javac -d classes src/*.java && rm -rf src

@@ -25,7 +25,7 @@ EXISTING_TEST = "Regression/Existing/existing.c"
 ENROLLED_TEST = f"{UNIT}/hello.c"
 EXISTING_MASTER = "cti_groups/Regression/Existing/Masters/existing.out"
 BASE_FILES = {
-    PARENT: b"CHILDREN=Existing\nUNIT_DRIVER=regression.pl\nMASTER_FILE_PATH=../Masters\n",
+    PARENT: b"CHILDREN=Existing\nUNIT_DRIVER=regression.py\nMASTER_FILE_PATH=../Masters\n",
     "cti_groups/Regression/Existing/Src/existing.c": (
         b'#include <stdio.h>\nint main(void) { puts("existing"); return 0; }\n'
     ),

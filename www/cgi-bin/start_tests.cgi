@@ -1,213 +1,241 @@
-#!/usr/local/bin/perl -w
-# ====================================================================
-#
-# Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
-# All Rights Reserved.
-#
-# Open64 is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-#
-# Open64 is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA  02110-1301, USA.
-#
-# ====================================================================
-#
-#------------------------------------------------------------------
-use FindBin qw($Bin);
-use lib "$Bin/../../lib";
-use CTI_lib;
-use TestInfo;
+#!/usr/bin/env python3
+"""Classic start-tests form CGI implemented in Python."""
+from __future__ import annotations
 
-use CGI::Pretty qw/:standard/;
-use CGI::Cookie;
+from html import escape
+from http.cookies import SimpleCookie
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+from urllib.parse import quote, urlencode
 
-use strict;
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
-umask 0002;
-my $Bk         = "&nbsp;";
-my $Cell_color = $CTI_lib::Cell_color;
-my $Tool       = $CTI_lib::Tm_schedule;
-my $Def_view   = $CTI_lib::CTI_view;
-my $Web_server = $CTI_lib::Web_Server;
-$Web_server    =~ s|http://||;
+from lib.classic_data import classic_environment, read_schedule, schedule_payload
+from lib.classic_failure_cgi import form as cgi_form
+from lib.cti_dashboard_metadata import NavigationUnavailable, navigation_links, links_digest
+from cti.classic_navigation import link_key
 
-my %Do         = ('run' => 'run', 'validate schedule' => 'validate');
-my $All        = 'The whole list';
-my $Preview    = 'Preview it!';
-my $Doit       = 'Do it!';
-my $Def_user   = $CTI_lib::CTI_user;
+ALL = "The whole list"
+DOIT = "Do it!"
+PREVIEW = "Preview it!"
+ACTIONS = {"run": "run", "validate schedule": "validate", "validate": "validate",
+           "dryrun": "dryrun"}
 
-my $Method     = $ENV{'REQUEST_METHOD'} || '';
-my $query      = new CGI;
 
-if   ($Method eq 'GET')  { get_form($query); }
-elsif($Method eq 'POST') { post_form($query); }
+def headers(status=""):
+    prefix = f"Status: {status}\r\n" if status else ""
+    return (prefix + "Content-Type: text/html; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n")
 
-#------------------------------------------
-sub get_form
-{ 
-    my $q = shift;
 
-    my $td_atr = {-bgcolor=>$Cell_color, -align=>'left'};
-    my $email_id_ck = $q->cookie('email_id_ck') || '';
-    my $work_view_ck = $q->cookie('work_view_ck') || $Def_view;
-    my $user_id_ck = $q->cookie('user_id_ck') || $Def_user;
+def html_page(title, body):
+    return ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            f"<title>{escape(title)}</title>"
+            "<link rel=\"stylesheet\" href=\"../css/homepages-v5.css\"></head>"
+            f"<body>{body}</body></html>")
 
-    my $schedule = CTI_lib::get_schedule($q);
-    # read the schedule file; check for errors
-    unless (do $schedule)
-    { 
-        if($@) { die "couldn't parse $schedule: $@"; }
-    }
 
-    my @tests = get_tests();
-    my @launch_machines = get_launch_machines();
-    my $launch_machines;
-    $launch_machines = join (' ', @launch_machines);
-    my $n_display = ($#tests < 35 ? $#tests + 2 : 35);
-    print $q->header();
-    print $q->start_html( 
-        -title=>'Start CTI tests',
-        -style=>{-src=>'../css/homepages-v5.css'},
-    );
+def cookies():
+    values = {"email_id_ck": "", "work_view_ck": "", "user_id_ck": ""}
+    cookie = SimpleCookie()
+    try:
+        cookie.load(os.environ.get("HTTP_COOKIE", ""))
+        for key in values:
+            if key in cookie:
+                values[key] = cookie[key].value
+    except Exception:
+        pass
+    return values
 
-    if($q->param('help'))
-    { 
-        my $help = qx($Tool -help);
-        print "<pre><code>$Tool -help\n\n$help<code></pre>";
-        print $q->end_html;
-        exit;
-    }
 
-    # CTI scripts use ssh (rather than remsh) to connect to various build/test machines. When you launch
-    # these scripts as yourself from a browser, it in-turn launches them as '{CONFIGURE_webaccount}' user. To make the scripts
-    # work correctly, it is necessary to setup the permissions properly. For example, if you're launching
-    # these scripts as 'elvis', you must do the following (This tells SSH to allow the {CONFIGURE_webaccount}' user to 
-    # connect as 'elvis'):
-    #    cd /home/elvis
-    #    cat .../{CONFIGURE_webaccount}_id_dsa.pub >> .ssh/authorized_keys
-    #    chmod 600 .ssh/*
-    #    chmod 700 .ssh
-    # Also need to make sure that the top home directory has the right user:group ownership and 0755 permissions
+def dtm_server(root):
+    configured = os.environ.get("DTM_SERVER", "")
+    if configured:
+        return configured
+    home = Path(os.environ.get("DTM_HOME") or root / "dtm")
+    config = home / "conf/dTM_conf.xml"
+    try:
+        text = config.read_text(encoding="latin-1")
+        import re
+        match = re.search(r"<host>\s*(.+?)\s*</host>", text)
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+    return "localhost"
 
-    print $q->start_multipart_form(-name=>'start_test');
-    print $q->hidden('sched', $schedule);
-    print table
-    ( 
-        {-border=>'0'},
-        caption('Start CTI tests'),
-        Tr(
-            {-align=>'CENTER',-valign=>'CENTER'},
-            [ 
-                td($td_atr, ['Schedule file:',          $schedule ]),
-                td($td_atr, ['Option_file,view_name :', $q->scrolling_list('tests', [$All, @tests], [$All], $n_display, 'true') ]),
-                # td($td_atr, ['Work view:',              $q->textfield  ('work_view', $work_view_ck, 20, 80) ]),
-                td($td_atr, ['Do:',                     $q->popup_menu ('action', [sort keys %Do]) ]),
-                td($td_atr, ['User:',                   $q->textfield  ('user_id', $user_id_ck, 20, 80) ]), 
-                td($td_atr, ['Your email address:',     $q->textfield  ('email_id', $email_id_ck, 20, 80) ]),
-                td($td_atr, ['Launch machine:',         $q->textfield  ('launch_machine', $launch_machines, 20, 80) ]),
-            ]
-        )
-    );
 
-    print "<br>", $q->submit('doit', $Doit),        $Bk x 8;
-    print         $q->submit('preview', $Preview);
-    print         $q->endform;
+def schedule_rows(root, sched, env):
+    path = Path(sched)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Specify an absolute schedule file.")
+    schedule = read_schedule(path, env)
+    tests = []
+    machines = []
+    for row in schedule.rows:
+        opt = Path(str(row.get("OPTIONS") or "")).name
+        view = str(row.get("VIEW") or "")
+        tests.append(f"{opt},{view}")
+        machine = str(row.get("MACHINE") or "").strip()
+        if machine and machine not in machines:
+            machines.append(machine)
+    return schedule, tests, machines
 
-    my $myself = $q->self_url;
-    print "<br>For more info check the <a href=$myself&amp;help=1>tm-schedule help</a> message.<br>";
-    print $q->end_html;
-}
-#------------------------------------------
-sub post_form
-{ my $q = shift;
 
-    my $email_cookie     = $q->cookie(-name=>'email_id_ck',  -value=>[$q->param('email_id')],  -expires=>'+3M');
-    my $work_view_cookie = $q->cookie(-name=>'work_view_ck', -value=>[$q->param('work_view')], -expires=>'+3M');
-    my $user_cookie      = $q->cookie(-name=>'user_id_ck',   -value=>[$q->param('user_id')],   -expires=>'+3M');
-    my $launch_machine   = $q->param('launch_machine') || get_dtm_server();
+def tool_help(env):
+    tool = env.get("Tm_schedule") or str(ROOT / "bin/tm-schedule.py")
+    path = Path(tool)
+    if not path.exists():
+        return f"{tool} -help\n\nSchedule launcher is not installed."
+    try:
+        result = subprocess.run([sys.executable, str(path), "-help"],
+                                capture_output=True, text=True, timeout=15)
+        return result.stdout or result.stderr or ""
+    except Exception as exc:
+        return f"{tool} -help\n\n{exc}"
 
-    # do some checkings
-    CTI_lib::cgi_err($q, "Select some tests [Tests/Option files = ?!]") unless $q->param('tests');
-    CTI_lib::cgi_err($q, "Select some tests [User = ?!]") unless $q->param('user_id');
 
-    # build up the command line
-    my ($is_opts, $view) = (0, $Def_view);
-    my $cmd = $Tool;
-    for my $key ($q->param)
-    { 
-        my @values = $q->param($key); # my @values = split("\0", $q->param($key));
-        my $value = join(" ", @values);
-        $value =~ s/\n/ /g;
-        $value =~ s/\015//mg;
-        if   ($key eq 'sched' && $value)      { $cmd .= " -s $value"; }
-        elsif($key eq 'work_view' && $value)  { $cmd .= " -v $value"; }
-        elsif($key eq 'action' && $value)     { $cmd .= " -$Do{$value}"; }
-        elsif($key eq 'email_id' && $value)   { $cmd .= " -m $value"; }
-        elsif($key eq 'preview' && $value)    { $cmd .= " -dryrun"; }
-        elsif($key eq 'tests' && $value)      { $cmd .= " $value" unless $value eq $All; }
-    }
+def get_form(root, params, env):
+    sched = params.get("sched", "")
+    if not sched:
+        raise ValueError("No schedule file was specified.")
+    schedule, tests, machines = schedule_rows(root, sched, env)
+    if params.get("help"):
+        help_text = tool_help(env)
+        return html_page("Start CTI tests",
+                         f"<pre><code>{escape(Path(env.get('Tm_schedule') or ROOT / 'bin/tm-schedule.py').name)} -help\n\n"
+                         f"{escape(help_text)}</code></pre>")
+    cookie_values = cookies()
+    email = cookie_values["email_id_ck"]
+    user = cookie_values["user_id_ck"] or env.get("CTI_user", env.get("USER", ""))
+    work_view = cookie_values["work_view_ck"] or env.get("CTI_view", "")
+    machine_default = " ".join(machines)
+    options = "".join(f'<option value="{escape(str(item))}">{escape(str(item))}</option>'
+                      for item in ("run", "validate schedule"))
+    test_options = "".join(
+        f'<option value="{escape(test)}"{" selected" if test == ALL else ""}>{escape(test)}</option>'
+        for test in [ALL, *tests])
+    machines_html = "".join(f'<option value="{escape(m)}">{escape(m)}</option>'
+                            for m in sorted(set(machines)))
+    form = f"""<form method="post" enctype="multipart/form-data" name="start_test">
+<input type="hidden" name="sched" value="{escape(sched)}">
+<h1>Start CTI tests</h1>
+<table><tr><td>Schedule file:</td><td>{escape(sched)}</td></tr>
+<tr><td>Option_file,view_name :</td><td><select multiple name="tests" size="{min(max(len(tests) + 2, 2), 35)}">{test_options}</select></td></tr>
+<tr><td>Do:</td><td><select name="action">{options}</select></td></tr>
+<tr><td>Work view:</td><td><input type="text" name="work_view" value="{escape(work_view)}" size="40"></td></tr>
+<tr><td>User:</td><td><input type="text" name="user_id" value="{escape(user)}" size="40"></td></tr>
+<tr><td>Your email address:</td><td><input type="text" name="email_id" value="{escape(email)}" size="40"></td></tr>
+<tr><td>Launch machine:</td><td><input type="text" name="launch_machine" value="{escape(machine_default)}" size="40"></td></tr>
+</table>
+<p><input type="submit" name="doit" value="{DOIT}"> <input type="submit" name="preview" value="{PREVIEW}"></p>
+</form>
+<p>For more info check the <a href="./start_tests.cgi?{urlencode({'sched': sched, 'help': 1})}">tm-schedule help</a> message.</p>"""
+    return html_page("Start CTI tests", form)
 
-    my $user = $q->param('user_id');
-    # add -ignore_days switch to able to run without schedule day restricts.
-    $cmd = "$CTI_lib::Secure_Shell $launch_machine -l $user \"$cmd -no_match -ignore_days\" 2>&1 &";
 
-    $|++;
+def post_form(root, fields, env):
+    if any(len(values) != 1 for key, values in fields.items() if key != "tests"):
+        raise ValueError("Duplicate form field.")
+    params = {key: values[0] for key, values in fields.items() if key != "tests"}
+    tests = fields.get("tests", [])
+    # A repeated select is one field with several values in CGI.pm.
+    if len(tests) == 1 and " " in tests[0] and not tests[0].startswith("The whole"):
+        tests = tests[0].split()
+    if not tests or all(not item for item in tests):
+        return None, None, "Select some tests [Tests/Option files = ?!]"
+    user = params.get("user_id", "")
+    if not user:
+        return None, None, "Select some tests [User = ?!]"
+    sched = params.get("sched", "")
+    if not sched:
+        raise ValueError("No schedule file was specified.")
+    launch_machine = params.get("launch_machine") or dtm_server(root)
+    tool = env.get("Tm_schedule") or str(ROOT / "bin/tm-schedule.py")
+    command = [tool]
+    if sched:
+        command += ["-s", sched]
+    if params.get("work_view"):
+        command += ["-v", params["work_view"]]
+    action = params.get("action", "run")
+    action_key = ACTIONS.get(action)
+    if action_key == "run":
+        command.append("-run")
+    elif action_key == "validate":
+        command.append("-validate")
+    if params.get("email_id"):
+        command += ["-m", params["email_id"]]
+    if params.get("preview"):
+        command.append("-dryrun")
+    for test in tests:
+        if test and test != ALL:
+            command.append(test)
+    command += ["-no_match", "-ignore_days"]
+    remote = shlex.join(command)
+    shell = env.get("Secure_Shell") or env.get("CTI_SHELL") or "ssh"
+    argv = [shell, launch_machine, "-l", user, remote]
+    display = shlex.join(argv)
+    output = ""
+    try:
+        result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=15, env=env)
+        output = result.stdout or ""
+    except subprocess.TimeoutExpired as exc:
+        output = (exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
+    except OSError as exc:
+        output = f"Unable to launch the schedule command: {exc}"
+    body = (f"<pre>{escape(display)}\n{escape(output)}</pre>")
+    if action_key == "run":
+        dtm_web = env.get("DTM_WEBHOME", "")
+        link = (f"{dtm_web.rstrip('/')}/cgi-bin/dTMState.php" if dtm_web
+                else "./dTMState.php")
+        body += f'<p>You can check the on-going tests at <a href="{escape(link)}"> dTM status </a></p>'
+    cookie_headers = []
+    for name, key in (("email_id_ck", "email_id"), ("work_view_ck", "work_view"), ("user_id_ck", "user_id")):
+        value = params.get(key, "")
+        if value:
+            cookie_headers.append({"name": name, "value": value})
+    return html_page("Start CTI tests", body), cookie_headers, None
 
-    print $q->header(
-        -type => 'text/html',
-        -cookie => [$email_cookie, $work_view_cookie, $user_cookie]
-    );
-    print $q->start_html( 
-        -title=>'Start CTI tests',
-        -style=>{-src=>'../css/homepages-v5.css'}
-    );
-    print qq(<pre>);
-    # for ($q->param) { print "$_ -> "; my @v = split("\0", $q->param($_)); print join(" ",@v), "\n"; }
-    print "$cmd\n";
 
-    # my @out = qx($cmd); # print "@out\n";
-    system ($cmd);
+def main():
+    env = classic_environment(ROOT)
+    # CGI scripts use the request environment plus configured site values.
+    env.update({key: value for key, value in os.environ.items() if value != ""})
+    method = os.environ.get("REQUEST_METHOD", "GET")
+    try:
+        if method == "GET":
+            query = os.environ.get("QUERY_STRING", "")
+            from urllib.parse import parse_qs
+            parsed = parse_qs(query, keep_blank_values=True)
+            params = {key: values[-1] for key, values in parsed.items()}
+            output = headers() + get_form(ROOT, params, env)
+        elif method == "POST":
+            fields = cgi_form("POST")
+            html, cookie_headers, error = post_form(ROOT, fields, env)
+            if error:
+                output = headers("400 Bad Request") + html_page(
+                    "Start CTI tests", f"<pre>Error: {escape(error)}</pre>")
+            else:
+                base_headers = headers()
+                cookie_lines = []
+                for item in cookie_headers or []:
+                    cookie_lines.append(f"Set-Cookie: {item['name']}={quote(str(item['value']), safe='')}; "
+                                        "Max-Age=7776000; Path=/")
+                output = (base_headers.rstrip("\r\n") + ("\r\n" + "\r\n".join(cookie_lines) if cookie_lines else "")
+                          + "\r\n\r\n" + html)
+        else:
+            output = headers("405 Method Not Allowed") + html_page(
+                "Start CTI tests", "<pre>Error: Expected GET or POST.</pre>")
+    except Exception as exc:
+        output = headers("400 Bad Request") + html_page(
+            "Start CTI tests", f"<pre>Error: {escape(str(exc))}</pre>")
+    sys.stdout.buffer.write(output.encode("utf-8"))
 
-    if($q->param('action') eq 'run')
-    { 
-        sleep 10;
-        print qq(You can check the on-going tests at <a href="$CTI_lib::DTM_WEBHOME/cgi-bin/dTMState.php"> dTM status </a><br>);
-    }
 
-    # print "\n</pre>\n";
-    print $q->end_html;
-}
-#------------------------------------------
-sub get_tests
-{ 
-    my @tests;
-    for my $test (@Test_Schedule)
-    { 
-        (my $opt = $test->{OPTIONS}) =~ s|.*/||;
-        $opt .= ",$test->{VIEW}";
-        push @tests, $opt;
-    }
-    return(@tests);
-}
-#------------------------------------------
-sub get_launch_machines
-{ 
-    my @machines;
-    for my $test (@Test_Schedule)
-    { 
-        (my $machine = $test->{MACHINE});
-        push @machines, $machine unless grep $_ eq $machine, @machines;
-    }
-    return @machines;
-}
-#------------------------------------------
+if __name__ == "__main__":
+    main()

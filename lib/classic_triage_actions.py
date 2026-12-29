@@ -20,7 +20,7 @@ from lib.cti_dashboard_metadata import failure_codes
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 FILE = re.compile(r"[A-Za-z0-9_./+-]+")
 PREVIEW = "Preview it !"
-# TM.pl applies -x *after* -w, -l, -m and the options file, just before
+# Classic TM.py applies -x *after* -w, -l, -m and the options file, just before
 # resetting the workspace. Never let the old attempt override the new one.
 SESSION_KEYS = {
     "TEST_WORK_DIR", "LOG", "SEND_LOG", "DISTRIBUTED_TM", "DTM_POOL", "CTI_GROUPS",
@@ -86,7 +86,7 @@ def rerun_options(header, tests):
 
 
 def saved_flags(log):
-    # recordTestResult.pm writes one quoted NAME=value per override.
+    # The regression driver writes one quoted NAME=value per override.
     result = []
     for line in log.text.splitlines():
         if line.startswith(("# END OF HEADER", "# http://", "# https://")):
@@ -177,7 +177,7 @@ def rerun(log, params, env, tests, rule):
         host = worker(env, pool, header.get("DTM_CPUARCH", ""))
         opt, work, result, out = reserve(original, options)
     command = ["env", "CTI_GROUPS=" + header["CTI_GROUPS"], "WRKROOT=" + wrkroot,
-               env["CTI_HOME"] + "/bin/TM.pl", "-d" if header.get("DISTRIBUTED_TM") == "true" else "-nod",
+               env["CTI_HOME"] + "/bin/TM.py", "-d" if header.get("DISTRIBUTED_TM") == "true" else "-nod",
                "-l", str(result), "-w", str(work), "-f", str(opt), *args]
     if view and view != "None":
         command = [env["CT"], "setview", "-exec", shlex.join(command), view]
@@ -235,7 +235,7 @@ def remaster(log, params, env, tests, rule, single):
         if rule is not None and user != os.environ["REMOTE_USER"]:
             raise PermissionError
         flags.extend(["-user", user, "-comment", comment])
-    command = [env["CTI_HOME"] + "/bin/www/remaster-test.pl", *flags, "-type", kind,
+    command = [env["CTI_HOME"] + "/bin/www/remaster-test.py", *flags, "-type", kind,
                "-view", view, "-scm", scm, "-cti_groups", groups, "-dir", header["TEST_WORK_DIR"], *tests]
     if rule is None:
         return None, shlex.join(command), ""

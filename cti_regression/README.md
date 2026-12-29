@@ -49,8 +49,8 @@ original baseline.
 
 | Retired dependency for `regression-lno-gcc` | Replacement |
 | --- | --- |
-| Classic schedule authoring and launch through `TestInfo.pm`, `show-schedule.cgi` and `start_tests.cgi` | The packaged Python campaign prepares a named schedule and the native scheduler dispatches the pinned plan. |
-| `TM.pl`, its regression driver and Perl options reader | The native regression harness runs two exact cases from the bundled Git packet. The packaged controller rejects both compatibility-reader switches. |
+| Classic schedule authoring and launch through legacy web CGI endpoints | The packaged Python campaign prepares a named schedule and the native scheduler dispatches the pinned plan. |
+| Legacy `TM.py` compatibility readers and external drivers | The native regression harness runs two exact cases from the bundled Git packet. The packaged controller rejects both compatibility-reader switches. |
 | Classic failure, cache, artifact and Terminal CGI links | Results shows the attempts and retained artifacts. The native browser session action and standalone session CLI open independent replay workspaces. |
 
 The local retirement covers the exact two-case ARM64 GCC schedule. The broad
@@ -94,7 +94,7 @@ debugging session. The saved session provides **compile**. The tracked cases
 stop before linking and have no runtime result or output master.
 
 The packaged Python schedule replaces the Classic schedule launcher and stock
-Perl test manager for this slice. The native dashboard and session CLI replace
+Classic test manager for this slice. The native dashboard and session CLI replace
 the Classic CGI result, log and debugger paths. Use the same site ownership,
 timer handoff and rollback procedure as the LNO campaign above. [Isolated qualification](https://github.com/open64-compiler/opencti/tree/master/validation/sync-native-cutover)
 

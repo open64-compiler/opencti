@@ -135,7 +135,6 @@ esac
   setting diff_tool "diff_${group}_perf_${REAL_HARDWARE_INPUT}"
   setting tools_dir "$CTI_GROUPS/Perf/bin/run_utils"
   setting limiter "$CTI_HOME/Scripts/real_hardware_scripts/dan_limit.py"
-  setting legacy_limiter "$CTI_HOME/Scripts/real_hardware_scripts/dan_limit.pl"
 
   # Function definition and recipe are embedded for standalone Classic replay.
   cat <<'RECIPE'
@@ -285,9 +284,6 @@ owned=true
 
 checked "$copy" "$tools_dir/$run_tool" "./$executable" "$destination/"
 checked "$copy" "$limiter" "$destination/"
-if [ "$target_os" = HP-UX ]; then
-  checked "$copy" "$legacy_limiter" "$destination/"
-fi
 
 # Put each glob match in its own copy argument, including filenames with spaces.
 copy_inputs() {
@@ -366,9 +362,7 @@ write_remote_run() {
   fi
   printf 'clock > time.out 2>&1\n'
   if [ "$target_os" = HP-UX ]; then
-    printf 'if python3 -c "import sys; sys.exit(sys.version_info < (3,9))" >/dev/null 2>&1; then\n'
-    printf '  ./dan_limit.py %s /bin/time ./command.sh >> time.out 2>&1\n' "$limit"
-    printf 'else\n  ./dan_limit.pl %s /bin/time ./command.sh >> time.out 2>&1\nfi\n' "$limit"
+    printf './dan_limit.py %s /bin/time ./command.sh >> time.out 2>&1\n' "$limit"
   else
     printf "./dan_limit.py %s /usr/bin/time -f '%s' ./command.sh >> time.out 2>&1\n" \
       "$limit" 'real %E\nuser %U\nsys  %S'
@@ -381,9 +375,6 @@ write_remote_run > remote-run.sh || fail "Cannot write remote-run.sh"
 checked "$copy" ./command.sh ./remote-run.sh "$destination/"
 checked remote /bin/chmod u+x "$remote_dir/$run_tool" "$remote_dir/$executable" \
   "$remote_dir/command.sh" "$remote_dir/remote-run.sh" "$remote_dir/${limiter##*/}"
-if [ "$target_os" = HP-UX ]; then
-  checked remote /bin/chmod u+x "$remote_dir/${legacy_limiter##*/}"
-fi
 
 collect_failure_logs() {
   diagnostics=./failure-$run_id

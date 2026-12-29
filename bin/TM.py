@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan, run or stage a Docker regression campaign without Perl."""
+"""Plan, run or stage a Docker regression campaign using Python."""
 
 import argparse
 from http.client import HTTPConnection
@@ -61,6 +61,10 @@ def pool_run(args, plan):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if any(item == "-d" or item == "-nod" or item.startswith("-d=") for item in argv):
+        from cti.tm_classic import classic_main
+        return classic_main(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, type=Path, help="initialized OpenCTI dashboard state directory")
     parser.add_argument("--config", type=Path, help="OpenCTI configuration file for new plans")
@@ -91,7 +95,7 @@ def main(argv=None):
         target.add_argument("--image", help="local Docker image ID")
         target.add_argument("--linux-toolchain", help="direct Linux dTM worker probe fingerprint")
         command.add_argument("--wrapper-platform", choices=["linux/amd64", "linux/arm64"],
-                             help="pin application.pl and script-driver.pl units for managed dTM")
+                             help="pin application.py and script-driver.py units for managed dTM")
         command.add_argument("-px", "--early", action="append", default=[], metavar="NAME=VALUE",
                              help="override defaults before loading packet options")
         command.add_argument("-x", "--set", action="append", default=[], metavar="NAME=VALUE",

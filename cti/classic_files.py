@@ -164,7 +164,7 @@ class ClassicFiles:
                         rerun = File("rerun", path, cell["log"], cell["sha256"])
                         if rerun.key == key:
                             return rerun
-                        # recordTestResult.pm only knows LOG at header creation.
+                        # The regression driver only knows LOG at header creation.
                         # Resolve its ordinary log key to one registered parent.
                         if file_key("log", path) == key:
                             aliases.add(rerun)

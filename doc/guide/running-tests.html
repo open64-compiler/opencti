@@ -34,10 +34,10 @@ image_id=$(docker image inspect --format &#x27;{{.Id}}&#x27; your-compiler-image
 ./bin/TM.py --state-dir &quot;$state_dir&quot; plan --archive ./inputs.tar --image &quot;$image_id&quot;
 ./bin/TM.py --state-dir &quot;$state_dir&quot; run --plan PLAN_ID --run-key local-regression-01</code></pre>
 <p><code>plan</code> checks the worker and prints the selected test IDs and the full <code>plan_id</code> to paste into <code>run</code>. It saves the packet in the result store, so the saved plan is sufficient to run later. For a single step, use <code>run --archive ./inputs.tar --image &quot;$image_id&quot;</code> in place of the two commands. With an archive, use <code>-px NAME=VALUE</code> for settings before the packet options and <code>-x NAME=VALUE</code> for settings after them. For example, add <code>-x &#x27;SKIP_SELECTIONS=Regression/lno/bug16160.c&#x27;</code> to skip that case. Repeat a command with the same pinned plan and run key to resume an interrupted invocation or retrieve its recorded result. Use a new run key for a new attempt.</p>
-<p>The run prints JSON with the run ID, totals, per-test verdicts and a <code>dashboard_path</code> relative to your dashboard URL. Open the run and use its failed-test details to get the saved evidence or <a href="debugging-sessions.html">reopen a debugging session</a>. Exit status **0** means the selected tests completed successfully, **1** means the completed run contains at least one test failure, and **2** means the request failed or the run is incomplete. Legacy <code>TM.pl</code> can report a failed case while exiting successfully.</p>
+<p>The run prints JSON with the run ID, totals, per-test verdicts and a <code>dashboard_path</code> relative to your dashboard URL. Open the run and use its failed-test details to get the saved evidence or <a href="debugging-sessions.html">reopen a debugging session</a>. Exit status **0** means the selected tests completed successfully, **1** means the completed run contains at least one test failure, and **2** means the request failed or the run is incomplete. <code>TM.py</code> can report a failed case while exiting successfully in Classic mode.</p>
 <p>This command covers local Docker regression packets with native options. Keep using the corresponding existing routes for application and scripted suites, DSL tests, remote and distributed runs, and campaigns that still need shell-evaluated option files.</p>
-<h2 id="first-local-run-with-tm-pl">First local run with TM.pl</h2>
-<p>Start on a configured Linux deployment with a small regression unit. The following option file uses Open64 compilers supplied by the site; replace <code>/opt/open64/bin</code> with the actual installation. Save it outside the source tree as <code>local.opt</code>:</p>
+<h2 id="first-classic-run-with-tm-py">First Classic run with TM.py</h2>
+<p>Start on a configured Linux deployment with a running Java dTM server and a small regression unit. <code>TM.py -d</code> submits the selected Classic units to the configured dTM pool. The following option file uses Open64 compilers supplied by the site; replace <code>/opt/open64/bin</code> with the actual installation. Save it outside the source tree as <code>local.opt</code>:</p>
 <pre><code>export CTI_GROUPS=&quot;$CTI_HOME/cti_groups&quot;
 export SELECTIONS=&quot;Regression/fe&quot;
 export CC=/opt/open64/bin/opencc
@@ -54,40 +54,34 @@ export CLEAN=false</code></pre>
 <p><code>CTI_HOME</code> must resolve to the configured installation, and the selected compilers must be executable. The defaults deliberately set <code>CC</code>, <code>CXX</code>, and <code>FC</code> to <code>/bin/false</code>. Unit settings may further customize options; inspect the generated compile command before assuming your chosen flags reached a test.</p>
 <p>From a separate scratch directory, set your installation path and inspect the effective run environment:</p>
 <pre><code>export CTI_HOME=/absolute/path/to/opencti
-perl &quot;$CTI_HOME/bin/TM.pl&quot; -nod -nomail -f ./local.opt \
+python3 &quot;$CTI_HOME/bin/TM.py&quot; -d -nomail -f ./local.opt \
   -w &quot;$PWD/fe.work&quot; -l &quot;$PWD/fe.log&quot; test_setting</code></pre>
 <p><code>test_setting</code> prints the full environment and exits before running drivers. Avoid sharing its output without reviewing it for credentials inherited from the shell. It still loads option files, checks selections/paths, and can create the log&#x27;s parent directory.</p>
 <p>Run the selected unit:</p>
-<pre><code>perl &quot;$CTI_HOME/bin/TM.pl&quot; -nod -nomail -f ./local.opt \
+<pre><code>python3 &quot;$CTI_HOME/bin/TM.py&quot; -d -nomail -f ./local.opt \
   -w &quot;$PWD/fe.work&quot; -l &quot;$PWD/fe.log&quot; run</code></pre>
 <p><code>run</code> replaces a previous work directory: it moves it to a <code>.clean</code> sibling and removes that directory asynchronously. Use a fresh work/log location for runs you want to retain. <code>CLEAN=false</code> preserves driver artifacts; it does not disable this top-level replacement.</p>
 <h2 id="tm-command-reference">TM command reference</h2>
-<p>The parser in <a href="../../bin/TM.pl">TM.pl</a> accepts these options. Its built-in help contains historical discrepancies listed below.</p>
+<p>The Classic Python entry point in <a href="../../bin/TM.py">TM.py</a> accepts these options:</p>
 <table><thead><tr><th>Option</th><th>Implemented purpose</th></tr></thead><tbody>
 <tr><td><code>-f FILE</code></td><td>Load a shell options file after defaults</td></tr>
 <tr><td><code>-xf FILE</code></td><td>Load another shell options file after <code>-f</code></td></tr>
-<tr><td><code>-px NAME=value</code></td><td>Set an environment variable after defaults, before the user options file</td></tr>
+<tr><td><code>-px NAME=value</code></td><td>Set an environment variable before the user options file</td></tr>
 <tr><td><code>-x NAME=value</code> or <code>NAME=value</code></td><td>Set an environment variable after option files and CLI-derived adjustments</td></tr>
-<tr><td><code>-nod</code></td><td>Request local execution</td></tr>
-<tr><td><code>-d</code></td><td>Request distributed execution</td></tr>
-<tr><td><code>-d=POOL:host1,host2</code></td><td>Request distributed execution with a pool/host restriction</td></tr>
+<tr><td><code>-d</code></td><td>Submit the selected units to Java dTM</td></tr>
+<tr><td><code>-d=POOL</code></td><td>Submit with a pool restriction</td></tr>
 <tr><td><code>-w DIR</code>, <code>-l FILE</code></td><td>Set work directory and summary log</td></tr>
-<tr><td><code>-id NAME</code></td><td>Set <code>NAME.work</code> and <code>NAME.log</code>; explicit <code>-w</code>/<code>-l</code> take precedence regardless of argument order</td></tr>
-<tr><td><code>-nomail</code></td><td>Disable final log mail unless subsequently overridden by <code>-x SEND_LOG=...</code></td></tr>
-<tr><td><code>-m true</code>, <code>-m false</code>, <code>-m USER</code></td><td>Choose final log recipients; absent a choice, mail defaults to the invoker</td></tr>
-<tr><td><code>-skip FILE</code></td><td>Read whitespace-separated fully qualified skip selections</td></tr>
-<tr><td><code>-s</code></td><td>Sort units using recorded timing information</td></tr>
-<tr><td><code>-c</code></td><td>Disable data-mode validation</td></tr>
-<tr><td><code>-env DIR</code></td><td>Set <code>TEST_ENV_DIR</code> before loading defaults; defaults may overwrite it</td></tr>
-<tr><td><code>-native</code>, <code>-cross</code></td><td>Apply historical IPF/PA simulator settings; do not use these as generic x86 switches</td></tr>
-<tr><td><code>-h</code>, <code>-help</code></td><td>Print usage and exit with status 1</td></tr>
+<tr><td><code>-id NAME</code></td><td>Set <code>NAME.work</code> and <code>NAME.log</code>; explicit <code>-w</code>/<code>-l</code> take precedence</td></tr>
+<tr><td><code>-nomail</code></td><td>Accepted for Classic option compatibility</td></tr>
+<tr><td><code>-m VALUE</code></td><td>Accepted for Classic option compatibility</td></tr>
+<tr><td><code>-s</code></td><td>Accepted for Classic option compatibility</td></tr>
+<tr><td><code>-c</code></td><td>Accepted for Classic option compatibility</td></tr>
+<tr><td><code>-h</code>, <code>-help</code>, <code>--help</code></td><td>Print usage</td></tr>
 </tbody></table>
-<p>When you use <code>TM.pl -s</code>, the launcher ranks the selected units by completion times in the configured dTM server log. It prefers the Python timing reader and can fall back to the Classic Perl reader on older installations. The Python reader preserves the historical timing calculation and uses the order produced by unit enumeration for ties. With no timing log, it uses that order for all selected units. The option changes scheduling order only. <a href="../../validation/classic-dtm-timings/README.md">Isolated verification</a></p>
-<p>The accepted subcommands are <code>run</code>, <code>clean</code>, and <code>test_setting</code>. With no subcommand the code selects <code>run</code>. <code>clean</code> is parsed but has no standalone action in the dispatch loop; cleanup happens inside <code>run</code>. The help text&#x27;s claim that the default is <code>clean run</code> does not match the implementation.</p>
-<p>The script ends with <code>exit 0</code> after a completed run even when tests fail. Check the summary log and per-test results rather than treating the TM process exit code as the test verdict. Fatal infrastructure errors may still terminate the process earlier.</p>
+<p>Unsupported Classic options are rejected. The accepted subcommands are <code>run</code>, <code>clean</code>, and <code>test_setting</code>; <code>test_setting</code> prints the effective settings and exits without submitting work, while <code>run</code> submits the selected units. <code>TM.py -d</code> returns <code>0</code> when all selected tests pass and <code>1</code> when a test fails or no result is produced. Check the summary log and per-test results as well as the exit status.</p>
 <h2 id="select-and-narrow-tests">Select and narrow tests</h2>
 <p><code>SELECTIONS</code> names groups or units relative to <code>CTI_GROUPS</code>. Select a unit using <code>SELECTIONS=&quot;Regression/fe&quot;</code>; use <code>TESTS</code> to narrow regression tests to exact unqualified test filenames, including extensions:</p>
-<pre><code>perl &quot;$CTI_HOME/bin/TM.pl&quot; -nod -nomail -f ./local.opt \
+<pre><code>python3 &quot;$CTI_HOME/bin/TM.py&quot; -d -nomail -f ./local.opt \
   -x &#x27;TESTS=bug15191_4.c&#x27; -x &#x27;SELECTIONS=Regression/cg&#x27; \
   -w &quot;$PWD/one.work&quot; -l &quot;$PWD/one.log&quot; run</code></pre>
 <p>Groups expand through <code>CHILDREN</code> in their <code>tmconfig</code>. <code>SELECTIONS=.all.</code> requires root <code>CHILDREN</code> configuration; this checkout has no <code>cti_groups/tmconfig</code>, so explicitly select <code>Regression</code> and/or <code>Applications</code> instead. A single source path is not a unit selection. See <a href="configuration.html">configuration</a>.</p>
@@ -104,7 +98,7 @@ perl &quot;$CTI_HOME/bin/TM.pl&quot; -nod -nomail -f ./local.opt \
 <p>Read each generated script, change to its working directory, and run it with the configured shell. Keep its <code>.env</code> file and referenced source paths available. Recompiling or rerunning can overwrite artifacts, so copy the failure directory first if you need the original evidence.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <table><thead><tr><th>Symptom</th><th>What to inspect</th></tr></thead><tbody>
-<tr><td>Missing <code>/usr/local/bin/perl</code> or <code>/bin/ksh</code></td><td>Script shebangs and configured Perl path; explicitly invoking Perl only bypasses the first script&#x27;s shebang</td></tr>
+<tr><td>Missing <code>/usr/bin/python3</code> or <code>/bin/ksh</code></td><td>Script shebangs, executable permissions and Python availability; use the installed Python entry points directly</td></tr>
 <tr><td>Cannot load options, missing environment dump</td><td><code>Scripts/saveOpt2Env</code>, Korn shell, option syntax, permissions, and temporary-file errors</td></tr>
 <tr><td><code>CTI_GROUPS directory not found</code></td><td>Resolved path and remaining configuration tokens</td></tr>
 <tr><td>No tests selected or unknown group/unit</td><td><code>SELECTIONS</code>, <code>CHILDREN</code>, <code>Src/</code>, and the unit&#x27;s real filename case</td></tr>

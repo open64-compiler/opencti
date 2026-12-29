@@ -1,403 +1,296 @@
-#!/usr/local/bin/perl -w
-# ====================================================================
-#
-# Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
-# All Rights Reserved.
-#
-# Open64 is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-#
-# Open64 is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA  02110-1301, USA.
-#
-# ====================================================================
-#
-#
-use strict;
-use FindBin qw($Bin);
-use lib "$Bin/../../lib";
-use CTI_lib;
-use TestInfo;
+#!/usr/bin/env python3
+"""Classic schedule matrix CGI implemented in Python."""
+from __future__ import annotations
 
-use Time::Local;
-use CGI::Pretty qw/:standard/;
-use CGI::Carp qw(fatalsToBrowser set_message);
-use Data::Dumper;
-use strict;
+from html import escape
+import os
+from pathlib import Path
+import sys
+from urllib.parse import parse_qs, quote, urlencode
 
-umask 0002;
-(my $Me          = $0) =~ s|.*/||; # got a name !
-my $Header_color = $CTI_lib::Header_color;
-my $Cell_color   = $CTI_lib::Cell_color;
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
-my $Bk           = "&nbsp;";
-my %Status2color = %CTI_lib::Status2color;
-my %Status       = %CTI_lib::Status;
-my $docellcolor  = 1;
+from cti.classic_schedules import DAYS, snapshot, format_time
+from lib.classic_data import classic_environment, perl_truth, read_schedule, schedule_payload
+from lib.classic_navigation import destination
+from lib.cti_dashboard_metadata import NavigationUnavailable, navigation_links
+from cti.classic_navigation import link_key
 
-my $query        = new CGI;
-display_page($query) if($ENV{'REQUEST_METHOD'} && $ENV{'REQUEST_METHOD'} eq 'GET');
-exit 0;
+STATUS_COLORS = {"passed": "green", "failed": "blueviolet", "running": "orange",
+                 "setup": "gray", "outdated": "gray", "unavailable": "red"}
+OPTIONS = ("old_log", "actions", "show_setup", "show_version", "time_taken", "cellcolor")
 
-#------------------------------------------
-BEGIN
-{ 
-    sub h_err { my $msg = shift; print qq(<pre><font color = "red">Error: $msg</font></pre>); }
-    set_message(\&h_err);
-}
-#------------------------------------------
-sub make_td_atr
-{
-    my $use_cell_color = ($docellcolor && ($_[0] ne "") ? $_[0] : $Cell_color);
-    return qq(nowrap bgcolor="$use_cell_color");
-}
 
-#------------------------------------------
-sub display_page
-{ 
-    my $q = shift;
+def query_fields():
+    raw = os.environ.get("QUERY_STRING", "")
+    fields = parse_qs(raw, keep_blank_values=True, errors="strict", max_num_fields=100)
+    for key, values in fields.items():
+        if len(values) != 1 or len(values[0]) > 4096:
+            raise ValueError(f"Duplicate or oversized field: {key}")
+    return {key: values[0] for key, values in fields.items()}
 
-    if($q->param('customize'))
-    { 
-        form_customize($q);
-        exit;
-    }
 
-    my $th_atr = qq(nowrap bgcolor="$Header_color" align="center");
+def truth(value, default=False):
+    if value is None:
+        return default
+    return value not in ("", "0", "false", "no")
 
-    $docellcolor = $q->param('cellcolor') if defined $q->param('cellcolor');
 
-    return if CTI_lib::native_report($q, 'matrix', CTI_lib::migrated_schedule(scalar $q->param('sched')));
-    my $schedule = CTI_lib::get_schedule($q);
+def headers(status="400 Bad Request"):
+    prefix = f"Status: {status}\r\n" if status else ""
+    return (prefix + "Content-Type: text/html; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n")
 
-    print $q->header();
-    print $q->start_html( 
-        -title=>'Show schedule',
-        -script => $CTI_lib::Usage_javascript,
-        -style=>{-src=>'../css/homepages-v5.css'},
-    );
-    unless (do $schedule) # read the schedule file; check for errors
-    { 
-        if($@) { die "couldn't parse $schedule: $@"; }
-    }
 
-    my $today         = lc((split(/ /, scalar localtime))[0]);
-    my $logday        = $q->param('logday') || $q->param('day');
-    $logday           = $CTI_lib::Yesterday{$today} unless $logday;
-    my $absolute_time = time;
-    my @tds;
+def html_page(title, body):
+    return ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            f"<title>{escape(title)}</title>"
+            "<link rel=\"stylesheet\" href=\"../css/homepages-v5.css\"></head>"
+            f"<body>{body}</body></html>")
 
-# pick the default if any from the schedule file
-    my $show_old_log    = $SCHED_old_log      if $SCHED_old_log;
-    my $show_actions    = $SCHED_actions      || '1';
-    my $show_version    = $SCHED_show_version if $SCHED_show_version;
-    my $show_setup      = $SCHED_show_setup   if $SCHED_show_setup;
 
-    my $show_time_taken = $q->param('time_taken')   || '0';
-    $show_version       = $q->param('show_version') || '0';
-    $show_old_log       = $q->param('old_log')      || $show_old_log;
+def routing_index():
+    filename = os.environ.get("OPENCTI_NAVIGATION_FILE", "")
+    if not filename:
+        return None, None
+    try:
+        return navigation_links(filename), None
+    except NavigationUnavailable:
+        return None, ("Status: 503 Service Unavailable\r\nCache-Control: no-store\r\n"
+                      "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                      "Report routing is unavailable. No Classic changes were made.\n")
 
-    $show_setup         = (defined $q->param('show_setup') ? $q->param('show_setup') : $show_setup);
-    $show_actions       = $q->param('actions') if defined $q->param('actions');
 
-# build the header
-    my $th = qq(<th $th_atr> Options file, view $Bk/$Bk dates</th>\n);
-    my ($first_today, $first_today_version) = (1, '');
-    for my $date (CTI_lib::get_week_dates()) {
-        $date   = (split / /, $date)[0] if $show_old_log;
-        $th    .= qq(<th $th_atr>$date);
-        $th    .= qq(<br>fail / total);
+def cutover_target(links, sched):
+    if not links or not sched:
+        return ""
+    if links.get(link_key("cutover", sched)):
+        return sched
+    try:
+        real = os.path.realpath(sched)
+    except OSError:
+        real = sched
+    if real != sched and links.get(link_key("cutover", real)):
+        return real
+    return ""
 
-        my $day = lc ((split / /, $date)[0]);
-        if ($show_version) {
-            my ($delta, $version) = (0, '');
-            if($day eq $today) { # fix for Bug 15501 - CTI - Display of SVN REVISION in CTI nightly/fullpass report
-                if ($first_today) {
-                    $delta       = 1*24*60*60;
-                    $version     = $first_today_version = CTI_lib::get_attr_from_test_schedule('COMPILER_VERSION', $day, $delta, @Test_Schedule);
-                    $first_today = 0; 
-                }
-                else {
-                    $delta       = 7*24*60*60;
-                    $version     = CTI_lib::get_attr_from_test_schedule('COMPILER_VERSION', $day, $delta, @Test_Schedule) unless $first_today_version;
-                }
-            }
-            else {
-                $version = CTI_lib::get_attr_from_test_schedule('COMPILER_VERSION', $day, $delta, @Test_Schedule);
-            }
 
-            $th .= "<br>" . $version;
-        }
+def append_native_params(url, params, keys):
+    for key in keys:
+        if key not in params:
+            continue
+        value = params[key]
+        if key not in ("filterin", "filterout", "bucketin", "bucketout", "bucketsort", "sortresby", "limit"):
+            value = "1" if truth(value) else "0"
+        url += "&" + key + "=" + quote(str(value), safe="")
+    return url
 
-        $th .= qq(</th>);
-    }
 
-    $th .= qq(<th $th_atr>TM out</th>);
-    $th .= qq(<th $th_atr>ACTIONS</th>) if $show_actions;
+def nav_destination(role, path, sched):
+    if role == "schedule":
+        path = sched
+    return destination(role, path)
 
-# build the matrix
-    my (@tot_tests, @tot_fails);
-    my @weekdays = map { (split)[0] } CTI_lib::get_week_dates(); # extract only the week days;
-    @weekdays = map { lc } @weekdays;
-    my (@total_seconds, @earliest_time, @latest_time);
 
-    for my $test (@Test_Schedule)
-    { 
-        my $options = $test->{OPTIONS};
-        my $tag     = $test->{VIEW};
-        $tag        = $test->{WRKROOT} if defined $test->{WRKROOT} && $test->{WRKROOT};
-        (my $options_abbrev = $options) =~ s|.*/||;
-        my $td_atr  = make_td_atr $test->{CELLCOLOR};
-        
-        my $old = "./get-options-file.cgi?file=$options";
-        $old .= "&view=$tag" unless $tag =~ /\//;
-        my $options_url = CTI_lib::reader_href("options", $options, $old);
-        my $td = qq(<td $td_atr><a href="$options_url">$options_abbrev</a><br>$tag</td>);
+def normalize_fallback(url):
+    if not url:
+        return url
+    return url.replace("./cgi-bin/", "./")
 
-        my $mark_day    = $test->last_run_day($logday); # determine the mark day
-        my $first_today = 1;
-        my ($tmout, $is_tmout) = ('', 1);
-        my $a_time      = $absolute_time;
-        my $i           = -1;
-        for my $day (@weekdays) # display the current day and the previous week
-        { 
-            $i++;
-            $a_time    -= 3600*24; # substract a day
-            # $run_on_theday variable and checking removed
-            my $logname = $test->get_logname($day);
-            if($day eq $today)
-            { 
-                if(-e $logname)
-                { 
-                    my $delta = time - (stat $logname)[9];
-                    if($delta < 3600*24) # if run it today replace the last day with a bogus
-                    { 
-                        pop @weekdays;
-                        push @weekdays, 'xxx';
-                        $mark_day = $today;
-                    }
-                    elsif($first_today)
-                    { 
-                        $td .= "<td $td_atr>&nbsp</td>";
-                        $first_today--;
-                        next;
-                    }
-                }
-                elsif($first_today)
-                { 
-                    $td .= "<td $td_atr>&nbsp</td>";
-                    $first_today--;
-                    next;
-                }
-            }
 
-            if($is_tmout)
-            { 
-                $tmout = "${logname}.tmout";
-                $is_tmout = 0;
-            }
-
-            $a_time   = 0 if $show_old_log;
-            my ($sts, $n_tests, $n_passes, $n_fails) = $test->get_status($day, $a_time);
-
-            $td      .= qq(<td $td_atr align=center>);
-            my $summary = CTI_lib::reader_href("log", $logname, "./get-log-file.cgi?log=$logname");
-            $td      .= qq(<a href="$summary">);
-            my $d_day = ucfirst($day);
-
-            my $time_stamp = '';
-            $time_stamp    = ' - ' . CTI_lib::get_time_log($logname) if $show_old_log;
-
-            my $time_taken = '';
-
-            if (-e $logname) {
-                my $log_header = CTI_lib::get_log_header($logname);
-                if (exists $log_header->{TIME_TAKEN}) { 
-                    #$time_taken [$current_time - $start_time]
-                    if($log_header->{TIME_TAKEN} =~ /(\d+):(\d+):(\d+)\s+\[(\d+)\s+\-\s+(\d+)\]/) {
-                        #$time_taken [$current_time - $start_time]08:03:36 [765432 - 456789]
-                        my ($h, $m, $s, $current_time, $start_time) = ($1, $2, $3, $4, $5);
-                        my $seconds = $s + 60*$m + 3600*$h;
-                        $time_taken = "$h:$m:$s";
-                        $total_seconds[$i] += $seconds;
-
-                        $earliest_time[$i] = $start_time   unless $earliest_time[$i]; # to initialize the earliest time ;-)
-                        $latest_time[$i]   = $current_time unless $latest_time[$i]; # to initialize the latest time ;-)
-
-                        $earliest_time[$i] = $start_time   if $start_time   && $start_time   < $earliest_time[$i];
-                        $latest_time[$i]   = $current_time if $current_time && $current_time > $latest_time[$i];
-                    }
-                }
-            }
-
-            $td     .= qq(<b><font color=$Status2color{$sts}>);
-            if($sts eq $Status{setup}) {
-                $td .= qq(setup</font></b></a>$time_stamp) if $show_setup;
-            }
-            elsif($sts eq $Status{outdate} && ! $show_old_log)
-            { $td   .= qq(old_log</font></b></a>$time_stamp); }
-            else
-            { 
-                $td .= qq($d_day</font></b></a>$time_stamp);
-                if(($sts == 1 || $sts == 0 || $sts == 2)) { $td .= qq(<br>$n_fails / $n_tests\n); }
-
-                $td .= qq(<br>[$time_taken]) if $time_taken && $show_time_taken;
-                $td .= qq(</td>\n);
-                $tot_tests[$i] += $n_tests;
-                $tot_fails[$i] += $n_fails;
-            }
-        }
-        $tot_tests[$i] = 0 unless $tot_tests[$i]; $tot_fails[$i] = 0 unless $tot_fails[$i]; # to fix a subtle bug
-
-        my $tm_url = CTI_lib::reader_href("tmout", $tmout, "./get-file.cgi?file=$tmout&view=$test->{VIEW}");
-        $td .= qq(<td $td_atr><a href="$tm_url">TM log</a></td>); #)
-        $td .= "<td $td_atr>$test->{ACTIONS}</td>" if exists $test->{ACTIONS} && $show_actions;
-        push @tds, $td;
-    }
-
-    my $date = localtime;
-    print qq(<h2>Show schedule $schedule as of $date</h2>\n);
-
-    # display customizable options
-    my $url = $q->url();
-    print qq[<a href="javascript:loadXMLDoc(\'$url?customize=1\');"><img id="usage_button" border="0"
-            src="../images/plus.gif" value="+"></a> Customizable options<p><div id="usage" align="left"> </div>];
-
-    # display top menu
-    print qq(<table cellspacing="10"><tr><td nowrap><a href="$CTI_lib::CTI_WEBHOME">CTI Home</a></td>\n);
-    print qq(<td nowrap><a href="$CTI_lib::DTM_WEBHOME/cgi-bin/dTMState.php">dTM server</a></td>\n);
-
-    my $report = CTI_lib::reader_href("report", $schedule, '');
-    if ($report) { $report .= '&amp;old_log=1' if $show_old_log; }
-    else {
-        $report = "./show-failures.cgi?sched=$schedule";
-        $report .= "&old_log=$show_old_log" if $show_old_log;
-    }
-    print qq(<td nowrap><a href="$report">Show failures</a></td>\n);
-
-    my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "./get-file.cgi?file=$schedule");
-    print qq(<td nowrap><a href="$schedule_url">Schedule file</a></td>\n);
-    my $start = CTI_lib::reader_href("start", $schedule, "./start_tests.cgi?sched=$schedule");
-    print qq(<td nowrap><a href="$start">Start tests</a></td>\n);
-
-    my %hide_show     = (
-        0 => 'Hide time taken',
-        1 => 'Show time taken',
-    );
-    my $full_url      = $q->self_url(); # my $myself = $q->url()
-    $full_url         =~ s|%2F|/|g;
-    my ($tt_hide_show, $tt_switch) = ($full_url, 1);
-    if($tt_hide_show  =~ /time_taken=(\d)/)
-    { 
-        $tt_switch    = $1;
-        $tt_switch    = $tt_switch ? 0 : 1;
-        $tt_hide_show =~ s/time_taken=(\d)/time_taken=$tt_switch/;
-    }
-    else { $tt_hide_show .= "&time_taken=$tt_switch"; }
-    print qq(<td nowrap><a href="$tt_hide_show">$hide_show{$tt_switch}</a></td></tr>\n);
-
-    # add customize menu
-    if (%SCHED_Menu) {
-        print qq(<tr>);
-        for my $key (sort keys %SCHED_Menu) { 
-            print qq(<td nowrap><a href ="$SCHED_Menu{$key}">$key<a></td>\n); 
-        }
-        print qq(</tr>);
-    }
-    print qq(</table>);
-
-    # display the matrix
-    print CTI_lib::get_status_color();
-    print qq(<table border="1">\n);
-    print qq(<thead><tr>$th</tr></thead>\n);
-    print qq(<tbody>);
-    for my $td (@tds) { print qq(<tr valign="top">$td</tr>\n); }
-
-    print qq(<tr valign="top"><td $th_atr><b>Total</b><br>Failure %);
-    print qq(<br>Cumulative time<br>Elapsed time) if $show_time_taken;
-    print qq(</td>\n);
-
-    for (my $i=0; $i < @tot_tests; $i++)
-    { 
-        $tot_tests[$i]  = 0 unless $tot_tests[$i];
-        $tot_fails[$i]  = 0 unless $tot_fails[$i];
-        my $proc_n_fail = sprintf "%.2f", $tot_fails[$i] * 100 / $tot_tests[$i] if $tot_tests[$i];
-        print qq(<td $th_atr><b>$tot_fails[$i] / $tot_tests[$i]</b>);
-
-        print qq(<br>);
-        print qq($proc_n_fail %) if $tot_tests[$i];
-
-        if ($show_time_taken)
-        { 
-            my $total_time_taken = translate_to_hours($total_seconds[$i]);
-            my $elapsed_time     = '00:00:00';
-            $elapsed_time        = translate_to_hours($latest_time[$i] - $earliest_time[$i]) if $latest_time[$i] && $earliest_time[$i];
-            print qq(<br>[$total_time_taken]<br>[$elapsed_time]);
-        }
-        print qq(</td>\n);
-    }
-    print qq(<td $th_atr>$Bk</td>);
-    print qq(<td $th_atr>$Bk</td>) if $show_actions;
-    print qq(</tr>\n);
-
-    print qq(</tbody>);
-    print qq(</table>);
-
-    #  my $myself = $q->url();
-    #  print "<br>Check <a href=$myself?customize=1>here</a> to see all the customizable options for this page<br>";
-
-    print $q->end_html;
-}
-#-------------------------------
-sub translate_to_hours
-{ 
-    my $seconds = shift || 0;
-    return sprintf "%02d:%02d:%02d", int($seconds / 3600), int(($seconds % 3600 ) / 60 ), $seconds % 60;
-}
-#-------------------------------
-sub form_customize
-{ 
-    my $q = shift;
-
-    print $q->header(
-        -type => 'text/html',
-    );
-    print $q->start_html( 
-        -title=>'Customize add new CTI test page',
-        -style=>{-src=>'../css/homepages-v5.css'}
-    );
-    my $myself = $q->url();
-    my $td_atr = { -align=>'left'};
-    print qq(<h3>List of customizable options</h3>);
-
-    print table
-    ( 
-        {-border=>'1', cellspacing=>0},
-        Tr(
-            {-align=>'CENTER',-valign=>'CENTER'},
-            [ 
-                td($td_atr, ["$Bk$Bk <b>customize=1</b>",    "$Bk -to get the list of customizable options (this page)"]),
-                td($td_atr, ["$Bk$Bk <b>time_taken=0|1</b>", "$Bk -to display the time taken to run the tests, default is 0"]),
-                td($td_atr, ["$Bk$Bk <b>show_setup=0|1</b>", "$Bk -to display the setup link, default is 1"]),
-                td($td_atr, ["$Bk$Bk <b>show_version=0|1",   "$Bk -to display the COMPILER_VERSION, default is 0"]),
-                td($td_atr, ["$Bk$Bk <b>old_log=0|1</b>",    "$Bk -grant the old log files to be displayed as a valid data, default is 0"]),
-                td($td_atr, ["$Bk$Bk <b>actions=0|1</b>",    "$Bk -display or not the 'ACTIONS' column; default is 1"]),
-            ]
+def render_customize(schedule_path):
+    rows = "".join(
+        f'<p><label><input type="checkbox" name="{name}" value="1"> {escape(label)}</label></p>'
+        for name, label in (
+            ("old_log", "Include older logs"),
+            ("actions", "Actions column"),
+            ("show_setup", "Show setup gaps"),
+            ("show_version", "Compiler versions"),
+            ("time_taken", "Run durations"),
+            ("cellcolor", "Cell colors"),
         )
-    );
+    )
+    url = "./show-schedule.cgi?" + urlencode({"sched": schedule_path})
+    return html_page("Show schedule", f"""<h1>Customize schedule page</h1>
+<form method="get" action="./show-schedule.cgi"><input type="hidden" name="sched" value="{escape(schedule_path)}">
+{rows}<input type="submit" value="Apply"></form>
+<p><a href="{escape(url)}">Back to schedule</a></p>""")
 
-    print qq(<p>To use the above options pass them to the CGI script as following:<br></p>);
-    print qq(<pre><code>$myself?option_1=value_1&option_2=value_2&...</code></pre>);
 
-    print $q->end_html;
-}
-#------------------------------------------
+def render_schedule(root, params):
+    if params.get("customize"):
+        return render_customize(params.get("sched", ""))
+    sched = params.get("sched", "")
+    if not sched:
+        raise ValueError("No schedule file was specified.")
+    path = Path(sched)
+    if not path.is_absolute():
+        raise ValueError("Specify an absolute schedule file.")
+    env = classic_environment(root)
+    schedule = read_schedule(path, env)
+    payload = schedule_payload(schedule, path, env)
+    defaults = payload.get("defaults", {})
+    options = {
+        "old_log": truth(params.get("old_log"), defaults.get("old_log", False)),
+        "actions": truth(params.get("actions"), True),
+        "show_setup": truth(params.get("show_setup"), defaults.get("show_setup", False)),
+        "show_version": truth(params.get("show_version"), False),
+        "time_taken": truth(params.get("time_taken"), False),
+        "cellcolor": truth(params.get("cellcolor"), True),
+    }
+
+    def files(_name, role, artifact_path="", parent="", digest=""):
+        url = nav_destination(role, artifact_path, sched)
+        return url
+
+    view = snapshot("schedule", payload, options, ".", files=files)
+    # Native destinations and relative fallbacks.
+    view["links"]["start"] = destination("start", sched) or normalize_fallback(view["links"].get("start"))
+    view["links"]["schedule"] = destination("schedule", sched) or f"./get-file.cgi?{urlencode({'file': sched})}"
+    report = destination("report", sched)
+    if report:
+        if options["old_log"]:
+            report += "&old_log=1"
+    else:
+        report_params = {"sched": sched}
+        if options["old_log"]:
+            report_params["old_log"] = "1"
+        report = "./show-failures.cgi?" + urlencode(report_params)
+    view["links"]["failures"] = report
+    for link_name in ("schedule", "failures", "start", "scheduler"):
+        if view["links"].get(link_name):
+            view["links"][link_name] = normalize_fallback(view["links"][link_name])
+    for row in view["rows"]:
+        row["option_href"] = normalize_fallback(row.get("option_href"))
+        row["tmout"] = normalize_fallback(row.get("tmout"))
+        for cell in row.get("cells") or []:
+            if cell:
+                cell["href"] = normalize_fallback(cell.get("href"))
+
+    columns = view["columns"]
+    head = ['<th nowrap bgcolor="#cccccc" align="center">Options file, view &nbsp;/&nbsp; dates</th>']
+    for column in columns:
+        label = escape(column["label"])
+        if options["show_version"] and column.get("version"):
+            label += "<br>" + escape(column["version"])
+        head.append(f'<th nowrap bgcolor="#cccccc" align="center">{label}<br>fail / total</th>')
+    head.append('<th nowrap bgcolor="#cccccc" align="center">TM out</th>')
+    if options["actions"]:
+        head.append('<th nowrap bgcolor="#cccccc" align="center">ACTIONS</th>')
+
+    body_rows = []
+    for row in view["rows"]:
+        cell_html = [f'<td nowrap><a href="{escape(row.get("option_href") or "#")}">{escape(row["options"])}</a><br>{escape(row["tag"])}</td>']
+        cells = row.get("cells") or []
+        for index, column in enumerate(columns):
+            cell = cells[index] if index < len(cells) else None
+            if not cell:
+                cell_html.append('<td nowrap align="center">&nbsp;</td>')
+                continue
+            status = cell.get("status") or "setup"
+            color = STATUS_COLORS.get(status, "gray")
+            if status == "setup":
+                marker = "setup" if options.get("show_setup") else ""
+                text = f'<b><font color="{color}">{marker}</font></b>'
+                if cell.get("stamp"):
+                    text += " - " + escape(cell["stamp"])
+                cell_html.append(f'<td nowrap align="center"><a href="{escape(cell.get("href") or "#")}">{text}</a></td>')
+                continue
+            if status == "outdated" and not options["old_log"]:
+                text = f'<b><font color="{color}">old_log</font></b>'
+                if cell.get("stamp"):
+                    text += " - " + escape(cell["stamp"])
+                cell_html.append(f'<td nowrap align="center"><a href="{escape(cell.get("href") or "#")}">{text}</a></td>')
+                continue
+            label = escape(cell.get("day") or column["label"])
+            text = f'<b><font color="{color}">{label}</font></b>'
+            if cell.get("stamp"):
+                text += " - " + escape(cell["stamp"])
+            if cell.get("counts") is not None:
+                failed, total = cell["counts"]
+                text += f'<br>{failed} / {total}\n'
+            if options["time_taken"] and cell.get("duration"):
+                text += f'<br>[{escape(str(cell["duration"]))}]'
+            cell_html.append(f'<td nowrap align="center"><a href="{escape(cell.get("href") or "#")}">{text}</a></td>')
+        tmout = row.get("tmout")
+        cell_html.append(f'<td nowrap><a href="{escape(tmout or "#")}">TM output</a></td>')
+        if options["actions"]:
+            cell_html.append(f'<td nowrap>{escape(str(row.get("actions") or ""))}</td>')
+        body_rows.append("<tr>" + "".join(cell_html) + "</tr>")
+
+    totals = view.get("totals") or []
+    total_cells = ['<td nowrap><b>Total</b></td>']
+    for index in range(len(columns)):
+        item = totals[index] if index < len(totals) else {"failed": 0, "total": 0, "percent": "", "cumulative": "00:00:00", "elapsed": "00:00:00"}
+        text = f'<b>{item["failed"]} / {item["total"]}</b>'
+        if item.get("percent"):
+            text += f' {item["percent"]}%'
+        if options["time_taken"]:
+            text += f'<br>{item.get("cumulative", "")}<br>{item.get("elapsed", "")}'
+        total_cells.append(f'<td nowrap align="center">{text}</td>')
+    total_cells.append('<td nowrap align="center">&nbsp;</td>')
+    if options["actions"]:
+        total_cells.append('<td nowrap>&nbsp;</td>')
+    body_rows.append("<tr>" + "".join(total_cells) + "</tr>")
+
+    menu = " ".join(f'<a href="{escape(item["href"])}">{escape(item["label"])}</a>'
+                    for item in view.get("menu", []))
+    links = view.get("links", {})
+    old_toggle = {**params, "old_log": "0" if options["old_log"] else "1"}
+    old_toggle.pop("customize", None)
+    nav = [f'<a href="{escape(links.get("failures") or "#")}">Show failures</a>',
+           f'<a href="{escape(links.get("schedule") or "#")}">Schedule file</a>',
+           f'<a href="{escape(links.get("start") or "#")}">Start tests</a>',
+           f'<a href="./show-schedule.cgi?{urlencode(old_toggle)}">'
+           f'{"Hide older logs" if options["old_log"] else "Include older logs"}</a>',
+           f'<a href="./show-schedule.cgi?{urlencode({**params, "customize": 1})}">Customize</a>']
+    if links.get("scheduler"):
+        nav.append(f'<a href="{escape(links["scheduler"])}">dTM status</a>')
+    if menu:
+        nav.append(menu)
+    body = (f'<h1>{escape(view.get("title") or "Schedule")}</h1>'
+            f'<p>{" | ".join(nav)}</p>'
+            f'<p>Schedule: <a href="{escape(links.get("schedule") or "#")}">{escape(sched)}</a></p>'
+            '<table class="schedule-table" border="1" cellspacing="1" cellpadding="2">'
+            '<thead><tr>' + "".join(head) + '</tr></thead>'
+            '<tbody>' + "".join(body_rows) + '</tbody></table>')
+    return html_page("Show schedule", body)
+
+
+def main():
+    try:
+        params = query_fields()
+        method = os.environ.get("REQUEST_METHOD", "GET")
+        if method not in ("GET", "HEAD"):
+            raise ValueError("Expected a GET request.")
+        if not params.get("customize"):
+            links, routing_error = routing_index()
+            if routing_error:
+                sys.stdout.buffer.write(routing_error.encode("utf-8"))
+                return
+            target = cutover_target(links, params.get("sched", ""))
+            if target:
+                url = (links.get(link_key("matrix", target)) or
+                       links.get(link_key("matrix", params.get("sched", ""))))
+                if url:
+                    url = append_native_params(url, params,
+                                               ("actions", "time_taken", "old_log", "show_setup",
+                                                "show_version", "cellcolor"))
+                    output = ("Status: 303 See Other\r\nLocation: " + url +
+                              "\r\nCache-Control: no-store\r\n\r\n")
+                    sys.stdout.buffer.write(output.encode("utf-8"))
+                    return
+        body = render_schedule(ROOT, params)
+        status = ""
+    except PermissionError as exc:
+        status, body = "403 Forbidden", html_page("Show schedule", f"<pre>Error: {escape(str(exc))}</pre>")
+    except (KeyError, OSError, ValueError) as exc:
+        status, body = "400 Bad Request", html_page("Show schedule", f"<pre>Error: {escape(str(exc))}</pre>")
+    except Exception as exc:  # never expose a raw CGI traceback
+        status, body = "500 Internal Server Error", html_page("Show schedule", f"<pre>Error: {escape(str(exc))}</pre>")
+    sys.stdout.buffer.write((headers(status) + body).encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()
