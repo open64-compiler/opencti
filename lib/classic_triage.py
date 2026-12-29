@@ -70,7 +70,7 @@ def dispatch(root, action):
 
     method = os.environ.get("REQUEST_METHOD", "GET")
     fields = form(method)
-    # Old CGI.pm emitted a repeated .cgifields control for each checkbox.
+    # Old CGI forms emitted a repeated .cgifields control for each checkbox.
     fields.pop(".cgifields", None)
     if any(len(values) != 1 for values in fields.values()):
         raise ValueError("Duplicate form field.")

@@ -67,10 +67,10 @@ def source_files(root, revision, path, destination, directory_links):
         for name, entry in source.items():
             relative = PurePosixPath(name).relative_to(path) if path and name != path else PurePosixPath(name).name if path else name
             files[f"groups/{unit}/Src/{relative}"] = entry
-        driver = {"Regression": "regression.pl", "ScriptSuites": "script-driver.pl"}.get(unit.parts[0], "application.pl")
+        driver = {"Regression": "regression.py", "ScriptSuites": "script-driver.py"}.get(unit.parts[0], "application.py")
         config = f"UNIT_DRIVER={driver}\n"
         for wrapper in ("Makefile.CTI", "Makefile.perf"):
-            if driver == "application.pl" and f"groups/{unit}/Src/{wrapper}" in files:
+            if driver == "application.py" and f"groups/{unit}/Src/{wrapper}" in files:
                 config += f"MAKEWRAPPER={wrapper}\n"
                 break
         files[f"groups/{unit}/tmconfig"] = Entry(0o644, config.encode())

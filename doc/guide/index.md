@@ -16,7 +16,7 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 - [Schedule CPU and GPU applications in a managed dTM pool](dtm-native-provider.md#configure-mixed-cpu-and-gpu-scheduling).
 - [Compare a compiler against named baselines](compiler-baselines.md).
 
-- [Perl-free dTM native regression pilot](dtm-native-pilot.md) covers Java scheduling, Python submission, cancellation, and replay.
+- [Python-only dTM native regression pilot](dtm-native-pilot.md) covers Java scheduling, Python submission, cancellation, and replay.
 
 - [Execution provider interface](execution-providers.md): discover, check, submit, query, cancel, and collect across Docker, SSH, and Slurm.
 
@@ -68,7 +68,7 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 - [Dashboard feature preservation ledger](dashboard-feature-ledger.md): phase 0 feature IDs, implementation evidence, fixture requirements and dashboard acceptance scenarios.
 - [Failure triage acceptance scenarios](failure-triage-acceptance.md): phase 0 characterization and Docker, mount, standalone replay, DSL and GPU preservation gates.
 
-- [Modernization plan](modernization-plan.md): proposed migration preserving failed-test debugging environments and dashboard features, with Perl retirement, Docker, DSL, and remote GPU execution.
+- [Modernization plan](modernization-plan.md): proposed migration preserving failed-test debugging environments and dashboard features, with classic runtime retirement, Docker, DSL, and remote GPU execution.
 - [Architecture](architecture.md): the three test families, enrollment procedures, harness lifecycle, administration, and modernization boundaries.
 
 - [Installation](installation.md): requirements, checkout integrity, and in-place configuration.
@@ -85,9 +85,9 @@ These guides describe the code imported at commit `8c3d603`, rather than a curre
 
 | Goal | Entry point | Additional services |
 | --- | --- | --- |
-| Run a compiler regression unit locally | `bin/TM.pl -nod` | None |
-| Run an application locally | `bin/TM.pl -nod`, application make wrapper | GNU make and application dependencies |
-| Share test machines | `bin/TM.pl -d` | Java dTM server, SSH, shared paths, load monitors |
+| Run a compiler regression unit locally | `bin/TM.py -d` | None |
+| Run an application locally | `bin/TM.py -d`, application make wrapper | GNU make and application dependencies |
+| Share test machines | `bin/TM.py -d` | Java dTM server, SSH, shared paths, load monitors |
 | Launch predefined test sets | `bin/tm-schedule.py` | dTM only when the schedule requests distributed execution |
 | Browse results or launch tests on the web | `www/cgi-bin/`, `dtm/www/cgi-bin/` | Configured CGI/PHP web server and execution accounts |
 

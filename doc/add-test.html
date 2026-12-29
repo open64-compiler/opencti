@@ -34,7 +34,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <h2 id="layout-and-enrollment">Layout and enrollment</h2>
 <pre><code>cti_groups/
   Regression/
-    tmconfig                 # CHILDREN and regression.pl selection
+    tmconfig                 # CHILDREN and regression.py selection
     myunit/
       tmconfig
       tmconfig.env           # optional pattern-specific settings
@@ -45,7 +45,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
       Masters/
         sample.out
   Applications/
-    tmconfig                 # CHILDREN and application.pl selection
+    tmconfig                 # CHILDREN and application.py selection
     myapp/
       tmconfig
       Src/
@@ -53,7 +53,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
         ...</code></pre>
 <p>A <code>Src/</code> subdirectory identifies a unit. Add new units to the parent group&#x27;s <code>CHILDREN</code> list for group-wide runs. A direct unit selection works without parent enrollment. Preserve filename case, especially C <code>.c</code> versus C++ <code>.C</code>.</p>
 <h2 id="regression-tests">Regression tests</h2>
-<p>The <a href="../Scripts/drivers/lib/regressionDriver.pm">regression driver</a> discovers individual sources by the configured extension/language mapping. Put a single-source test in <code>Src/</code>. Add its runtime master under the configured <code>MASTER_FILE_PATH</code>; <code>Regression/tmconfig</code> sets that path to <code>../Masters</code>, relative to <code>Src</code>.</p>
+<p>The <a href="../Scripts/drivers/regression.py">regression driver</a> discovers individual sources by the configured extension/language mapping. Put a single-source test in <code>Src/</code>. Add its runtime master under the configured <code>MASTER_FILE_PATH</code>; <code>Regression/tmconfig</code> sets that path to <code>../Masters</code>, relative to <code>Src</code>.</p>
 <p>A minimal test that produces no output can use an empty master:</p>
 <pre><code>int main(void) { return 0; }</code></pre>
 <p>For <code>sample.c</code>, place an empty <code>Masters/sample.out</code>. CTI&#x27;s regression output padding is enabled by default; set <code>RUN_TESTS_PAD_OUTPUT=false</code> in <code>Src/sample.tmconfig</code> when the master should contain only raw program output. Verify the captured output before accepting the master.</p>
@@ -61,13 +61,13 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>For negative runtime tests, configure <code>RUN_TESTS_NEG=true</code> and runtime exit checking, then verify a deliberately unexpected zero exit as well as the expected rejection. The <a href="guide/phase0-ft11-results.html">FT11 capture</a> finds that the legacy outer script can overwrite <code>ExecBadPass</code> with <code>SuccessExec</code> when the run phase exits zero. A final pass alone is insufficient to validate this oracle.</p>
 <p>For multi-source tests, create <code>Src/&lt;name&gt;.list</code> listing source files, or a unit-level <code>tmconfig.list</code> with records such as:</p>
 <pre><code>joined: first.c second.c</code></pre>
-<p>For Classic <code>Src/*.list</code> files, separate filenames with spaces and start comments with <code>#</code> in the first column. Tabs within a field do not introduce another filename. The driver prefers the <a href="../Scripts/drivers/lib/read_list_file.py">Python list reader</a> and retains the Perl fallback on older installations. <a href="../Scripts/drivers/lib/collectTests.pm">collectTests.pm</a> prevents listed components from also running as independent tests. <a href="../validation/classic-multisource-list/README.md">Isolated verification</a></p>
-<p>Master names start with the test base name and the configured suffix (<code>out</code> or <code>err</code> by default). <code>RUNTIME_OUTPUT_QUALIFIERS</code> and <code>ERROR_OUTPUT_QUALIFIERS</code> insert nonempty option values in the order listed. Fortran skips the <code>COMPILER_VERSION</code> qualifier. The Classic comparison script generator uses the first matching file along <code>MASTER_FILE_PATH</code>, with relative paths resolved from the unit&#x27;s <code>Src</code> directory. It prefers the <a href="../Scripts/drivers/lib/locate_master.py">Python lookup</a> and retains the Perl fallback for older installations and Classic diagnostics. <a href="../validation/classic-master-lookup/README.md">Isolated verification</a></p>
+<p>For Classic <code>Src/*.list</code> files, separate filenames with spaces and start comments with <code>#</code> in the first column. Tabs within a field do not introduce another filename. The driver uses the <a href="../Scripts/drivers/lib/read_list_file.py">Python list reader</a>. The <a href="../cti/adapters/regression_catalog.py">regression catalog</a> prevents listed components from also running as independent tests. <a href="../validation/classic-multisource-list/README.md">Isolated verification</a></p>
+<p>Master names start with the test base name and the configured suffix (<code>out</code> or <code>err</code> by default). <code>RUNTIME_OUTPUT_QUALIFIERS</code> and <code>ERROR_OUTPUT_QUALIFIERS</code> insert nonempty option values in the order listed. Fortran skips the <code>COMPILER_VERSION</code> qualifier. The Classic comparison script generator uses the first matching file along <code>MASTER_FILE_PATH</code>, with relative paths resolved from the unit&#x27;s <code>Src</code> directory. It uses the <a href="../Scripts/drivers/lib/locate_master.py">Python lookup</a>. <a href="../validation/classic-master-lookup/README.md">Isolated verification</a></p>
 <p>Use <code>SELECTIONS</code> for the unit and <code>TESTS</code> for a specific test filename. Run locally with <code>CLEAN=false</code>, inspect compile/link/run commands, and confirm that the intended failure or output comparison is exercised before adding it to broad selections.</p>
 <h2 id="classic-script-suite-selection">Classic script-suite selection</h2>
-<p>For a Classic unit using <code>script-driver.pl</code>, the configured collection hook supplies the initial case list. <code>TESTS</code> selects literal case names. <code>SKIP_SELECTIONS</code> then excludes exact <code>unit/case</code> names. Both settings take whitespace-separated names. Filtering retains the driver&#x27;s collected order for enumeration and execution. The driver prefers the <a href="../Scripts/drivers/lib/refine_test_list.py">Python selector</a> and retains the Perl fallback for older deployments. <a href="../validation/classic-script-selection/README.md">Isolated parity check</a></p>
+<p>For a Classic unit using <code>script-driver.py</code>, the configured collection hook supplies the initial case list. <code>TESTS</code> selects literal case names. <code>SKIP_SELECTIONS</code> then excludes exact <code>unit/case</code> names. Both settings take whitespace-separated names. Filtering retains the driver&#x27;s collected order for enumeration and execution. The driver uses the <a href="../Scripts/drivers/lib/refine_test_list.py">Python selector</a>. <a href="../validation/classic-script-selection/README.md">Isolated parity check</a></p>
 <h2 id="application-wrapper-contract">Application wrapper contract</h2>
-<p>The <a href="../Scripts/drivers/lib/applicationDriver.pm">application driver</a> operates on one application unit, populates a work directory, customizes options, and generates scripts calling GNU make. Set the wrapper filename in the application&#x27;s <code>tmconfig</code>:</p>
+<p>The <a href="../cti/adapters/native_wrappers.py">application adapter</a> operates on one application unit, populates a work directory, customizes options, and generates scripts calling GNU make. Set the wrapper filename in the application&#x27;s <code>tmconfig</code>:</p>
 <pre><code>MAKEWRAPPER=Makefile.CTI</code></pre>
 <p>The implementation adds <code>-f</code> only when <code>MAKEWRAPPER</code> is set. Otherwise GNU make uses its normal makefile discovery. There is no hardcoded <code>M.hp.TAHOE</code> default in this driver.</p>
 <p>The normal compile stage invokes the make target <code>compile</code>; the normal execution stage invokes <code>validate</code>. A successful validation must return zero and leave <code>compare.results</code> present and empty. A missing file produces an execution failure; a nonempty file produces an output-difference failure. Separate <code>run</code>, <code>compare</code>, and <code>clean</code> targets are useful wrapper conventions; they are not each independently invoked by the normal two-stage driver path.</p>
@@ -177,6 +177,6 @@ clean:
 <p>If **Check catalog** finds no matching plan, verify the store, selection, generation ID and preset. A plan with the same test name from another generation does not qualify. To stop using a staged generation for new resolutions, reopen its review and choose **Withdraw generation**, then **Confirm withdrawal**. Existing readers retain their files and previously pinned plans retain their inputs. <a href="../validation/git-adoption-dashboard/README.md">Browser and catalog checks</a></p>
 <h2 id="legacy-add-test-tools">Legacy add-test tools</h2>
 <p>For a separately administered Classic site, configure <code>--legacy-dashboard-url</code> to offer **Classic Add tests for site repositories**. Without Git enrollment configured, **Add tests** opens that site directly. To offer a return link, include <code>--git-enrollment</code> when <a href="guide/scheduling.html#connect-classic-pages-to-registered-react-views">publishing the Classic navigation index</a>.</p>
-<p>The <a href="../www/cgi-bin/addtest.cgi">Classic CGI form</a> invokes <a href="../bin/www/addtest.pl">bin/www/addtest.pl</a>. The command takes an absolute test root through <code>-CTI_GROUPS</code> and refuses Git-owned groups. Site-specific SVN check-in, access controls and mail remain with that deployment. <code>TM.pl</code> has no <code>add</code> command.</p>
+<p>The legacy Classic CGI add-test form is not included in the Python-only tree. Use **Add tests** from Git or the Python tooling instead; <code>TM.py</code> has no <code>add</code> command.</p>
 <footer>Reconstructed from OpenCTI source, baseline 8c3d603. Generated by doc/tools/build_docs.py.</footer>
 </main></body></html>

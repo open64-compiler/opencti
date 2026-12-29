@@ -300,17 +300,17 @@ class RegressionCatalog:
         for unit in units:
             options = self.unit_options(unit)
             driver = raw_option(options, "UNIT_DRIVER")
-            if regression_only and driver != "regression.pl":
-                fail("unsupported_driver", f"{unit} uses {driver or 'an unconfigured driver'}; TM.py requires regression.pl")
-            if driver == "regression.pl":
+            if regression_only and driver != "regression.py":
+                fail("unsupported_driver", f"{unit} uses {driver or 'an unconfigured driver'}; TM.py requires regression.py")
+            if driver == "regression.py":
                 cases.extend(self.test(unit, name, sources, origin, options)
                              for name, sources, origin in self.test_definitions(unit, options))
-            elif driver == "application.pl":
+            elif driver == "application.py":
                 if raw_option(options, "MULTIPLE_ITERATIONS"):
                     fail("unsupported_iterations", f"{unit}: application iterations require the legacy route")
                 cases.append({"id": unit, "unit": unit, "name": unit.rsplit("/", 1)[-1], "driver": "application",
                               "options": options})
-            elif driver == "script-driver.pl" and self.collect_scripts:
+            elif driver == "script-driver.py" and self.collect_scripts:
                 if raw_option(options, "MULTIPLE_ITERATIONS"):
                     fail("unsupported_iterations", f"{unit}: script iterations require the legacy route")
                 collection = self.collect_scripts(unit, options)

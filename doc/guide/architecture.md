@@ -23,13 +23,13 @@ The repository organizes test content into three top-level families. The distinc
 
 | Family | Purpose | Shipped content | Execution mechanism | Primary evidence |
 | --- | --- | --- | --- | --- |
-| Regression testing | Check a small compiler behavior: compile, link, runtime correctness, diagnostics, or an expected failure | `Regression/`, organized by compiler area and OpenMP | `regression.pl` and `regressionDriver.pm`; normally one verdict per discovered test | Phase status, diagnostic/output comparisons, per-test result tags |
-| Application correctness testing | Verify that a larger application builds and passes its own checks with the compiler under test | `Applications/gsl-1.14` and `Applications/hmmer-2.3.2` | `application.pl` and `applicationDriver.pm`; normally one verdict per application unit | `make compile`, `make validate`, and an empty `compare.results` marker |
+| Regression testing | Check a small compiler behavior: compile, link, runtime correctness, diagnostics, or an expected failure | `Regression/`, organized by compiler area and OpenMP | `regression.py` and the Python regression catalog; normally one verdict per discovered test | Phase status, diagnostic/output comparisons, per-test result tags |
+| Application correctness testing | Verify that a larger application builds and passes its own checks with the compiler under test | `Applications/gsl-1.14` and `Applications/hmmer-2.3.2` | `application.py` and the Python application adapter; normally one verdict per application unit | `make compile`, `make validate`, and an empty `compare.results` marker |
 | Performance testing | Compile a benchmark, run controlled timed copies on selected hardware, and validate its output | `Perf/ex1`, common run/diff helpers, speed/rate option templates | The application driver plus `APPLICATION_RUN_HOOK`; separate performance-machine reservation | Timings and hardware-run logs, plus correctness comparison and CTI verdict |
 
-The family bindings are explicit in [Regression/tmconfig](../../cti_groups/Regression/tmconfig), [Applications/tmconfig](../../cti_groups/Applications/tmconfig), and [Perf/tmconfig](../../cti_groups/Perf/tmconfig). In particular, `Perf` selects `UNIT_DRIVER=application.pl`; there is no independent performance unit driver.
+The family bindings are explicit in [Regression/tmconfig](../../cti_groups/Regression/tmconfig), [Applications/tmconfig](../../cti_groups/Applications/tmconfig), and [Perf/tmconfig](../../cti_groups/Perf/tmconfig). In particular, `Perf` selects `UNIT_DRIVER=application.py`; there is no independent performance unit driver.
 
-The implementation also supports a third built-in driver, `script-driver.pl`, for adapting externally scripted test suites. This is an extension mechanism, separate from the three bundled content families. No tracked `cti_groups/**/tmconfig` in this baseline selects it. Confusing driver types with test families would obscure the reuse between application and performance testing.
+The implementation also supports a third built-in driver, `script-driver.py`, for adapting externally scripted test suites. This is an extension mechanism, separate from the three bundled content families. No tracked `cti_groups/**/tmconfig` in this baseline selects it. Confusing driver types with test families would obscure the reuse between application and performance testing.
 
 ## Structural architecture
 
@@ -38,7 +38,7 @@ User / site scheduler / web launch form
                  |
        options file + selections + run paths
                  |
-              TM.pl ----------------------- summary log / postprocessing
+              TM.py ----------------------- summary log / postprocessing
                  |                                      ^
        expand groups; enumerate tests                    |
                  |                               collect unit messages
@@ -81,7 +81,7 @@ The web interface is a launch/reporting surface around the same file-based workf
 | Regression/script test | Discovered source, list-defined case, or collector-produced name inside a unit | Driver generates and records individual test outcomes |
 | Application/performance test | The application unit itself | Driver enumerates one unit-level test, regardless of upstream check count |
 | Campaign configuration | Shell `.opt` file and command-line assignments | User chooses compilers, flags, selections, runtime settings, and retention |
-| Scheduled run definition | Perl `.sched` file containing `TestInfo` records | User/site operator selects days, options, log/work paths, and launch mode |
+| Scheduled run definition | Classic `.sched` file containing `TestInfo` records | User/site operator selects days, options, log/work paths, and launch mode |
 | Run | TM invocation with a work root, summary log, and saved environment | TM creates, executes, aggregates, and optionally mails the result |
 | dTM task group | Submitted run constraints and unit tasks | Java scheduler allocates worker capacity and reports task completion |
 | Performance reservation | Request for exclusive use of a performance machine | Performance scheduler grants/releases a host independently of compilation scheduling |
@@ -104,7 +104,7 @@ A directory's existence and its enrollment are different. `Regression/tmconfig` 
 
 There is also no `cti_groups/tmconfig`, so `.all.` has no root `CHILDREN` list to expand. OpenMP C/C++ names collide on case-insensitive filesystems. Inventory and portability checks must distinguish tracked content, selected content, and executed content.
 
-Selection implementation: [generateUnitList.pm](../../Scripts/generateUnitList.pm). Campaign example: [cti_regression.opt](../../cti_regression/cti_regression.opt).
+Selection implementation: [regression catalog](../../cti/adapters/regression_catalog.py). Campaign example: [cti_regression.opt](../../cti_regression/cti_regression.opt).
 
 ## Common execution lifecycle
 
@@ -112,14 +112,14 @@ Selection implementation: [generateUnitList.pm](../../Scripts/generateUnitList.p
 2. TM establishes the run work directory, saves `TMEnv`, expands `SELECTIONS` through `CHILDREN`, and records the unit list.
 3. Before execution, TM invokes the meta-driver in enumeration mode for each unit. Regression/script drivers enumerate individual tests; the application driver enumerates the unit itself. Enumeration can call script-suite collection hooks.
 4. TM creates an initial log and either loops over units locally or submits unit tasks to dTM. The normal local outer loop is sequential; application make parallelism and benchmark copy counts are separate controls.
-5. The meta-driver chooses working storage, customizes the unit enough to resolve `UNIT_DRIVER`, executes pre-run hooks, and invokes the driver. The three recognized driver names dispatch to Perl module functions in-process; other driver names use the external script invocation path.
+5. The meta-driver chooses working storage, customizes the unit enough to resolve `UNIT_DRIVER`, executes pre-run hooks, and invokes the installed Python driver.
 6. The driver discovers/prepares tests, customizes settings, emits environment and phase scripts, executes them, and records results. The generated meta-script applies phase time limits and stops on failed phases.
 7. The meta-driver executes applicable post-run hooks and copies scratch messages and surviving work artifacts back to the final run tree.
 8. TM reconciles unit results with enumeration, refreshes the summary log, runs `POST_PROCESS_CMD`, and optionally sends the log. `TMmsgs` is normally removed at the end unless `DTM_SAVE_MSGS_DIR=true`.
 
-Evidence: [TM.pl](../../bin/TM.pl), [metaDriver.pm](../../Scripts/drivers/lib/metaDriver.pm), [generateMetaScript.pm](../../Scripts/drivers/lib/generateMetaScript.pm), [recordTestResult.pm](../../Scripts/drivers/lib/recordTestResult.pm).
+Evidence: [TM.py](../../bin/TM.py), [meta-driver.py](../../Scripts/drivers/meta-driver.py), [regression recipe](../../cti/adapters/native_recipe.py), [phase worker](../../cti/phase_worker.py).
 
-Local mode bypasses the dTM server, but does not fully isolate the runner from dTM configuration code. `CTI_lib.pm` imports `DTM_lib` when `DTM_HOME` is set, and the meta-driver obtains the scratch directory through `get_dtm_machine_workdir`. A valid installation therefore still needs suitable environment/XML configuration even for local runs. `DTM_lib` has a limited fallback parser when `XML::Simple` is unavailable.
+Classic Python runs bypass the dTM server for execution, but still read dTM configuration for machine scratch storage and environment values. A valid installation therefore still needs suitable environment/XML configuration even for local runs.
 
 ## Adding regression tests
 
@@ -137,7 +137,7 @@ cti_groups/Regression/myunit/
     sample.out
 ```
 
-For a new unit, set its driver or inherit `regression.pl` from `Regression`, and add `myunit` to the parent's `CHILDREN`. An existing unit needs no new enrollment entry for each normally discovered source file.
+For a new unit, set its driver or inherit `regression.py` from `Regression`, and add `myunit` to the parent's `CHILDREN`. An existing unit needs no new enrollment entry for each normally discovered source file.
 
 Example `Src/sample.tmconfig` for a raw-output executable test:
 
@@ -163,12 +163,12 @@ Before enrollment in a campaign, run the unit with `TESTS=sample.c`, `CLEAN=fals
 On a configured deployment, with a site option file defining real compilers, a focused invocation is:
 
 ```sh
-perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./site.opt \
+python3 "$CTI_HOME/bin/TM.py" -nod -nomail -f ./site.opt \
   -x SELECTIONS=Regression/myunit -x TESTS=sample.c -x CLEAN=false \
   -w "$PWD/sample.work" -l "$PWD/sample.log" run
 ```
 
-Implementation: [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm), [regressionDriver.pm](../../Scripts/drivers/lib/regressionDriver.pm), [locateMaster.pm](../../Scripts/drivers/lib/locateMaster.pm). Detailed procedure: [adding tests](adding-tests.md).
+Implementation: [regression catalog](../../cti/adapters/regression_catalog.py), [regression driver](../../Scripts/drivers/regression.py), [master lookup](../../Scripts/drivers/lib/locate_master.py). Detailed procedure: [adding tests](adding-tests.md).
 
 ## Adding application correctness tests
 
@@ -210,12 +210,12 @@ The shipped [GSL](../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI) and [
 A focused application invocation uses the same manager, with the unit as the selected test:
 
 ```sh
-perl "$CTI_HOME/bin/TM.pl" -nod -nomail -f ./site.opt \
+python3 "$CTI_HOME/bin/TM.py" -nod -nomail -f ./site.opt \
   -x SELECTIONS=Applications/myapp -x CLEAN=false \
   -w "$PWD/myapp.work" -l "$PWD/myapp.log" run
 ```
 
-Implementation: [applicationDriver.pm](../../Scripts/drivers/lib/applicationDriver.pm), [CTI.pm](../../Scripts/drivers/lib/CTI.pm), [bin/gmake](../../bin/gmake). A unit is not a sandbox: writable symlinked source files and external build commands need care.
+Implementation: [application adapter](../../cti/adapters/native_wrappers.py), [phase worker](../../cti/phase_worker.py), [bin/gmake](../../bin/gmake). A unit is not a sandbox: writable symlinked source files and external build commands need care.
 
 ## Adding performance tests
 
@@ -225,7 +225,7 @@ The shipped model is:
 
 ```text
 cti_groups/Perf/
-  tmconfig                 # application.pl; MAKEWRAPPER=Makefile.perf
+  tmconfig                 # application.py; MAKEWRAPPER=Makefile.perf
   bin/run_utils/
     run_Perf_perf_ref
     diff_Perf_perf_ref
@@ -257,7 +257,7 @@ The performance helper interfaces are also part of enrollment. In the current ge
 After adapting a site copy of `perf.speed.opt` or `perf.rate.opt`, a distributed compile plus reserved-hardware run can be launched as follows:
 
 ```sh
-perl "$CTI_HOME/bin/TM.pl" -d -nomail -f ./site-perf.opt \
+python3 "$CTI_HOME/bin/TM.py" -d -nomail -f ./site-perf.opt \
   -x SELECTIONS=Perf/mybench -x DTM_POOL=Default \
   -x REAL_HARDWARE_MACHINE=perf1 -x CLEAN=false \
   -w "$PWD/mybench.work" -l "$PWD/mybench.log" run
@@ -273,7 +273,7 @@ Evidence: [performance generator](../../Scripts/real_hardware_scripts/cti_gen_re
 
 ## Adapting externally scripted suites
 
-Select `UNIT_DRIVER=script-driver.pl` for a unit with `Src/`. This adapter supplies discovery, per-test environment capture, invocation, output comparison, and CTI result reporting while letting a glue script implement the suite's commands.
+Select `UNIT_DRIVER=script-driver.py` for a unit with `Src/`. This adapter supplies discovery, per-test environment capture, invocation, output comparison, and CTI result reporting while letting a glue script implement the suite's commands.
 
 | Setting | Contract in the implementation |
 | --- | --- |
@@ -287,7 +287,7 @@ The collector's names can identify files or directories. The driver creates a pe
 
 Set the collection and invocation hooks, provide masters or an explicitly empty master, select a small case, and verify the glue's translation of CTI compiler/options. The collection hook has no phase time limit. The script driver explicitly rejects `MULTIPLE_ITERATIONS`. Enumeration runs collection, so it is not a side-effect-free operation for arbitrary hooks.
 
-Implementation: [scriptDriver.pm](../../Scripts/drivers/lib/scriptDriver.pm), [refineTestList.pm](../../Scripts/drivers/lib/refineTestList.pm), [locateTools.pm](../../Scripts/drivers/lib/locateTools.pm).
+Implementation: [script adapter](../../cti/adapters/native_wrappers.py), [test-list selector](../../Scripts/drivers/lib/refine_test_list.py), [native regression helpers](../../cti/adapters/native_regression.py).
 
 ## How users administer testing
 
@@ -297,8 +297,8 @@ User-facing administration is assembled from files and tools rather than a singl
 | --- | --- |
 | Define a run matrix | Copy `.opt` files; choose compilers, data mode, optimization, selections, libraries, and runtime controls |
 | Select or exclude tests | `SELECTIONS` for groups/units, `TESTS` for individual regression/script names, `SKIP_SELECTIONS` or `-skip` for exclusions |
-| Inspect effective settings | `TM.pl ... test_setting`; inspect unit/test scripts for the later hierarchical customizations |
-| Run locally or remotely | `TM.pl -nod` or `TM.pl -d`; choose fresh work/log paths and explicit mail policy |
+| Inspect effective settings | `TM.py ... test_setting`; inspect unit/test scripts for the later hierarchical customizations |
+| Run locally or remotely | `TM.py -nod` or `TM.py -d`; choose fresh work/log paths and explicit mail policy |
 | Repeat planned campaigns | `.sched` records plus `tm-schedule.py`; a site scheduler supplies recurring invocation |
 | Monitor progress | Summary log, launcher `.tmout`, dTM task/pool displays, and web schedule reports |
 | Investigate failure | Preserve environment and work artifacts; rerun emitted phase scripts under the configured shell |
@@ -312,11 +312,11 @@ A `run` replaces an existing work tree even if `CLEAN=false`; driver-level clean
 
 The [FT12 capture](phase0-ft12-results.md) shows that `rerun_test.cgi` preview creates a temporary options file without executing a job. Actual rerun options, work and logs use PID-based names under the original work directory; `WRKROOT` is an environment setting and does not move those generated paths. Reusing the parent directory can therefore delete its rerun history. Native preservation must keep attempt objects outside every disposable execution hierarchy.
 
-The same capture finds that the header omits CLI/extra-file settings: `TM.pl` uses lexical `%Opt_Xport`, `%Opt_Pxport` and `$Opt_XFILE`, while `generateLogHeader` reads `%::Xport`, `%::Pxport` and environment `XFILE`. The CGI can lose effective compiler flags and reproduce a different failure. Preserve the complete invocation, source options and effective environment; header-derived rerun commands alone are insufficient. The validation-native catalog/store demonstrate guarded fresh allocations and original recovery without changing these legacy behaviors.
+The same capture finds that the header omits CLI/extra-file settings: `TM.py` uses lexical `%Opt_Xport`, `%Opt_Pxport` and `$Opt_XFILE`, while `generateLogHeader` reads `%::Xport`, `%::Pxport` and environment `XFILE`. The CGI can lose effective compiler flags and reproduce a different failure. Preserve the complete invocation, source options and effective environment; header-derived rerun commands alone are insufficient. The validation-native catalog/store demonstrate guarded fresh allocations and original recovery without changing these legacy behaviors.
 
 The web forms reuse schedules and launch/report tools. The legacy add-test and check-in helpers still contain SVN/ClearCase assumptions. They do not supply a Git-native enrollment transaction. For this checkout, maintain sources and enrollment files in Git and review the resulting diff.
 
-Operational details: [running tests](running-tests.md), [scheduling](scheduling.md), [known failures](known-failures.md), [addtest.pl](../../bin/www/addtest.pl), [start_tests.cgi](../../www/cgi-bin/start_tests.cgi).
+Operational details: [running tests](running-tests.md), [scheduling](scheduling.md), [known failures](known-failures.md).
 
 ## How operators administer machines and services
 
@@ -345,14 +345,14 @@ CTI has several layers of harness code. Distinguish the framework's orchestratio
 
 | Harness layer | Location and selection | Build/execution lifecycle |
 | --- | --- | --- |
-| Unit drivers | `Scripts/drivers`, selected by `UNIT_DRIVER` | Meta-driver resolves an executable name; built-in names dispatch to shared Perl modules |
+| Unit drivers | `Scripts/drivers`, selected by `UNIT_DRIVER` | Meta-driver resolves an executable name and invokes the installed Python driver |
 | Suite support libraries/modules | Pre-run hooks and `TEST_AUXMODDIR` | Compiled in the unit workspace using the selected compiler/data mode/options |
 | Regression phases and oracles | Driver generators, `Scripts/utils`, master files | Generate compile/link/run/compare scripts; apply configured filters and comparisons |
 | Application build/check harness | Unit `Src/` make wrapper and upstream test suite | Prepare work-tree links; execute compile and validate targets |
 | Performance harness | Run generator, run/diff helpers, datasets, remote limiter | Generate run wrapper; reserve hardware; execute timed copies; validate and retrieve results |
 | External suite adapter | Script collector and invoker | Discover suite names; translate environment/options; invoke and compare |
 
-Tool lookup is intentionally narrow. `locateDriver` resolves `UNIT_DRIVER` under `Scripts/drivers`; comparison scripts, filters, and ordinary run hooks resolve under `Scripts/utils`. There is no general plugin registry or package/version resolver. The application run generator is invoked from its configured path. `invokeScript` chooses `CTI_PERL` for `.pl` and `CTI_SHELL` for `.sh` while still requiring executability. A script's shebang alone does not define every invocation's interpreter.
+Tool lookup is intentionally narrow. The meta-driver resolves `UNIT_DRIVER` under `Scripts/drivers`; comparison scripts, filters, and ordinary run hooks resolve under `Scripts/utils`. There is no general plugin registry or package/version resolver. The application run generator is invoked from its configured path. Installed drivers and hooks must be executable; generated shell scripts use `CTI_SHELL`.
 
 Unit pre/post hooks receive the unit name, unit workspace, and an output file to append to. Pre-run hook failure prevents the unit driver and records `PreRunHookError`. In the current meta-driver, post-run hooks are invoked with result checking disabled, so a nonzero exit does not by itself generate `PostRunHookError`; it must not be treated as a reliable checked teardown phase. Application setup hooks receive unit and workspace; their invocation return is not explicitly checked in `execute_setup_hooks`. These asymmetries matter when designing a replacement lifecycle.
 
@@ -362,7 +362,7 @@ Support harnesses are built per unit rather than once per campaign. The code's r
 
 Generated scripts and `.env` files are part of the harness contract. The saved-options registries determine what reproduction scripts retain. A failure reproduction still depends on referenced source paths, interpreter/tool availability, and runtime libraries; it is not a self-contained immutable bundle.
 
-Evidence: [metaDriver.pm](../../Scripts/drivers/lib/metaDriver.pm), [tool lookup](../../Scripts/drivers/lib/locateTools.pm), [script invocation](../../Scripts/drivers/lib/invokeScript.pm), [auxiliary build hook](../../Scripts/utils/buildAuxiliaryModules.py), [Modena hook](../../Scripts/utils/buildModena_libHarness.sh), [Plum Hall hook](../../Scripts/utils/buildPlumHallHarness.sh), [saved-option handling](../../Scripts/drivers/lib/savedOptions.pm).
+Evidence: [meta-driver](../../Scripts/drivers/meta-driver.py), [native regression helpers](../../cti/adapters/native_regression.py), [auxiliary build hook](../../Scripts/utils/buildAuxiliaryModules.py), [Modena hook](../../Scripts/utils/buildModena_libHarness.sh), [Plum Hall hook](../../Scripts/utils/buildPlumHallHarness.sh), [classic data](../../lib/classic_data.py).
 
 ## Storage, messages, and the result contract
 
@@ -381,7 +381,7 @@ The worker launcher restores the submitted `TMEnv` from the shared run directory
 | Summary log | Aggregated counts and categorized failures |
 | Web caches | Derived reporting state and known-failure annotations |
 
-`recordTestResult.pm` reconciles expected tests with observed results and can classify absent outcomes as `Missing`. Not every total-loss path becomes a normal `Missing` record: absent result files can also produce a process warning/error. `Cancelled`, copy-back failures, driver errors, and comparison errors are separate from compiler defects.
+The Python regression driver and phase worker reconcile expected tests with observed results and can classify absent outcomes as `Missing`. Not every total-loss path becomes a normal `Missing` record: absent result files can also produce a process warning/error. `Cancelled`, copy-back failures, driver errors, and comparison errors are separate from compiler defects.
 
 `SuccessExec` is the shared successful tag. Negative tests can legitimately succeed because the compiler or executable failed as expected. A result model must retain expectation and actual phase outcome separately. The complete declared tags live in [TestResultTypes.conf](../../conf/TestResultTypes.conf) and the [generated reference](reference.md).
 
@@ -395,7 +395,7 @@ The [FT14 isolated lifecycle experiment](phase0-ft14-results.md) separates persi
 
 The [FT15 experiment](phase0-ft15-results.md) captured a stale empty marker masking an application run-hook failure. The current Classic hook wrapper requires a successful hook and a new regular `compare.results`. It preserves an earlier regular marker in the test workspace and records `ExecErr` with the hook status when execution fails. FT15 also verifies independent compile and validation against the application check and independent script invocation and comparison. Script exit-check policy is embedded in emitted recipes even though it is pruned from `.env`. The script driver concatenates stdout before stderr and rejects multiple iterations. [Classic validation checks](../../validation/classic-shell-audit/README.md#classic-validation-verdicts)
 
-Evidence: [worker launcher](../../dtm/bin/dtm_runUTM.py), [copy-back and hooks](../../Scripts/drivers/lib/metaDriver.pm), [result reconciliation](../../Scripts/drivers/lib/recordTestResult.pm), [application script generation](../../Scripts/drivers/lib/applicationDriver.pm).
+Evidence: [worker launcher](../../dtm/bin/dtm_runUTM.py), [copy-back and hooks](../../Scripts/drivers/meta-driver.py), [result reconciliation](../../cti/phase_worker.py), [application adapter](../../cti/adapters/native_wrappers.py).
 
 ## Modernization boundaries and first decisions
 
@@ -405,7 +405,7 @@ The following are architectural recommendations inferred from the implementation
 | --- | --- | --- | --- |
 | Test catalog | Filesystem discovery plus explicit `CHILDREN`, executable preprocessing, and implicit driver selection | Explicit validated manifests, with an importer for current layouts | Group/unit identity, multi-source cases, selectors, negative tests, and masters |
 | Run specification | Shell options, global environment, and hierarchical late overrides | A resolved immutable run plan with a trace of each option's origin | Current precedence and intentional per-test exceptions |
-| Harness adapter | Built-in Perl dispatch, hardcoded lookup directories, shell generation | Versioned adapter contracts for discovery, prepare, execute, compare, and teardown | Application/performance reuse and external-suite adaptation |
+| Harness adapter | Built-in Python dispatch, hardcoded lookup directories, shell generation | Versioned adapter contracts for discovery, prepare, execute, compare, and teardown | Application/performance reuse and external-suite adaptation |
 | Execution backend | Shared-path remote shell, custom socket messages, native load monitor | Separate local and remote backends with explicit requests, cancellation, and completion records | Unit scheduling granularity and resource constraints |
 | Performance allocation | Compilation scheduling and hardware reservation intertwined by environment and hook code | Explicit exclusive-resource leases and workload/measurement manifests | Copy count, binding, datasets, correctness, timings, and release behavior |
 | Artifacts/results | Writable work trees, messages, summary text, and reporting caches | Structured results with immutable artifacts and generated human reports | Existing result categories, expected-failure semantics, and reproduction evidence |

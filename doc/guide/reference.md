@@ -14,7 +14,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | --- | --- |
 | `ALT_LINK_COMPILER` | Name of the compiler or wrapper to be used to link a test, if that wrapper is different from the compiler (CC/CXX/F90/FC). The default is to use the same compiler for both compile and link-- if a different wrapper is needed (ex: compile test case with cc, link with f90), the it can be specified here. Value must be an absolute path. |
 | `ALT_LINK_COMP_OPTIONS` | Specifies options to be passed to the compiler selected with ALT_LINK_COMPILER. |
-| `APPLICATION_RUN_HOOK` | This control variable applies for tests that use the application driver (application.pl). If set, it points to the full path of a script that is to be used to generate the run script for the application. It is typically used in cases where you need a "custom" run of some sort, perhaps for performance testing. The arguments of the script are 1) group/unit being compiled, and 2) name of script to write to. |
+| `APPLICATION_RUN_HOOK` | This control variable applies for tests that use the application driver (application.py). If set, it points to the full path of a script that is to be used to generate the run script for the application. It is typically used in cases where you need a "custom" run of some sort, perhaps for performance testing. The arguments of the script are 1) group/unit being compiled, and 2) name of script to write to. |
 | `APPLICATION_SETUP_HOOKS` | Ordered list of hooks that prepare the populated application workspace. Each receives the unit name and unit work directory. A failure stops setup and records ScriptInternalError. |
 | `AR` | Path to "ar" tool for use with application testing. |
 | `ASM` | Name of assembler wrapper or executable. Must be an absolute path. |
@@ -25,7 +25,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | `CT_DIFF` | Controls whether we diff the compiler/linker error output for a test. |
 | `CT_DIFF_OPT_LEVELS` | If set, this variable contains a list of opt levels (e.g. "1 3 4") for which the CT_DIFF=true setting applies. CT_DIFF testing will only be performed if the current OPT_LEVEL setting for a test matches one of the specified opt levels. |
 | `CT_NEG` | If set to "true", then we require that the compilation fails for the specified test (e.g. compile passes, test fails).  |
-| `CT_CHECK_EXIT` | If set to false, then ignore any exit status returned when invoking the compiler or linker. Defaults to true. Used only by the regression.pl driver. |
+| `CT_CHECK_EXIT` | If set to false, then ignore any exit status returned when invoking the compiler or linker. Defaults to true. Used only by the regression.py driver. |
 | `CXX` | Name of C++ compiler wrapper or executable. Must be an absolute path. |
 | `CXX_OPTIONS` | Additional command line options to be passed to the C++ compiler when compiling and linking C++ test cases. |
 | `DATA_MODE` | Selects whether 32-bit (ILP32) or 64-bit (LP64) data model is used for the compile. Should be set to either +DD64 or +DD32 if specified. |
@@ -59,7 +59,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | `LIMIT_OPTIONS` | Additional options to pass to the time limit script. Can be used to alter the signals delivered when time limit is exceeded, etc. See LIMIT, TIME_LIMIT, and FILESIZE_LIMIT. |
 | `LINK_TESTS` | If LINK_TESTS=true for a test, then the test object(s) will be linked. If LINK_TESTS is true and both RUN_TESTS and LINKE_TESTS_EXEC are false, the target of the link will be a shared library.  |
 | `LINK_TESTS_EXE` | If LINK_TESTS_EXE and LINK_TESTS are true, create an executable, not a shared libary even when RUN_TESTS is false. |
-| `LT_NEG` | If set to "true", then we require that the link step fails for the specified test (e.g. if the link passes, then the test fails). Valid only for the regression.pl driver. Ignored if LINK_TESTS is false. |
+| `LT_NEG` | If set to "true", then we require that the link step fails for the specified test (e.g. if the link passes, then the test fails). Valid only for the regression.py driver. Ignored if LINK_TESTS is false. |
 | `MAKEWRAPPER` | This control variable is used to select the name of the Makefile used by the application driver to build and run an application. Typically this variable is needed only for applications that have an existing underlying makefile, where a wrapper is needed to provide a CTI-compliant interface.  |
 | `MASTER_FILE_PATH` | Set of paths to search for regression test master files. |
 | `ME_OPTIONS_FILE` | Name of HLO options file. This is intended primarily for HLO regression testing purposes. |
@@ -104,6 +104,8 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | `SKIP_SELECTIONS` | This control variable uses the same format as SELECTIONS (e.g. list of groups or units within the CTI_GROUPS hierarchy); it tells the CTI drivers to skip any item that appears in it. SKIP_SELECTIONS settings can be added to a tmconfig file as a means of temporarily suppressing particular tests. |
 | `SPECIN` | Selects SPEC input data set (test, train, or ref). |
 | `SPECOUT` | Selects SPEC output data set (test, train, or ref). |
+| `SPEC_ITERATIONS` | Number of iterations for SPEC CPU2017 benchmark runs. |
+| `SPEC_THREADS` | Number of threads for SPEC CPU2017 benchmark runs. |
 | `ST_ELFDUMP` | Selects elfdump executable to be used in cases where need to use elfdump to validate the results of tests. |
 | `ST_NM` | Selects 'nm' executable to used in cases where we run 'nm' to validate the results of tests. |
 | `ST_FDP_OPTIONS` | Additional options to be passed to "FDP". |
@@ -178,7 +180,7 @@ Descriptions below reproduce source metadata verbatim, including historical term
 | `CadviseOutputDiff` | CADVISE OUTPUT DIFFERENCE FAILURE |  | Output from 'cadvise' for the test case is different from the expected master.                      |
 | `CadviseNoMasterOutput` | CADVISE NO MASTER FAILURE |  | The cadvise master output file for the application is missing. |
 | `DocDiffFail` | DOC DIFFERENCE FAILURE |  | DOC testing failure. Indicates that addition of "-g" resulted in difference code for opt level +O2 and above. |
-| `LimitInternalError` | LIMIT SCRIPT ERROR |  | Time limit script encountered an internal error (could not locate correct version of Perl, or some other system error that prevented it from functioning properly). |
+| `LimitInternalError` | LIMIT SCRIPT ERROR |  | Time limit script encountered an internal error (could not locate correct interpreter, or some other system error that prevented it from functioning properly). |
 | `PreprocPathDiffFail` | PREPROCESSING PATH DIFFERENCE FAILURE |  | Processing path difference failure. This failure indicates that for the specified test, the compiler is generating different code for the source file if it is first run through the preprocessor (-E.i) and the compiled.  |
 
 ## Additional saved options
@@ -195,7 +197,6 @@ CTI_COMPILER_ABSOLUTE_PATH
 CTI_GROUPS
 CTI_HOME
 CTI_OPT_SIGN
-CTI_PERL
 CTI_RUN_HOSTNAME
 CTI_RUN_HOST_OS
 CTI_SHELL

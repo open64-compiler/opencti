@@ -309,7 +309,7 @@ cti_groups/Applications/
       ...                            rest of the library
 ```
 
-Read the [GSL wrapper](../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI). Its `compile` target configures and builds the project. Its `validate` target runs the upstream checks. The historical `UNIT_DRIVER=application.pl` setting selects the application contract in the native Python resolver. It does not require running the old Perl driver.
+Read the [GSL wrapper](../../cti_groups/Applications/gsl-1.14/Src/Makefile.CTI). Its `compile` target configures and builds the project. Its `validate` target runs the upstream checks. The `UNIT_DRIVER=application.py` setting selects the application contract in the native Python resolver.
 
 The full GSL source fits the Git review limit of 25,000 files and 128 MiB. It exceeds the native execution packet limit of 256 entries and 2 MiB of expanded files, including worker inputs. Leave the full unit enrolled. The same enrollment steps work for `cti_groups/Applications/hmmer-2.3.2`, whose full source also exceeds the byte limit. The following exercise runs a single GSL example from the same revision under a separate test ID. A passing example covers just this program.
 
@@ -326,7 +326,7 @@ Read committed files with `git show` so local edits cannot enter the example. Pr
   cd "$suite"
   unit=cti_groups/Applications/GSLConst
   mkdir -p "$unit/Src/gsl"
-  printf 'CHILDREN=GSLConst\nUNIT_DRIVER=application.pl\n' > cti_groups/Applications/tmconfig
+  printf 'CHILDREN=GSLConst\nUNIT_DRIVER=application.py\n' > cti_groups/Applications/tmconfig
   printf 'MAKEWRAPPER=Makefile.CTI\n' > "$unit/tmconfig"
   printf 'OpenCTI %s %s\n' "$rev" "$upstream" > "$unit/UPSTREAM"
   git -C "$cti" show "$rev:$upstream/doc/examples/const.c" > "$unit/Src/const.c"

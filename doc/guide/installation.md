@@ -43,7 +43,7 @@ read -r digest archive < opencti-native.tar.gz.sha256 &&
 
 The installer checks the supplied SHA-256 before unpacking the archive. A mismatch stops installation. The trial uses its own results store and launcher. To roll back, stop the trial with Ctrl-C and use your original RC2 `start-dashboard` launcher.
 
-For RV64 compile-only plans, RC3 includes `tools/open64-rvcc` and `tools/open64-rvcc.Dockerfile`. Supply a compatible pinned Linux ARM64 Open64 worker and your RISC-V inputs separately. The [RV64 worker instructions](https://github.com/open64-compiler/opencti/blob/master/validation/perl-free/README.md#build-a-compile-only-open64-rv64-worker) describe the image layout and compiler probe.
+For RV64 compile-only plans, RC3 includes `tools/open64-rvcc` and `tools/open64-rvcc.Dockerfile`. Supply a compatible pinned Linux ARM64 Open64 worker and your RISC-V inputs separately. The RV64 worker instructions in the historical validation tree describe the image layout and compiler probe.
 
 ## Practice submitting tests
 
@@ -70,22 +70,22 @@ This manual operation applies to the primary store set by `--state-dir`. Active,
 
 ## Host and tool requirements
 
-There is no top-level compile/install target. Most CTI infrastructure runs directly as Perl or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.
+There is no top-level compile/install target. Most CTI infrastructure runs directly as Python or shell scripts; dTM includes Java classes and native load-monitor binaries. Test compilers and application dependencies are external.
 
 | Component | Requirements visible in the code |
 | --- | --- |
-| Test manager and drivers | Perl; Unix tools; `/bin/ksh` for `Scripts/saveOpt2Env`; a compatible shell for generated scripts |
+| Test manager and drivers | Python 3; Unix tools; a compatible shell for generated scripts |
 | Application driver | Linux; GNU make at `/usr/bin/gmake` through `bin/gmake`; application-specific tools |
-| Interactive configuration | Perl modules `HTML::Entities`, `HTTP::Request::Common`, `LWP::UserAgent`, `Mail::Internet`, `Mail::Util`, `XML::Simple`; Java checked unconditionally |
-| dTM | Java runtime; Perl with `XML::Simple`; SSH or configured remote shell; working native load monitor on each worker; shared installation/results paths |
+| Interactive configuration | Python 3.9 or newer; Java checked by the configurator |
+| dTM | Java runtime; SSH or configured remote shell; working native load monitor on each worker; shared installation/results paths |
 | Rebuilding dTM | JDK for Java sources, C compiler and pthread support for `loadd.c` |
-| Web interface | CGI-capable web server, Perl CGI dependencies including `CGI`, PHP for `dTMState.php` |
+| Web interface | CGI-capable web server and PHP for `dTMState.php` |
 | Optional dashboard-to-Terminal adapter | Python 3 on the web service; macOS, Python 3.9+, Docker and the native URL handler on each developer's Mac |
 | Documentation build | Python 3 standard library |
 
-The historical driver deployment named Perl 5.8 and Linux/HP-UX. The shipped `bin/gmake` requires Linux, and several legacy scripts require shells that support `[[ ... ]]`. The modern laptop workflow runs the dashboard on macOS and uses a pinned Linux worker for local compiler execution.
+The classic driver deployment targets Linux and HP-UX. The shipped `bin/gmake` requires Linux, and several legacy scripts require shells that support `[[ ... ]]`. The modern laptop workflow runs the dashboard on macOS and uses a pinned Linux worker for local compiler execution.
 
-Evidence: [configuration checks](../../configure.py), [option loader](../../Scripts/saveOpt2Env), [make wrapper](../../bin/gmake), [application driver](../../Scripts/drivers/lib/applicationDriver.pm).
+Evidence: [configuration checks](../../configure.py), [option loader](../../Scripts/saveOpt2Env), [make wrapper](../../bin/gmake), [application adapter](../../cti/adapters/native_wrappers.py).
 
 ## Obtain a complete checkout
 
@@ -106,9 +106,9 @@ Keep an unconfigured checkout or backup before running the configurator. Run it 
 python3 configure.py
 ```
 
-The script prompts for the CTI path, administrator, dTM host/ports, Perl path, Java home/options, load-monitor port, remote-shell command, and web host/account/root. Defaults include dTM ports `6969` and `6968`, load-monitor port `5010`, and SSH at `/usr/bin/ssh`.
+The script prompts for the CTI path, administrator, dTM host/ports, Java home/options, load-monitor port, remote-shell command, and web host/account/root. Defaults include dTM ports `6969` and `6968`, load-monitor port `5010`, and SSH at `/usr/bin/ssh`.
 
-Python 3.9 or newer runs the configurator. The six Perl modules listed above still support the legacy workload. The configurator checks those modules and accepts both the historical Java 1.5+ version format and modern OpenJDK version output. This check verifies the executable and version. Sites should qualify their chosen Java version with their dTM workloads.
+Python 3.9 or newer runs the configurator. It accepts both the historical Java 1.5+ version format and modern OpenJDK version output. This check verifies the executable and version. Sites should qualify their chosen Java version with their dTM workloads.
 
 The substitution list in `configure.py` includes:
 
@@ -116,7 +116,7 @@ The substitution list in `configure.py` includes:
 - Regression and performance option/schedule templates.
 - Web scripts and selected older documentation files.
 
-It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Selecting a different Perl path updates references in the legacy runtime directories of the deployment copy. Historical evidence and native worker definitions keep their pinned interpreter paths. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory. Update any setup script that invokes the historical `configure.pl` to invoke `python3 configure.py` or `./configure.py`. The [configurator parity check](../../validation/configurator/README.md) compares both Python invocation forms with the archived original Perl command.
+It replaces literal configuration tokens in place. A second run does not replace values whose tokens were already consumed. Historical evidence and native worker definitions keep their pinned interpreter paths. The default user web root can create a `public_html/CTI` symlink in the configuring user's home directory. Invoke the configurator with `python3 configure.py` or `./configure.py`.
 
 Check the relevant configuration files afterward:
 
@@ -128,7 +128,7 @@ Review matches; inactive comments and historical examples can still contain plac
 
 ## Local-only setup
 
-Local execution does not contact dTM when `DISTRIBUTED_TM` is false. The stock configurator still requires Java and web answers. To configure manually for a local deployment, review its substitution list, set installation/tool values in `lib/CTI_global.env` and `conf/default.conf`, and ensure scripts' Perl interpreter paths exist. Also set the installation and scratch settings in `dtm/lib/DTM_global.env` and `dtm/conf/dTM_conf.xml`: local runs bypass the dTM server but still use its configuration/library code to resolve machine scratch storage. Set `CTI_GROUPS` explicitly in your option file. This is a manual alternative, not a separate supported configuration switch.
+Local execution does not contact dTM when `DISTRIBUTED_TM` is false. The stock configurator still requires Java and web answers. To configure manually for a local deployment, review its substitution list, set installation/tool values in `lib/CTI_global.env` and `conf/default.conf`, and ensure script interpreter paths exist. Also set the installation and scratch settings in `dtm/lib/DTM_global.env` and `dtm/conf/dTM_conf.xml`: local runs bypass the dTM server but still use its configuration/library code to resolve machine scratch storage. Set `CTI_GROUPS` explicitly in your option file. This is a manual alternative, not a separate supported configuration switch.
 
 Use [the local run example](running-tests.md) to inspect settings before executing a small unit. Local runs need neither a running dTM server nor a web server. Do not start services simply to display the docs.
 
@@ -142,7 +142,7 @@ For the native dashboard, [register build and triage logs](scheduling.md#browse-
 
 The remaining Classic log and options viewers use `lib/cti_artifact_cgi.py` and the shared reader in `lib/cti_artifacts.py`. Set `CTI_LEGACY_ARTIFACT_ROOTS` in the CGI service to a colon-separated list of absolute directories containing the logs, schedules and options you publish. With no configured roots, the viewers return HTTP 403. The viewers require Python 3.9 or newer, and the general file viewer uses `/usr/bin/grep` for its optional log filter. See the [artifact migration notes](../../validation/artifact-cgi/README.md) for nested options, local staging of remote files, and cutover checks.
 
-The legacy schedule, failure and known-failure pages, and `bin/www/update_cache.py`, use `lib/cti_dashboard_metadata.py` for week headings, failure abbreviations and annotation dates. Deploy it beside `lib/CTI_lib.pm`. Both the CGI service and any scheduled cache-refresh jobs need `python3` on PATH. See the [dashboard metadata checks](../../validation/dashboard-metadata/README.md) for the isolated comparison and rollback.
+The legacy schedule, failure and known-failure pages, and `bin/www/update_cache.py`, use `lib/cti_dashboard_metadata.py` for week headings, failure abbreviations and annotation dates. Deploy it beside the Python libraries in `lib/`. Both the CGI service and any scheduled cache-refresh jobs need `python3` on PATH. See the [dashboard metadata checks](../../validation/dashboard-metadata/README.md) for the isolated comparison and rollback.
 
 For dTM worker definitions, native load monitors, Java rebuilding, and the web document root, continue with [distributed testing](distributed.md). For application dependencies, inspect the selected unit's `tmconfig`, `Src/Makefile.CTI`, and upstream installation notes.
 
@@ -182,6 +182,6 @@ The pages allow inspection and preview by default. For a write, the web server m
 
 Each log has separate operator lists for reruns and baseline changes. Omit a list to disable that action. The optional `pools`, `views` and `wrkroots` authorize additional values beyond the recorded defaults. Keep the configured dTM, SSH, worker and repository accounts site-managed. The rerun worker needs the same absolute paths and group read access to the options file. Pool lookup uses the Classic dTM client. Remaster uses the configured dTM server and administrator from `DTM_CONF` or the Classic dTM configuration under `DTM_HOME`. For bulk remaster, enter your authenticated ID and a short plain-text comment.
 
-**Approve only trusted, stable campaign trees.** The digest binds the summary. It does not freeze mutable options, work files, masters or toolchains. Review those dependencies and preserve the original failure before allowing repository changes. The Classic worker still sources trusted options and runs `bin/TM.pl`. The repository helper is still `bin/www/remaster-test.pl`. Neither is included in the Perl-free native package.
+**Approve only trusted, stable campaign trees.** The digest binds the summary. It does not freeze mutable options, work files, masters or toolchains. Review those dependencies and preserve the original failure before allowing repository changes. The Classic worker still sources trusted options and runs `bin/TM.py`. The repository helper is still `bin/www/remaster-test.py`. Neither is included in the native Python package.
 
 Reload any form open during cutover. HTTP 409 means the submitted summary revision is missing or stale. HTTP 403 means the site must check published roots, the approved digest, operator, origin and allowed settings. For a reused log slot, review the new campaign before updating its digest. After a transport error, check the worker or repository before resubmitting. See [isolated verification and rollback](../../validation/classic-triage/README.md).

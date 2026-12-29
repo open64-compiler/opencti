@@ -26,7 +26,7 @@ def configured_logs(config):
         value = server.findtext(field, "")
         if not value.strip():
             raise ValueError(f"The dTM XML configuration must specify {field}")
-        # dtm.pl prefixes the XML names before attaching Java's output
+        # dtm.py prefixes the XML names before attaching Java's output
         # streams. An initial slash in a name stays under that prefix.
         paths.append(Path(f"{home}/log/{value}"))
     return paths

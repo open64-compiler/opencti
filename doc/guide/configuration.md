@@ -6,14 +6,14 @@
 
 | File | Format | Reader |
 | --- | --- | --- |
-| `lib/CTI_global.env`, `dtm/lib/DTM_global.env` | Assignment files interpreted by Perl loaders; not arbitrary shell programs | `CTI_lib.pm`, `DTM_lib.pm` |
+| `lib/CTI_global.env`, `dtm/lib/DTM_global.env` | Assignment files interpreted by the Python loaders; not arbitrary shell programs | [classic data](../../lib/classic_data.py), [dTM classic](../../dtm/lib/dtm_classic.py) |
 | `conf/default.conf`, user `.opt` files | Shell code sourced by `/bin/ksh`; values must be exported | `Scripts/saveOpt2Env`, called by `loadOptions` |
 | Group/unit `tmconfig`, `tmconfig.env`, test `.tmconfig` | CTI assignment records, optionally preprocessed; not shell scripts | Driver configuration modules |
-| `.sched` | Executable Perl creating `TestInfo` records, ending with a true value | `bin/tm-schedule.py`, web reporting code |
+| `.sched` | Classic schedule file creating `TestInfo` records, ending with a true value | `bin/tm-schedule.py`, web reporting code |
 
 ## Run-level loading order
 
-[TM.pl](../../bin/TM.pl) and [tmUtilities.pl](../../Scripts/tmUtilities.pl) implement this sequence:
+[TM.py](../../bin/TM.py) and [tmUtilities.py](../../Scripts/tmUtilities.py) implement this sequence:
 
 1. Load global definitions while importing `CTI_lib`; already defined environment values are preserved by its definition loader.
 2. Establish host metadata and load `conf/default.conf` through `Scripts/saveOpt2Env`.
@@ -34,18 +34,18 @@ The root `.all.` selection reads root `CHILDREN`, which is absent from this dist
 
 `SKIP_SELECTIONS` excludes fully qualified groups, units, or cases. Excluding a group also excludes a descendant selected separately. `TESTS` narrows regression and script cases by exact unqualified name. The qualified skip takes precedence. For a scoped `CHILDREN` override, replace the path separators with underscores and keep the group name's punctuation.
 
-[collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) discovers regular sources and lists, including symlinks to files. `LANG_TYPE` and `EXT_TO_FE` accept whitespace-separated entries. The `EXT_TO_FE` mapping uses complete `extension:frontend` entries for both discovery and compile dispatch. Explicit `.list` and `tmconfig.list` definitions can select cases independently of the language filter. Explicit cases keep their declared source order. Multiple cases can share a support file, and a case can use one of its own source filenames as its name. Only automatically discovered standalone entries for those support files are removed.
+[regression catalog](../../cti/adapters/regression_catalog.py) discovers regular sources and lists, including symlinks to files. `LANG_TYPE` and `EXT_TO_FE` accept whitespace-separated entries. The `EXT_TO_FE` mapping uses complete `extension:frontend` entries for both discovery and compile dispatch. Explicit `.list` and `tmconfig.list` definitions can select cases independently of the language filter. Explicit cases keep their declared source order. Multiple cases can share a support file, and a case can use one of its own source filenames as its name. Only automatically discovered standalone entries for those support files are removed.
 
 ## Hierarchical customization
 
-[customizeOptions.pm](../../Scripts/drivers/lib/customizeOptions.pm) walks the selected group/unit path from its outer group to its leaf. More specific levels can replace values from earlier levels. Regression tests then apply test-specific settings.
+[regression catalog](../../cti/adapters/regression_catalog.py) walks the selected group/unit path from its outer group to its leaf. More specific levels can replace values from earlier levels. Regression tests then apply test-specific settings.
 
 - Group/unit files use `NAME=value` or `NAME="value"`, without `export`. Keep comments on their own lines.
 - Unit `tmconfig.env` contains `test-pattern: NAME=value` records matched against a test base name. Leading whitespace is accepted. Use an asterisk for a wildcard. Other punctuation, including brackets, matches literally. A malformed selector reports its file and line.
 - Test files are `Src/<test-base>.tmconfig`, with the source extension stripped. Their settings take precedence over matching `tmconfig.env` entries.
 - Only names listed in `conf/TestLevelCustomizableOptions.conf`, and the recognized customization variants, are accepted in these files.
 
-The Classic option customizer and saved-environment checks prefer the [Python registry reader](../../Scripts/drivers/lib/read_customizable_options.py) and retain the Perl fallback for older deployments. A key is the literal text before the first `@`. Put comments in the first column and keep every key unique. Duplicate definitions and unreadable registries retain their Classic diagnostics. [Isolated parity check](../../validation/classic-customizable-options/README.md)
+The Classic option customizer and saved-environment checks use the [Python registry reader](../../Scripts/drivers/lib/read_customizable_options.py). A key is the literal text before the first `@`. Put comments in the first column and keep every key unique. Duplicate definitions and unreadable registries retain their Classic diagnostics. [Isolated parity check](../../validation/classic-customizable-options/README.md)
 
 Level-specific environment names join path components with underscores. For example, to override `OPT_LEVEL` at `Regression/apo`, set:
 
@@ -57,7 +57,7 @@ Use underscores for punctuation in group, unit, and test names. A unique normali
 
 `EXTRA_PRE_NAME` and `EXTRA_POST_NAME` add text before and after an option. For multi-iteration tests, `NAME_ITERATION_N` and the corresponding pre/post additions carry through the group and unit levels. An explicit empty iteration setting clears the base value before additions. `NAME_QUALIFIERS` and `NAME_XQUALIFIERS` append the final values of the named options, with a dot for the first form and directly for the second.
 
-The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, using either bare or braced variable syntax. Conditional `tmconfig`, `tmconfig.env`, and `tmconfig.list` files use `filepp`. Quoted include names resolve relative to the caller as in Classic. A failed invocation rejects its partial output.
+The loader expands complete `CTI_HOME` and `CTI_GROUPS` references as text, using either bare or braced variable syntax. Conditional `tmconfig`, `tmconfig.env`, and `tmconfig.list` preprocessing is not included in the Python-only package and requires a Python preprocessor. Quoted include names resolve relative to the caller as in Classic. A failed invocation rejects its partial output.
 
 ## Compiler and execution controls
 
@@ -92,7 +92,7 @@ Whitespace separates baseline qualifier names and master search locations. Repea
 
 The alternate comparison workspace stager uses `stageCompareWorkspace.py`. It creates private copies of saved regular files and in-tree dependencies, preserves executable bits, and leaves linked evidence targets untouched. The Python auxiliary builder is selected automatically for `TEST_AUXMODDIR`. Existing options that select the former stock auxiliary hook name resolve to the Python entry point.
 
-New Classic deployments select `errDiff.py` and `outDiff.py` in the default configuration. The historical stock comparator names `errDiff.pl`, `outDiff.pl`, `diffCompare.pl` and the three `HPT/hpt*Diff*.pl` names still resolve to their corresponding Python executables when selected by existing options. The resolver recognizes only the stock installation paths. Custom absolute comparator paths retain their existing meaning. Existing sealed evidence continues using its recorded commands and original image; pinned compatibility images can still provide their original Perl comparators.
+New Classic deployments select `errDiff.py` and `outDiff.py` in the default configuration. The stock comparator names `errDiff.py`, `outDiff.py`, `diffCompare.py` and the three `HPT/hpt*Diff*.py` names resolve to their Python executables when selected by existing options. The resolver recognizes only the stock installation paths. Custom absolute comparator paths retain their existing meaning. Existing sealed evidence continues using its recorded commands and original image.
 
 
 For a saved regression build, run `./case.sh` in a writable copy of the test directory. Arguments such as `'-DREPLAY_VALUE=two words'` reach the compiler and linker as single arguments. The top-level and phase recipes report a load error if the saved `.env` is unavailable or returns a shell error. The compiler phase does this before opening its diagnostic outputs. Classic publishes new environment snapshots as complete files.
@@ -107,9 +107,9 @@ Each filter reads a disposable input copy. A failed filter keeps the original ou
 
 ## Classic campaign paths and post-processing
 
-New Classic options use `Scripts/limit.py`, which preserves the attached `-m`, `-s`, `-f`, `-p`, `-P`, signal and exit-status flags. `Scripts/limit` forwards old shell recipe invocations to Python. Use `Scripts/killtree.py` for standalone process-tree signalling or preview. Saved scripts that directly invoke a retired Perl implementation can use their original pinned worker image.
+New Classic options use `Scripts/limit.py`, which preserves the attached `-m`, `-s`, `-f`, `-p`, `-P`, signal and exit-status flags. `Scripts/limit` forwards old shell recipe invocations to Python. Use `Scripts/killtree.py` for standalone process-tree signalling or preview. Saved scripts that directly invoke a retired interpreter can use their original pinned worker image.
 
-Classic `TM.pl run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before cleanup. This preserves both the previous workspace and the log directory when it matches the previous `.clean` path. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
+Classic `TM.py -d run` replaces a previous run at the selected `-w` path. TM rotates the old workspace into a unique directory for background cleanup and removes the old selected log. If the log path names a directory, TM stops before cleanup. This preserves both the previous workspace and the log directory when it matches the previous `.clean` path. Use a different work root to keep a prior run. Set `DTM_SAVE_MSGS_DIR=true` to keep the new run's `TMmsgs` directory and `log.header`.
 
 When `MIN_WORKDIR_SPACE` is set, TM checks the selected work root before enumeration. A failed or unreadable disk-space probe stops the run before any test launches.
 

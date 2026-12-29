@@ -454,7 +454,7 @@ class DockerJobs:
                                      use_real_workdir=True)
                 comparison = f"work/{unit}/{Path(filename).stem}.out.master"
                 command = ["/bin/bash", "-ec", EXECUTE, "opencti", f"{INPUT_ROOT}/{master}",
-                           comparison, "/usr/bin/perl", *args]
+                           comparison, "/usr/bin/python3", *args]
                 dispatch_boundary("before_create")
                 worker.create(name, job["id"], self.scope, command,
                               [(root / "input", "/cti-input", True), (root / "output", "/cti-output", False)],

@@ -59,7 +59,7 @@ export LANG_TYPE="C CXX"
 Put these settings in `groups/Regression/MyCompiler/tmconfig`.
 
 ```text
-UNIT_DRIVER=regression.pl
+UNIT_DRIVER=regression.py
 MASTER_FILE_PATH=../Masters
 OUTPUT_COMPARE=true
 RUN_TESTS_CHECK_EXIT=true

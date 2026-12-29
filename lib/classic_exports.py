@@ -9,12 +9,11 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 
-from lib.classic_data import (DAYS, UnsupportedClassic, classic_environment, log_path, perl_literal,
+from lib.classic_data import (DAYS, classic_environment, log_path, perl_literal,
                               perl_truth, read_cache, read_schedule, schedule_payload)
 from lib.cti_dashboard_metadata import failure_codes, week
 from cti.classic_annotations import same_diagnostic
@@ -112,18 +111,6 @@ def export(mode, path, root):
     return schedule_payload(schedule, path, environment, operator=mode == "--operator-schedule")
 
 
-def legacy(root, script, args):
-    # Only operator-run/Classic compatibility commands call this trusted
-    # executable-input path. Native workers and dashboard APIs use JSON.
-    print("Classic input needs the trusted executable Perl compatibility reader.", file=sys.stderr)
-    interpreter = os.environ.get("CTI_PERL") or "perl"
-    try:
-        return subprocess.run([interpreter, root / script, *args]).returncode
-    except OSError as error:
-        print(f"Classic compatibility reader failed: {error}", file=sys.stderr)
-        return 1
-
-
 def export_main(root):
     args = sys.argv[1:]
     mode = args[0] if args and args[0] in ("--operator-schedule", "--operator-cache", "--failures", "--editable-failures") else ""
@@ -133,8 +120,6 @@ def export_main(root):
     try:
         print(json.dumps(export(mode, Path(paths[0]), root), ensure_ascii=True, indent=2, sort_keys=True))
         return 0
-    except UnsupportedClassic:
-        return legacy(root, "tools/export-classic-schedule.pl", args)
     except (OSError, ValueError) as error:
         print(f"Classic export failed: {error}", file=sys.stderr)
         return 1
@@ -331,7 +316,5 @@ def cache_main(root, epoch=None):
     try:
         update_cache(args.sched, root, day=args.day, selected=args.log, force=args.forceit, epoch=epoch, replace=args.replace)
         return 0
-    except UnsupportedClassic:
-        return legacy(root, "bin/www/update_cache.pl", sys.argv[1:])
     except (OSError, ValueError) as error:
         parser.exit(1, f"Classic cache update failed: {error}\n")

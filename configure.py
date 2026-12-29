@@ -37,13 +37,10 @@ TEMPLATES = (
     "conf/default.conf", "lib/CTI_global.env", "dtm/lib/DTM_global.env", "dtm/conf/dTM_conf.xml",
     "cti_regression/cti_regression.opt", "cti_regression/cti_regression.sched",
     "cti_perf/perf.rate.opt", "cti_perf/perf.speed.opt", "cti_perf/perf.sched",
-    "dtm/www/cgi-bin/dTMState.php", "www/cgi-bin/start_tests.cgi", "doc/dtm_faq.html",
+    "dtm/www/cgi-bin/dTMState.php", "doc/dtm_faq.html",
     "doc/add-test.html", "doc/schedule_file_setup.html", "doc/cti-application-import.txt",
 )
 RUNTIME_DIRS = ("Scripts", "bin", "conf", "cti_groups", "cti_perf", "cti_regression", "dtm", "lib", "www")
-PERL_MODULES = ("HTML::Entities", "HTTP::Request::Common", "LWP::UserAgent",
-                "Mail::Internet", "Mail::Util", "XML::Simple")
-DEFAULT_PERL = "/usr/local/bin/perl"
 TOKEN = re.compile(rb"\{CONFIGURE_([a-z]+)\}")
 SIMPLE_VALUE = re.compile(r"[A-Za-z0-9_./:+,@%~=\[\]-]+")
 JAVA_VERSION = re.compile(r'^(?:java|openjdk) version "((?:\d+\.)*\d+)', re.MULTILINE)
@@ -56,7 +53,6 @@ def answers(root, user, default_webroot):
         ("dtmserver", "dTM server hostname", socket.getfqdn()),
         ("port", "dTM server port number", "6969"),
         ("auxport", "dTM auxiliary port number", "6968"),
-        ("perl", "Perl path", DEFAULT_PERL),
         ("javahome", "Java home path", os.environ.get("JAVA_HOME", "")),
         ("javaoptions", "Java options", "-Xmx768m"),
         ("loadmonport", "load daemon port number", "5010"),
@@ -74,7 +70,7 @@ def answers(root, user, default_webroot):
         parts = value.split(" ") if key in ("javaoptions", "rsh") else [value]
         if any(part and not SIMPLE_VALUE.fullmatch(part) for part in parts) or not any(parts):
             raise ValueError(f"{key} contains characters the legacy deployment templates cannot safely use")
-    for key in ("ctihome", "perl", "javahome"):
+    for key in ("ctihome", "javahome"):
         if not Path(values[key]).is_absolute():
             raise ValueError(f"{key} must be an absolute path")
     for key in ("port", "auxport", "loadmonport"):
@@ -84,15 +80,6 @@ def answers(root, user, default_webroot):
 
 
 def check_tools(values):
-    perl = values["perl"]
-    missing = []
-    for module in PERL_MODULES:
-        result = subprocess.run([perl, "-e", f"use {module}"], capture_output=True, timeout=30)
-        if result.returncode:
-            missing.append(module)
-    if missing:
-        raise ValueError("Install the required Perl modules for the legacy workload: " + ", ".join(missing))
-    print("SUCCESS: Required Perl modules found.")
     java = Path(values["javahome"]) / "bin/java"
     result = subprocess.run([java, "-version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
     match = JAVA_VERSION.search(result.stdout) if not result.returncode else None
@@ -118,10 +105,7 @@ def runtime_files(root):
 
 def changes(root, values):
     selected = {root / name for name in TEMPLATES}
-    default = DEFAULT_PERL.encode()
-    interpreter = values["perl"].encode()
-    candidates = selected | set(runtime_files(root)) if interpreter != default else selected
-    for path in sorted(candidates):
+    for path in sorted(selected):
         if path.is_symlink() or path.resolve() != path:
             if path in selected:
                 raise ValueError(f"Expected a local configuration template at {path.relative_to(root)}")
@@ -129,11 +113,7 @@ def changes(root, values):
         if not path.is_file():
             continue
         before = path.read_bytes()
-        data = before
-        if path in selected:
-            data = TOKEN.sub(lambda match: values.get(match[1].decode(), match[0].decode()).encode(), data)
-        if interpreter != default and default in data and b"\0" not in data:
-            data = b"".join(line.replace(default, interpreter, 1) for line in data.splitlines(keepends=True))
+        data = TOKEN.sub(lambda match: values.get(match[1].decode(), match[0].decode()).encode(), before)
         if data != before:
             yield path, data, stat.S_IMODE(path.stat().st_mode)
 

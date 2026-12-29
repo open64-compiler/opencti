@@ -31,7 +31,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <table><thead><tr><th>Name</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>ALT_LINK_COMPILER</code></td><td>Name of the compiler or wrapper to be used to link a test, if that wrapper is different from the compiler (CC/CXX/F90/FC). The default is to use the same compiler for both compile and link-- if a different wrapper is needed (ex: compile test case with cc, link with f90), the it can be specified here. Value must be an absolute path.</td></tr>
 <tr><td><code>ALT_LINK_COMP_OPTIONS</code></td><td>Specifies options to be passed to the compiler selected with ALT_LINK_COMPILER.</td></tr>
-<tr><td><code>APPLICATION_RUN_HOOK</code></td><td>This control variable applies for tests that use the application driver (application.pl). If set, it points to the full path of a script that is to be used to generate the run script for the application. It is typically used in cases where you need a &quot;custom&quot; run of some sort, perhaps for performance testing. The arguments of the script are 1) group/unit being compiled, and 2) name of script to write to.</td></tr>
+<tr><td><code>APPLICATION_RUN_HOOK</code></td><td>This control variable applies for tests that use the application driver (application.py). If set, it points to the full path of a script that is to be used to generate the run script for the application. It is typically used in cases where you need a &quot;custom&quot; run of some sort, perhaps for performance testing. The arguments of the script are 1) group/unit being compiled, and 2) name of script to write to.</td></tr>
 <tr><td><code>APPLICATION_SETUP_HOOKS</code></td><td>Ordered list of hooks that prepare the populated application workspace. Each receives the unit name and unit work directory. A failure stops setup and records ScriptInternalError.</td></tr>
 <tr><td><code>AR</code></td><td>Path to &quot;ar&quot; tool for use with application testing.</td></tr>
 <tr><td><code>ASM</code></td><td>Name of assembler wrapper or executable. Must be an absolute path.</td></tr>
@@ -42,7 +42,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td><code>CT_DIFF</code></td><td>Controls whether we diff the compiler/linker error output for a test.</td></tr>
 <tr><td><code>CT_DIFF_OPT_LEVELS</code></td><td>If set, this variable contains a list of opt levels (e.g. &quot;1 3 4&quot;) for which the CT_DIFF=true setting applies. CT_DIFF testing will only be performed if the current OPT_LEVEL setting for a test matches one of the specified opt levels.</td></tr>
 <tr><td><code>CT_NEG</code></td><td>If set to &quot;true&quot;, then we require that the compilation fails for the specified test (e.g. compile passes, test fails).</td></tr>
-<tr><td><code>CT_CHECK_EXIT</code></td><td>If set to false, then ignore any exit status returned when invoking the compiler or linker. Defaults to true. Used only by the regression.pl driver.</td></tr>
+<tr><td><code>CT_CHECK_EXIT</code></td><td>If set to false, then ignore any exit status returned when invoking the compiler or linker. Defaults to true. Used only by the regression.py driver.</td></tr>
 <tr><td><code>CXX</code></td><td>Name of C++ compiler wrapper or executable. Must be an absolute path.</td></tr>
 <tr><td><code>CXX_OPTIONS</code></td><td>Additional command line options to be passed to the C++ compiler when compiling and linking C++ test cases.</td></tr>
 <tr><td><code>DATA_MODE</code></td><td>Selects whether 32-bit (ILP32) or 64-bit (LP64) data model is used for the compile. Should be set to either +DD64 or +DD32 if specified.</td></tr>
@@ -76,7 +76,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td><code>LIMIT_OPTIONS</code></td><td>Additional options to pass to the time limit script. Can be used to alter the signals delivered when time limit is exceeded, etc. See LIMIT, TIME_LIMIT, and FILESIZE_LIMIT.</td></tr>
 <tr><td><code>LINK_TESTS</code></td><td>If LINK_TESTS=true for a test, then the test object(s) will be linked. If LINK_TESTS is true and both RUN_TESTS and LINKE_TESTS_EXEC are false, the target of the link will be a shared library.</td></tr>
 <tr><td><code>LINK_TESTS_EXE</code></td><td>If LINK_TESTS_EXE and LINK_TESTS are true, create an executable, not a shared libary even when RUN_TESTS is false.</td></tr>
-<tr><td><code>LT_NEG</code></td><td>If set to &quot;true&quot;, then we require that the link step fails for the specified test (e.g. if the link passes, then the test fails). Valid only for the regression.pl driver. Ignored if LINK_TESTS is false.</td></tr>
+<tr><td><code>LT_NEG</code></td><td>If set to &quot;true&quot;, then we require that the link step fails for the specified test (e.g. if the link passes, then the test fails). Valid only for the regression.py driver. Ignored if LINK_TESTS is false.</td></tr>
 <tr><td><code>MAKEWRAPPER</code></td><td>This control variable is used to select the name of the Makefile used by the application driver to build and run an application. Typically this variable is needed only for applications that have an existing underlying makefile, where a wrapper is needed to provide a CTI-compliant interface.</td></tr>
 <tr><td><code>MASTER_FILE_PATH</code></td><td>Set of paths to search for regression test master files.</td></tr>
 <tr><td><code>ME_OPTIONS_FILE</code></td><td>Name of HLO options file. This is intended primarily for HLO regression testing purposes.</td></tr>
@@ -121,6 +121,8 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td><code>SKIP_SELECTIONS</code></td><td>This control variable uses the same format as SELECTIONS (e.g. list of groups or units within the CTI_GROUPS hierarchy); it tells the CTI drivers to skip any item that appears in it. SKIP_SELECTIONS settings can be added to a tmconfig file as a means of temporarily suppressing particular tests.</td></tr>
 <tr><td><code>SPECIN</code></td><td>Selects SPEC input data set (test, train, or ref).</td></tr>
 <tr><td><code>SPECOUT</code></td><td>Selects SPEC output data set (test, train, or ref).</td></tr>
+<tr><td><code>SPEC_ITERATIONS</code></td><td>Number of iterations for SPEC CPU2017 benchmark runs.</td></tr>
+<tr><td><code>SPEC_THREADS</code></td><td>Number of threads for SPEC CPU2017 benchmark runs.</td></tr>
 <tr><td><code>ST_ELFDUMP</code></td><td>Selects elfdump executable to be used in cases where need to use elfdump to validate the results of tests.</td></tr>
 <tr><td><code>ST_NM</code></td><td>Selects &#x27;nm&#x27; executable to used in cases where we run &#x27;nm&#x27; to validate the results of tests.</td></tr>
 <tr><td><code>ST_FDP_OPTIONS</code></td><td>Additional options to be passed to &quot;FDP&quot;.</td></tr>
@@ -192,7 +194,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <tr><td><code>CadviseOutputDiff</code></td><td>CADVISE OUTPUT DIFFERENCE FAILURE</td><td></td><td>Output from &#x27;cadvise&#x27; for the test case is different from the expected master.</td></tr>
 <tr><td><code>CadviseNoMasterOutput</code></td><td>CADVISE NO MASTER FAILURE</td><td></td><td>The cadvise master output file for the application is missing.</td></tr>
 <tr><td><code>DocDiffFail</code></td><td>DOC DIFFERENCE FAILURE</td><td></td><td>DOC testing failure. Indicates that addition of &quot;-g&quot; resulted in difference code for opt level +O2 and above.</td></tr>
-<tr><td><code>LimitInternalError</code></td><td>LIMIT SCRIPT ERROR</td><td></td><td>Time limit script encountered an internal error (could not locate correct version of Perl, or some other system error that prevented it from functioning properly).</td></tr>
+<tr><td><code>LimitInternalError</code></td><td>LIMIT SCRIPT ERROR</td><td></td><td>Time limit script encountered an internal error (could not locate correct interpreter, or some other system error that prevented it from functioning properly).</td></tr>
 <tr><td><code>PreprocPathDiffFail</code></td><td>PREPROCESSING PATH DIFFERENCE FAILURE</td><td></td><td>Processing path difference failure. This failure indicates that for the specified test, the compiler is generating different code for the source file if it is first run through the preprocessor (-E.i) and the compiled.</td></tr>
 </tbody></table>
 <h2 id="additional-saved-options">Additional saved options</h2>
@@ -206,7 +208,6 @@ CTI_COMPILER_ABSOLUTE_PATH
 CTI_GROUPS
 CTI_HOME
 CTI_OPT_SIGN
-CTI_PERL
 CTI_RUN_HOSTNAME
 CTI_RUN_HOST_OS
 CTI_SHELL

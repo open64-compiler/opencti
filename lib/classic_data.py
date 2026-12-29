@@ -1,7 +1,7 @@
 """Read the declarative subset of trusted Classic schedules and Data::Dumper caches.
 
 The grammar accepts literals, assignments, TestInfo records and the bounded
-option-list loops shipped with CTI. Executable Perl outside that grammar is
+option-list loops shipped with CTI. Executable classic scripts outside that grammar are
 handled by the separately retained Classic compatibility entry points.
 """
 from dataclasses import dataclass, field
@@ -107,9 +107,9 @@ class Reader:
                 return chr(int(escaped, 8))
             return {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "b": "\b", "a": "\a", "e": "\x1b"}.get(escaped, escaped)
 
-        # Perl interpolation of complex expressions is beyond this data grammar.
+        # Legacy interpolation of complex expressions is beyond this data grammar.
         if re.search(r"(?<!\\)[$@]\w+[\[{]", value):
-            raise UnsupportedClassic("Complex interpolation requires the trusted Perl reader")
+            raise UnsupportedClassic("Complex interpolation requires the trusted classic reader")
         return pattern.sub(substitute, value[1:-1])
 
     def value(self):
@@ -269,7 +269,7 @@ def perl_literal(value):
     if isinstance(value, str):
         if any(ord(ch) > 255 or ch == "\r" for ch in value):
             # Keep the file byte-compatible with Classic Latin-1 caches.
-            # Perl and Reader.double_string both decode these literals.
+            # Legacy readers decode these literals.
             # Never interpolate $, @, backslashes or quotes from comments.
             return '"' + "".join(
                 f"\\x{{{ord(ch):x}}}" if ord(ch) > 255 or ch in '\r\\$@"' else ch

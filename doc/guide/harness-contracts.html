@@ -53,7 +53,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>Use the contract fixtures for the current adapters:</p>
 <pre><code>python3 -B -m unittest discover -s validation/harness-contracts -p &#x27;test_*.py&#x27;</code></pre>
 <p>The fixtures simulate compiler and invoker responses while exercising actual local recipe generation, staging, verdict interpretation and artifact collection. They cover a regression mismatch and missing master, an application&#x27;s stale marker, a scripted failure with raw exit status, and a DSL expected diagnostic. Live compiler, wrapper and debugger qualification still uses the appropriate worker and suite acceptance fixtures.</p>
-<h2 id="register-a-perl-free-c-regression-suite">Register a Perl-free C regression suite</h2>
+<h2 id="register-a-python-only-c-regression-suite">Register a Python-only C regression suite</h2>
 <p>B06 qualifies one C regression suite on native Linux Docker. The operator puts a reviewed **regression-suite.json** at the root of the input packet and resolves the packet with **cti.native_catalog resolve --native-only --archive … --image …**. Use the worker&#x27;s full Docker image ID. Keep ordinary suite discovery and selection in **run.opt** and **tmconfig**. The selected cases must all belong to the one declared unit. The registered worker supplies Python, a shell, tar, diff, cmp and the named C compiler. Dashboard submissions use that pinned compiler and the suite&#x27;s preset options.</p>
 <pre><code>{
   &quot;schema&quot;: &quot;opencti.regression-suite/v1&quot;,

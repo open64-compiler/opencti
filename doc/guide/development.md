@@ -9,17 +9,17 @@ The [architecture reconstruction](architecture.md) explains test families, enrol
 | Path | Responsibility |
 | --- | --- |
 | `configure.py` | Interactive checks and in-place deployment substitutions |
-| `bin/TM.pl` | Run-level options, selection, local/distributed dispatch, log generation |
-| `Scripts/generateUnitList.pm` | Group expansion and unit selection |
-| `Scripts/drivers/meta-driver.pl`, `lib/metaDriver.pm` | Unit setup, driver selection, hooks, result collection |
-| `Scripts/drivers/regression.pl`, `lib/regressionDriver.pm` | Individual regression compilation, execution, and comparisons |
-| `Scripts/drivers/application.pl`, `lib/applicationDriver.pm` | Application work-tree setup and make-based compile/validate |
-| `Scripts/drivers/script-driver.pl`, `lib/scriptDriver.pm` | Script-based test units |
+| `bin/TM.py` | Run-level options, selection, local/distributed dispatch, log generation |
+| `cti/adapters/regression_catalog.py` | Group expansion and unit selection |
+| `Scripts/drivers/meta-driver.py` | Unit setup, driver selection, hooks, result collection |
+| `Scripts/drivers/regression.py`, `cti/phase_worker.py` | Individual regression compilation, execution, and comparisons |
+| `Scripts/drivers/application.py`, `cti/adapters/native_wrappers.py` | Application work-tree setup and make-based compile/validate |
+| `Scripts/drivers/script-driver.py`, `cti/adapters/native_wrappers.py` | Script-based test units |
 | `Scripts/drivers/lib/` | Option customization, discovery, script generation, comparison, result utilities |
 | `Scripts/utils/`, `Scripts/real_hardware_scripts/` | Filters, hooks, specialized validation, performance runs |
 | `conf/` | Defaults, declared customizable/saved/unsaved options, result definitions |
-| `lib/CTI_lib.pm`, `lib/TestInfo.pm` | Shared utilities, reports/cache, schedule records and launching |
-| `dtm/src/`, `dtm/lib/`, `dtm/bin/` | Java scheduler, bundled classes, native monitor, Perl operational tools |
+| `lib/classic_data.py`, `cti/classic_schedules.py` | Shared utilities, reports/cache, schedule records and launching |
+| `dtm/src/`, `dtm/lib/`, `dtm/bin/` | Java scheduler, bundled classes, native monitor, Python operational tools |
 | `cti_groups/` | Bundled regression, application, and performance test sources |
 | `cti_regression/`, `cti_perf/` | Site configuration templates for test campaigns |
 | `www/` | Web scripts, styles, and symlinks into the installation |
@@ -27,7 +27,7 @@ The [architecture reconstruction](architecture.md) explains test families, enrol
 ## Execution flow
 
 ```text
-TM.pl
+TM.py
   -> global/default/user options and CLI adjustments
   -> generateUnitList (SELECTIONS + CHILDREN + Src detection)
   -> local: meta-driver for each unit
@@ -53,7 +53,7 @@ Some metadata is itself malformed or stale. For example, the literal key `TestLe
 
 ## Validation boundaries
 
-This reconstruction is based on source inspection and documentation build checks. It does not certify compiler test results, modern Perl/Java compatibility, load-monitor binaries, or a running CGI deployment. The unconfigured macOS checkout has case-collision artifacts and is unsuitable for claiming a complete suite run.
+This reconstruction is based on source inspection and documentation build checks. It does not certify compiler test results, modern Python/Java compatibility, load-monitor binaries, or a running CGI deployment. The unconfigured macOS checkout has case-collision artifacts and is unsuitable for claiming a complete suite run.
 
 For future code changes, select a configured Linux host, verify option loading, run a small affected unit locally, and inspect its generated scripts and results. Add distributed or web checks only when those paths change. Preserve failure artifacts and record compilers, options, host attributes, and selections with the outcome.
 
@@ -77,7 +77,7 @@ Edit Markdown guides and the builder, then regenerate. Existing HTML URLs are ma
 | Previous claim | Behavior documented from implementation |
 | --- | --- |
 | Obtain development code from SVN | This package is obtained from the GitHub repository; some import tools still assume SVN/ClearCase |
-| `TM.pl` supports `add`, `analyze`, or `validate` | Parser accepts only `clean`, `run`, and `test_setting` |
+| `TM.py` supports `add`, `analyze`, or `validate` | Parser accepts only `clean`, `run`, and `test_setting` |
 | Default subcommands are `clean run` | Default is `run`; cleanup is embedded in that action |
 | Standalone `clean` removes work/log data | Parsed but not dispatched; it performs no standalone cleanup |
 | Rightmost `-id`/`-w`/`-l` wins | Explicit `-w`/`-l` win over `-id` regardless of order |

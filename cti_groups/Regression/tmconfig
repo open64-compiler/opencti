@@ -4,7 +4,7 @@
 CHILDREN=fe ipa wopt lno cg omp apo sync lwopt
 #
 # driver
-UNIT_DRIVER=regression.pl
+UNIT_DRIVER=regression.py
 #
 # 10 minutes per compile/link/run
 TIME_LIMIT=10
@@ -18,6 +18,6 @@ MASTER_FILE_PATH="../Masters"
 # Default error and output compare scripts
 # Historical stock comparator identifiers work with pinned Classic worker images.
 # The current Classic resolver and native adapter select the Python executables.
-ERROR_COMPARE_SCRIPT=errDiff.pl
-OUTPUT_COMPARE_SCRIPT=outDiff.pl
+ERROR_COMPARE_SCRIPT=errDiff.py
+OUTPUT_COMPARE_SCRIPT=outDiff.py
 

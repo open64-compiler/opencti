@@ -1,932 +1,483 @@
-#!/usr/local/bin/perl -w
-# ====================================================================
-#
-# Copyright (C) 2011, Hewlett-Packard Development Company, L.P.
-# All Rights Reserved.
-#
-# Open64 is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-#
-# Open64 is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA  02110-1301, USA.
-#
-# ====================================================================
-#
-#------------------------------------------------------------------
-use FindBin;
-use lib "$FindBin::Bin/../../lib";
-use CTI_lib;
-use TestInfo;
+#!/usr/bin/env python3
+"""Classic failure report CGI implemented in Python."""
+from __future__ import annotations
 
-use Storable;
-use CGI::Pretty qw/:standard/;
-use CGI::Carp qw(fatalsToBrowser set_message);
-use Cwd qw(abs_path);
-use Data::Dumper;
-use File::Copy;
-use strict;
+from dataclasses import replace
+from html import escape
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from urllib.parse import parse_qs, quote, urlencode
 
-umask 0002;
-(my $Me = $0) =~ s|.*/||; # got a name !
-my $Update_cache   = $CTI_lib::Update_cache;
-my $Header_color   = $CTI_lib::Header_color;
-my $Cell_color     = $CTI_lib::Cell_color;
-my $Default_limit  = 12; # the default number of messages/cell
-my $Known_failures = 'known_failures';
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
-my $Bk = '&nbsp;';
-my $Regr_tag = qq(<font color='red'>&reg;</font>);
-my $Unknown_tag = qq(<font color='red'><b>&lt;</b></font>);
-my $ND = 1000;  # the default number of tests to be displayed when checking each cell
+from cti.classic_failures import BOOLEANS, FIELDS, LISTS, load_links, read_filters
+from lib.classic_data import (DAYS, classic_environment, perl_truth, read_schedule,
+                              schedule_payload)
+from lib.classic_exports import cache_directory, failure_snapshot
+from lib.classic_failure_cgi import form as cgi_form
+from lib.classic_known_failures import import_known
+from lib.classic_navigation import destination
+from lib.cti_dashboard_metadata import NavigationUnavailable, navigation_links
+from cti.classic_navigation import link_key
 
-my %Status2color = %CTI_lib::Status2color;
-my %Status = %CTI_lib::Status;
 
-my %Failcodes = CTI_lib::get_failcodes("$CTI_lib::CTI_HOME/conf/TestResultTypes.conf"); 
-my %sortresbyhash;
-my $bucketsortkind = "default";
-my $docellcolor = 1;
-my $dofullknownfailures = 0;
+def parse_query(raw):
+    raw = raw.replace(";", "&")
+    fields = parse_qs(raw, keep_blank_values=True, errors="strict", max_num_fields=200)
+    return {key: values[-1] for key, values in fields.items()}
 
-1 if $CTI_lib::Update_cache || $CTI_lib::Setup_color || $CTI_lib::CT || $CTI_lib::Usage_javascript;
 
-my @Ascii_report; # to display an ascii report for the known failures
+def query_fields():
+    method = os.environ.get("REQUEST_METHOD", "GET")
+    body = cgi_form(method)
+    fields = {key: values[-1] for key, values in body.items()}
+    query = parse_query(os.environ.get("QUERY_STRING", ""))
+    # For POST, report scope options such as cache_dir may remain in the URL.
+    for key, value in query.items():
+        fields.setdefault(key, value)
+    return method, fields
 
-my $method  = $ENV{REQUEST_METHOD} || '';
-my $query   = new CGI;
 
-if   ($method eq 'GET')  { display_page($query); }
-elsif($method eq 'POST') { post_form($query); }
+def truth(value, default=False):
+    if value is None:
+        return default
+    return str(value) not in ("", "0", "false", "no")
 
-exit 0;
 
-# Keep literal '+' (for example, C++), spaces and delimiters in each
-# editor argument. The query keys below are fixed by the report.
-sub failure_query {
-    my @fields;
-    while (@_) {
-        my ($key, $value) = splice(@_, 0, 2);
-        $value = '' unless defined $value;
-        $value =~ s{([^A-Za-z0-9_./~,-])}{sprintf("%%%02X", ord($1))}ge;
-        push @fields, "$key=$value";
+def headers(status=""):
+    prefix = f"Status: {status}\r\n" if status else ""
+    return (prefix + "Content-Type: text/html; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n")
+
+
+def html_page(title, body):
+    return ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            f"<title>{escape(title)}</title>"
+            "<link rel=\"stylesheet\" href=\"../css/homepages-v5.css\"></head>"
+            f"<body>{body}</body></html>")
+
+
+def routing_index():
+    filename = os.environ.get("OPENCTI_NAVIGATION_FILE", "")
+    if not filename:
+        return None, None
+    try:
+        return navigation_links(filename), None
+    except NavigationUnavailable:
+        return None, ("Status: 503 Service Unavailable\r\nCache-Control: no-store\r\n"
+                      "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                      "Report routing is unavailable. No Classic changes were made.\n")
+
+
+def cutover_target(links, sched):
+    if not links or not sched:
+        return ""
+    if links.get(link_key("cutover", sched)):
+        return sched
+    try:
+        real = os.path.realpath(sched)
+    except OSError:
+        real = sched
+    if real != sched and links.get(link_key("cutover", real)):
+        return real
+    return ""
+
+
+def append_native_params(url, params, keys):
+    for key in keys:
+        if key not in params:
+            continue
+        value = params[key]
+        if key not in ("filterin", "filterout", "bucketin", "bucketout", "bucketsort", "sortresby", "limit"):
+            value = "1" if truth(value) else "0"
+        url += "&" + key + "=" + quote(str(value), safe="")
+    return url
+
+
+def redirect_response(url):
+    return ("Status: 303 See Other\r\nLocation: " + url +
+            "\r\nCache-Control: no-store\r\n\r\n")
+
+
+def normalize(url):
+    if not url:
+        return url
+    return url.replace("./cgi-bin/", "./")
+
+
+def error_page(title, message, status="400 Bad Request"):
+    return headers(status) + html_page(title, f"<pre>Error: {escape(str(message))}</pre>")
+
+
+def render_customize(sched):
+    url = "./show-failures.cgi?" + urlencode({"sched": sched})
+    return html_page("Show Failures", f"""<h1>Customize failure report</h1>
+<form method="get" action="./show-failures.cgi"><input type="hidden" name="sched" value="{escape(sched)}">
+<label>Maximum messages per cell <input name="limit" value="12" size="5"></label><br>
+<label><input type="checkbox" name="old_log" value="1"> Include older logs</label><br>
+<label><input type="checkbox" name="known_failures" value="1"> Include known failures</label><br>
+<input type="submit" value="Apply"></form><p><a href="{escape(url)}">Back to report</a></p>""")
+
+
+def import_form(sched):
+    action = "./show-failures.cgi?" + urlencode({"sched": sched})
+    return f"""<h2>Import known failures</h2>
+<form method="post" action="{escape(action)}">
+<p>From schedule <input type="text" name="from_schedule" size="80" value=""></p>
+<input type="hidden" name="to_schedule" value="{escape(sched)}">
+<input type="submit" value="Import known failures"></form>"""
+
+
+def render_failures(root, params):
+    if params.get("customize"):
+        return render_customize(params.get("sched", ""))
+    sched = params.get("sched", "")
+    if not sched:
+        raise ValueError("No schedule file was specified.")
+    path = Path(sched)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Specify an absolute schedule file.")
+    env = classic_environment(root)
+    schedule = read_schedule(path, env)
+
+    configured_cache = cache_directory(schedule, path, env)
+    override = params.get("cache_dir")
+    read_only = False
+    cache_dir = configured_cache
+    if override is not None:
+        requested = Path(override).resolve() if override else None
+        configured = configured_cache.resolve()
+        if override and requested != configured:
+            read_only = True
+            cache_dir = requested
+            schedule = replace(schedule, variables={
+                **schedule.variables, "$SCHED_Cache_dir": str(cache_dir)})
+        else:
+            # Normalized schedule cache keeps all controls and a clean import URL.
+            params.pop("cache_dir", None)
+    payload = schedule_payload(schedule, path, env)
+    defaults = payload.get("defaults", {})
+
+    # Normalize accepted CGI boolean spellings (1/0/OK) before shared validation.
+    normalized = {}
+    for key in FIELDS:
+        if key in params:
+            value = params[key]
+            if key in BOOLEANS:
+                normalized[key] = "1" if truth(value) else "0"
+            else:
+                normalized[key] = value
+    base_defaults = {
+        "old_log": defaults.get("old_log", False),
+        "show_setup": defaults.get("show_setup", False),
+        "known_failures": perl_truth(schedule.variables.get("$SCHED_known_failures")),
+        "show_rerun": True,
     }
-    return join('&', @fields);
-}
-
-#------------------------------------------
-BEGIN
-{ sub h_err { my $msg = shift; print qq(<pre><font color = "red">Error: $msg</font></pre>); }
-  set_message(\&h_err);
-}
-#------------------------------------------
-#
-# For sorting failures by user-specified priority. Any failure code
-# that appears in the "sortresby" argument takes precedence over
-# non-identified failure codes (e.g. appears first). 
-#
-sub sortbyres {
-  my $a_code = "";
-  my $b_code = "";
-  my $r_a = "";
-  my $r_b = "";
-
-  if ($a =~ /\"\>(\w+)\<\/acronym\>\<\/td/) {
-    $r_a = $1;
-    if (defined $sortresbyhash{ $r_a }) {
-      $a_code = $sortresbyhash{ $r_a };
-    }
-  } 
-  if ($b =~ /\"\>(\w+)\<\/acronym\>\<\/td/) {
-    $r_b = $1;
-    if (defined $sortresbyhash{ $r_b }) {
-      $b_code = $sortresbyhash{ $r_b };
-    }
-  }
-
-  my $rv = 0;
-
-  if ($a_code ne "") {
-    if ($b_code ne "") {
-      if ($a_code eq $b_code) {
-	$rv = $a cmp $b;
-      } else {
-	$rv = $a_code <=> $b_code;
-      }
-    } else {
-      $rv = -1;
-    }
-  } elsif ($b_code ne "") {
-    $rv = 1;
-  } else {
-    $rv = $a cmp $b;
-  }
-
-  return $rv;
-}
-
-#------------------------------------------
-sub make_td_atr
-{
-   my $use_cell_color = ($docellcolor && ($_[0] ne "") ? $_[0] : $Cell_color);
-   return qq(nowrap bgcolor="$use_cell_color");
-}
-
-#------------------------------------------
-sub display_page
-{ my $q = shift;
-
-  if($q->param('customize'))
-    { form_customize($q);
-      exit;
-    }
-
-  my $th_atr = qq(nowrap bgcolor="$Header_color" align="center");
-  # An alternate cache is an inspection-only snapshot of the original site.
-  my $migrated = CTI_lib::migrated_schedule(scalar $q->param('sched'));
-  return if !$q->param('cache_dir') && CTI_lib::native_report($q, 'report', $migrated);
-  my $schedule = CTI_lib::get_schedule($q);
-  my $limit = $q->param('limit') || $Default_limit;
-
-  $dofullknownfailures = $q->param('full_known_failures') if defined $q->param('full_known_failures');
-
-  $docellcolor = $q->param('cellcolor') if defined $q->param('cellcolor');
-
-  my $show_rerun = 1;
-  $show_rerun = $q->param('show_rerun') if defined $q->param('show_rerun');
-
-  my @filterin = ();
-  @filterin = split(/,/, $q->param('filterin'))   if $q->param('filterin');
-  my @filterout = ();
-  @filterout = split(/,/, $q->param('filterout')) if $q->param('filterout');
-
-  my @bucketin = ();
-  @bucketin = split(/,/, $q->param('bucketin'))   if $q->param('bucketin');
-  my @bucketout = ();
-  @bucketout = split(/,/, $q->param('bucketout')) if $q->param('bucketout');
-
-  # Create a hash that will help us sort by failure code.
-  my $sortresby = $q->param('sortresby') || '';
-  if ($sortresby && $sortresby ne 'ALPHABETIC') {
-    my @sortresby = split(/,/, $sortresby);
-    my $r;
-    my $ii = 1;
-    for $r (@sortresby) {
-      $sortresbyhash{ $r } = $ii;
-      $ii ++;
-    }
-  }
-
-  if ($q->param('bucketsort')) {
-    $bucketsortkind = $q->param('bucketsort');
-  }
-
-  my $suppress_no_fails = $q->param('suppress_no_fails') || '';
-
-  print $q->header();
-  print $q->start_html( -title=>'Show Failures',
-			-script => $CTI_lib::Usage_javascript,
-                        -style=>{-src=>'../css/homepages-v5.css'},
-                      );
-  unless (my $return = do $schedule) # read the schedule file; check for errors
-    { if($@) { die "couldn't parse $schedule: $@"; }
-    }
-
-  (my $schedule_name = $schedule) =~ s|.*/||;
-  my $cache_dir = "$CTI_lib::CTI_HOME/data/${schedule_name}..cache_dir"; # the default cache directory
-  $cache_dir = $SCHED_Cache_dir if $SCHED_Cache_dir; # override with the one specified on schedule file if any
-  # Refresh and import tools always target the schedule's own cache. An
-  # alternate directory is a snapshot, so leave both caches and logs alone.
-  my $override = $q->param('cache_dir');
-  my $read_only = $migrated ? 1 : 0;
-  if (defined $override) {
-    my $configured = abs_path($cache_dir);
-    my $requested = length($override) ? abs_path($override) : undef;
-    if (length($override) && $override ne $cache_dir &&
-        !(defined $configured && defined $requested && $configured eq $requested)) {
-      $read_only = 1;
-      $cache_dir = $override;
-      print qq(<p><strong>Read-only report.</strong> This cache directory differs from the schedule's cache. );
-      print qq(Remove the cache_dir override to refresh, edit or import known failures.</p>);
-    } else {
-      # CGI.pm includes the current query in the import form action.
-      $q->delete('cache_dir');
-    }
-  }
-
-  my $filterout_kf = grep($_ eq 'KF', @filterout);
-  $filterout_kf = $SCHED_filterout_KF if $SCHED_filterout_KF;
-
-  # check and update the cache data for the most recently week day
-  my $today = lc((split(/ /, scalar localtime))[0]);
-
-  my ($day_name, $mounth_name, $day_number, undef) = split(/\s+/, localtime, 4);
-  my $th = qq(<th $th_atr> Options file, view, keywords $Bk/$Bk log files</th>\n); # $th = table header
-  my $tf = qq(<td $th_atr>Refresh C/S error log</td>\n);                 # $tf = table footer
-
-  my $known_failures = $SCHED_known_failures if $SCHED_known_failures;                # pick the default if any
-  $known_failures = $q->param($Known_failures) if defined $q->param($Known_failures); # override it by CGI option if any
-
-  # pick the default if any from the schedule file
-  my $show_old_log = $SCHED_old_log      if $SCHED_old_log;
-  my $show_version = $SCHED_show_version if $SCHED_show_version;
-  my $show_setup   = $SCHED_show_setup   if $SCHED_show_setup;
-
-  $show_old_log    = $q->param('old_log')      || $show_old_log;
-  $show_version    = $q->param('show_version') || '0';
-
-  $show_setup      = (defined $q->param('show_setup') ? $q->param('show_setup') : $show_setup);
-
-  my @weekdates = CTI_lib::get_week_dates();              # current_day + 7 last days
-  my $anything_ran_today = 0;
-  if (anything_ran_on($today)) {
-    remove_old_logfiles($today) unless $read_only;
-    pop @weekdates; # show the current day
-    $anything_ran_today = 1;
-    }
-  else {
-     shift @weekdates; # drop the current day
-     }
-
-  unshift @weekdates, $Known_failures if $known_failures; # add the known failures if any
-  my %weekdays;
-  for my $date (@weekdates)
-    { my $day = (split(/ /, $date))[0];
-      $weekdays{$date} = lc $day;
-    }
-
-  for my $date (@weekdates)
-    { my $day = $weekdays{$date};
-      # $date = (split / /, $date)[0] if $show_old_log; # 8-(
-      my $dd = $date;
-      $dd = ucfirst($day) if $show_old_log;
-      my $old = "./get-options-file.cgi?day=$day&file=$cache_dir/errors.$day.cache&sched=$schedule";
-      my $cache_url = $day eq $Known_failures
-          ? CTI_lib::reader_href("known-cache", "$cache_dir/errors.$day.cache", $old)
-          : CTI_lib::reader_href("daily-cache", "$cache_dir/errors.$day.cache", $old);
-
-      if($day eq $Known_failures)
-	{ $th .= qq(<td $th_atr><a href="$cache_url"><b>$dd</b></a></td>\n);
-
-          $tf .= qq(<td $th_atr><a href="./update_all_known_failures.cgi?);
-          $tf .= failure_query(day => $weekdays{$weekdates[1]}, file => "$cache_dir/errors.${day}.cache", sched => $schedule);
-          $tf .= qq(">$dd</a></td>\n);
-        }
-      else
-        { $th .= qq(<td $th_atr><a href="$cache_url">);
-          $th .= qq(<b>$dd</b></a><br>[ unknown failures / known failures / passes / total ]);
-
-          $th .= "<br>" . CTI_lib::get_attr_from_test_schedule('COMPILER_VERSION', $day, @Test_Schedule) if $show_version;
-          $th .= qq(</td>\n);
-
-          $tf .= qq(<td $th_atr><a href="./update_cache.cgi?);
-          $tf .= qq(old_log=OK&) if $show_old_log;
-          $tf .= failure_query(day => $day, file => "$cache_dir/errors.${day}.cache", sched => $schedule);
-          $tf .= qq(">$dd</a></td>\n);
-        }
-    }
-  $th .= qq(<th $th_atr> OPTIONS</th>\n);
-  $tf .= qq|<td $th_atr> Refresh C/S error log</td>\n|;
-
-  my (@tds, %weeklogs);
-  for my $date (@weekdates)
-    { my $day = $weekdays{$date};
-      my $cache_file = "$cache_dir/errors.$day.cache";
-      my $data = CTI_lib::retrieve_cache($cache_file);
-      if (!$read_only && $day ne $Known_failures &&
-          (!defined $data->{TIME_STAMP} || $data->{TIME_STAMP} ne $date))
-        { system {$Update_cache} $Update_cache, '-sched', $schedule, '-day', $day;
-          $data = CTI_lib::retrieve_cache($cache_file);
-        }
-      $weeklogs{$day} = $data || {};
-    } # print "<pre>", Dumper($weeklogs{fri}), "</pre>"; exit;
-
-  # read the known failures cache regardless of known_failures option; need it to filter out the kf if requested
-  $weeklogs{$Known_failures} = CTI_lib::retrieve_cache("$cache_dir/errors.$Known_failures.cache") unless $known_failures;
-
-  my $absolute_time = time;
-  my $row_total = 1 + $#Test_Schedule;
-  my $row_suppressed = 0;
-  @Test_Schedule = grep  match_row($_, \@bucketin ), @Test_Schedule if ($#bucketin  >= 0);
-  @Test_Schedule = grep !match_row($_, \@bucketout), @Test_Schedule if ($#bucketout >= 0);
-  my $row_in = 1 + $#Test_Schedule;
-  
-  if ($bucketsortkind eq "options") {
-    @Test_Schedule = sort { ($a->{OPTIONS} cmp $b->{OPTIONS}) || ($a->{VIEW} cmp $b->{VIEW}) } @Test_Schedule;
-  }
-  elsif ($bucketsortkind eq "view") {
-    @Test_Schedule = sort { ($a->{VIEW} cmp $b->{VIEW}) || ($a->{OPTIONS} cmp $b->{OPTIONS}) } @Test_Schedule;
-  }
-  
-  for my $bucket (@Test_Schedule) # build up the table's rows
-    {
-      my $td_atr = make_td_atr $bucket->{CELLCOLOR};
-      #my $mark_day = $bucket->last_run_day($CTI_lib::Yesterday{$today}); # determine the mark day
-      my $mark_day = $today; # determine the mark day
-      $mark_day = $bucket->last_run_day($CTI_lib::Yesterday{$today}) unless $anything_ran_today; # determine the mark day
-
-      (my $opt_name = $bucket->{OPTIONS}) =~ s|.*/||; #
-      (my $keywords = $bucket->{KEYWORDS}) =~ s|,| |g;
-
-      my $tag = $bucket->{VIEW};
-      $tag = $bucket->{WRKROOT} if defined $bucket->{WRKROOT} && $bucket->{WRKROOT};
-      
-      my $old = "./get-options-file.cgi?file=$bucket->{OPTIONS}";
-      $old .= "&view=$tag" unless $tag =~ /\//;
-      my $options_url = CTI_lib::reader_href("options", $bucket->{OPTIONS}, $old);
-      my $td = qq(<td $td_atr><a href="$options_url">$opt_name</a> <table cellspacing="0" cellpadding="0" border="0" width="100%">
-                            <tr><td align="left">$tag</td></tr><tr><td align="left"><i>$keywords</i></td></tr>
-                            </table></td>\n);
-      push @Ascii_report, qq($opt_name, $tag);
-
-      my $a_time = $absolute_time;
-      my $i_weekdates = -1;
-      my $n_unknown_failures = 0;
-      for my $date (@weekdates)
-        { $i_weekdates++;
-          my $day = $weekdays{$date};
-          $td .= "<td $td_atr>";
-          my $cache_changes = 0;
-
-          if($day eq $Known_failures) # this column has to be built it differently
-             { $td .= display_known_failures($bucket, $cache_dir, $schedule, $limit, \%{$weeklogs{$day}}, \@filterin, \@filterout, $read_only);
-               if($q->param("only_$Known_failures"))
-                 { $td .= qq(</td>);
-                   last;
-                 }
-               else { next; }
-             }
-
-          $a_time -= 3600*24; # subtract a day
-          if($bucket->check_day($day))
-	    { my $log = $bucket->get_logname($day);
-              my $view = $bucket->{VIEW};
-              my $count = 0;
-              $td .= qq(<table border="0" cellpadding="0" cellspacing="0" width="100%">);
-
-              my $n_fails = keys %{$weeklogs{$day}->{$log}};
-              my $n_k_fails = 0;
-              $n_fails-- if $weeklogs{$day}->{$log}->{STATUS}; # due to 'STATUS'
-
-              $a_time = 0 if $show_old_log;
-              my @cache_status = $read_only ? ($Status{setup}, 0, 0, 0) : (0, 0, 0, 0, 0);
-              @cache_status = @{$weeklogs{$day}->{$log}->{STATUS}} if exists $weeklogs{$day}->{$log}->{STATUS};
-              my @status = $read_only ? @cache_status : $bucket->get_status($day, $a_time);
-              my $debug = qq(<br>[@status]<br>[@cache_status]) if $q->param('debug');
-              if(!$read_only && "@status" ne "@cache_status") # refresh cache if there is a status mismatch (this kind of
-                                               # arrays comparison it's OK only for this kind of case !)
-                { my $work_dir = $bucket->get_workdir($day);
-                  CTI_lib::update_cache_bucket($a_time, $log, $work_dir, \%{$weeklogs{$day}}, $show_old_log);
-                  my @c_status = @{$weeklogs{$day}->{$log}->{STATUS}} if exists $weeklogs{$day}->{$log}->{STATUS} && ! $show_old_log;
-                  $debug .= qq(<br>[@c_status]) if $q->param('debug');
-                  $cache_changes++;
-                }
-
-              my ($sts, $n_tests, $n_pass, $new_n_fails) = @status;
-              $n_fails = $new_n_fails;
-
-              # figure out the previous succesfully test run day - to flag out the regressions
-              my ($prev_day, $prev_log, $prev_sts) = (undef, undef, undef);
-              for (my $i = $i_weekdates + 1; $i < @weekdates; $i++)
-                { $prev_day = $weekdays{$weekdates[$i]};
-                  $prev_log = $bucket->get_logname($prev_day);
-                  my @sts = @{$weeklogs{$prev_day}->{$prev_log}->{STATUS}} if exists $weeklogs{$prev_day}->{$prev_log}->{STATUS};
-                  $prev_sts = $sts[0];
-                  if($q->param('debug'))
-		    { $debug .= qq(<br>[prev_day=$prev_day)  if $prev_day;
-                      $debug .= qq(, prev_status=$prev_sts]) if $prev_sts;
-		    }
-                  last if(defined $prev_sts && (($prev_sts eq $Status{pass}) || ($prev_sts eq $Status{fail})));
-                }
-
-              my @inner_tds = (); # to sort all the failures at the cell level
-
-              for my $test (sort keys %{$weeklogs{$day}->{$log}})
-		{ # last if $count == $limit;
-                  next if $test eq 'STATUS'; # or better: next unless ref($weeklogs{$day}->{$log}->{$test}) eq 'HASH';
-                  next if ((($sts eq $Status{setup}) || ($sts eq $Status{outdate})) && ! $show_old_log);
-                  my $err_type = $weeklogs{$day}->{$log}->{$test}->{ERR_TYPE};
-
-                  next if (@filterin  && exists $Failcodes{$err_type} && ! grep( $_ eq $Failcodes{$err_type}, @filterin ));
-                  next if (@filterout && exists $Failcodes{$err_type} &&   grep( $_ eq $Failcodes{$err_type}, @filterout));
-
-                  my $inner_td .= qq(<tr>);
-
-                  # flag out the unknown status ('<')
-                  if (CTI_lib::is_known_failure($bucket, $test, $weeklogs{$day}->{$log}->{$test}, $weeklogs{$Known_failures}))
-                    { $n_fails--; $n_k_fails++;
-                      if ($filterout_kf)
-                        { next; }
-                      # elsif(($day eq $mark_day) && $known_failures)
-                      #   { $inner_td .= qq(<td nowrap>$Unknown_tag); }
-                      else
-                        { $inner_td .= qq(<td nowrap>); }
-                    }
-                  else
-                    { $inner_td .= qq(<td nowrap>);
-                      $inner_td .= qq($Unknown_tag) if ($day eq $mark_day) && ($sortresby ne 'ALPHABETIC');
-                    }
-
-                  $n_unknown_failures++;
-
-                  $debug .= sprintf "<pre>%s\n</pre>", Dumper($weeklogs{$day}->{$log}->{$test}) if $debug;
-                  # flag out the regressions
-                  if(defined $prev_sts && (($prev_sts eq $Status{pass}) || ($prev_sts eq $Status{fail}) && ($sortresby ne 'ALPHABETIC')))
-		    { if($prev_sts eq $Status{pass}) { $inner_td .= qq($Regr_tag); }
-                      else { $inner_td .= qq($Regr_tag)
-                                 unless (exists $weeklogs{$prev_day}->{$prev_log}->{$test}) &&
-                                    ($weeklogs{$prev_day}->{$prev_log}->{$test})->{ERR_TYPE} eq $weeklogs{$day}->{$log}->{$test}->{ERR_TYPE};
-                           }
-		    }
-                  my $anchor = CTI_lib::case_anchor($log, $test, "./chk_test_errors.cgi?details=$ND&log=$log&arg=$test");
-                  # display the test name
-                  my $err_msg = $weeklogs{$day}->{$log}->{$test}->{ERR_MSG} if defined $weeklogs{$day}->{$log}->{$test}->{ERR_MSG};
-                  $inner_td .= qq(<b>) if $err_msg;
-                  if($err_msg)
-                       { $err_msg =~ s|\"||g; # sanitize the error message
-                         $inner_td .= qq(<acronym title="$err_msg">); #"
-                         $inner_td .= qq($anchor</acronym></td>);
-		       }
-                  else { $inner_td .= qq($anchor</td>); }
-                  $inner_td .= qq(</b>) if $err_msg;
-
-                  # display the code failure if any
-                  if($err_type && defined $Failcodes{$err_type})
-                       { $inner_td .= qq(<td align="right">$Bk<acronym title="$err_type">$Failcodes{$err_type}</acronym></td></tr>); }
-                  else { $inner_td .= qq(<td>$Bk</td></tr>); }
-                  $count++;
-                  push @inner_tds, "$inner_td\n";
-                }
-
-              # Sort all test results
-	      my @sort_inner_tds;
-
-	      if ($sortresby) {
-                  if($sortresby eq 'ALPHABETIC') { # sort by the test name (skip the begining part, <font ...>)
-		      @sort_inner_tds = sort { ($a =~ /">(\S+?)<\/a>/)[0] cmp ($b =~ /">(\S+?)<\/a/)[0] } @inner_tds;
-	          }
-	          elsif ($sortresby ne 'ALPHABETIC') {
-		      @sort_inner_tds = sort sortbyres @inner_tds;
-	          }
-	      }
-              else {
-		  @sort_inner_tds = sort {$b cmp $a} @inner_tds;
-	      }
-
-	      # Now apply limit to sorted array
-	      $#sort_inner_tds = $limit if $#sort_inner_tds > $limit;
-
-              $td .= "@sort_inner_tds";
-
-              # display the log file and the update known failures (ukf) links
-              my $summary = CTI_lib::reader_href("log", $log, "./get-log-file.cgi?log=$log");
-              $td .= qq(<tr><td><acronym title="$opt_name / $bucket->{VIEW} / $date"><a href="$summary"><b><font color=$Status2color{$sts}>);
-              my $time_stamp = '';
-              $time_stamp = ' - ' . CTI_lib::get_time_log($log) if $show_old_log;
-
-              if   ($sts eq $Status{setup})                      { $td .= qq(...setup)if $show_setup; }
-              elsif($sts eq $Status{outdate} && ! $show_old_log) { $td .= qq(...old_log); }
-              else                                               { $td .= qq(...log); }
-              $td .= qq(</font></b></a></acronym>);
-
-              if(($sts ne $Status{outdate}) || ($sts eq $Status{pass}))
-		{ $td .= qq([ $n_fails / $n_k_fails / $n_pass / $n_tests ]$time_stamp</td>);
-                  if (!$read_only && ($n_fails || $n_k_fails))
-                     { $td .= qq(<td align="right"><a href="./update_known_failures.cgi);
-                       $td .= '?' . failure_query(day => $day, opt => $bucket->{OPTIONS}, view => $bucket->{VIEW},
-                                                  log => $log, cache_dir => $cache_dir, sched => $schedule);
-                       $td .= '&' . failure_query(prev_day => $prev_day, prev_log => $prev_log) if $prev_day && $prev_log;
-                       $td .= '&' . failure_query(filterin => scalar $q->param('filterin')) if $q->param('filterin');
-                       $td .= '&' . failure_query(filterout => scalar $q->param('filterout')) if $q->param('filterout');
-                       $td .= qq(&sortresby=ALPHABETIC) if ($sortresby && $sortresby eq 'ALPHABETIC');
-                       $td .= qq(">ukf</a></td>);
-                     }
-		}
-              else { $td .= qq(</td><td>$Bk</td>); }
-
-              if ($show_rerun && -e $log) # provide pointers to rerun sessions
-                { open (LOG, $log) || die "Couldn't open $log log file, $!";
-                  while( defined( my $line = <LOG> ))
-                    { chomp $line;
-                      if ($line =~ /# TEST_WORK_DIR\s+-->\s+(.*)$/)
-                        { my $dir = $1;
-                          my @reruns = glob "$dir/rerun.*.log";
-                          for my $rerun_log (@reruns)
-                              { (my $rerun_name = $rerun_log) =~ s|.*/||;
-                                my $rerun_href = CTI_lib::reader_href("log", $rerun_log, "./get-log-file.cgi?log=$rerun_log");
-                                $td .= qq(</tr><tr><td align="right"><a href="$rerun_href"> $rerun_name </a></td>);
-                              }
-                          last;
-                        }
-                    }
-                }
-
-              $td .= qq(</tr><tr><td>$debug</td>) if $q->param('debug');
-              $td .= qq(</tr></table>);
-	    }
-          else { $td .= $Bk; }
-          $td .= "</td>\n";
-
-          CTI_lib::store_cache(\%{$weeklogs{$day}}, "$cache_dir/errors.$day.cache") if $cache_changes;
-
-	}
-     $td .= qq(<td $td_atr>$opt_name</td>\n) unless $q->param("only_$Known_failures");
-     if (! $n_unknown_failures && $suppress_no_fails) {
-       ++$row_suppressed;
-     }
-     else {
-       push @tds, $td unless ! $n_unknown_failures && $suppress_no_fails;
-     }
-    }
-
-  if($q->param("only_$Known_failures") && $q->param('ascii'))
-    { print qq(<pre><code>);
-      my $i = 1;
-      for (@Ascii_report)
-         { if(/:$/) { print "\n$_\n" unless $Ascii_report[$i] =~ /:$/ || $i >= $#Ascii_report; }
-           else     { print "    $_\n"; }
-           $i++;
-         }
-      print qq(</code></pre>);
-      goto FOOTER;
-    }
-
-  my $date = localtime;
-  print qq(<h2>Test Failures Status $schedule as of $date</h2>\n);
-
-  my $row_displayed = $row_in - $row_suppressed;
-  my $row_out       = $row_total - $row_in;
-  print qq(<h3>$row_total buckets);
-  print qq( = $row_displayed displayed)   if ($row_displayed != $row_total);
-  print qq( + $row_out filtered out)      if ($row_out);
-  print qq( + $row_suppressed suppressed) if ($row_suppressed);
-  print qq(</h3>);
-
-  # display customizable options
-  my $url = $q->url();
-  print qq[<a href="javascript:loadXMLDoc(\'$url?customize=1\');"><img id="usage_button" border="0"
-           src="../images/plus.gif" value="+"></a> Customizable options<p><div id="usage" align="left"> </div>];
-
-  # display top menu
-  print qq(<table cellspacing="10"><tr><td><a href="$CTI_lib::CTI_WEBHOME">CTI Home</a></td>);
-  print qq(<td><a href="$CTI_lib::DTM_WEBHOME/cgi-bin/dTMState.php">dTM server</a></td>); #)
-
-  my $matrix = CTI_lib::reader_href("matrix", $schedule, '');
-  if ($matrix) { $matrix .= '&amp;old_log=1' if $show_old_log; }
-  else {
-    $matrix = "show-schedule.cgi?sched=$schedule&show=numbers";
-    $matrix .= "&old_log=OK" if $show_old_log;
-  }
-  print qq(<td><a href="$matrix">Show schedule</a></td>);
-
-  my $schedule_url = CTI_lib::reader_href("schedule", $schedule, "get-file.cgi?file=$schedule");
-  print qq(<td><a href="$schedule_url">Schedule file</a></td>);
-  my $ukf_log = "$cache_dir/errors.known_failures.cache.log";
-  my $ukf_url = CTI_lib::reader_href("file", $ukf_log, "get-file.cgi?file=$ukf_log");
-  print qq(<td><a href="$ukf_url">Update known failures log file</a></td>) if -e $ukf_log && $known_failures;
-
-
-  #my $myself = $q->url();
-  my $full_url = $q->self_url;
-  print qq(<td>);
-  if(!$read_only && $q->param('import_known_failures'))
-    { print $q->start_multipart_form(-name=>'import');
-      print $q->hidden('to_schedule', $schedule);
-      print $q->submit('doit', 'Import known failures'), ' from ';
-      print qq(<input type=text name="from_schedule" size="80" value="&lt;/an/absolute/path/to/a/schedule/file&gt" onfocus="value=''">);
-      # print $q->textfield('from_schedule', '', 80, 80),
-      print $q->end_form;
-    }
-  elsif (!$read_only)
-    { print qq(<a href="$full_url&import_known_failures=1">Import known failures</a>);
-    }
-  print qq(</td></tr>);
-
-  # add customize menu
-  if (%SCHED_Menu) {
-     print qq(<tr>);
-     for my $key (sort keys %SCHED_Menu) { print qq(<td nowrap><a href ="$SCHED_Menu{$key}">$key<a></td>\n); }
-     print qq(</tr>);
-  }
-  print qq(</table>);
-
-  # display the matrix
-  if($q->param("only_$Known_failures"))
-    { print qq(<table border="1">\n);
-      print qq(<tr><th $th_atr>Options file, view  /  log files</td><th $th_atr>known_failures</td></tr>\n);
-      for my $td (@tds) { print qq(<tr valign="top">$td</tr>\n); }
-      print qq(</table>);
-      print $q->end_html;
-      exit;
-    }
-  print CTI_lib::get_status_color();
-  print qq(<table border="1">\n);
-  print qq(<tr>$th</tr>\n);
-  for my $td (@tds) { print qq(<tr valign="top">$td</tr>\n); }
-  print qq(<tr>$tf</tr>\n) unless $read_only;
-  print qq(</table>);
-
-  display_failcodes($known_failures);
-
-  # add customize key
-  print "<p>$SCHED_Foot<p>" if $SCHED_Foot;
-
-  FOOTER:
-  print $q->end_html;
-}
-#------------------------------------------
-sub match_row
-{ my ($row, $keys) = @_;
-  (my $options = $row->{OPTIONS}) =~ s|.*/||;
-  return 1 if (grep /^$options$/, @$keys) || (grep /^$row->{VIEW}$/, @$keys);
-  foreach my $rowkey (split /,/, $row->{KEYWORDS}) {
-    return 1 if grep /^$rowkey$/, @$keys;
-  }
-  return 0;
-}
-#------------------------------------------
-sub display_failcodes
-{ my $kf_flag = shift || '';
-  my $fc = qq(<h4>Code signs:</h4>);
-  $fc .= qq(<ul><li>'$Regr_tag' = regression (a new or different failure comparing to the log from the previous run)</li>);
-  $fc .= qq[    <li>'$Unknown_tag' = indicate a failure which hasn't been added to the list of known failures (actually known error
-                     messages OR known test&code failures)</li>] if $kf_flag; #] #'
-  $fc .= qq(    <li>'<b>bold_test_name</b>' = error message available</li>);
-  my $reference = CTI_lib::reader_href("registry", "results", "/registries#results");
-  $fc .= qq(    <li>all the CTI test <a href="$reference">result types</a></li></ul>);
-  print $fc;
-}
-#------------------------------------------
-# This report still declares ISO-8859-1. Keep the original character count
-# for truncation, then escape each comment for HTML text or an attribute.
-sub comment_html
-{ my $text = CGI::escapeHTML(shift);
-  $text =~ s/([^\x00-\x7f])/sprintf("&#%d;", ord($1))/ge;
-  return $text;
-}
-
-sub display_known_failures
-{ my ($test, $cache_dir, $schedule, $limit, $data, $fi, $fo, $read_only) = @_;
-  my ($td, $count, $found_it) = ('', 0, 0);
-
-  my %log_ref;
-  for my $day (@CTI_lib::Weekdays)
-    { $day = lc $day;
-      my $test_log = $test->get_logname($day);
-      $log_ref{$test_log} = 1;
-    }
-
-  $td .= qq(<table border="0" cellpadding="0" cellspacing="0" width="100%">);
-
-  my %hoh; # temporarly hash of hashes; to display test names ordered regardless of the log file name ?!
-  for my $log (sort keys %$data)
-    { next unless defined $log_ref{$log};
-      for my $fail (sort keys %{$data->{$log}})
-	{ my $new_key = "$fail...$log";
-          $hoh{$new_key}{ERR_TYPE} = $data->{$log}->{$fail}->{ERR_TYPE};
-          $hoh{$new_key}{ERR_MSG}  = $data->{$log}->{$fail}->{ERR_MSG}  if defined $data->{$log}->{$fail}->{ERR_MSG};
-          $hoh{$new_key}{ERR_COMM} = $data->{$log}->{$fail}->{ERR_COMM} if defined $data->{$log}->{$fail}->{ERR_COMM};
-          $hoh{$new_key}{ERR_COMM_DATE} = $data->{$log}->{$fail}->{ERR_COMM_DATE} if defined $data->{$log}->{$fail}->{ERR_COMM_DATE};
-        }
-    }
-
-  for my $key (sort keys %hoh)
-    { last if $count == $limit;
-
-      my ($fail, $log) = split /\.\.\./, $key;
-      my $err_type = $hoh{$key}{ERR_TYPE};
-      next if (@$fi && exists $Failcodes{$err_type} && ! grep( $_ eq $Failcodes{$err_type}, @$fi));
-      next if (@$fo && exists $Failcodes{$err_type} &&   grep( $_ eq $Failcodes{$err_type}, @$fo));
-
-      $td .= qq(<tr><td>);
-      $found_it = 1;
-      # display the test name
-
-      ##  Fix for the defect 
-      ## The links take u to the recent failures, So esssentially it's 
-      ## pointing to incorrect info. Removing the hyperlinks in
-      ## known_failures column, any failure will be listed on
-      ## the appropriate day's column.
-
-      ## The acronym serves one of two purposes, or both:
-      ## 1) (Bold) incorporates sanitized error message
-      ## 2) (Italic) incorporates full name of test case (clamped to 40 characters to avoid
-      ##    exploding the width of the "known failures" column)
-      ## 9999 is a standin for "infinity"; having an "infinite" max rather than
-      ##    turning off the size clamping behavior entirely makes the code simpler.
-      my $failmax = ($dofullknownfailures ? 9999 : 40);
-      my $err_msg = $hoh{$key}{ERR_MSG} if defined $hoh{$key}{ERR_MSG};
-      if($err_msg)
-      {
-          $err_msg =~ s|\"||g; # sanitize the error message
-          my ($shortfail,$beg_fmt,$end_fmt);
-          if (length $fail > $failmax) {
-              ($shortfail,$beg_fmt,$end_fmt) = (substr($fail,-$failmax),"<b><i>","</b></i>");
-              $err_msg = "($fail) $err_msg";
-          }
-          else {
-              ($shortfail,$beg_fmt,$end_fmt) = ($fail,"<b>","</b>");
-          }
-          $td .= qq(${beg_fmt}<acronym title="$err_msg">$shortfail</acronym>${end_fmt});
-      #    $td .= qq(<b><acronym title="$err_msg"><a href="./chk_test_errors.cgi?details=$ND&log=$log&arg=$fail">$fail</a></acronym></b>);
-      }
-      else { 
-       if (length $fail > $failmax)
-       {
-           my $shortfail = substr($fail,-$failmax);
-           $td .= qq(<i><acronym title="$fail">$shortfail</acronym></i>);
-       }
-       else { $td .= qq($fail); }
-       #$td .= qq(<a href="./chk_test_errors.cgi?details=$ND&log=$log&arg=$fail">$fail</a>); 
-      }
-
-      # display the comments if any
-      # 9999 is a standin for "infinity"; having an "infinite" max rather than
-      #    turning off the size clamping behavior entirely makes the code simpler.
-      my $commmax = ($dofullknownfailures ? 9999 : 25);
-      my $comment = $hoh{$key}{ERR_COMM} || '';
-      my $comm = length($comment) ? comment_html($comment) : $Bk;
-      push @Ascii_report, "$Failcodes{$err_type} --- $fail --- $comm";
-
-      if (length $comment > $commmax)
-      {
-         my $shortcomm = comment_html(substr($comment, 0, $commmax));
-         $comm = qq(<i><acronym title="$comm">$shortcomm</acronym></i>);
-      }
-
-      $comm .= "<i> ($hoh{$key}{ERR_COMM_DATE})<i>" if ($hoh{$key}{ERR_COMM_DATE});
-      $td .= qq($Bk$Bk$comm</td>);
-
-      # display the code failure if any
-      if($err_type && defined $Failcodes{$err_type})
-           { $td .= qq(<td align="right">$Bk<acronym title="$err_type">$Failcodes{$err_type}</acronym></td></tr>); }
-      else { $td .= qq(<td>$Bk</td></tr>); }
-
-      $count++;
-    }
-
-  if ($count < keys %hoh) { $td .= qq(<tr><td>[ ) . (keys %hoh) . qq( ]); }
-  else                    { $td .= qq(<tr><td>$Bk); }
-
-  if (!$read_only && keys %hoh)
-   { $td .= qq(</td><td align="right"><a href="./update_known_failures.cgi); #)
-     $td .= '?' . failure_query(opt => $test->{OPTIONS}, view => $test->{VIEW}, cache_dir => $cache_dir, sched => $schedule);
-     $td .= '&' . failure_query(filterin => join(',', @$fi)) if @$fi;
-     $td .= '&' . failure_query(filterout => join(',', @$fo)) if @$fo;
-     $td .= qq(">ukf</a></td></tr>);
-
-   }
-  elsif ($read_only) { $td .= qq(</td></tr>); }
-
-  $td .= qq(<tr><td>$Bk</td></tr>) unless $found_it;
-  $td .= qq(</table>);
-  return $td;
-}
-#------------------------------------------
-sub form_customize
-{ my $q = shift;
-
-  print $q->header(-type => 'text/html',
-                  );
-  print $q->start_html( -title=>'Customize add new CTI test page',
-                        -style=>{-src=>'../css/homepages-v5.css'}
-                      );
-  my $myself = $q->url();
-  my $td_atr = { -align=>'left'};
-  print qq(<h3>List of customizable options</h3>);
-
-  print table
-  ( {-border=>'1', cellspacing=>0},
-    Tr({-align=>'CENTER',-valign=>'CENTER'},
-      [ td($td_atr, ["$Bk$Bk <b>customize=1</b>",                    "$Bk -to get the list of customizable options (this page)"]),
-        td($td_atr, ["$Bk$Bk <b>sched={/a/schedule/file}</b>",       "$Bk -to specify a schedule file"]),
-        td($td_atr, ["$Bk$Bk <b>limit={n}</b>",                      "$Bk -to specify a limit for the number of failures displayed on cells, default is 12"]),
-        td($td_atr, ["$Bk$Bk <b>cache_dir={/a/cache/directory}</b>", "$Bk -to view a different cache directory in read-only mode"]),
-        td($td_atr, ["$Bk$Bk <b>$Known_failures=1</b>",              "$Bk -to display \'$Known_failures\' column  "]),
-        td($td_atr, ["$Bk$Bk <b>filterout={code_1},{code_2},...</b>","$Bk -to filter out all failures having the error code equal with {code_1} or {code_2} or ...;<br>$Bk$Bk-as a special case {code_i}=<b>KF</b> will filter out all the known failures"]),
-        td($td_atr, ["$Bk$Bk <b>filterin={code_1},{code_2},...</b>", "$Bk -to display only the failures having the error code equal with {code_1} or {code_2} or ..."]),
-        td($td_atr, ["$Bk$Bk <b>only_$Known_failures=1</b>",         "$Bk -to display ONLY \'$Known_failures\' column  "]),
-        td($td_atr, ["$Bk$Bk <b>ascii=1</b>",                        "$Bk -works in conjunction with 'only_known_failures'; will display the known failures in ascii format (easy to cut&paste)"]),
-
-        td($td_atr, ["$Bk$Bk <b>show_setup=0|1</b>", "$Bk -to display the setup link, default is 1"]),
-        td($td_atr, ["$Bk$Bk <b>show_version=0|1",   "$Bk -to display the COMPILER_VERSION, default is 0"]),
-        td($td_atr, ["$Bk$Bk <b>old_log=0|1</b>",    "$Bk -grant the old log files to be displayed as a valid data, default is 0"]),
-
-        td($td_atr, ["$Bk$Bk <b>suppress_no_fails=1</b>",            "$Bk -suppress the rows (filter out options files !) with no failures within the past week"]),
-        td($td_atr, ["$Bk$Bk <b>sortresby={code_1},{code_2},...</b>","$Bk -to specify a sorting order for failures within each cell. Lists failures in specified order. Use 'sortresby=ALPHABETIC' to get alphabetic order"]),
-        td($td_atr, ["$Bk$Bk <b>show_rerun={value}</b>",             "$Bk -provide pointers to rerun log files; default is on (=1), pass an empty string or 0 to switched off"]),
-        td($td_atr, ["$Bk$Bk <b>import_known_failures=1</b>",        "$Bk -provide the option to import the list of known failures from a different schedule file"]),
-        td($td_atr, ["$Bk$Bk <b>bucketsort={default|options|view}</b>",
-                                                                     "$Bk -to specify a sort order for test buckets"]),
-        td($td_atr, ["$Bk$Bk <b>bucketout={key_1},{key_2},...</b>",  "$Bk -to filter out all buckets having the keyword/options/view equal with {key_1} or {key_2} or ..."]),
-        td($td_atr, ["$Bk$Bk <b>bucketin={key_1},{key_2},...</b>",   "$Bk -to display only the buckets having the keyword/options/view equal with {key_1} or {key_2} or ..."]),
-        td($td_atr, ["$Bk$Bk <b>cellcolor=0",                        "$Bk -to turn off the row colors specified by the schedule file"]),
-        td($td_atr, ["$Bk$Bk <b>full_known_failures=0|1</b>",        "$Bk -to control whether the entries in the known failures column are full rather than abbreviated"]),
-      ]
-     )
-  );
-#        td($td_atr, ["$Bk$Bk <b>current_day=OK</b>",                 "$Bk -grant the current day to be shown as a valid data"]),
-
-  print qq(<p>To use the above options pass them to the CGI script as following:<br></p>);
-  print qq(<pre><code>$myself?option_1=value_1&option_2=value_2&...</code></pre>);
-  print $q->end_html;
-}
-#------------------------------------------
-sub post_form
-{ my $q = shift;
-
-  if (CTI_lib::migrated_schedule(scalar $q->param('to_schedule'))) {
-    print $q->header(-status => '409 Conflict', -type => 'text/plain');
-    print "This report has moved. Reopen Import known failures in the dashboard.\n";
-    return;
-  }
-
-  # Older import forms can still have an override in the action URL. Import
-  # accepts only schedule names and has no way to target a different cache.
-  if (defined $q->url_param('cache_dir') || defined $q->param('cache_dir')) {
-    print $q->header(-status => '400 Bad Request', -type => 'text/plain');
-    print "Cache overrides are read-only. Reopen the report without cache_dir to import known failures.\n";
-    return;
-  }
-
-  $| = 1;
-  my $from_schedule = $q->param('from_schedule') or die 'Fill in a schedule file name from where to import the list of known failures !';
-  $from_schedule =~ s/(^\s+|\s+$)//g;    # trim any beginnig/ending spaces
-  die "Please fill in an absolute path name to a the schedule file" unless $from_schedule =~ /^\//;
-  die "The specified schedule file doesn't exist !"                 unless -e $from_schedule;
-  my $to_schedule = $q->param('to_schedule');
-  my $full_url = $q->url();
-  #my $full_url = $q->self_url;
-  my $tool = "$CTI_lib::CTI_HOME/bin/www/import_known_failures.py";
-  my @args = ('-from', $from_schedule, '-to', $to_schedule);
-  my $pid = open(my $pipe, '-|');
-  die "Cannot start importer: $!" unless defined $pid;
-  if (!$pid) {
-      open STDERR, '>&', STDOUT or die "Cannot capture diagnostics: $!";
-      exec {$tool} $tool, @args or die "Cannot run importer: $!";
-  }
-  my @output = <$pipe>;
-  my $err = !close($pipe);
-  my $report = $q->escapeHTML(join(' ', $tool, @args) . "\n\n" . join('', @output));
-  my $target = CGI::escape($to_schedule);
-
-  print $q->header();
-  if ($err) 
-     {
-     print $q->start_html( -title=>'importing known failures ...',
-                        -style=>{-src=>'../css/homepages-v5.css'},
-                      );
-     }
-  else {
-     print $q->start_html( -title=>'importing known failures ...',
-                        -style=>{-src=>'../css/homepages-v5.css'},
-                        -head=>meta({-http_equiv => 'Refresh',
-                                     -content => "3;url=$full_url?sched=$target", }),
-                      );
-     }
-  print "<pre><code>$report</code></pre>";
-  print $q->end_html;
-
-}
-
-#------------------------------------------
-sub anything_ran_on {
-    my $today = shift;
-    my $return_code = 0;
-    for my $test (@Test_Schedule) {
-        my $logname = $test->get_logname($today);
-        if(-e $logname) {
-            my $delta = time - (stat $logname)[9];
-	    if ($delta < 3600*24) {
-	        $return_code = 1;
-		last;
-	    }
-        }
-    }
-    return $return_code;
-}
-
-#------------------------------------------
-sub remove_old_logfiles {
-    my $today = shift;
-    for my $test (@Test_Schedule) {
-        my $logname = $test->get_logname($today);
-        if(-e $logname) {
-            my $delta = time - (stat $logname)[9];
-            if($delta > 3600*24) {
-	       unlink "$logname.bak" if -e "$logname.bak";
-	       move($logname, "$logname.bak");
-            }
-        }
-    }
-}
-#------------------------------------------
-
+    filters = read_filters(urlencode(normalized), base_defaults)
+
+    data = failure_snapshot(schedule, path, env, editable=False, read_logs=True)
+    now = int(time.time())
+
+    # Native destinations from the exported navigation index.
+    def files(_name, role, item_path="", parent="", digest=""):
+        if role == "daily-cache":
+            actual = cache_dir / f"errors.{item_path}.cache"
+            return destination("daily-cache", str(actual)) or destination("daily-cache", item_path)
+        if role == "known-cache":
+            actual = cache_dir / "errors.known_failures.cache"
+            return destination("known-cache", str(actual))
+        if role == "rerun":
+            return destination("log", item_path, parent and "" or "")
+        if role == "log":
+            return destination("log", item_path)
+        if role == "options":
+            return destination("options", item_path)
+        if role == "tmout":
+            return destination("tmout", item_path)
+        return destination(role, item_path)
+
+    def details(_name, log_path, _digest, test):
+        return destination("case", str(log_path), test)
+
+    bindings = {}
+    session_file = os.environ.get("CTI_SESSION_LINKS_FILE")
+    origin = os.environ.get("OPENCTI_LINK_ORIGIN", "")
+    if session_file and origin:
+        try:
+            bindings = load_links(Path(session_file), origin)
+        except (OSError, ValueError, TypeError):
+            bindings = {}
+
+    view = cti_page_data("show-failures", payload, data, filters, ".", bindings, now,
+                         editable=False, details=details, files=files, refreshable=read_only)
+
+    # Rewrite report links through the navigation index where available and use
+    # CGI-relative fallbacks otherwise.
+    links = view.get("links", {})
+    schedule_link = destination("schedule", sched) or f"./get-file.cgi?{urlencode({'file': sched})}"
+    links["schedule"] = schedule_link
+    for key, value in list(links.items()):
+        links[key] = normalize(value)
+        if value and key in ("known_import", "known_edit") and not read_only:
+            # Native destinations for editors are supplied by the navigation index.
+            role = "import" if key == "known_import" else "bulk"
+            native = destination(role, sched)
+            if native:
+                links[key] = native
+    for column in view.get("columns", []):
+        column["cache"] = normalize(column.get("cache"))
+        column["refresh"] = normalize(column.get("refresh"))
+    for row in view.get("rows", []):
+        row["option_href"] = normalize(row.get("option_href"))
+        row["known_update"] = normalize(row.get("known_update"))
+        for cell in row.get("cells") or []:
+            if not cell:
+                continue
+            cell["log"] = normalize(cell.get("log"))
+            cell["update"] = normalize(cell.get("update"))
+            for failure in cell.get("failures", []):
+                failure["detail"] = normalize(failure.get("detail"))
+            for rerun in cell.get("reruns", []):
+                rerun["href"] = normalize(rerun.get("href"))
+
+    show_known = filters["known_failures"] or filters["only_known_failures"]
+    columns = view.get("columns", [])
+    head = ['<th nowrap bgcolor="#cccccc" align="center">Options file, view, keywords &nbsp;/&nbsp; log files</th>']
+    if show_known:
+        known_cache = normalize(links.get("known_cache"))
+        known_label = f'<a href="{escape(known_cache or "#")}"><b>known_failures</b></a>' if known_cache else "<b>known_failures</b>"
+        head.append(f'<th nowrap bgcolor="#cccccc" align="center">{known_label}</th>')
+    for column in columns:
+        cache_link = column.get("cache")
+        label = f'<a href="{escape(cache_link or "#")}"><b>{escape(str(column.get("label") or column.get("day") or ""))}</b></a>'
+        label += "<br>[ unknown failures / known failures / passes / total ]"
+        if filters.get("show_version") and column.get("version"):
+            label += "<br>" + escape(str(column["version"]))
+        head.append(f'<th nowrap bgcolor="#cccccc" align="center">{label}</th>')
+    head.append('<th nowrap bgcolor="#cccccc" align="center">OPTIONS</th>')
+
+    rows_html = []
+    for row in view.get("rows", []):
+        bucket = data["buckets"][row["id"]] if row.get("id") is not None and row["id"] < len(data.get("buckets", [])) else None
+        cells_html = []
+        option_url = row.get("option_href")
+        option = (f'<a href="{escape(option_url or "#")}">{escape(str(row.get("options") or ""))}</a>'
+                  if option_url else escape(str(row.get("options") or "")))
+        keywords = " ".join(row.get("keywords") or [])
+        cells_html.append(f'<td nowrap>{option}<br>{escape(str(row.get("tag") or ""))}<br><i>{escape(keywords)}</i></td>')
+        if show_known:
+            known_items = []
+            for item in row.get("known", []) or []:
+                detail = destination("case", item.get("log", ""), item.get("test", "")) if item.get("log") else None
+                name = escape(str(item.get("test") or ""))
+                test_link = (f'<a href="{escape(detail)}">{name}</a>' if detail else name)
+                comment = escape(str(item.get("comment") or ""))
+                code = escape(str(item.get("code") or ""))
+                date = escape(str(item.get("date") or ""))
+                known_items.append(f'<div>{test_link} <abbr title="{escape(str(item.get("type") or ""))}">{code}</abbr> '
+                                   f'{comment} <small>{date}</small></div>')
+            update = row.get("known_update")
+            if update and not read_only:
+                known_items.append(f'<div><a href="{escape(update)}">update known failures</a></div>')
+            cells_html.append('<td nowrap>' + ("".join(known_items) or "&nbsp;") + '</td>')
+        cells = row.get("cells") or []
+        for index, column in enumerate(columns):
+            cell = cells[index] if index < len(cells) else None
+            if not cell:
+                cells_html.append('<td nowrap>&nbsp;</td>')
+                continue
+            cell_log = ""
+            if bucket is not None:
+                raw_cell = (bucket.get("cells") or {}).get(column.get("day"))
+                if raw_cell:
+                    cell_log = raw_cell.get("log", "")
+            parts = []
+            status = str(cell.get("status") or "")
+            status_label = {"passed": "Passed", "failed": "Failed", "running": "Running",
+                            "setup": "setup", "outdated": "old_log", "unavailable": "unavailable"}.get(status, status)
+            if cell.get("log"):
+                parts.append(f'<a href="{escape(cell["log"])}"><b>{escape(status_label)}</b></a>')
+            else:
+                parts.append(f'<b>{escape(status_label)}</b>')
+            for failure in cell.get("failures", []) or []:
+                markers = ""
+                if failure.get("marked_unknown"):
+                    markers += "<font color='red'><b>&lt;</b></font> "
+                if failure.get("regression"):
+                    markers += "<font color='red'><b title=\"Regression\">&reg;</b></font> "
+                name = escape(str(failure.get("test") or ""))
+                detail = (destination("case", str(cell_log), failure.get("test", "")) if cell_log else None)
+                if not detail:
+                    detail = failure.get("detail")
+                if not detail and cell_log:
+                    detail = "./chk_test_errors.cgi?" + urlencode({"details": 1000, "log": cell_log,
+                                                                   "arg": failure.get("test", "")})
+                detail = normalize(detail)
+                if detail:
+                    test_html = f'<a href="{escape(detail)}" title="{escape(str(failure.get("message") or ""))}">{name}</a>'
+                else:
+                    test_html = f'<acronym title="{escape(str(failure.get("message") or ""))}">{name}</acronym>'
+                code = escape(str(failure.get("code") or ""))
+                terminal = failure.get("terminal")
+                terminal_html = f' <a href="{escape(terminal)}">Terminal</a>' if terminal else ""
+                parts.append(f'<div>{markers}{test_html} <acronym title="{escape(str(failure.get("type") or ""))}">{code}</acronym>'
+                             f'{terminal_html}</div>')
+            parts.append(f'<div>[ {cell.get("unknown_count", 0)} / {cell.get("known_count", 0)} / '
+                         f'{cell.get("passed", 0)} / {cell.get("total", 0)} ]'
+                         f'{(" - " + escape(str(cell["stamp"]))) if cell.get("stamp") else ""}</div>')
+            if cell.get("update") and not read_only:
+                parts.append(f'<div><a href="{escape(cell["update"])}">update known failures</a></div>')
+            for rerun in cell.get("reruns", []) or []:
+                parts.append(f'<div><a href="{escape(rerun.get("href") or "#")}">{escape(str(rerun.get("label") or "rerun"))}</a></div>')
+            cells_html.append('<td nowrap>' + "".join(parts) + '</td>')
+        cell_links = []
+        if show_known:
+            cell_links.append(f'<a href="{escape(normalize(links.get("known_edit")) or "#")}">update all known failures</a>'
+                              if not read_only else "")
+        uniq = []
+        for item in cell_links:
+            if item and item not in uniq:
+                uniq.append(item)
+        cells_html.append(f'<td nowrap>{"<br>".join(uniq) if uniq else "&nbsp;"}</td>')
+        rows_html.append("<tr>" + "".join(cells_html) + "</tr>")
+
+    body = []
+    title = view.get("title") or "Show Failures"
+    body.append(f'<h1>{escape(title)}</h1>')
+    nav_links = [f'<a href="{escape(schedule_link)}">Schedule file</a>']
+    report_target = destination("report", sched)
+    if report_target:
+        nav_links.append(f'<a href="{escape(report_target)}">Show failures</a>')
+    matrix_target = destination("matrix", sched)
+    if matrix_target:
+        if filters["old_log"]:
+            matrix_target += "&old_log=1"
+        nav_links.append(f'<a href="{escape(matrix_target)}">Show schedule</a>')
+    else:
+        nav_links.append(f'<a href="./show-schedule.cgi?{urlencode({"sched": sched, **({"old_log": "OK"} if filters["old_log"] else {})})}">Show schedule</a>')
+    registry_options = destination("registry", "options")
+    registry_results = destination("registry", "results")
+    if registry_options:
+        nav_links.append(f'<a href="{escape(registry_options)}">Options reference</a>')
+    if registry_results:
+        nav_links.append(f'<a href="{escape(registry_results)}">Results reference</a>')
+    body.append('<p>' + " | ".join(nav_links) + '</p>')
+    body.append(f'<p>Schedule: <a href="{escape(schedule_link)}">{escape(sched)}</a></p>')
+    if read_only:
+        body.append('<p><strong>Read-only report.</strong> This cache directory differs from the schedule\'s cache. '
+                    'Remove the cache_dir override to refresh, edit or import known failures.</p>')
+    if params.get("import_known_failures") and not read_only:
+        body.append(import_form(sched))
+    else:
+        imp = normalize(links.get("known_import"))
+        if imp and not read_only:
+            body.append(f'<p><a href="{escape(imp)}">Import known failures</a></p>')
+    body.append('<table class="failure-table" border="1" cellspacing="1" cellpadding="2"><thead><tr>'
+                + "".join(head) + '</tr></thead><tbody>' + "".join(rows_html) + '</tbody></table>')
+    if not read_only:
+        footer = ['<td>Refresh C/S error log</td>']
+        if show_known:
+            known_edit = normalize(links.get("known_edit"))
+            footer.append(f'<td><a href="{escape(known_edit or "#")}">Refresh known failures</a></td>')
+        for column in columns:
+            refresh = column.get("refresh")
+            footer.append(f'<td><a href="{escape(refresh or "#")}">Refresh C/S error log</a></td>')
+        footer.append('<td>&nbsp;</td>')
+        body.append('<table border="1" cellspacing="1" cellpadding="2"><tr>' + "".join(footer) + '</tr></table>')
+    return html_page("Show Failures", "".join(body))
+
+
+# Imported late to keep module imports easy to inspect.
+from cti.classic_failures import page_data as cti_page_data
+
+
+def do_post(root, params):
+    target_value = params.get("to_schedule") or params.get("sched") or ""
+    links, routing_error = routing_index()
+    if routing_error:
+        return routing_error
+    if cutover_target(links, target_value):
+        return ("Status: 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                "Cache-Control: no-store\r\n\r\n"
+                "This report has moved. Reopen Import known failures in the dashboard.\n")
+    if "cache_dir" in params:
+        return ("Status: 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                "Cache-Control: no-store\r\n\r\n"
+                "Cache overrides are read-only. Reopen the report without cache_dir to import known failures.\n")
+    sched = target_value
+    if not sched:
+        raise ValueError("No schedule file was specified.")
+    path = Path(sched)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Specify an absolute schedule file.")
+    env = classic_environment(root)
+    schedule = read_schedule(path, env)
+    source = params.get("from_schedule", "").strip()
+    destination_path = params.get("to_schedule", "").strip()
+    if not source:
+        raise ValueError("Fill in a schedule file name from where to import the list of known failures !")
+    if not source.startswith("/") or not Path(source).exists():
+        raise ValueError("The specified schedule file doesn't exist !")
+    if not destination_path:
+        raise ValueError("Specify a destination schedule file.")
+    count, skipped = import_known(root, Path(source), Path(destination_path))
+    refresh_url = "./show-failures.cgi?" + urlencode({"sched": destination_path})
+    body = html_page("Import known failures",
+                     f'<meta http-equiv="Refresh" content="3;url={escape(refresh_url)}">'
+                     f"<pre>Imported {count} annotations. Skipped {skipped} unmatched annotations.</pre>")
+    return headers() + body
+
+
+def main():
+    method = "GET"
+    try:
+        method, params = query_fields()
+        if method == "POST":
+            output = do_post(ROOT, params)
+        elif method in ("GET", "HEAD"):
+            if params.get("customize"):
+                output = headers() + render_failures(ROOT, params)
+            else:
+                links, routing_error = routing_index()
+                if routing_error:
+                    output = routing_error
+                else:
+                    target = cutover_target(links, params.get("sched", ""))
+                    if target and not params.get("cache_dir"):
+                        if params.get("import_known_failures"):
+                            role = "import"
+                        elif params.get("only_known_failures") and params.get("ascii"):
+                            role = "ascii"
+                        else:
+                            role = "report"
+                        native = links.get(link_key(role, target))
+                        if native:
+                            native = append_native_params(native, params,
+                                ("filterin", "filterout", "bucketin", "bucketout", "bucketsort",
+                                 "sortresby", "limit", "known_failures", "only_known_failures",
+                                 "old_log", "show_setup", "show_version", "show_rerun", "cellcolor",
+                                 "suppress_no_fails", "full_known_failures"))
+                            output = redirect_response(native)
+                        else:
+                            output = headers() + render_failures(ROOT, params)
+                    else:
+                        output = headers() + render_failures(ROOT, params)
+        else:
+            output = error_page("Show Failures", "Expected GET or POST.")
+    except Exception as exc:
+        status = getattr(exc, "status", 400)
+        labels = {400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict"}
+        message = getattr(exc, "message", None) or str(exc)
+        if getattr(exc, "status", None) is None:
+            status = 403 if isinstance(exc, PermissionError) else 400
+        output = error_page("Show Failures", message,
+                            f"{status} {labels.get(status, 'Bad Request')}")
+    sys.stdout.buffer.write(output.encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

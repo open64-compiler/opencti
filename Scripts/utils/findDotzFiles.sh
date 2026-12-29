@@ -22,7 +22,7 @@
 # ====================================================================
 #
 # This script is invoked via the SCRIPT_TEST_COLLECTION_HOOK mechanism
-# by "script-driver.pl" to collect the set of ".z" script test cases in
+# by "script-driver.py" to collect the set of ".z" script test cases in
 # a unit. First parameter is unit src dir.
 # 
 DIR=$1

@@ -31,13 +31,13 @@ From the Classic failure report, choose **ukf** on a day cell to open the [bucke
 
 The Python editors update the Classic site's cache. Before adding an annotation they read the affected summaries, including summaries larger than 8 MiB, and check the test name and failure type. A missing log in another bucket only matters if the action extends to that bucket. Opening the report with old logs enabled lets the [refresh link](../../www/cgi-bin/update_cache.cgi) process older results.
 
-If the editor reports a conflict (HTTP 409), reload it and review the current failures and comments before saving again. Each new form includes a revision. A changed summary, diagnostic, or annotation can invalidate that revision. Already-open CGI.pm multipart forms can still add a new note. Reload before replacing notes, deleting them or expanding a match. The editor accepts older Latin-1 comments, preserves literal plus signs in names such as `C++.opt`, and saves Unicode comments in a format both readers understand.
+If the editor reports a conflict (HTTP 409), reload it and review the current failures and comments before saving again. Each new form includes a revision. A changed summary, diagnostic, or annotation can invalidate that revision. Already-open legacy CGI multipart forms can still add a new note. Reload before replacing notes, deleting them or expanding a match. The editor accepts older Latin-1 comments, preserves literal plus signs in names such as `C++.opt`, and saves Unicode comments in a format both readers understand.
 
 **Alternate caches are read-only.** Opening the report with `cache_dir` set to a different directory displays its cached totals and annotations. The report skips automatic refresh and cleanup and hides edit, refresh and import controls. Remove the override to work on the cache configured by the schedule.
 
 - To add individual failures, enter comments in their fields and select Add.
 - To include failures with identical error messages, choose the same-message add mode. The code collects messages from commented records and applies the associated comments to matching cached failures.
-- To add by diagnostic pattern, select **Python pattern**, enter a Python regular expression, and comment exactly one seed failure. Check any saved Perl-specific expressions before reusing them. More than one comment in this mode is rejected. Matching entries receive the shared comment.
+- To add by diagnostic pattern, select **Python pattern**, enter a Python regular expression, and comment exactly one seed failure. Check any saved regular expressions before reusing them. More than one comment in this mode is rejected. Matching entries receive the shared comment.
 - The exact pattern `no core dump` has special handling for entries with no error-message field and assigns that same comment.
 
 Pattern and same-message expansion can cover multiple log buckets in the day's cache, rather than just one visible test. Review the resulting set before relying on the classification. Annotation updates replace previous instances for related logs and record the comment date.
@@ -46,7 +46,7 @@ Pattern and same-message expansion can cover multiple log buckets in the day's c
 
 The bucket editor gives each test one checkbox. **Delete for all days** removes that test's annotations for every day in the bucket, including filtered records. The same-diagnostic and same-comment modes can extend the deletion to other buckets. To delete one day's note while keeping the others, open the schedule-wide editor, select the specific log and test, and choose **Delete**.
 
-Matching in [CTI_lib.pm](../../lib/CTI_lib.pm) compares recorded error messages through `cmp_err_msg` when a message is present; otherwise it compares the error type. This allows some normalization of diagnostic text, so matching is not simply raw string equality in every reporting path.
+Matching in [classic data](../../lib/classic_data.py) compares recorded error messages when a message is present; otherwise it compares the error type. This allows some normalization of diagnostic text, so matching is not simply raw string equality in every reporting path.
 
 ### Import annotations between Classic schedules
 
@@ -64,7 +64,7 @@ Each successful import saves the previous destination as `errors.known_failures.
 
 Deploy the report, its three CGI handlers and the importer together with the checkout's `lib`, `cti`, `conf` and `tools` directories. Keep the CGI URLs and site access controls. The CGI service needs Python 3.9 or later, read access to the schedules and logs, and shared write access to the cache directory. Set `CTI_LEGACY_ARTIFACT_ROOTS` to trusted absolute schedule and artifact directories separated by colons. When unset, these handlers accept schedules under `CTI_HOME`. The separate file viewers still require explicit roots. Configure `WEB_SERVER` for imports.
 
-The handlers read declarative Classic schedules and literal cache data. They reject executable Perl expressions. Sites with dynamic schedules should qualify a declarative copy before switching. The surrounding Classic report still requires Perl. See the [isolated parity and replay checks](../../validation/classic-failure-tools/README.md).
+The handlers read declarative Classic schedules and literal cache data. They reject executable legacy expressions. Sites with dynamic schedules should qualify a declarative copy before switching. The surrounding Classic report still uses the Python compatibility reader. See the [isolated parity and replay checks](../../validation/classic-failure-tools/README.md).
 
 ## Match a future native failure
 

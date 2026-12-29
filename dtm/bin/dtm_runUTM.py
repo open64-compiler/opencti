@@ -56,17 +56,10 @@ def site_worker(work, group, task, unit, stop, log):
         raise ValueError("TEST_WORK_DIR differs from the scheduled work directory.")
     env.update(SHELL="/bin/sh", DTM_GROUP_ID=group, DTM_TASK_ID=task)
     drivers = Path(env["CTI_HOME"]) / "Scripts/drivers"
-    packaged = (HOME / "cti/release-tests.json").is_file()
-    # Old TM.pl jobs predate the driver field. Preserve their configured driver
-    # in a full Classic installation only. Never fall back on a Python error.
-    classic = not packaged and (drivers / "meta-driver.pl").is_file()
-    mode = env.get("DTM_WORKER_DRIVER", "classic" if classic else "python")
-    if mode == "python":
-        command = [sys.executable, "-B", str(drivers / "meta-driver.py")]
-    elif mode == "classic" and classic:
-        command = [str(drivers / "meta-driver.pl")]
-    else:
+    mode = env.get("DTM_WORKER_DRIVER", "python")
+    if mode != "python":
         raise ValueError("Unavailable dTM worker driver")
+    command = [sys.executable, "-B", str(drivers / "meta-driver.py")]
     marker = work / "TMmsgs" / f"dtm_cancel.{task}"
     if stop.is_set() or os.path.lexists(marker):
         return 5
@@ -89,8 +82,6 @@ def site_worker(work, group, task, unit, stop, log):
     if stop.is_set() or os.path.lexists(marker):
         return 5
     # Verdicts (including a diagnosed unit failure) are carried by TMmsgs.
-    if mode == "classic":
-        return 0
     if child.returncode == 5:
         return 5
     return 0 if child.returncode in (0, 17) else 3

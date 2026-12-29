@@ -32,7 +32,7 @@ import tempfile
 
 def invalid(message):
     # The wrappers surface this prefix in existing regression logs.
-    print(f"diffCompare.pl: {message}", file=sys.stderr)
+    print(f"diffCompare.py: {message}", file=sys.stderr)
     return 1
 
 

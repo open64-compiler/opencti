@@ -1,4 +1,4 @@
-"""Opt-in Perl-free extensions for one registered C regression suite."""
+"""Opt-in Python-only extensions for one registered C regression suite."""
 
 import json
 from pathlib import PurePosixPath
@@ -130,7 +130,7 @@ class Extension:
         path, entry = self.entry("Src", name)
         shebang = entry.data.partition(b"\n")[0]
         if not entry.mode & 0o111 or shebang not in (b"#!/bin/sh", b"#!/bin/bash", b"#!/usr/bin/python3"):
-            self.invalid(f"{name}: expected an executable with a supported non-Perl shebang")
+            self.invalid(f"{name}: expected an executable with a supported Python shebang")
         self.stage(path, name)
         return "./" + name
 

@@ -111,7 +111,7 @@ def summary_rows(log, action, params, codes):
                 yield f"[ No more attempts to look up the error messages. Use {more} to get all the error messages. ]"
             code = codes.get(log.cases[test]) or "UNK"
             name = f"ck_{code}_{test}"
-            # CGI.pm's checkboxes have an empty value. A supplied field overrides ALL.
+            # Legacy CGI checkboxes have an empty value. A supplied field overrides ALL.
             failure = log.cases[test].casefold() != "passes"
             selected = params[name] == "" if name in params else checked and failure
             mark = ' checked="checked"' if selected else ""

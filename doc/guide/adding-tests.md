@@ -23,7 +23,7 @@ Run `./tools/add-test-demo --preview-only` to inspect the diff first. Then run t
 ```text
 cti_groups/
   Regression/
-    tmconfig                 # CHILDREN and regression.pl selection
+    tmconfig                 # CHILDREN and regression.py selection
     myunit/
       tmconfig
       tmconfig.env           # optional pattern-specific settings
@@ -34,7 +34,7 @@ cti_groups/
       Masters/
         sample.out
   Applications/
-    tmconfig                 # CHILDREN and application.pl selection
+    tmconfig                 # CHILDREN and application.py selection
     myapp/
       tmconfig
       Src/
@@ -46,7 +46,7 @@ A `Src/` subdirectory identifies a unit. Add new units to the parent group's `CH
 
 ## Regression tests
 
-The [regression driver](../../Scripts/drivers/lib/regressionDriver.pm) discovers individual sources by the configured extension/language mapping. Put a single-source test in `Src/`. Add its runtime master under the configured `MASTER_FILE_PATH`; `Regression/tmconfig` sets that path to `../Masters`, relative to `Src`.
+The [regression driver](../../Scripts/drivers/regression.py) discovers individual sources by the configured extension/language mapping. Put a single-source test in `Src/`. Add its runtime master under the configured `MASTER_FILE_PATH`; `Regression/tmconfig` sets that path to `../Masters`, relative to `Src`.
 
 A minimal test that produces no output can use an empty master:
 
@@ -66,19 +66,19 @@ For multi-source tests, create `Src/<name>.list` listing source files, or a unit
 joined: first.c second.c
 ```
 
-For Classic `Src/*.list` files, separate filenames with spaces and start comments with `#` in the first column. Tabs within a field do not introduce another filename. The driver prefers the [Python list reader](../../Scripts/drivers/lib/read_list_file.py) and retains the Perl fallback on older installations. [collectTests.pm](../../Scripts/drivers/lib/collectTests.pm) prevents listed components from also running as independent tests. [Isolated verification](../../validation/classic-multisource-list/README.md)
+For Classic `Src/*.list` files, separate filenames with spaces and start comments with `#` in the first column. Tabs within a field do not introduce another filename. The driver uses the [Python list reader](../../Scripts/drivers/lib/read_list_file.py). The [regression catalog](../../cti/adapters/regression_catalog.py) prevents listed components from also running as independent tests. [Isolated verification](../../validation/classic-multisource-list/README.md)
 
-Master names start with the test base name and the configured suffix (`out` or `err` by default). `RUNTIME_OUTPUT_QUALIFIERS` and `ERROR_OUTPUT_QUALIFIERS` insert nonempty option values in the order listed. Fortran skips the `COMPILER_VERSION` qualifier. The Classic comparison script generator uses the first matching file along `MASTER_FILE_PATH`, with relative paths resolved from the unit's `Src` directory. It prefers the [Python lookup](../../Scripts/drivers/lib/locate_master.py) and retains the Perl fallback for older installations and Classic diagnostics. [Isolated verification](../../validation/classic-master-lookup/README.md)
+Master names start with the test base name and the configured suffix (`out` or `err` by default). `RUNTIME_OUTPUT_QUALIFIERS` and `ERROR_OUTPUT_QUALIFIERS` insert nonempty option values in the order listed. Fortran skips the `COMPILER_VERSION` qualifier. The Classic comparison script generator uses the first matching file along `MASTER_FILE_PATH`, with relative paths resolved from the unit's `Src` directory. It uses the [Python lookup](../../Scripts/drivers/lib/locate_master.py). [Isolated verification](../../validation/classic-master-lookup/README.md)
 
 Use `SELECTIONS` for the unit and `TESTS` for a specific test filename. Run locally with `CLEAN=false`, inspect compile/link/run commands, and confirm that the intended failure or output comparison is exercised before adding it to broad selections.
 
 ## Classic script-suite selection
 
-For a Classic unit using `script-driver.pl`, the configured collection hook supplies the initial case list. `TESTS` selects literal case names. `SKIP_SELECTIONS` then excludes exact `unit/case` names. Both settings take whitespace-separated names. Filtering retains the driver's collected order for enumeration and execution. The driver prefers the [Python selector](../../Scripts/drivers/lib/refine_test_list.py) and retains the Perl fallback for older deployments. [Isolated parity check](../../validation/classic-script-selection/README.md)
+For a Classic unit using `script-driver.py`, the configured collection hook supplies the initial case list. `TESTS` selects literal case names. `SKIP_SELECTIONS` then excludes exact `unit/case` names. Both settings take whitespace-separated names. Filtering retains the driver's collected order for enumeration and execution. The driver uses the [Python selector](../../Scripts/drivers/lib/refine_test_list.py). [Isolated parity check](../../validation/classic-script-selection/README.md)
 
 ## Application wrapper contract
 
-The [application driver](../../Scripts/drivers/lib/applicationDriver.pm) operates on one application unit, populates a work directory, customizes options, and generates scripts calling GNU make. Set the wrapper filename in the application's `tmconfig`:
+The [application adapter](../../cti/adapters/native_wrappers.py) operates on one application unit, populates a work directory, customizes options, and generates scripts calling GNU make. Set the wrapper filename in the application's `tmconfig`:
 
 ```text
 MAKEWRAPPER=Makefile.CTI
@@ -254,4 +254,4 @@ If **Check catalog** finds no matching plan, verify the store, selection, genera
 
 For a separately administered Classic site, configure `--legacy-dashboard-url` to offer **Classic Add tests for site repositories**. Without Git enrollment configured, **Add tests** opens that site directly. To offer a return link, include `--git-enrollment` when [publishing the Classic navigation index](scheduling.md#connect-classic-pages-to-registered-react-views).
 
-The [Classic CGI form](../../www/cgi-bin/addtest.cgi) invokes [bin/www/addtest.pl](../../bin/www/addtest.pl). The command takes an absolute test root through `-CTI_GROUPS` and refuses Git-owned groups. Site-specific SVN check-in, access controls and mail remain with that deployment. `TM.pl` has no `add` command.
+The legacy Classic CGI add-test form is not included in the Python-only tree. Use **Add tests** from Git or the Python tooling instead; `TM.py` has no `add` command.

@@ -30,7 +30,7 @@ import sys
 
 
 def error(message):
-    print(f"hptDiffCompare.pl: {message}", file=sys.stderr)
+    print(f"hptDiffCompare.py: {message}", file=sys.stderr)
     print("CompareInternalError")
     return 1
 

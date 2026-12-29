@@ -28,23 +28,23 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <h2 id="source-map">Source map</h2>
 <table><thead><tr><th>Path</th><th>Responsibility</th></tr></thead><tbody>
 <tr><td><code>configure.py</code></td><td>Interactive checks and in-place deployment substitutions</td></tr>
-<tr><td><code>bin/TM.pl</code></td><td>Run-level options, selection, local/distributed dispatch, log generation</td></tr>
-<tr><td><code>Scripts/generateUnitList.pm</code></td><td>Group expansion and unit selection</td></tr>
-<tr><td><code>Scripts/drivers/meta-driver.pl</code>, <code>lib/metaDriver.pm</code></td><td>Unit setup, driver selection, hooks, result collection</td></tr>
-<tr><td><code>Scripts/drivers/regression.pl</code>, <code>lib/regressionDriver.pm</code></td><td>Individual regression compilation, execution, and comparisons</td></tr>
-<tr><td><code>Scripts/drivers/application.pl</code>, <code>lib/applicationDriver.pm</code></td><td>Application work-tree setup and make-based compile/validate</td></tr>
-<tr><td><code>Scripts/drivers/script-driver.pl</code>, <code>lib/scriptDriver.pm</code></td><td>Script-based test units</td></tr>
+<tr><td><code>bin/TM.py</code></td><td>Run-level options, selection, local/distributed dispatch, log generation</td></tr>
+<tr><td><code>cti/adapters/regression_catalog.py</code></td><td>Group expansion and unit selection</td></tr>
+<tr><td><code>Scripts/drivers/meta-driver.py</code></td><td>Unit setup, driver selection, hooks, result collection</td></tr>
+<tr><td><code>Scripts/drivers/regression.py</code>, <code>cti/phase_worker.py</code></td><td>Individual regression compilation, execution, and comparisons</td></tr>
+<tr><td><code>Scripts/drivers/application.py</code>, <code>cti/adapters/native_wrappers.py</code></td><td>Application work-tree setup and make-based compile/validate</td></tr>
+<tr><td><code>Scripts/drivers/script-driver.py</code>, <code>cti/adapters/native_wrappers.py</code></td><td>Script-based test units</td></tr>
 <tr><td><code>Scripts/drivers/lib/</code></td><td>Option customization, discovery, script generation, comparison, result utilities</td></tr>
 <tr><td><code>Scripts/utils/</code>, <code>Scripts/real_hardware_scripts/</code></td><td>Filters, hooks, specialized validation, performance runs</td></tr>
 <tr><td><code>conf/</code></td><td>Defaults, declared customizable/saved/unsaved options, result definitions</td></tr>
-<tr><td><code>lib/CTI_lib.pm</code>, <code>lib/TestInfo.pm</code></td><td>Shared utilities, reports/cache, schedule records and launching</td></tr>
-<tr><td><code>dtm/src/</code>, <code>dtm/lib/</code>, <code>dtm/bin/</code></td><td>Java scheduler, bundled classes, native monitor, Perl operational tools</td></tr>
+<tr><td><code>lib/classic_data.py</code>, <code>cti/classic_schedules.py</code></td><td>Shared utilities, reports/cache, schedule records and launching</td></tr>
+<tr><td><code>dtm/src/</code>, <code>dtm/lib/</code>, <code>dtm/bin/</code></td><td>Java scheduler, bundled classes, native monitor, Python operational tools</td></tr>
 <tr><td><code>cti_groups/</code></td><td>Bundled regression, application, and performance test sources</td></tr>
 <tr><td><code>cti_regression/</code>, <code>cti_perf/</code></td><td>Site configuration templates for test campaigns</td></tr>
 <tr><td><code>www/</code></td><td>Web scripts, styles, and symlinks into the installation</td></tr>
 </tbody></table>
 <h2 id="execution-flow">Execution flow</h2>
-<pre><code>TM.pl
+<pre><code>TM.py
   -&gt; global/default/user options and CLI adjustments
   -&gt; generateUnitList (SELECTIONS + CHILDREN + Src detection)
   -&gt; local: meta-driver for each unit
@@ -62,7 +62,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 <p>Add test-level control variables to <code>conf/TestLevelCustomizableOptions.conf</code> when needed; the customizer validates against that file. Add saved-only values to <code>SavedOptions.conf</code> and exclusions to <code>UnsavedOptions.conf</code> deliberately. Result tags and labels belong in <code>TestResultTypes.conf</code>; consumers include driver message collection and web reports. Regenerate the docs after changing these metadata files.</p>
 <p>Some metadata is itself malformed or stale. For example, the literal key <code>TestLevelCustomizableOptions.conf:APP_LANG</code> appears in the customizable-options file. The generated catalog preserves and flags it; documentation does not silently repair the runtime registry. Correcting that entry requires a separate code/configuration change.</p>
 <h2 id="validation-boundaries">Validation boundaries</h2>
-<p>This reconstruction is based on source inspection and documentation build checks. It does not certify compiler test results, modern Perl/Java compatibility, load-monitor binaries, or a running CGI deployment. The unconfigured macOS checkout has case-collision artifacts and is unsuitable for claiming a complete suite run.</p>
+<p>This reconstruction is based on source inspection and documentation build checks. It does not certify compiler test results, modern Python/Java compatibility, load-monitor binaries, or a running CGI deployment. The unconfigured macOS checkout has case-collision artifacts and is unsuitable for claiming a complete suite run.</p>
 <p>For future code changes, select a configured Linux host, verify option loading, run a small affected unit locally, and inspect its generated scripts and results. Add distributed or web checks only when those paths change. Preserve failure artifacts and record compilers, options, host attributes, and selections with the outcome.</p>
 <h2 id="rebuild-these-docs">Rebuild these docs</h2>
 <p>From the repository root:</p>
@@ -74,7 +74,7 @@ python3 doc/tools/build_docs.py --check</code></pre>
 <h2 id="corrections-to-previous-documentation">Corrections to previous documentation</h2>
 <table><thead><tr><th>Previous claim</th><th>Behavior documented from implementation</th></tr></thead><tbody>
 <tr><td>Obtain development code from SVN</td><td>This package is obtained from the GitHub repository; some import tools still assume SVN/ClearCase</td></tr>
-<tr><td><code>TM.pl</code> supports <code>add</code>, <code>analyze</code>, or <code>validate</code></td><td>Parser accepts only <code>clean</code>, <code>run</code>, and <code>test_setting</code></td></tr>
+<tr><td><code>TM.py</code> supports <code>add</code>, <code>analyze</code>, or <code>validate</code></td><td>Parser accepts only <code>clean</code>, <code>run</code>, and <code>test_setting</code></td></tr>
 <tr><td>Default subcommands are <code>clean run</code></td><td>Default is <code>run</code>; cleanup is embedded in that action</td></tr>
 <tr><td>Standalone <code>clean</code> removes work/log data</td><td>Parsed but not dispatched; it performs no standalone cleanup</td></tr>
 <tr><td>Rightmost <code>-id</code>/<code>-w</code>/<code>-l</code> wins</td><td>Explicit <code>-w</code>/<code>-l</code> win over <code>-id</code> regardless of order</td></tr>

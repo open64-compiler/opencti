@@ -28,7 +28,7 @@ if [ "${1:-}" = --null ] && [ "$#" -eq 4 ]; then
     shift 2
 fi
 if [ "$#" -ne 2 ]; then
-    printf '%s\n' 'Usage: saveOpt2Env [--null perl] options_file save_to_file' >&2
+    printf '%s\n' 'Usage: saveOpt2Env [--null interpreter] options_file save_to_file' >&2
     exit 1
 fi
 

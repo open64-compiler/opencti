@@ -64,7 +64,7 @@ application's stale marker, a scripted failure with raw exit status, and a
 DSL expected diagnostic. Live compiler, wrapper and debugger qualification
 still uses the appropriate worker and suite acceptance fixtures.
 
-## Register a Perl-free C regression suite
+## Register a Python-only C regression suite
 
 B06 qualifies one C regression suite on native Linux Docker. The operator puts
 a reviewed **regression-suite.json** at the root of the input packet and resolves

@@ -23,7 +23,7 @@
 #set -x 
 #
 # This script is invoked via the SCRIPT_TEST_COLLECTION_HOOK mechanism
-# by "script-driver.pl" to collect all the test dirs
+# by "script-driver.py" to collect all the test dirs
 #Eg: Here unit is a testdir which consists of testsources and a makefile. 
 #    make tool is used to build and check the results.
 # First parameter is unit src dir.
