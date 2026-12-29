@@ -123,7 +123,9 @@ def output_comparison(test, entries, opts, output, stem, timeout, baseline, *, n
     baseline[stem + '.out.master'] = source
     if native_only:
         comparator_name = opts.value('OUTPUT_COMPARE_SCRIPT', 'outDiff.py') or 'outDiff.py'
-        if comparator_name not in ('outDiff.py', '/opt/cti/Scripts/utils/outDiff.py') or opts.tokens('OUTPUT_FILTERS'):
+        # Old pinned tmconfig files name outDiff.pl. Both names select the built-in diff command.
+        if comparator_name not in ('outDiff.pl', 'outDiff.py', '/opt/cti/Scripts/utils/outDiff.pl',
+                                   '/opt/cti/Scripts/utils/outDiff.py') or opts.tokens('OUTPUT_FILTERS'):
             fail('unsupported_native_compare', f'{test["id"]}: custom comparison or filters require a qualified adapter')
         command = ['/bin/bash', '-c', 'LC_ALL=C /usr/bin/diff -w -- "$1" "$2" > "$1.diff"',
                    'opencti-diff', output, stem + '.out.master']
