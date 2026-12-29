@@ -300,6 +300,13 @@ class RegressionCatalog:
         for unit in units:
             options = self.unit_options(unit)
             driver = raw_option(options, "UNIT_DRIVER")
+            # Pinned Git campaigns retain historical driver names as metadata.
+            # Resolve only known aliases to the same native contracts.
+            driver = {
+                "regression.pl": "regression.py",
+                "application.pl": "application.py",
+                "script-driver.pl": "script-driver.py",
+            }.get(driver, driver)
             if regression_only and driver != "regression.py":
                 fail("unsupported_driver", f"{unit} uses {driver or 'an unconfigured driver'}; TM.py requires regression.py")
             if driver == "regression.py":
