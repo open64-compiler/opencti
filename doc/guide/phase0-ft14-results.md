@@ -67,7 +67,7 @@ The compact record contains 32 checksummed files plus its index, totaling 578,27
 
 - [Runner](../../validation/phase0/legacy/run_ft14.py)
 - [Worker/job and lease protocol](../../validation/phase0/legacy/ft14/protocol.py)
-- [Detached worker and protected cleanup](../../validation/phase0/legacy/ft14/worker.py)
+- [Detached worker and protected cleanup](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft14/worker.py)
 - [Native client and explicit transfer](../../validation/phase0/legacy/ft14/client.py)
 - [Full/compact auditor](../../validation/phase0/legacy/verify_ft14.py)
 - [Protocol and contradiction tests](../../validation/phase0/legacy/test_verify_ft14.py)

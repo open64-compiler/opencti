@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from check_diff_compare import ENV, PERL, UTILS, invoke, oracle_root
+from check_diff_compare import ENV, UTILS, invoke
 
 TOOLS = UTILS / "HPT"
 TAG = b"Mismatch\n"
@@ -16,14 +16,11 @@ INTERNAL = b"CompareInternalError\n"
 
 class HptParity(TestCase):
     def setUp(self):
-        if not PERL:
-            self.skipTest("Install Perl to run the compatibility comparison.")
         self.directory = TemporaryDirectory(prefix="opencti-hpt-parity-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.env = {**ENV, "CTI_TOOLDIR": str(Path(shutil.which("cp")).parent)}
-        self.commands = ([PERL, str(oracle_root() / "Scripts/utils/HPT/hptDiffCompare.pl")],
-                         [sys.executable, "-B", str(TOOLS / "hptDiffCompare.py")])
+        self.command = [sys.executable, "-B", str(TOOLS / "hptDiffCompare.py")]
 
     def write(self, name, content):
         path = self.root / name
@@ -38,8 +35,7 @@ class HptParity(TestCase):
         return response, report.read_bytes() if report.exists() else None
 
     def assert_parity(self, *, current="observed.out", master="master.out", expected=(0, b""), tag="Mismatch", env=None):
-        old, new = (self.observe(command, current, master, tag=tag, env=env) for command in self.commands)
-        self.assertEqual(old, new)
+        new = self.observe(self.command, current, master, tag=tag, env=env)
         self.assertEqual(new[0][:2], expected)
         return new[1]
 
@@ -94,29 +90,22 @@ class HptParity(TestCase):
         self.write("observed.out", b"")
         self.assertEqual(self.assert_parity(master="/dev/null"), b"")
 
-    def test_both_wrappers_match_archived_perl(self):
+    def test_both_wrappers_emit_stock_tags(self):
         self.write("observed.out", b"supplied\n")
         self.write("master.out", b"approved\n")
         for wrapper, tag in (("hptOutDiff", b"DiffPgmOut\n"), ("hptErrDiff", b"DiffCcLdMsg\n")):
             with self.subTest(wrapper=wrapper):
-                results = []
-                for command in (
-                    [PERL, str(oracle_root() / "Scripts/utils/HPT" / (wrapper + ".pl"))],
-                    [str(TOOLS / (wrapper + ".py"))],
-                ):
-                    report = self.root / "observed.out.diff"
-                    report.unlink(missing_ok=True)
-                    response = invoke([*command, "case", "observed.out", "master.out"],
-                                      self.root, self.env)
-                    self.assertEqual(response[:2], (0, tag))
-                    results.append((response, report.read_bytes()))
-                self.assertEqual(*results)
+                response = invoke([sys.executable, str(TOOLS / (wrapper + ".py")), "case", "observed.out", "master.out"], self.root, self.env)
+                report = (self.root / "observed.out.diff").read_bytes()
+                self.assertEqual(response[:2], (0, tag))
+                self.assertIn(b"< supplied\n", report)
+                self.assertIn(b"> approved\n", report)
 
     def test_python_treats_paths_with_spaces_literally(self):
         self.write("with space.out", b"candidate\n")
         self.write("refs/master with space.out", b"primary\n")
         self.write("refs/master with space.out.alt", b"candidate\n")
-        self.assertEqual(self.observe(self.commands[1], "with space.out", "refs/master with space.out"),
+        self.assertEqual(self.observe(self.command, "with space.out", "refs/master with space.out"),
                          ((0, b"", b""), b""))
 
 

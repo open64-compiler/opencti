@@ -26,7 +26,7 @@ python3 -B validation/classic-triage/check.py > /tmp/opencti-triage.json
 diff -u validation/classic-triage/result.json /tmp/opencti-triage.json
 ```
 
-The [check](check.py) exercises the real report and editor links, compares the
+The [check](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/classic-triage/check.py) exercises the real report and editor links, compares the
 Perl and Python selection fields, checkbox state, submit controls and preview
 semantics, and follows the links to copied case evidence. The old preview writes
 an options file in a separate throwaway directory. The new preview writes none.
@@ -38,7 +38,7 @@ field names for seven sections. It distinguishes groups sharing `CF`, `PE` or
 
 The [result](result.json) includes three fresh saved-recipe verdicts and two
 independent reruns. The Docker runs use a read-only filesystem, unprivileged
-identity, private tmpfs and no network. The [rerun worker](worker.py) substitutes
+identity, private tmpfs and no network. The [rerun worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/classic-triage/worker.py) substitutes
 a local transport for SSH, runs the image's actual Classic TM for D.c only,
 checks the fresh output diff and reopens the new case page. The second rerun
 retains `LINK_TESTS=false` and `RUN_TESTS=false` while discarding an obsolete
@@ -46,7 +46,7 @@ selection. It reopens the object-only result and checks that no link, runtime
 or output comparison artifacts were created. The test compares
 the original summary and input and case bytes before and after replay.
 
-The [action tests](test_actions.py) record SSH arguments for batch, single
+The [action tests](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/classic-triage/test_actions.py) record SSH arguments for batch, single
 and alternate remaster. They submit the controls rendered for custom output
 and diagnostic suffixes with separate master directories, check a missing
 master and reject ambiguous or unavailable actions. They check dTM host selection, stale revisions,

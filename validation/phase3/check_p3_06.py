@@ -256,10 +256,7 @@ def verify(output):
     require(adoption.svn_boundary("svn", "inspect_recorded", recorded) == recorded, "SVN metadata changed")
     exception("backend_unavailable", adoption.svn_boundary, "svn", "publish")
     exception("git_authority", adoption.svn_boundary, "git", "publish")
-    perl = subprocess.run(["perl", str(ROOT / "bin/www/addtest.pl"), "-CTI_GROUPS", str(service.checkout / "cti_groups"),
-                           "-w", "Regression/Old", "ignored.c"], capture_output=True, timeout=20,
-                          env={**os.environ, "CTI_HOME": str(ROOT)})
-    require(perl.returncode == 1 and b"Git-owned CTI_GROUPS" in perl.stderr, f"legacy SVN writer accepted Git scope: {perl.stderr}")
+    require(not (ROOT / "bin/www/addtest.pl").exists(), "Retired SVN writer is present")
     require(snapshots(service.checkout) == before, "adoption changed the original Git checkout or approved masters")
     results.update({"ADP-01": "durable_ready_generation", "ADP-03": "precondition_metadata_and_owned_path_conflicts_preserved",
                     "active_inventory": before, "svn_recorded": recorded, "live_svn": "unavailable"})

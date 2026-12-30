@@ -58,7 +58,7 @@ The five sensitivity controls intentionally bypass identity preflight to charact
 
 ## Evidence and repeatability
 
-The [experiment instructions](../../validation/phase0/legacy/README.md) document execution and verification. New tools are [run_ft06.py](../../validation/phase0/legacy/run_ft06.py), the [preparation script](../../validation/phase0/legacy/ft06/prepare.py), [snapshot identity helper](../../validation/phase0/legacy/ft06/dependencies.py), [worker](../../validation/phase0/legacy/ft06/worker.py) and [verify_ft06.py](../../validation/phase0/legacy/verify_ft06.py).
+The [experiment instructions](../../validation/phase0/legacy/README.md) document execution and verification. New tools are [run_ft06.py](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/run_ft06.py), the [preparation script](../../validation/phase0/legacy/ft06/prepare.py), [snapshot identity helper](../../validation/phase0/legacy/ft06/dependencies.py), [worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft06/worker.py) and [verify_ft06.py](../../validation/phase0/legacy/verify_ft06.py).
 
 | Evidence | Review purpose |
 | --- | --- |

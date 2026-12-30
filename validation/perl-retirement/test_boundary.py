@@ -1,0 +1,31 @@
+"""Positive and negative fixtures for Perl retirement and pinned campaigns."""
+
+from pathlib import Path
+import runpy
+import unittest
+
+gate = runpy.run_path(str(Path(__file__).with_name("source_gate.py")))
+
+
+class Boundary(unittest.TestCase):
+    def test_scripts(self):
+        for filename, data in (
+            ("example", b"#!/usr/bin/env perl -w\n"),
+            ("entry.cgi", b"#!/usr/local/bin/perl5.36\n"),
+            ("job.sh", b"#!/bin/sh\nexec /usr/bin/perl script\n"),
+            ("probe.py", b"subprocess.run(['perl', 'program'])"),
+            ("worker.py", b'from validation.retired_perl import oracle_root'),
+            ("example.pm", b""),
+        ):
+            with self.subTest(filename=filename):
+                self.assertTrue(list(gate["violations"](Path(filename), data)))
+
+    def test_names_are_data(self):
+        for filename, data in (("config.py", b'aliases = {"regression.pl": "regression.py"}'),
+                               ("migrate.py", b'assert shutil.which("perl") is None'),
+                               ("driver", b"#!/usr/bin/env python3\nprint('outDiff.pl')\n")):
+            self.assertFalse(list(gate["violations"](Path(filename), data)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,8 +30,8 @@ def check(root):
     log = cases / "alpha/fri/summary.log"
     schedule, snapshot = root / "schedule.json", root / "snapshot.json"
     exporter = str(site / "tools/export-classic-schedule")
-    schedule.write_text(TOOLS["execute"](site, env, exporter, str(sched)))
-    snapshot.write_text(TOOLS["execute"](site, env, exporter, "--editable-failures", str(sched)))
+    schedule.write_text(TOOLS["python_entry"](site, env, exporter, str(sched)))
+    snapshot.write_text(TOOLS["python_entry"](site, env, exporter, "--editable-failures", str(sched)))
     state = Store.create(root / "state").root
     (state / "classic-annotations").mkdir(mode=0o700)
     index = root / "index.json"
@@ -47,8 +47,7 @@ def check(root):
                    CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/x-www-form-urlencoded",
                    SERVER_NAME="localhost", SERVER_PORT="80", SCRIPT_NAME=f"/cgi-bin/{page}.cgi",
                    GATEWAY_INTERFACE="CGI/1.1")
-        runner = TOOLS["execute" if page in (MATRIX, REPORT) else "python_entry"]
-        return runner(site, cgi, str(scripts / f"{page}.cgi"), post=body if post else "")
+        return TOOLS["python_entry"](site, cgi, str(scripts / f"{page}.cgi"), post=body if post else "")
 
     def submission(page, params, **changes):
         hidden = TOOLS["EditorFields"](request(page, params)).hidden

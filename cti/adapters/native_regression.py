@@ -97,6 +97,9 @@ def comparator(opts, key, fallback):
     return helper(opts.value(key, fallback) or fallback, opts.identity)
 
 
+STOCK_COMPARATORS = frozenset({'diffCompare', 'errDiff', 'outDiff', 'HPT/hptDiffCompare', 'HPT/hptErrDiff', 'HPT/hptOutDiff'})
+
+
 def helper(command, test, *, native_only=False):
     if not command or '/' not in command:
         command = '/opt/cti/Scripts/utils/' + command
@@ -110,9 +113,10 @@ def helper(command, test, *, native_only=False):
         return [command]
     stock = '/opt/cti/Scripts/utils/'
     name, extension = posixpath.splitext(command.removeprefix(stock))
-    stock_names = {'diffCompare', 'errDiff', 'outDiff', 'HPT/hptDiffCompare', 'HPT/hptErrDiff', 'HPT/hptOutDiff'}
-    if command.startswith(stock) and name in stock_names and extension in ('', '.pl', '.py'):
+    if command.startswith(stock) and name in STOCK_COMPARATORS and extension in ('', '.pl', '.py'):
         return [stock + name + '.py']
+    if extension.lower() in ('.pl', '.pm'):
+        fail('unsupported_helper', f'{test}: use an installed Python comparator')
     return [command]
 
 

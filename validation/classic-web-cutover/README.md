@@ -37,7 +37,7 @@ diff -u validation/classic-web-cutover/callers.json /tmp/opencti-readers.json
 
 The [caller evidence](callers.json) covers six actual Classic pages, server-side Terminal binding, reused summaries, the two reference destinations, the original rerun and remaster forms, and PHP links with filename aliases, literal filters and line limits. The fixture opens a browser on loopback. It checks the registered Terminal URI without launching the Mac application. Use the [site guide](../../doc/guide/scheduling.md#connect-classic-pages-to-registered-react-views) to enable the links.
 
-The Classic failure page is also checked at 8 MiB and one byte above it. A copied cache keeps the same failure visible while the test moves the failure record beyond the viewer limit, alters the digest, substitutes symbolic and hard links, and changes the verdict to a pass. A heading embedded inside a long line must never count as a new failure. The [submission test](../classic-triage/test_actions.py) follows a fresh rerun before and after registration.
+The Classic failure page is also checked at 8 MiB and one byte above it. A copied cache keeps the same failure visible while the test moves the failure record beyond the viewer limit, alters the digest, substitutes symbolic and hard links, and changes the verdict to a pass. A heading embedded inside a long line must never count as a new failure. The [submission test](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/classic-triage/test_actions.py) follows a fresh rerun before and after registration.
 
 ## Five P2 report workflows
 

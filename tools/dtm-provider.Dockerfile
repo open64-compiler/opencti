@@ -14,6 +14,8 @@ COPY tools/dtm-provider-worker dtm/bin/dtm-native-worker
 COPY cti/*.py cti/
 COPY cti/adapters/*.py cti/adapters/
 COPY cti/backends/*.py cti/backends/
+COPY tools/qualify-runtime.py /tmp/cti-image-preparation.py
+RUN CTI_IMAGE_BUILD=intermediate /usr/bin/python3 -IB /tmp/cti-image-preparation.py --prepare && rm /tmp/cti-image-preparation.py
 FROM scratch
 COPY --from=build / /
 WORKDIR /opt/opencti-dtm

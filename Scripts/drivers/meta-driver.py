@@ -113,6 +113,9 @@ def settings(env, unit):
 
 def installed(env, folder, name):
     root = Path(env["CTI_HOME"]) / "Scripts" / folder
+    # A stock name in an old packet is a configuration alias, never a program.
+    if folder == "drivers" and name in ("regression.pl", "application.pl", "script-driver.pl"):
+        name = name[:-3] + ".py"
     path = root / name
     if (not name or not root.is_absolute() or Path(name).is_absolute() or ".." in Path(name).parts
             or path.is_symlink() or path.resolve() != root.resolve() / name

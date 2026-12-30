@@ -1,52 +1,80 @@
-# P0 Perl entry-point retirement validation
+# Perl-free acceptance
 
-See the [25-path disposition](../../doc/audits/perl-entry-retirement.md) and
-[compact validation results](result.json).
-
-The parity fixtures use the historical Git revision instead of keeping the
-retired commands in the installation. On a full checkout, the shared oracle
-helper extracts the pinned Git paths into a disposable directory. The
-standard local checks are:
+Run these commands from a clean checkout. The source check uses Git to enumerate
+tracked files. The container checks use the checkout mounted read-only and need
+no Git history, oracle mount or network service. The fixture opens loopback
+sockets inside the isolated container.
 
 ```sh
-python3 -B Scripts/tests/check_diff_compare.py
-python3 -B Scripts/tests/check_hpt_compare.py
-python3 -B validation/python-operator-tools/check.py
-python3 -B validation/dtm-log-maintenance/check.py
-python3 -B validation/configurator/check.py --docker-image opencti:dtm-pilot-isolated
-PYTHONPATH=. python3 -B validation/cutover-b11-b13/check.py
+python3 -B validation/perl-retirement/source_gate.py
+python3 -B Scripts/tests/check_options.py
+docker build -t opencti:qualification -f validation/perl-retirement/Dockerfile tools
+docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 \
+  --tmpfs /tmp:exec,nosuid,nodev,size=1g,mode=1777 -e PYTHONPATH=/src -e HOME=/tmp \
+  -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/src:ro" -w /src opencti:qualification \
+  python3 -B validation/perl-retirement/source_gate.py --runtime
 ```
 
-The Linux targeted process-tree check uses fixture-created processes and
-exercises actual cancellation through the old executable symlink. The
-macOS suite skips that Linux process-layout test. The operator checks
-exercise the old and current scheduler request/reply contracts with local
-loopback listeners. The recycler checks compare log contents and modes,
-including the historical executable name with `DTM_CONF` and the rebuilt
-Java invocation using its explicit XML option.
+The snapshot test requires Korn shell. The pinned Open64 packets keep their original driver and comparator metadata. Both the old four-argument null-output
+form and the three-argument form use Python 3. A supplied interpreter path is
+accepted as a compatibility argument and is never executed.
 
-For an offline Docker comparison, prepare the pinned oracle separately.
+## Contracts
+
+Classic comparator, list, schedule, operator and worker checks use fixed input
+bytes, output reports, status codes, rotation generations and protocol records.
+The FT11 native fixture checks retained reconciliation records, including the
+documented false pass. Controller recovery compares attempt identities before
+and after a second restart. The release workflow separately verifies installed
+assets, dashboard cutover, and replay.
+
+The historical driver and comparator names ending in `.pl` in pinned packets
+are metadata. Only recognized stock names resolve to native handlers. A
+custom command that requires an interpreter must be migrated by its owner.
+References in logs, release rejection tests and documentation are intentional.
+
+## Historical comparisons
+
+The [manifest](archive/manifest.json) stores 140 SHA-256 receipts for
+113 distinct paths. These cover 100 retired checkout files, two superseded
+files and 11 Phase 0 tools removed in PR 140. Another 27 versions preserve
+the source bytes recorded when the evidence was captured. The seven CGI
+sources and the interpreter-dependent migrations live in Git history.
+
+The original commands in historical reports apply to their capture revisions.
+
+To reproduce the archive, use a clone containing the ledger revisions and
+choose a new private file outside the source tree. A reviewer with the archive
+can verify it using Python alone. No network, interpreter for legacy code, or
+old framework installation is needed for the offline audit.
 
 ```sh
-old=$(mktemp -d)
-git archive e514eb87547a94fba1627e947185285682fafef1 Scripts bin dtm lib conf configure.pl | tar -x -C "$old"
-chmod 755 "$old"
+python3 -B validation/perl-retirement/archive/verify.py --export /tmp/opencti-history.tar.gz
+python3 -B validation/perl-retirement/archive/verify.py --audit /tmp/opencti-history.tar.gz
 ```
 
-Use the [configured Classic container setup](../classic-shell-audit/README.md#classic-workspace-hooks).
-Add a read-only mount of the extracted directory as `/oracle` and set
-`OPENCTI_PERL_ORACLE=/oracle`. Run
-`-B /src/validation/perl-retirement/check.py` to exercise the current stock
-compatibility adapter, its old and new comparator spellings and the path
-dispositions. Then replace only the `/opt/cti/Scripts/utils` mount with
-`$old/Scripts/utils` and run the same command with `--archived-image`.
-This exercises actual comparison in both worker generations. Execute
-`-B /src/validation/classic-shell-audit/comparison_evidence.py --classic-home /opt/cti`
-in the current-image configuration for the Classic comparison replay and
-evidence checks.
+The export reads pinned Git objects as bytes. The audit verifies SHA-256
+digests before it reconstructs the capture in a disposable directory, runs
+the Python evidence and tamper tests, and removes the temporary copy.
+Permissions on recorded read-only files are restored after digest checks
+because Git only preserves the executable bit. Direct historical verifiers
+expect the original, complete evidence trees. Run the audit command for those
+checks. The standard release path uses the native fixtures above.
 
-The old scratch cleanup program is invoked only in preview mode in a
-disposable directory to observe the missing namespace error. The current
-scratch and database cleanup tests verify their respective contracts.
-Remove the temporary oracle directory after the fixture containers exit.
-B02 remains assigned to the verification computer.
+## Image boundary
+
+`tools/native-worker.Dockerfile` and `tools/dtm-provider.Dockerfile` prepare
+disposable compiler and scheduler root filesystems and copy them into fresh
+single-layer images. The build removes inherited interpreters, support
+modules, libraries and obsolete script entry points. The read-only audit
+does not install or execute a compiler. Run it before assigning a new image
+to a pool. Use a native Docker context and a pinned Linux image ID.
+
+```sh
+docker run --rm --network none --read-only --security-opt no-new-privileges --user 0:0 \
+  -v "$PWD/tools/qualify-runtime.py:/audit.py:ro" --entrypoint /usr/bin/python3 \
+  "$IMAGE_ID" -IB /audit.py
+```
+
+The image preparation command is exclusively for the disposable build stage.
+Only the inspection command above is intended for installed runtime images.

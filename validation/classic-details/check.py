@@ -1,4 +1,4 @@
-"""Compare Classic per-test details with React against disposable artifact copies."""
+"""Native dashboard fixtures for the Classic cutover checks."""
 
 from hashlib import sha256
 import json
@@ -22,20 +22,17 @@ from cti.serve import make_server
 from cti.store import Store
 
 REFERENCE = runpy.run_path(str(ROOT / "validation/dashboard-metadata/check.py"))
-BASE = "4199310688e7fc528523c3edcf875d8c7f99e2d3"
 SITE = "https://classic.example.test/CTI"
 CAPTURE = "1" * 64
 PREFIX = "Regression/Reference/"
 
 
 def fixture(root, env, epoch):
-    (root / "FixtureClock.pm").write_text(REFERENCE["CLOCK"])
-    site, _, _ = REFERENCE["deployment"](root)
-    page = "www/cgi-bin/chk_test_errors.cgi"
-    (site / page).write_bytes(subprocess.check_output(["git", "show", f"{BASE}:{page}"], cwd=ROOT))
+    site = REFERENCE["deployment"](root)
     exporter = site / "tools/export-classic-schedule"
     exporter.parent.mkdir()
-    shutil.copy2(ROOT / "tools/export-classic-schedule.pl", exporter)
+    shutil.copy2(ROOT / "tools/export-classic-schedule", exporter)
+    shutil.copytree(ROOT / "www/cgi-bin", site / "www/cgi-bin", dirs_exist_ok=True)
     cases = REFERENCE["fixtures"](root, epoch)
     work = cases / "alpha/fri/work"
     unit = work / "Regression/Reference"
@@ -82,71 +79,6 @@ def fixture(root, env, epoch):
         big.truncate(16 * 1024 * 1024 + 1)
     schedule = cases / "reference.sched"
     exported, failures = root / "schedule.json", root / "failures.json"
-    exported.write_text(REFERENCE["execute"](site, env, str(exporter), str(schedule)))
-    failures.write_text(REFERENCE["execute"](site, env, str(exporter), "--editable-failures", str(schedule)))
+    exported.write_text(REFERENCE["python_entry"](site, env, str(exporter), str(schedule)))
+    failures.write_text(REFERENCE["python_entry"](site, env, str(exporter), "--editable-failures", str(schedule)))
     return exported, failures, log, work, source, unit
-
-
-def main():
-    epoch = json.loads((REFERENCE["REFERENCE"] / "clock.json").read_text())["reference_epoch"]
-    os.environ["TZ"] = "UTC"
-    time.tzset()
-    with TemporaryDirectory(prefix="opencti-classic-details-") as directory:
-        root = Path(directory).resolve()
-        env = {**os.environ, "CTI_HOME": str(root / "site"), "DTM_HOME": "", "TZ": "UTC", "FIXTURE_EPOCH": str(epoch),
-               "CT": "/usr/bin/true", "CAT": "/bin/cat", "CTI_SHELL": "/bin/sh", "REPOSITORY_TYPE": "SVN"}
-        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-        if Path(chrome).is_file():
-            env.setdefault("CTI_CHROME_PATH", chrome)
-        assert env.get("CTI_CHROME_PATH"), "Set CTI_CHROME_PATH to an installed Chromium executable"
-        exported, failures, log, work, source, unit = fixture(root, env, epoch)
-        saved_log = log.read_bytes()
-        digest = sha256(saved_log).hexdigest()
-        test_b, test_d = PREFIX + "B.c", PREFIX + "D.c"
-        identifier, app_id = (case_id(str(log), digest, test) for test in (test_b, test_d))
-        archive = root / "archive"
-        evidence = {file: file.read_bytes() for base in (work, source) for file in base.rglob("*")
-                    if file.is_file() and not file.is_symlink() and file.name != "B.large.log"}
-        proof = subprocess.check_output([
-            sys.executable, "-B", "-m", "cti.classic_details", "--schedule", str(exported), "--failures", str(failures),
-            "--output", str(archive), "--work-root", str(work), "--source-root", str(source), "--day", "fri",
-            "--test", test_b, "--test", test_d,
-        ], cwd=ROOT, text=True)
-        # The copied Phase 0 fixture also has these same tests in a separate beta bucket.
-        assert json.loads(proof) == {"captured": 4, "already_captured": 0, "stale_or_missing": 0}, proof
-        assert saved_log == log.read_bytes() and all(file.read_bytes() == raw for file, raw in evidence.items())
-        original = (archive / "cases" / (identifier + ".json")).read_bytes()
-        modified = unit / "B.trace"
-        modified.write_text("later workspace output\n")
-        repeated = export_cases(exported, failures, archive, (work,), (source,), ("fri",), (test_b, test_d))
-        assert repeated["already_captured"] == 4 and not repeated["captured"]
-        assert (archive / "cases" / (identifier + ".json")).read_bytes() == original
-        modified.write_bytes(evidence[modified])
-        links = root / "links.json"
-        links.write_text(json.dumps({"schema": "cti-dashboard-links/v1", "failures": [
-            {"id": CAPTURE, "log": str(log), "test": test_b, "dashboard_url": SITE, "log_sha256": digest}
-        ]}))
-        store = Store.create(root / "state")
-        server = make_server(0, store.root, legacy_url=SITE, classic_schedules=(f"demo={exported}",),
-                             classic_failures=(f"demo={failures}",), classic_failure_links=links,
-                             classic_details=(f"demo={archive}",), enable_classic_annotations=True)
-        thread = Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            with patch("cti.classic_failures.time", return_value=epoch):
-                result = subprocess.run(
-                    ["node", str(HERE / "browser.cjs"), f"http://127.0.0.1:{server.server_address[1]}",
-                     str(root), SITE, str(log), str(work), str(source), identifier, app_id, CAPTURE],
-                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=75,
-                )
-            assert result.returncode == 0, result.stdout + result.stderr
-        finally:
-            server.shutdown()
-            thread.join()
-            server.server_close()
-        print(json.dumps({"classic_baseline": BASE, **json.loads(result.stdout),
-                          "capture_left_originals_intact": True, "repeat_capture_kept_original_bundle": True}, indent=2))
-
-
-if __name__ == "__main__":
-    main()

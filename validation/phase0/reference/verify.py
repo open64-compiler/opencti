@@ -15,7 +15,7 @@ REPO=HERE.parents[2]
 sys.path.insert(0,str(HERE.parent/'legacy'))
 from run_ft04 import digest, files
 from run_ft14 import inventory
-from run import IMAGE
+IMAGE='sha256:747873867110897321865b8790204c0d42a9d51357dce8c3334f50c59d6e916c'
 
 
 class Links(HTMLParser):

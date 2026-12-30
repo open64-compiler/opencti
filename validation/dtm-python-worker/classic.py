@@ -117,10 +117,17 @@ with open(log, 'a') as output:
         (copied / "captured").write_text("changed")
         self.assertEqual((original / ".linked").read_text(), "evidence")
 
-    def test_unsupported_perl_and_dynamic_config(self):
+    def test_stock_driver_alias_uses_only_python(self):
+        (self.unit / "tmconfig").write_text("UNIT_DRIVER=regression.pl\n")
+        self.driver.rename(self.driver.with_name("regression.py"))
+        tool(self.driver.with_name("regression.pl"), "raise RuntimeError('must not run')\n")
+        self.invoke()
+        self.assertEqual(self.result.read_text(), UNIT + "/case.c DiffPgmOut\n")
+
+    def test_unknown_driver_and_dynamic_config(self):
         (self.unit / "tmconfig").write_text("UNIT_DRIVER=old.pl\n")
         tool(self.driver.with_name("old.pl"), "raise RuntimeError()\n")
-        self.assertIn("Perl entry", self.invoke(expected=17))
+        self.assertIn("Unsupported legacy entry", self.invoke(expected=17))
         self.assertEqual(self.result.read_text(), f"UNIT {UNIT} DriverInternalError\n")
         (self.unit / "tmconfig").write_text("UNIT_DRIVER=$(touch escaped)\n")
         other = self.root / "different"

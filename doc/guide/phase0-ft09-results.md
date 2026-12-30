@@ -69,7 +69,7 @@ The runner first tries this normal profile. Its conditional fallback adds only `
 
 ## Evidence and repeatability
 
-See the [experiment instructions](../../validation/phase0/legacy/README.md). New tools are [run_ft09.py](../../validation/phase0/legacy/run_ft09.py), the [image extension](../../validation/phase0/legacy/ft09/Dockerfile), [compatibility decisions](../../validation/phase0/legacy/ft09/compatibility.py), [inventory helper](../../validation/phase0/legacy/ft09/inventory.py), [worker](../../validation/phase0/legacy/ft09/worker.py), [synthetic target](../../validation/phase0/legacy/ft09/debug_target.c) and [verify_ft09.py](../../validation/phase0/legacy/verify_ft09.py).
+See the [experiment instructions](../../validation/phase0/legacy/README.md). New tools are [run_ft09.py](../../validation/phase0/legacy/run_ft09.py), the [image extension](../../validation/phase0/legacy/ft09/Dockerfile), [compatibility decisions](../../validation/phase0/legacy/ft09/compatibility.py), [inventory helper](../../validation/phase0/legacy/ft09/inventory.py), [worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft09/worker.py), [synthetic target](../../validation/phase0/legacy/ft09/debug_target.c) and [verify_ft09.py](../../validation/phase0/legacy/verify_ft09.py).
 
 | Evidence | Review purpose |
 | --- | --- |
