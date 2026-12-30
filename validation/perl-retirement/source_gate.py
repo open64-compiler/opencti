@@ -19,9 +19,37 @@ SHELL = re.compile(rb"""(?im)^\s*(?:exec\s+|command\s+|env\s+)?(?:/\S+/)?perl(?:
 DISPATCH = re.compile(r"^(?:/[^\s]+/)?perl[0-9.]*$", re.I)
 
 
+# Check package installation commands, not removal steps or historical names.
+INSTALL = re.compile(
+    rb"\b(?:apk\s+add|(?:apt(?:-get)?|yum|dnf|microdnf)\s+(?:-[\w-]+\s+)*install)\s+([^;&|]+)", re.I
+)
+PACKAGE = re.compile(rb"(?:perl[0-9.]*(?:-.*)?|libperl.*|lib[\w.-]+-perl|shasum)(?:[=<>:~].*)?", re.I)
+COMMAND = re.compile(rb"(?:^|[;&|])\s*(?:exec\s+|env\s+)?(?:/\S+/)?(?:perl[0-9.]*|shasum)(?:\s|$)", re.I)
+
+
+def dockerfile(path):
+    return "dockerfile" in path.name.lower().split(".")
+
+
+def docker_violations(raw):
+    lines = (line for line in raw.splitlines() if not line.lstrip().startswith(b"#"))
+    for line in re.sub(rb"\\\s*\n", b" ", b"\n".join(lines)).splitlines():
+        run = re.match(rb"\s*RUN\s+(.+)", line, re.I)
+        if not run:
+            continue
+        for packages in INSTALL.findall(run[1]):
+            for token in packages.split():
+                if PACKAGE.fullmatch(token.strip(b"'\"")):
+                    yield "interpreter package installation"
+        if COMMAND.search(run[1]):
+            yield "interpreter or checksum command"
+
+
 def violations(path, raw):
     if path.suffix.lower() in SUFFIXES:
         yield "retired script or module"
+    if dockerfile(path):
+        yield from docker_violations(raw)
     first = raw.partition(b"\n")[0]
     if first.startswith(b"#!") and INTERPRETER.search(first):
         yield "interpreter directive"
@@ -51,7 +79,8 @@ def violations(path, raw):
 
 def checkout():
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).split(b"\0")
-    archived = set(json.loads(LEDGER.read_text())["files"])
+    ledger = json.loads(LEDGER.read_text())
+    archived = set(ledger["files"]) | set(ledger["experiment_files"])
     failures = []
     for raw in paths:
         name = os.fsdecode(raw)
@@ -66,7 +95,7 @@ def checkout():
         elif file.is_file():
             with file.open("rb") as stream:
                 header = stream.read(256)
-                if file.suffix in {".py", ".cgi", ".sh", ".ksh", ".bash", ".php", ".java"} or header.startswith(b"#!"):
+                if dockerfile(file) or file.suffix in {".py", ".cgi", ".sh", ".ksh", ".bash", ".php", ".java"} or header.startswith(b"#!"):
                     failures.extend(f"{name}: {why}" for why in violations(file, header + stream.read()))
     if failures:
         raise SystemExit("\n".join(failures))

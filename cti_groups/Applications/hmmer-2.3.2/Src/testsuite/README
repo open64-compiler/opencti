@@ -5,12 +5,11 @@ CVS $Id: README,v 1.5 2003/04/04 00:33:11 eddy Exp $
 Some tests are compiled programs. To compile them:
    % make
 
-Once they're compiled, to run the whole test suite, do:
-   % ./sqc 2 exercises.sqc . ../src
+Run the compiled drivers individually from this directory. The original
+sqc suite runner is no longer distributed. To run the conversion test
+after building hmmconvert, use:
 
-The runner uses Perl's core Getopt::Std module. It exits nonzero when an
-exercise fails and writes the failed exercise's diagnostics to stderr
-for collection by the caller.
+   % python3 test1-conversion.py ../src/hmmconvert
 
 #####################################################################
 List of compiled test drivers.
@@ -78,16 +77,5 @@ Other test scripts.
 
 test1-conversion.py
 	Requires Python 3. Checks that hmmconvert produces identical HMMs
-	from byteswapped binary HMM files. The sqc runner requires Perl.
-	To run the original conversion check
-	from this directory, use: perl test1-conversion.pl ../src/hmmconvert
-
-
- 	
-	
-
-
-
-
-
-
+	from byteswapped binary HMM files. Run the command above from this
+	directory so the test can find fn3-bin and fn3-bin-swap.

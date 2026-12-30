@@ -18,7 +18,12 @@ ROOT = MANIFEST.resolve().parents[3]
 
 def inventory():
     index = json.loads(MANIFEST.read_text())
-    for group, pin in (("files", "revision"), ("replaced", "revision"), ("prior_files", "prior_revision")):
+    for group, pin in (
+        ("experiment_files", "experiment_revision"),
+        ("files", "revision"),
+        ("replaced", "revision"),
+        ("prior_files", "prior_revision"),
+    ):
         for name, digest in index[group].items():
             yield name, index[pin], digest
     # FT18 captured a different version of some files at the same pathname.

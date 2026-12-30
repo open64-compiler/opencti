@@ -15,6 +15,11 @@ docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 \
   python3 -B validation/perl-retirement/source_gate.py --runtime
 ```
 
+The source gate also checks tracked Dockerfiles for explicit interpreter packages
+and commands. Run `python3 -B validation/perl-retirement/test_boundary.py` to
+exercise package installation, removal and historical configuration aliases.
+Check the final image separately for inherited or transitive dependencies.
+
 The snapshot test requires Korn shell. The pinned Open64 packets keep their original driver and comparator metadata. Both the old four-argument null-output
 form and the three-argument form use Python 3. A supplied interpreter path is
 accepted as a compatibility argument and is never executed.
@@ -35,13 +40,15 @@ References in logs, release rejection tests and documentation are intentional.
 
 ## Historical comparisons
 
-The [manifest](archive/manifest.json) stores 140 SHA-256 receipts for
-113 distinct paths. These cover 100 retired checkout files, two superseded
+The [manifest](archive/manifest.json) stores 142 SHA-256 receipts for
+115 distinct paths. These cover 102 retired checkout files, two superseded
 files and 11 Phase 0 tools removed in PR 140. Another 27 versions preserve
 the source bytes recorded when the evidence was captured. The seven CGI
 sources and the interpreter-dependent migrations live in Git history.
 
 The original commands in historical reports apply to their capture revisions.
+The legacy Phase 0 image recipe and launcher are pinned to the PR #141 merge.
+The offline audit restores both as data and never builds the original image.
 
 To reproduce the archive, use a clone containing the ledger revisions and
 choose a new private file outside the source tree. A reviewer with the archive

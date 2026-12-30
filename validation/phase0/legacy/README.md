@@ -4,20 +4,13 @@ This experiment runs the stock `8c3d603` framework against synthetic regression 
 
 The framework comes from `git archive`, not the case-collision-damaged Mac checkout. Only three deployment configuration files change in the image: `lib/CTI_global.env`, `dtm/lib/DTM_global.env`, and `dtm/conf/dTM_conf.xml`. The verifier compares the entire archived framework inventory, bytes, modes and symlinks against the Git archive and permits only those three configuration substitutions. No driver, default option file, comparison utility or existing test is patched.
 
-## Build and run
+## Verify the archived experiment
 
-From the repository root with Docker Desktop running and Python 3 available:
-
-```sh
-python3 validation/phase0/legacy/run_experiment.py \
-  --output validation/phase0/legacy/runs/new-run
-```
-
-The output directory must not already exist. This builds a Linux ARM64 Ubuntu image, captures stock TM results, removes that container, launches a separate container for ten independent phase checks, retains the runtime image as a local Docker archive, snapshots experiment files, and verifies evidence. `--skip-build` reuses an existing `opencti:phase0-legacy-ft01-ft03` image. The initial package build needs network access; test/replay containers have networking disabled, no published ports, no Docker socket or home-directory mounts, dropped capabilities, a 1 GiB memory limit and a one-CPU limit.
-
-Only external fixture/experiment directories are mounted read-only and the new evidence directory read-write. Run as root inside this disposable experiment image for legacy workspace conventions; this is not a production worker privilege design. A change to the image's `/bin/sh` symlink selects Bash because shipped shell scripts use `[[ ... ]]`; `/usr/local/bin/perl` points to the packaged Perl. The declared `CTI_SHELL` is Bash and option-file loading still uses Korn shell.
-
-The fixture test root has one test in each unit: FT01 invalid C; FT02 `puts` plus return 7; FT03 `actual` versus master `expected`; FT03NoMaster absent master. GCC is used on the Docker host's Linux ARM64 architecture, with explicit compiler/version/architecture labels. `CLEAN=false` and message preservation retain driver evidence. Default scratch execution and stock `cpio` copy-back are exercised. No dTM or CGI service is started, no log mail is sent, and no test is added to the installed framework's test groups.
+The original build and capture commands below describe historical revisions.
+The legacy image recipe and launcher are in the [retirement ledger](../../perl-retirement/archive/manifest.json).
+Use the [offline audit](../../perl-retirement/README.md#historical-comparisons)
+to verify the recorded evidence without building the image. For current
+sources, run [the Phase 0 checks](../current.py) with an output path outside the checkout.
 
 ## Captured reference
 

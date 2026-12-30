@@ -18,8 +18,8 @@ absolute paths for the archive, installation, and private results store. The
 installer prints the installed package directory and the results directory.
 
 ```sh
-python3 -B validation/perl-free/build_release.py --output "$NATIVE_ARCHIVE"
-ARCHIVE_SHA256=$(shasum -a 256 "$NATIVE_ARCHIVE" | cut -d ' ' -f 1)
+python3 -B validation/perl-free/build_release.py --output "$NATIVE_ARCHIVE" --checksum
+read -r ARCHIVE_SHA256 _ < "$NATIVE_ARCHIVE.sha256"
 python3 -B tools/setup-opencti --archive "$NATIVE_ARCHIVE" --sha256 "$ARCHIVE_SHA256" \
   --install-dir "$CTI_INSTALL" --state-dir "$CTI_STATE"
 "$CTI_INSTALL/start-dashboard"

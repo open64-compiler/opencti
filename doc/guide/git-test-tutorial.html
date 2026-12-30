@@ -55,7 +55,7 @@ th{background:#eff3f7}td:first-child{min-width:10rem}footer{border-top:1px solid
 </tbody></table>
 <p>If you are starting from scratch, <a href="#set-up-a-private-practice-dashboard">set up the lab</a> and <a href="#register-the-worker-plan">define the registration function</a> once. Then follow any lesson. The optional <a href="#practice-a-failed-update">failure exercise</a> builds on the GSL example.</p>
 <h2 id="set-up-a-private-practice-dashboard">Set up a private practice dashboard</h2>
-<p>Use a current <a href="https://github.com/open64-compiler/opencti">OpenCTI source checkout</a>, Git, Bash, Python 3.9 or later, curl, <code>shasum</code> and local Docker. Start in the checkout root. Stay in one Bash session so the variables below remain available. Use a checkout that includes <code>cti/repositories.py</code> and <code>validation/dashboard-triage/</code>. This example targets Linux ARM64 on Apple silicon. It uses new directories and a free loopback port. Your usual dashboard can keep running.</p>
+<p>Use a current <a href="https://github.com/open64-compiler/opencti">OpenCTI source checkout</a>, Git, Bash, Python 3.9 or later, curl and local Docker. Start in the checkout root. Stay in one Bash session so the variables below remain available. Use a checkout that includes <code>cti/repositories.py</code> and <code>validation/dashboard-triage/</code>. This example targets Linux ARM64 on Apple silicon. It uses new directories and a free loopback port. Your usual dashboard can keep running.</p>
 <h3 id="prepare-the-worker">Prepare the worker</h3>
 <p>Build the ARM64 Linux image with the <a href="../../validation/dashboard-triage/Dockerfile">practice Dockerfile</a>. To reuse a compatible image, set <code>worker</code> to its tag and skip the build. Check for Python 3.9+ at <code>/usr/bin/python3</code>, <code>/bin/bash</code>, <code>tar</code> and the compiler tools. The examples use <code>gcc</code>, <code>g++</code>, GNU <code>make</code> 3.82 or newer, GNU <code>diff</code> and <code>cmp</code> under <code>/usr/bin/</code>.</p>
 <div class="copy-command"><div class="copy-controls" hidden><button type="button">Copy</button><span role="status"></span></div><pre><code>worker=opencti:git-tutorial-arm64
@@ -150,8 +150,11 @@ PY
   base=https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13.3.0
   url=&quot;$base/gcc/testsuite/gcc.c-torture/compile/complex-1.c&quot;
   curl -fsSL &quot;$url&quot; -o gcc/compile/complex-1.c
-  printf &#x27;%s  %s\n&#x27; f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685 \
-    gcc/compile/complex-1.c | shasum -a 256 -c -
+  expected=f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685
+  python3 -c &#x27;import hashlib, pathlib, sys
+actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+if actual != sys.argv[2]:
+    sys.exit(&quot;GCC source checksum mismatch&quot;)&#x27; gcc/compile/complex-1.c &quot;$expected&quot;
   printf &#x27;%s\n&#x27; &quot;$url&quot; &gt; gcc/UPSTREAM
   git add -- gcc/UPSTREAM gcc/compile/complex-1.c
   git commit -m &quot;Import GCC 13.3.0 complex argument compile regression&quot;

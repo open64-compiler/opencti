@@ -20,8 +20,22 @@ class Boundary(unittest.TestCase):
             with self.subTest(filename=filename):
                 self.assertTrue(list(gate["violations"](Path(filename), data)))
 
+    def test_dockerfiles(self):
+        for name, recipe in (
+            ("Dockerfile", b"RUN apt-get install -y \\\n  bash perl gcc"),
+            ("controller.Dockerfile", b"RUN apk add --no-cache curl perl-utils"),
+            ("Dockerfile.ci", b"RUN apt install libwww-perl"),
+            ("Dockerfile", b"RUN dnf install perl-core"),
+            ("controller.Dockerfile", b"RUN curl -fsS URL | shasum -a 256"),
+            ("Dockerfile", b"RUN /usr/bin/perl job"),
+        ):
+            with self.subTest(name=name, recipe=recipe):
+                self.assertTrue(list(gate["violations"](Path(name), recipe)))
+
     def test_names_are_data(self):
-        for filename, data in (("config.py", b'aliases = {"regression.pl": "regression.py"}'),
+        for filename, data in (("Dockerfile", b"# perl-utils\nRUN apk add python3 && ! command -v perl"),
+                               ("worker.Dockerfile", b"RUN rm -f /usr/bin/perl"),
+                               ("config.py", b'aliases = {"regression.pl": "regression.py"}'),
                                ("migrate.py", b'assert shutil.which("perl") is None'),
                                ("driver", b"#!/usr/bin/env python3\nprint('outDiff.pl')\n")):
             self.assertFalse(list(gate["violations"](Path(filename), data)))

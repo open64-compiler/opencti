@@ -162,7 +162,7 @@ Remaster uses the site's existing repository helper. Single-file buttons on the 
 
 ### Enable actions on a trusted Classic site
 
-The pages allow inspection and preview by default. For a write, the web server must authenticate the operator, supply `REMOTE_USER` and forward the browser's `Origin` header. Set `CTI_CLASSIC_ACTIONS` to an absolute path to an administrator-managed JSON file outside the web tree and published artifact roots. Keep it read-only for the CGI account. Replace the illustrative digest below with the first field reported by `shasum -a 256 /srv/cti/logs/friday.log` after reviewing the completed campaign.
+The pages allow inspection and preview by default. For a write, the web server must authenticate the operator, supply `REMOTE_USER` and forward the browser's `Origin` header. Set `CTI_CLASSIC_ACTIONS` to an absolute path to an administrator-managed JSON file outside the web tree and published artifact roots. Keep it read-only for the CGI account. Replace the illustrative digest below with the digest printed by `python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < /srv/cti/logs/friday.log` after reviewing the completed campaign.
 
 ```json
 {
