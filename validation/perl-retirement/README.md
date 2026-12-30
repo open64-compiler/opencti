@@ -15,10 +15,19 @@ docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 \
   python3 -B validation/perl-retirement/source_gate.py --runtime
 ```
 
-The source gate also checks tracked Dockerfiles for explicit interpreter packages
-and commands. Run `python3 -B validation/perl-retirement/test_boundary.py` to
-exercise package installation, removal and historical configuration aliases.
-Check the final image separately for inherited or transitive dependencies.
+The Python-only release job runs the source check and its boundary tests on
+each pull request and push to master. The [release gate](../perl-free/release_gate.py)
+checks the Git checkout on the host before starting the isolated controller.
+The gate checks Dockerfile packages and commands, Makefile recipes and build
+variables, and executable entry points. Historical configuration aliases remain
+valid. Run the boundary fixtures with
+`python3 -B validation/perl-retirement/test_boundary.py`.
+
+The [dTM pilot](../dtm-native-pilot/Dockerfile) and
+[Phase 6 worker](../phase6/native-worker.Dockerfile) use `tools` as their
+Docker build context. Both prepare a disposable root filesystem and audit
+the final image for inherited files, modules, libraries, interpreter directives
+and installed packages. A finding fails the build.
 
 The snapshot test requires Korn shell. The pinned Open64 packets keep their original driver and comparator metadata. Both the old four-argument null-output
 form and the three-argument form use Python 3. A supplied interpreter path is

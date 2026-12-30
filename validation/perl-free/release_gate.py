@@ -165,6 +165,13 @@ def verify_install(assets, worker, work):
     }, indent=2, sort_keys=True))
 
 
+def verify_sources():
+    """Check the tracked tree on the CI host before entering the Git-free controller."""
+    for script in ("test_boundary.py", "source_gate.py"):
+        subprocess.run([sys.executable, "-B", ROOT / "validation/perl-retirement" / script],
+                       cwd=ROOT, stdout=sys.stderr, check=True)
+
+
 def run_controller(assets, worker, cli_image):
     DockerWorker.require_local()
     verify_assets(assets)
@@ -207,6 +214,7 @@ def main():
             os.environ["TMPDIR"] = folder
             verify_install(args.assets, args.worker, Path(folder))
     else:
+        verify_sources()
         run_controller(args.assets.resolve(), args.worker, args.cli_image)
 
 

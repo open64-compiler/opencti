@@ -3,6 +3,7 @@
 import gzip
 from pathlib import Path
 import runpy
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,22 @@ from unittest.mock import patch
 import release_gate as gate
 from cti.snapshots import Entry, pack
 from cti.store import sha256
+
+
+class SourceChecks(unittest.TestCase):
+    def test_source_failure_stops_release_before_docker(self):
+        argv = ["release_gate.py", "--assets", "assets", "--worker", "image"]
+        with patch.object(gate.sys, "argv", argv), patch.object(gate, "run_controller") as controller:
+            with patch.object(gate.subprocess, "run") as run:
+                run.side_effect = [None, subprocess.CalledProcessError(1, "source_gate.py")]
+                with self.assertRaises(subprocess.CalledProcessError):
+                    gate.main()
+                self.assertEqual([call.args[0][-1].name for call in run.call_args_list],
+                                 ["test_boundary.py", "source_gate.py"])
+                for call in run.call_args_list:
+                    self.assertTrue(call.kwargs["check"])
+                    self.assertIs(call.kwargs["stdout"], gate.sys.stderr)
+            controller.assert_not_called()
 
 
 class RV64ReleaseTests(unittest.TestCase):

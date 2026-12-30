@@ -3,7 +3,7 @@
 Run from the repository root with local Docker:
 
 ~~~
-docker build -t opencti:dtm-native-pilot validation/dtm-native-pilot
+docker build -t opencti:dtm-native-pilot -f validation/dtm-native-pilot/Dockerfile tools
 docker build --network none -t opencti:b06-regression validation/regression-suite
 PYTHONPATH=. python3 -B validation/regression-suite/check.py
 ~~~

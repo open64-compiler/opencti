@@ -17,12 +17,12 @@ python3 -B -m cti.native_harness --state-dir "$state" run cpu-pilot
 
 The existing campaign router also accepts `--route native --native-only`. Its approval still binds a default switch to the exact campaign scope, image ID, and plan digest. Restoring the compatibility route uses `set-default legacy` and the original stock image. Retained results and replay bundles stay in the OpenCTI store.
 
-The qualification image removes the Perl executable and installed stock harness from the original Open64 worker. Build it using an already available local Open64 worker tag. Use the image ID printed by `docker image inspect` in the acceptance command.
+The qualification build strips the stock harness, interpreter, modules and libraries in a disposable stage. It audits the flattened final filesystem and package database before tagging the worker. Build it using an already available local Open64 worker tag. Use the image ID printed by `docker image inspect` in the acceptance command.
 
 ```sh
 docker build --platform linux/amd64 --network none --pull=false \
   --build-arg OPEN64_IMAGE=opencti-revision-pilot:open64-amd64 \
-  -t opencti-native-phase6:open64-amd64 -f validation/phase6/native-worker.Dockerfile validation/phase6
+  -t opencti-native-phase6:open64-amd64 -f validation/phase6/native-worker.Dockerfile tools
 image=$(docker image inspect opencti-native-phase6:open64-amd64 --format '{{.Id}}')
 phase6_check=$(mktemp -d)
 python3 -B validation/phase6/check_native_cpu.py --image "$image" --output "$phase6_check/run"
