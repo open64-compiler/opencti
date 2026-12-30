@@ -229,5 +229,10 @@
       "revision": "20fc6fece13f7a051560f3a377d1a8ca045f8a69",
       "sha256": "52bab543ded0883024b96a128af015cd014060d62f72d6d50c0e1be996ef09b2"
     }
+  },
+  "experiment_revision": "98aefdeec4069a2035e60e56d4b39e27843b69c5",
+  "experiment_files": {
+    "validation/phase0/legacy/Dockerfile": "2fad4ab93950c47c74358cf9881ff8a731a004c0907598c81d44ed8556d386ab",
+    "validation/phase0/legacy/run_experiment.py": "ec11ed045c3161e70296a30ff62a91e25f50695111d75c2e8b235981e2073fd6"
   }
 }

@@ -201,10 +201,7 @@ dist:
 	# 
 	# We won't include the ssdk in the distro, but we need a 
 	# working copy of it temporarily, for rmanprocess.pl 
-	# (when making the user guide); we also need to put a copy of sqc 
-	# in testsuite. 
-	#
-	cp ssdk/sqc ${BASENAME}-${RELEASE}/testsuite/
+	# (when making the user guide). Keep the Python runner in testsuite.
 	mkdir ${BASENAME}-${RELEASE}/ssdk
 	cp ssdk/rmanprocess.pl ${BASENAME}-${RELEASE}/ssdk/
 	# 

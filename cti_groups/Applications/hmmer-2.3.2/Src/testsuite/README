@@ -2,15 +2,26 @@ HMMER testsuite
 CVS $Id: README,v 1.5 2003/04/04 00:33:11 eddy Exp $
 
 
-Some tests are compiled programs. To compile them:
+From the HMMER source root, run:
+
+   % ./configure
    % make
+   % make check
 
-Once they're compiled, to run the whole test suite, do:
-   % ./sqc 2 exercises.sqc . ../src
+The Python 3 runner executes the level 1 and 2 cases in exercises.sqc
+in order. A preparation failure stops the suite. A failed exercise
+prints its diagnostics, allows the remaining cases to run, and makes
+the suite exit nonzero. Each invocation uses its own temporary directory.
 
-The runner uses Perl's core Getopt::Std module. It exits nonzero when an
-exercise fails and writes the failed exercise's diagnostics to stderr
-for collection by the caller.
+With a build configured using --enable-threads, run the additional
+thread-specific tests from this directory:
+
+   % ./sqc 2 exercises-threaded.sqc . ../src
+
+The separate exercises-pvm.sqc file requires a configured PVM cluster.
+To run only the conversion check from this directory:
+
+   % python3 test1-conversion.py ../src/hmmconvert
 
 #####################################################################
 List of compiled test drivers.
@@ -78,16 +89,5 @@ Other test scripts.
 
 test1-conversion.py
 	Requires Python 3. Checks that hmmconvert produces identical HMMs
-	from byteswapped binary HMM files. The sqc runner requires Perl.
-	To run the original conversion check
-	from this directory, use: perl test1-conversion.pl ../src/hmmconvert
-
-
- 	
-	
-
-
-
-
-
-
+	from byteswapped binary HMM files. Run the command above from this
+	directory so the test can find fn3-bin and fn3-bin-swap.

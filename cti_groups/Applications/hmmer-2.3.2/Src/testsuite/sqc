@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Run the prep and exercise records in HMMER's bundled SQC files."""
+
+import argparse
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def expand(template, directories, scratch):
+    def program(match):
+        for directory in directories:
+            path = directory / match[1]
+            if path.is_file():
+                return str(path.resolve())
+        raise ValueError(f"missing executable {match[1]}")
+
+    def temporary(match):
+        return str(scratch / match[1])
+
+    # Split before substitution so paths containing spaces remain one argument.
+    command = []
+    for arg in shlex.split(template):
+        arg = re.sub(r"%([\w.-]+)%", temporary, arg)
+        command.append(re.sub(r"@([\w.-]+)@", program, arg))
+    if not command:
+        raise ValueError("empty command")
+    return command
+
+
+def failure(result, memory):
+    if result.returncode < 0:
+        return "crash!"
+    if result.returncode:
+        return f"nonzero code {result.returncode}"
+    if memory:
+        report = re.search(rb"^\|\s*bytes\s*\|\s*\d+\s*\|\s*\d+\s*\|\s*(\d+)\s*\|",
+                           result.stderr, re.M)
+        if report and int(report[1]):
+            return f"leak, {int(report[1])} bytes"
+    return None
+
+
+def run(args, scratch):
+    count = failed = 0
+    with args.suite.open() as suite:
+        for number, line in enumerate(suite, 1):
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            try:
+                level, kind, name, template = line.split(None, 3)
+                if int(level) > args.level:
+                    continue
+                if kind not in ("prep", "exercise"):
+                    raise ValueError(f"unsupported record {kind}")
+                command = expand(template, args.directories, scratch)
+                if args.verbose:
+                    print(shlex.join(command), flush=True)
+                result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            except (ValueError, OSError) as error:
+                raise ValueError(f"{args.suite}:{number}: {error}") from error
+
+            problem = failure(result, args.memory)
+            if problem:
+                print(f"{name} diagnostics:", file=sys.stderr, flush=True)
+                sys.stderr.buffer.write(result.stderr)
+                sys.stderr.buffer.flush()
+                if kind == "prep":
+                    raise ValueError(f"{args.suite}:{number}: prep {name} failed [{problem}]")
+                failed += 1
+            if kind == "exercise":
+                count += 1
+                verdict = f"FAILED [{problem}]" if problem else "ok."
+                print(f"  exercise {count:4} [{name:>20}] ...     {verdict}", flush=True)
+
+    if not count:
+        raise ValueError(f"{args.suite}: no exercises selected")
+    summary = f"{failed} of {count}" if failed else f"All {count}"
+    print(f"\n{summary} exercises at level <= {args.level} {'FAILED' if failed else 'passed'}.")
+    return int(bool(failed))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-m", "--memory", action="store_true", help="check ccmalloc leak reports")
+    parser.add_argument("-v", "--verbose", action="store_true", help="print expanded commands")
+    parser.add_argument("level", type=int)
+    parser.add_argument("suite", type=Path)
+    parser.add_argument("directories", nargs="+", type=Path)
+    args = parser.parse_args()
+    try:
+        with TemporaryDirectory(prefix="hmmer-sqc-") as folder:
+            sys.exit(run(args, Path(folder)))
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

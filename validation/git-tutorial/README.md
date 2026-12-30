@@ -7,7 +7,7 @@ python3 -B -m unittest discover -s validation/git-tutorial -v
 python3 -Bu validation/git-tutorial/check.py
 ```
 
-The first command checks the guide's setup variables, compiler flags, saved run state and cleanup behavior without Docker. It also simulates a changed artifact digest at dashboard shutdown and requires the lab to stop before submitting the scheduled run. The second command runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl, `shasum` and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
+The first command checks the guide's setup variables, compiler flags, saved run state and cleanup behavior without Docker. It also simulates a changed artifact digest at dashboard shutdown and requires the lab to stop before submitting the scheduled run. The second command runs the [tutorial examples](../../doc/guide/git-test-tutorial.md) through the Git and triage services and the native harness. Use Python 3.9 or newer, Git, Bash, curl and a local Linux ARM64 Docker engine. On native Linux, use a Docker engine that maps container root to the owner of the private bind mounts. Docker Desktop on Apple silicon supports these mounts directly. The host needs network access to download the checksum-verified GCC 13.3.0 test and build the [practice image](../dashboard-triage/Dockerfile). Test containers run with networking disabled.
 
 The runner clears inherited values of `cti`, `suite`, `state`, `adoption` and `config`. It runs the guide's assignments, checks each path before `git init` and passes the verified values to later commands. A missing assignment fails even if your shell already has the right value.
 
@@ -107,7 +107,7 @@ To run the second invocation directly with the browser setup above, use `NODE_PA
 - [Interrupt and retry the saved GSL failure](#retry-an-interrupted-replay). A stand-in for Docker volume creation holds a lock and ignores `SIGTERM`. The test verifies the retry, then checks that the interrupted runner still returns status 143.
 - [Time out the browser and server shutdown checks](#browser-and-server-shutdown-timeouts) independently. Neither run may retry or discard the original evidence.
 
-GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and `perl-utils` for the tutorial’s `shasum` command. This image is separate from the OpenCTI release.
+GitHub Actions runs these checks in a [controller container](controller.Dockerfile) on a disposable ARM64 runner. Only that controller has access to the Docker socket. It shares a temporary directory with the engine so the controller and worker can use owner-only files. The Alpine controller includes Chromium, the dashboard's locked Playwright dependency and Python for SHA-256 verification. This image is separate from the OpenCTI release.
 
 ## Expected results in both passes
 

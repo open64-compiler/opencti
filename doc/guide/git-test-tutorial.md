@@ -42,7 +42,7 @@ If you are starting from scratch, [set up the lab](#set-up-a-private-practice-da
 
 ## Set up a private practice dashboard
 
-Use a current [OpenCTI source checkout](https://github.com/open64-compiler/opencti), Git, Bash, Python 3.9 or later, curl, `shasum` and local Docker. Start in the checkout root. Stay in one Bash session so the variables below remain available. Use a checkout that includes `cti/repositories.py` and `validation/dashboard-triage/`. This example targets Linux ARM64 on Apple silicon. It uses new directories and a free loopback port. Your usual dashboard can keep running.
+Use a current [OpenCTI source checkout](https://github.com/open64-compiler/opencti), Git, Bash, Python 3.9 or later, curl and local Docker. Start in the checkout root. Stay in one Bash session so the variables below remain available. Use a checkout that includes `cti/repositories.py` and `validation/dashboard-triage/`. This example targets Linux ARM64 on Apple silicon. It uses new directories and a free loopback port. Your usual dashboard can keep running.
 
 ### Prepare the worker
 
@@ -176,8 +176,11 @@ This [GCC 13.3.0 test](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.
   base=https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13.3.0
   url="$base/gcc/testsuite/gcc.c-torture/compile/complex-1.c"
   curl -fsSL "$url" -o gcc/compile/complex-1.c
-  printf '%s  %s\n' f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685 \
-    gcc/compile/complex-1.c | shasum -a 256 -c -
+  expected=f1f2fe9e4782e558a8f24c78885e932998f431b5fc3ad10bc527a0e71f464685
+  python3 -c 'import hashlib, pathlib, sys
+actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+if actual != sys.argv[2]:
+    sys.exit("GCC source checksum mismatch")' gcc/compile/complex-1.c "$expected"
   printf '%s\n' "$url" > gcc/UPSTREAM
   git add -- gcc/UPSTREAM gcc/compile/complex-1.c
   git commit -m "Import GCC 13.3.0 complex argument compile regression"
