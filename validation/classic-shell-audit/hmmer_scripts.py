@@ -147,6 +147,36 @@ def validation(root):
     return observed
 
 
+def runner_checks(root):
+    root.mkdir()
+    scratch = root / "temporary files"
+    scratch.mkdir()
+    env = {**os.environ, "TMPDIR": str(scratch)}
+    suite = root / "cases.sqc"
+    executable(root / "prepare", 'printf "prepared" > "$1"')
+    executable(root / "consume", 'test "$(cat "$1")" = prepared')
+    executable(root / "reject", "exit 3")
+    executable(root / "leak", "echo '| bytes | 24 | 12 | 12 |' >&2")
+    command = [HMMER / "testsuite/sqc", "2", suite, root]
+    suite.write_text("1 exercise leaked @leak@")
+    leak = run([command[0], "-m", *command[1:]], root, env)
+    assert leak.returncode == 1 and b"leak, 12 bytes" in leak.stdout, leak
+    for case, records, status, expected in (
+        ("shared input", "1 prep build @prepare@ %OPT.HMM%\n"
+                         "2 exercise read @consume@ %OPT.HMM%\n"
+                         "3 exercise skipped @missing@", 0, b"All 1 exercises"),
+        ("prep failure", "1 prep build @reject@\n1 exercise skipped @missing@", 1, b"prep build failed"),
+        ("continued", "1 exercise bad @reject@\n1 exercise good @prepare@ %OUT%",
+         1, b"1 of 2 exercises"),
+        ("missing binary", "1 exercise missing @missing@", 1, b"missing executable"),
+        ("empty selection", "3 exercise skipped @missing@", 1, b"no exercises selected"),
+    ):
+        suite.write_text(records)
+        result = run(command, root, env)
+        assert result.returncode == status and expected in result.stdout + result.stderr, (case, result)
+        assert not list(scratch.glob("hmmer-sqc-*")), case
+
+
 def campaign(root, jobs):
     work = root / "copy"
     shutil.copytree(HMMER, work, symlinks=True)
@@ -163,21 +193,23 @@ def campaign(root, jobs):
         return output
 
     compiled = make("compile")
-    assert "checking build system type... aarch64-unknown-linux-gnu" in compiled
+    build = f"{os.uname().machine}-unknown-linux-gnu"
+    assert f"checking build system type... {build}" in compiled
     checked = make("validate")
     summary = re.search(r"^All (\d+) exercises at level <= 2 passed\.$", checked, flags=re.MULTILINE)
     assert summary and int(summary[1]) == 120, checked.splitlines()[-30:]
     assert (work / "compare.results").read_bytes() == b""
-    return {"build": "aarch64-unknown-linux-gnu", "exercises_passed": int(summary[1]), "compare_results": "empty"}
+    return {"build": build, "exercises_passed": int(summary[1]), "compare_results": "empty"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--campaign", action="store_true", help="build and check the complete application on Linux ARM64")
+    parser.add_argument("--campaign", action="store_true", help="build and check the complete application on Linux ARM64 or x86-64")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="opencti-hmmer-shell-", dir="/tmp") as folder:
         root = Path(folder)
+        runner_checks(root / "runner")
         result = {"platform": f"{os.uname().sysname}/{os.uname().machine}",
                   "host_detection": hosts(root / "hosts"),
                   "recursive_make": recursive_make(root / "build"),

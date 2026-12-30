@@ -2,12 +2,24 @@ HMMER testsuite
 CVS $Id: README,v 1.5 2003/04/04 00:33:11 eddy Exp $
 
 
-Some tests are compiled programs. To compile them:
-   % make
+From the HMMER source root, run:
 
-Run the compiled drivers individually from this directory. The original
-sqc suite runner is no longer distributed. To run the conversion test
-after building hmmconvert, use:
+   % ./configure
+   % make
+   % make check
+
+The Python 3 runner executes the level 1 and 2 cases in exercises.sqc
+in order. A preparation failure stops the suite. A failed exercise
+prints its diagnostics, allows the remaining cases to run, and makes
+the suite exit nonzero. Each invocation uses its own temporary directory.
+
+With a build configured using --enable-threads, run the additional
+thread-specific tests from this directory:
+
+   % ./sqc 2 exercises-threaded.sqc . ../src
+
+The separate exercises-pvm.sqc file requires a configured PVM cluster.
+To run only the conversion check from this directory:
 
    % python3 test1-conversion.py ../src/hmmconvert
 
