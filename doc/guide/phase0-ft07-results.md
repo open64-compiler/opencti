@@ -69,7 +69,7 @@ The source/work-only control retains the whole suite snapshot, which is more tha
 
 ## Evidence and repeatability
 
-The [experiment instructions](../../validation/phase0/legacy/README.md) contain commands and isolation details. New tools are [run_ft07.py](../../validation/phase0/legacy/run_ft07.py), [closure.py](../../validation/phase0/legacy/ft07/closure.py), the [worker](../../validation/phase0/legacy/ft07/worker.py), the [support builder](../../validation/phase0/legacy/ft07/build_support.py), the [pre-run hook](../../validation/phase0/legacy/ft07/pre_run.py), the [filter](../../validation/phase0/legacy/ft07/normalize.py) and [verify_ft07.py](../../validation/phase0/legacy/verify_ft07.py).
+The [experiment instructions](../../validation/phase0/legacy/README.md) contain commands and isolation details. New tools are [run_ft07.py](../../validation/phase0/legacy/run_ft07.py), [closure.py](../../validation/phase0/legacy/ft07/closure.py), the [worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft07/worker.py), the [support builder](../../validation/phase0/legacy/ft07/build_support.py), the [pre-run hook](../../validation/phase0/legacy/ft07/pre_run.py), the [filter](../../validation/phase0/legacy/ft07/normalize.py) and [verify_ft07.py](../../validation/phase0/legacy/verify_ft07.py).
 
 | Evidence | Review purpose |
 | --- | --- |

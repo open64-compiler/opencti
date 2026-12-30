@@ -29,7 +29,7 @@ No Java server, worker load daemon or web server is started. Compiler selection,
 
 ## Preserved evidence and review locations
 
-The [experiment instructions](../../validation/phase0/legacy/README.md), [Dockerfile](../../validation/phase0/legacy/Dockerfile), [capture driver](../../validation/phase0/legacy/capture.py), [replay driver](../../validation/phase0/legacy/replay.py), [fixture options](../../validation/phase0/legacy/fixtures/phase0.opt), and [verifier](../../validation/phase0/legacy/verify_evidence.py) make the experiment reviewable and repeatable. These are new validation tools outside the framework.
+The [experiment instructions](../../validation/phase0/legacy/README.md), [Dockerfile](../../validation/phase0/legacy/Dockerfile), [capture driver](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/capture.py), [replay driver](../../validation/phase0/legacy/replay.py), [fixture options](../../validation/phase0/legacy/fixtures/phase0.opt), and [verifier](../../validation/phase0/legacy/verify_evidence.py) make the experiment reviewable and repeatable. These are new validation tools outside the framework.
 
 | Retained artifact | Contents and use |
 | --- | --- |

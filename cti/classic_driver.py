@@ -12,7 +12,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from .adapters.native_regression import Options, output_comparison
+from .adapters.native_regression import STOCK_COMPARATORS, Options, output_comparison
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
@@ -122,6 +122,8 @@ def resolve_helper(name, settings):
     if not name:
         return None
     path = Path(name)
+    if path.suffix.lower() in {".pl", ".pm"}:
+        return None
     if path.is_absolute():
         return path if path.is_file() else None
     home = Path(settings.get("CTI_HOME", str(ROOT)))
@@ -506,16 +508,21 @@ def _locate_master(testbase, tag, settings, source, test):
 def _resolve_comparator(name, settings):
     if not name:
         name = "outDiff.py"
+    tools = Path(settings.get("CTI_HOME", str(ROOT))) / "Scripts/utils"
+    relative = str(name).removeprefix(str(tools) + "/").removeprefix("/opt/cti/Scripts/utils/")
+    stem, extension = os.path.splitext(relative)
+    for stock in (stem, "HPT/" + stem):
+        if stock in STOCK_COMPARATORS and extension in ("", ".pl", ".py"):
+            return resolve_helper(str(tools / (stock + ".py")), settings)
+    # Never choose an arbitrary similarly named file for a retired extension.
+    if extension.lower() in (".pl", ".pm"):
+        return None
     path = resolve_helper(name, settings)
-    if path is None and name.endswith(".pl"):
-        path = resolve_helper(name[:-3] + ".py", settings)
-    if path is None:
-        if not any(sep in name for sep in ("/",)):
-            for base in (Path(settings.get("CTI_HOME", str(ROOT))) / "Scripts/utils",
-                         Path(settings.get("CTI_HOME", str(ROOT))) / "Scripts/utils/HPT"):
-                for candidate in (base / name, base / (Path(name).stem + ".py")):
-                    if candidate.is_file():
-                        return candidate
+    if path is None and "/" not in name:
+        for base in (tools, tools / "HPT"):
+            for candidate in (base / name, base / (Path(name).stem + ".py")):
+                if candidate.is_file():
+                    return candidate
     return path
 
 

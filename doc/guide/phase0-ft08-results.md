@@ -56,7 +56,7 @@ The negative control uses neither protected session's source/work tree. It demon
 
 ## Evidence and repeatability
 
-See the [experiment instructions](../../validation/phase0/legacy/README.md). New tools are [run_ft08.py](../../validation/phase0/legacy/run_ft08.py), [state.py](../../validation/phase0/legacy/ft08/state.py), the [worker](../../validation/phase0/legacy/ft08/worker.py), the [fixture generator](../../validation/phase0/legacy/ft08/generate.py), its [comparator](../../validation/phase0/legacy/ft08/compare.py) and [verify_ft08.py](../../validation/phase0/legacy/verify_ft08.py).
+See the [experiment instructions](../../validation/phase0/legacy/README.md). New tools are [run_ft08.py](../../validation/phase0/legacy/run_ft08.py), [state.py](../../validation/phase0/legacy/ft08/state.py), the [worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft08/worker.py), the [fixture generator](../../validation/phase0/legacy/ft08/generate.py), its [comparator](../../validation/phase0/legacy/ft08/compare.py) and [verify_ft08.py](../../validation/phase0/legacy/verify_ft08.py).
 
 | Evidence | Review purpose |
 | --- | --- |

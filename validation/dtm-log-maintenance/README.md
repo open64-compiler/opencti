@@ -1,6 +1,6 @@
 # dTM log maintenance
 
-The parity check runs the original Perl command and the Python command on independent disposable copies. It compares backup contents and modes, confirms an open append descriptor still addresses the current log, and verifies the size boundary, gaps in the numbered history, and missing logs.
+Run rotation against fixed log and backup contents in disposable directories. The checks cover gaps, limits, live descriptors, rotation errors and overlapping requests.
 
 ```sh
 python3 -B validation/dtm-log-maintenance/check.py

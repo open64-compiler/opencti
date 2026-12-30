@@ -150,10 +150,10 @@ DTM_TEST_FAULTS=1 DTM_TEST_BROWSER="$CHROME" python3 -B validation/dtm-python-wo
 python3 -B validation/dtm-python-worker/classic.py -v
 python3 -B validation/dtm-python-worker/dispatch.py -v
 PYTHONPATH=. python3 -B validation/dtm-provider/test_receipts.py
-python3 -B validation/python-operator-tools/check.py DtmClassicTests.test_ut_worker_protocol_matches_perl
+python3 -B validation/python-operator-tools/check.py DtmClassicTests.test_ut_worker_protocol
 ```
 
-The first two tests use temporary stores and site copies. They exercise 12 site-driver contracts and five dispatch cases, including a group with 11 units, a missing result, a changed assignment, failed scratch transfer, duplicate delivery, literal arguments, cancellation and private replay. The last command runs the historical comparison oracle in isolation. It requires the source checkout and Perl only on the validation host.
+The first two tests use temporary stores and site copies. They exercise 12 site-driver contracts and five dispatch cases, including a group with 11 units, a missing result, a changed assignment, failed scratch transfer, duplicate delivery, literal arguments, cancellation and private replay. The last command checks the worker protocol against fixed group, task, argument and exit records.
 
 ## Java assignment
 

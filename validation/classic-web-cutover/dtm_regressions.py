@@ -126,7 +126,7 @@ class DtmCutover(unittest.TestCase):
                 env = dict(PATH=os.environ["PATH"], OPENCTI_DTM_PILOT_URL=target,
                            REQUEST_METHOD="POST" if post else "GET", QUERY_STRING="" if post else body,
                            CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/x-www-form-urlencoded")
-                reply = subprocess.check_output(["perl", self.site / "dtmcmd.cgi"], cwd=self.root, env=env,
+                reply = subprocess.check_output([sys.executable, self.site / "dtmcmd.cgi"], cwd=self.root, env=env,
                                                 input=body if post else "", text=True, timeout=5)
                 self.assertTrue(reply.startswith("Status: 410"))
                 self.assertNotIn("Location:", reply)

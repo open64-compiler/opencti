@@ -1,4 +1,4 @@
-"""Run native phases alongside stock Test Manager and retained FT11/FT16 controls."""
+"""Check native phases against retained FT11 and FT16 evidence."""
 
 import argparse
 import json
@@ -50,31 +50,6 @@ def settings(unit):
             "export DTM_USE_REAL_WORKDIR=true CTI_REPORT_PASSES=true CLEAN=false SEND_LOG=false\n").encode()
 
 
-def legacy_control(output, worker, packet):
-    """Execute stock TM on the same packet with the same pinned compiler and baseline."""
-    input_dir, returned = output / "input", output / "legacy"
-    input_dir.mkdir(parents=True, mode=0o700)
-    returned.mkdir(mode=0o700)
-    (input_dir / "inputs.tar").write_bytes(packet)
-    script = f"""\
-export CTI_HOME=/opt/cti LC_ALL=C
-mkdir -p {INPUT_ROOT}
-tar --no-same-owner -xf /cti-input/inputs.tar -C {INPUT_ROOT}
-/usr/bin/perl /opt/cti/bin/TM.pl -nod -nomail -f {INPUT_ROOT}/run.opt \\
-  -x CTI_GROUPS={INPUT_ROOT}/groups -w /tmp/tm-work -l /cti-output/summary.log run
-find /tmp/tm-work -type f '(' -name '*.result' -o -name '*.sh' -o -name '*.env' -o -name '*.out' ')' -print0 \\
-  | tar --null -T - -cf /cti-output/results.tar
-"""
-    code, stdout, state = worker.run(uuid.uuid4().hex, "stock-native-control", ["/bin/bash", "-euo", "pipefail", "-c", script],
-                                     [(input_dir, "/cti-input", True), (returned, "/cti-output", False)], timeout=60)
-    (returned / "launcher.log").write_bytes(stdout)
-    require((code, state) == (0, "exited"), f"stock Test Manager did not finish: {state} {code}; see {returned}")
-    files = archive_files(read_regular(returned / "results.tar"))
-    results = {name.split("tm-work/", 1)[1].removesuffix(".result"): value.decode().strip()
-               for name, value in files.items() if name.endswith(".result") and "/tm-work/" in "/" + name}
-    return results, returned
-
-
 def fixture():
     evidence = Evidence(FT11)
     files = {name.removeprefix("fixtures/"): Entry(0o644, evidence.read(name)) for name in evidence.digests
@@ -88,22 +63,22 @@ def fixture():
     return pack(files), evidence
 
 
-def run_pair(output, store, worker):
+def check_recorded_verdicts(store, worker):
     packet, original = fixture()
     plan = resolve_plan(store, packet, worker.image, stock_defaults=True)
     prepare(store, plan["id"], "ft11-native")
     native = execute(store, "ft11-native")
-    raw, legacy = legacy_control(output, worker, packet)
     reference = original.json("fixtures/expectations.json")
     actual = {attempt["test"]: attempt["tag"] for attempt in native["attempts"]}
     expected = {key: val["required_tag"] for key, val in reference.items() if key.startswith(NORMAL + "/")}
     require(actual == expected, f"native tags differ from the FT11 expectations: {actual}")
     require(native["totals"] == [9, 3, 6], f"incorrect native counts: {native}")
-    stock = {test: raw[str(Path(test).with_suffix(""))] for test in expected}
+    historical = original.json("worker/normal/reconciliation.json")
+    stock = {row["test"]: row["effective_legacy_tag"] for row in historical["tests"]}
     corrected = NORMAL + "/e_bad_run.c"
-    require(stock == {**expected, corrected: "SuccessExec"}, f"stock comparison drifted: {stock}")
-    require("TOTAL TESTS=9,  PASS=4,  FAIL=5,  RUNNING=0" in (legacy / "summary.log").read_text(),
-            "stock launcher zero exit obscured failed tests")
+    require(stock == {**expected, corrected: "SuccessExec"}, f"FT11 verdict drift: {stock}")
+    require("TOTAL TESTS=9,  PASS=4,  FAIL=5,  RUNNING=0" in original.read("worker/normal/summary.log").decode(),
+            "FT11 recorded totals changed")
     observations = {}
     records = store.records()
     for row in records:
@@ -114,9 +89,6 @@ def run_pair(output, store, worker):
     p = observations[NORMAL + "/b_neg_compile.c"]["phases"][-1]
     require(p["steps"][-1]["returncode"] > 0 and p["phase"] == "compile", "lost raw compile rejection")
     require(observations[corrected]["phases"][-1]["steps"][-1]["returncode"] == 0, "raw zero exit was overwritten")
-    historical = original.json("worker/normal/reconciliation.json")
-    require(any(item["test"] == corrected and item["effective_legacy_tag"] == "SuccessExec" for item in historical["tests"]),
-            "original legacy false-pass result was lost")
     require(any(row["kind"] == "attempt" and row["key"][1] == "FT19" and row["data"].get("diagnostic_signal") == "SIGSEGV"
                 and row["data"].get("process_signal") == "SIGILL" for row in records), "FT19 signals were conflated")
     return {"native": native, "stock": stock, "correction": corrected, "observations": observations}
@@ -255,7 +227,7 @@ def main():
     original = inventory()
     store = Store.create(output / "state")
     import_phase0(store)
-    result = {"FT11": run_pair(output, store, worker)}
+    result = {"FT11": check_recorded_verdicts(store, worker)}
     print("Native FT11 verdicts matched the expectations and corrected the documented false pass", flush=True)
     result["FT16"] = run_interruption(output, store, worker)
     unit = "Regression/UnknownComparator"

@@ -21,14 +21,17 @@
 #
 # ====================================================================
 
-dump_perl=
 if [ "${1:-}" = --null ] && [ "$#" -eq 4 ]; then
-    dump_perl=$2
-    [ -n "$dump_perl" ] || exit 1
+    # Historical callers passed an interpreter. Never execute the supplied path.
     shift 2
-fi
-if [ "$#" -ne 2 ]; then
-    printf '%s\n' 'Usage: saveOpt2Env [--null interpreter] options_file save_to_file' >&2
+    readonly opencti_dump_null=1
+elif [ "${1:-}" = --null ] && [ "$#" -eq 3 ]; then
+    shift
+    readonly opencti_dump_null=1
+elif [ "$#" -eq 2 ] && [ "$1" != --null ]; then
+    readonly opencti_dump_null=
+else
+    printf '%s\n' 'Usage: saveOpt2Env [--null [interpreter]] options_file save_to_file' >&2
     exit 1
 fi
 
@@ -66,8 +69,11 @@ trap 'exit 143' TERM
     # Older options files assign these without exporting them.
     [ -z "${TEST_WORK_DIR:-}" ] || export TEST_WORK_DIR
     [ -z "${LOG:-}" ] || export LOG
-    if [ -n "$dump_perl" ]; then
-        "$dump_perl" -e 'binmode STDOUT or die $!; for (keys %ENV) { print "$_=$ENV{$_}", chr(0) } close STDOUT or die $!;' >&9
+    if [ -n "$opencti_dump_null" ]; then
+        command python3 -I -B -c 'import os, sys
+for key, value in os.environb.items():
+    sys.stdout.buffer.write(key + b"=" + value + b"\0")
+sys.stdout.buffer.flush()' >&9
     else
         command env >&9
     fi

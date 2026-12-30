@@ -33,7 +33,7 @@ def probe(image_id):
     arch = {'aarch64': 'arm64', 'x86_64': 'amd64'}.get(platform.machine(), platform.machine())
     tools = {}
     for name, argv in {'gcc': ['gcc', '--version'], 'gdb': ['gdb', '--version'],
-                       'bash': ['bash', '--version'], 'perl': ['perl', '-v']}.items():
+                       'bash': ['bash', '--version']}.items():
         if shutil.which(argv[0]):
             result = subprocess.run(argv, capture_output=True, text=True)
             tools[name] = {'available': True, 'returncode': result.returncode, 'output': result.stdout + result.stderr}

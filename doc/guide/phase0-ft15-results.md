@@ -70,7 +70,7 @@ The full reference has 193 regular-file hashes. Compact evidence has 136 hashes 
 Both audits and fifteen offline tests pass. Contradiction tests reject a rehashed false validation success, changed glue, disabled exit checking, interleaved-output substitution, hidden recompilation/recollection, invented application text oracle and fabricated collection/iteration support.
 
 - [Runner](../../validation/phase0/legacy/run_ft15.py)
-- [Worker and independent recipes](../../validation/phase0/legacy/ft15/worker.py)
+- [Worker and independent recipes](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft15/worker.py)
 - [Contract/closure observations](../../validation/phase0/legacy/ft15/contracts.py)
 - [Full and compact auditor](../../validation/phase0/legacy/verify_ft15.py)
 - [Offline tests](../../validation/phase0/legacy/test_verify_ft15.py)

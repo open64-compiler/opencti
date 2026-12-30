@@ -26,7 +26,6 @@ from cti.records import identity
 from cti.store import Store, sha256
 from cti.test_launcher import TICKET
 from validation.phase6 import test_retention
-from validation.retired_perl import oracle_root
 
 
 @contextmanager
@@ -63,19 +62,15 @@ class ClassicOperatorTests(unittest.TestCase):
         for key in ("WRKROOT", "CTI_GROUPS", "CTI_PERL"):
             self.env.pop(key, None)
 
-    def invoke(self, script, *args, legacy=False):
-        directory = (oracle_root() if legacy else ROOT) / "bin"
-        interpreter, suffix = ("perl", ".pl") if legacy else (sys.executable, ".py")
-        return subprocess.run([interpreter, directory / (script + suffix), *args], cwd=self.root, env=self.env,
+    def invoke(self, script, *args):
+        directory = ROOT / "bin"
+        return subprocess.run([sys.executable, directory / (script + ".py"), *args], cwd=self.root, env=self.env,
                               text=True, capture_output=True, timeout=20)
 
-    def compare(self, script, *args, status=0, normalize=lambda out: out):
-        classic = self.invoke(script, *args, legacy=True)
+    def checked_output(self, script, *args, status=0, normalize=lambda out: out):
         python = self.invoke(script, *args)
-        self.assertEqual(classic.returncode, status, classic.stderr)
         self.assertEqual(python.returncode, status, python.stderr)
-        self.assertEqual(normalize(classic.stdout), normalize(python.stdout))
-        return python.stdout
+        return normalize(python.stdout)
 
     def schedule(self, name, *, log=None, day="mon", key="smoke"):
         option = self.root / "case.opt"
@@ -95,13 +90,9 @@ class ClassicOperatorTests(unittest.TestCase):
         for payload, status in ((b"97:15:3&Sys=Linux", 0), (b"2:95:90&Sys=Linux", 1),
                                 (b"1:96:91", 1), (b"unrecognized", 255), (b"", 255)):
             with self.subTest(payload=payload):
-                results = []
-                for legacy in (True, False):
-                    with reply(payload) as port:
-                        result = self.invoke("get_load_info", "-m", "127.0.0.1", "-p", port, legacy=legacy)
-                    self.assertEqual(result.returncode, status, result.stderr)
-                    results.append(result.stdout)
-                self.assertEqual(*results)
+                with reply(payload) as port:
+                    result = self.invoke("get_load_info", "-m", "127.0.0.1", "-p", port)
+                self.assertEqual(result.returncode, status, result.stderr)
 
     def test_load_selector_validates_real_loopback_replies(self):
         for payload, status, selected in ((b"97:15:3&Sys=Linux", 0, "127.0.0.1"),
@@ -194,15 +185,13 @@ OUT
         def normalize(text):
             return sorted(line for line in text.splitlines() if line.strip())
 
-        normal = self.compare("generate_SPEC_CTI_options", "-config", config, normalize=normalize)
-        profile = self.compare("generate_SPEC_CTI_options", "-config", config, "-profile", normalize=normalize)
-        self.assertIn('123.demo_CXX_OPTIONS=" -O2 -fprofile-use"', normal)
-        self.assertIn('123.demo_CXX_OPTIONS=" -O2 -fprofile-generate"', profile)
-        self.assertEqual(normal.count('123.demo_CXX="/other/cxx"'), 1)
+        normal = self.checked_output("generate_SPEC_CTI_options", "-config", config, normalize=normalize)
+        profile = self.checked_output("generate_SPEC_CTI_options", "-config", config, "-profile", normalize=normalize)
+        self.assertIn('export SPEC_SPECint2006_123.demo_CXX_OPTIONS=" -O2 -fprofile-use"', normal)
+        self.assertIn('export SPEC_SPECint2006_123.demo_CXX_OPTIONS=" -O2 -fprofile-generate"', profile)
+        self.assertEqual(normal.count('export SPEC_SPECint2006_123.demo_CXX="/other/cxx"'), 1)
         runspec.write_text("#!/bin/sh\nexit 3\n")
-        for legacy in (True, False):
-            self.assertNotEqual(self.invoke("generate_SPEC_CTI_options", "-config", config,
-                                            legacy=legacy).returncode, 0)
+        self.assertNotEqual(self.invoke("generate_SPEC_CTI_options", "-config", config).returncode, 0)
 
     def test_timings_cover_multiple_schedules_and_days(self):
         one, _ = self.schedule("first")
@@ -211,7 +200,7 @@ OUT
         (self.root / "other.mon.log").write_text("# TIME_TAKEN --> 00:01:00 [1700000060 - 1700000000]\n")
         (self.root / "results.tue.log").write_text("no timing\n")
         self.assertIn("Elapsed time: 00:00:20",
-                      self.compare("check_test_times", "-s", one, "-day", "MON,tue"))
+                      self.checked_output("check_test_times", "-s", one, "-day", "MON,tue"))
         result = self.invoke("check_test_times", "-s", f"{one},{two}", "-day", "MON,tue")
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout
@@ -231,26 +220,22 @@ OUT
         candidate_data = "$Cache_data = {'/now/test.log'=>{'old'=>{'ERR'=>'C'},'new'=>{'ERR'=>'E'},'STATUS'=>[]},'TIME_STAMP'=>0};\n"
         right.write_text(candidate_data)
         args = ("-between", one, "-and", two, "-day", "mon")
-        output = self.compare("show_regressions", *args)
+        output = self.checked_output("show_regressions", *args)
         self.assertIn("test.log: new", output)
         self.assertNotIn("test.log: old", output)
         right.write_text(left.read_text())
-        self.assertIn("No regressions found.", self.compare("show_regressions", *args))
+        self.assertIn("No regressions found.", self.checked_output("show_regressions", *args))
 
         # Use the real updater on disposable schedules. A missing log produces
         # an empty bucket in both clean refreshes.
-        updater = self.root / "bin/www/update_cache.pl"
-        updater.parent.mkdir(parents=True)
-        updater.write_text((ROOT / "bin/www/update_cache.pl").read_text().replace(
-            "#!/usr/local/bin/perl -w", "#!/usr/bin/env perl", 1))
-        updater.chmod(0o755)
+        (self.root / "bin/www").mkdir(parents=True)
         (self.root / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
         (self.root / "cti").symlink_to(ROOT / "cti", target_is_directory=True)
         (self.root / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
         python_updater = self.root / "bin/www/update_cache.py"
         python_updater.write_bytes((ROOT / "bin/www/update_cache.py").read_bytes())
         python_updater.chmod(0o755)
-        self.assertIn("No regressions found.", self.compare("show_regressions", *args, "-refresh"))
+        self.assertIn("No regressions found.", self.checked_output("show_regressions", *args, "-refresh"))
         self.assertTrue(left.is_file() and right.is_file())
 
     def test_schedule_selection_validation_and_launch(self):
@@ -258,33 +243,29 @@ OUT
         (self.root / "work.mon").mkdir()
         (self.root / "results.mon.log").touch()
         args = ("-s", schedule)
-        self.compare("tm-schedule", *args, "-validate")
+        self.checked_output("tm-schedule", *args, "-validate")
         normalize = lambda text: "\n".join(" ".join(line.split()) for line in text.splitlines())
         selected = (*args, "-no_match", "-run", "-dryrun", "-day", "Mon", "-key", "smoke", "case.opt,source")
-        output = self.compare("tm-schedule", *selected, normalize=normalize)
+        output = self.checked_output("tm-schedule", *selected, normalize=normalize)
         self.assertIn("test_setting -nomail", output)
-        self.assertNotIn("TM.pl", self.compare("tm-schedule", *args, "-w", "wrong", "-run", "-dryrun",
+        self.assertNotIn("TM.py", self.checked_output("tm-schedule", *args, "-w", "wrong", "-run", "-dryrun",
                                                "-day", "mon", "-trace"))
-        self.assertIn("TM.pl", self.compare("tm-schedule", *args, "-no_match", "-run", "-dryrun",
+        self.assertIn("TM.py", self.checked_output("tm-schedule", *args, "-no_match", "-run", "-dryrun",
                                             "-day", "fri", "-ignore_days", normalize=normalize))
 
-        manager = self.root / "bin/TM.pl"
+        manager = self.root / "bin/TM.py"
         manager.parent.mkdir()
         manager.write_text("#!/bin/sh\nprintf '%s\\n' \"$WRKROOT\" \"$@\"\n")
         manager.chmod(0o755)
         log = self.root / "results.mon.log.tmout"
-        outputs = []
-        for legacy in (True, False):
-            result = self.invoke("tm-schedule", *args, "-w", "source", "-run", "-day", "mon", legacy=legacy)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertRegex(result.stdout, r"PID\(\d+\) completed with return code 0")
-            outputs.append(log.read_text())
-            log.unlink()
-        self.assertEqual(*outputs)
-        self.assertIn("\n-nod\n", outputs[0])
+        result = self.invoke("tm-schedule", *args, "-w", "source", "-run", "-day", "mon")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"PID\(\d+\) completed with return code 0")
+        output = log.read_text()
+        log.unlink()
+        self.assertIn("\n-nomail\n", output)
         Path(str(schedule) + ".frozen").touch()
-        for legacy in (True, False):
-            self.assertNotEqual(self.invoke("tm-schedule", *selected, legacy=legacy).returncode, 0)
+        self.assertNotEqual(self.invoke("tm-schedule", *selected).returncode, 0)
 
 
 class DtmClassicTests(unittest.TestCase):
@@ -293,10 +274,8 @@ class DtmClassicTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
-    def invoke(self, script, *args, legacy=False, env=None):
-        suffix = ".pl" if legacy else ".py"
-        interpreter = "perl" if legacy else sys.executable
-        result = subprocess.run([interpreter, (oracle_root() if legacy else ROOT) / "dtm/bin" / (script + suffix), *args],
+    def invoke(self, script, *args, env=None):
+        result = subprocess.run([sys.executable, ROOT / "dtm/bin" / (script + ".py"), *args],
                                 text=True, capture_output=True, timeout=12, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -326,7 +305,7 @@ class DtmClassicTests(unittest.TestCase):
         self.assertEqual(received, ["RELEASELOCK%worker%fixture"])
         self.assertEqual(release, "Machine released: worker\n")
 
-    def test_archived_scheduler_lock_and_release_wire_parity(self):
+    def test_scheduler_lock_and_release_wire(self):
         conf = self.root / "dTM_conf.xml"
         config = "<dTM><server><host>127.0.0.1</host><port>{}</port><dtmhome>" + str(self.root) + "</dtmhome><log>server.log</log><errorlog>error.log</errorlog></server></dTM>"
         environment = {**os.environ, "DTM_CONF": str(conf), "DTM_GROUP_ID": "11", "DTM_TASK_ID": "22",
@@ -336,20 +315,20 @@ class DtmClassicTests(unittest.TestCase):
             ("getlock", ("-locktime=3", "-waittime=1", "-info=fixture", "worker"), b"worker\n"),
             ("releaselock", ("worker",), b"Machine released: worker\n"),
         ):
-            results = []
-            for legacy in (True, False):
-                received = []
-                with reply(payload, received, probe=legacy and name == "dtm") as port:
-                    conf.write_text(config.format(port))
-                    output = self.invoke(name, *args, legacy=legacy, env=environment)
-                results.append((received, output))
-            self.assertEqual(results[0], results[1], (name, results))
+            received = []
+            with reply(payload, received) as port:
+                conf.write_text(config.format(port))
+                output = self.invoke(name, *args, env=environment)
+            expected = {
+                "dtm": ("DUMPPOOLSTATE%Default", "Default:worker:aarch64:8:true:true\n"),
+                "getlock": ("GETLOCK%dTM%worker%3%1%11%22%fixture", "worker\n"),
+                "releaselock": ("RELEASELOCK%worker%fixture", "Machine released: worker\n"),
+            }
+            self.assertEqual((received, output), ([expected[name][0]], expected[name][1]))
 
-    def test_legacy_worker_binary_aliases(self):
-        aliases = {"dtm_runUTM.pl": "dtm_runUTM.py", "cleanup_by_day.pl": "cleanup_workdirs.py",
-                   "dtm_killPS.pl": "dtm_killPS.py", "recycle_logs.pl": "recycle_logs.py"}
-        for name, target in aliases.items():
-            self.assertEqual((ROOT / "dtm/bin" / name).readlink(), Path(target))
+    def test_worker_commands_and_cleanup(self):
+        for name in ("dtm_runUTM", "cleanup_workdirs", "dtm_killPS", "recycle_logs"):
+            self.assertTrue((ROOT / "dtm/bin" / (name + ".py")).is_file())
         scratch = self.root / "cleanup"
         scratch.mkdir()
         hold = scratch / "hold"
@@ -360,7 +339,7 @@ class DtmClassicTests(unittest.TestCase):
         aged = time.time() - 6 * 86400
         for path in scratch.iterdir():
             os.utime(path, (aged, aged))
-        result = subprocess.run([ROOT / "dtm/bin/cleanup_by_day.pl", "-days=5", "-keep=keep",
+        result = subprocess.run([ROOT / "dtm/bin/cleanup_workdirs.py", "-days=5", "-keep=keep",
                                  scratch, "-REMV"], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(old.exists())
@@ -368,7 +347,7 @@ class DtmClassicTests(unittest.TestCase):
         self.assertTrue((scratch / "keep").exists())
 
     @unittest.skipUnless(sys.platform == "linux", "Classic ps layout parity is qualified on Linux")
-    def test_targeted_process_tree_dryrun_and_alias_cancellation(self):
+    def test_targeted_process_tree_dryrun_and_cancellation(self):
         command = ("import subprocess,sys,time; "
                    "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
                    "print(child.pid,flush=True); child.wait()")
@@ -379,18 +358,14 @@ class DtmClassicTests(unittest.TestCase):
                 config = self.root / "dTM_conf.xml"
                 config.write_text("<dTM><server></server></dTM>")
                 env = {**os.environ, "DTM_CONF": str(config)}
-                old = self.invoke("dtm_killPS", f"-pid={worker.pid}", "-dryrun", legacy=True, env=env)
                 current = self.invoke("dtm_killPS", f"-pid={worker.pid}", "-dryrun", env=env)
                 def victims(output):
                     lines = [line for line in output.splitlines() if line.startswith("kill ")]
                     self.assertLessEqual(len(lines), 1)
                     return set(map(int, lines[0].split()[2:])) if lines else set()
-                # The archived fixed-column ps parser can miss descendants on
-                # modern Linux. It must not select any unrelated process.
-                self.assertLessEqual(victims(old), {worker.pid, child})
                 self.assertEqual(victims(current), {worker.pid, child})
                 self.assertIsNone(worker.poll())
-                cancelled = subprocess.run([ROOT / "dtm/bin/dtm_killPS.pl", f"-pid={worker.pid}"],
+                cancelled = subprocess.run([ROOT / "dtm/bin/dtm_killPS.py", f"-pid={worker.pid}"],
                                            env=env, capture_output=True, timeout=10)
                 self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
                 worker.wait(timeout=5)
@@ -468,34 +443,24 @@ class DtmClassicTests(unittest.TestCase):
                     self.assertEqual(connect.call_count, attempts)
                     self.assertEqual(sleep.call_args_list, [call(180)] * (attempts - 1))
 
-    def test_ut_worker_protocol_matches_perl(self):
-        driver = self.root / "Scripts/drivers/meta-driver.pl"
+    def test_ut_worker_protocol(self):
+        driver = self.root / "Scripts/drivers/meta-driver.py"
         driver.parent.mkdir(parents=True)
-        driver.write_text('#!/bin/sh\nprintf "%s\\n" "$DTM_GROUP_ID" "$DTM_TASK_ID" "$1" "$2" "$3" "$4"\n')
+        driver.write_text("import os, sys\nprint(os.environ['DTM_GROUP_ID'], os.environ['DTM_TASK_ID'], *sys.argv[1:], sep=chr(10))\n")
         driver.chmod(0o755)
         env = self.root / "TMEnv"
         env.write_text(f'export CTI_HOME="{self.root}"\nexport TEST_WORK_DIR="{self.root}"\n')
         config = self.root / "dTM_conf.xml"
         config.write_text("<dTM>\n<server>\n</server>\n</dTM>\n")
-        outcomes = []
-        for lane in ("archived", "python", "alias"):
+        for _ in range(2):
             argv = ("-w=" + str(self.root), "-id=11:22:Unit/case")
             environment = {**os.environ, "DTM_CONF": str(config)}
-            if lane == "alias":
-                invocation = subprocess.run([ROOT / "dtm/bin/dtm_runUTM.pl", *argv], env=environment,
-                                            capture_output=True, text=True, timeout=12)
-                self.assertEqual(invocation.returncode, 0, invocation.stderr)
-                stdout = invocation.stdout
-            else:
-                stdout = self.invoke("dtm_runUTM", *argv, legacy=lane == "archived", env=environment)
+            stdout = self.invoke("dtm_runUTM", *argv, env=environment)
             self.assertRegex(stdout, r"PID \d+")
             self.assertIn("%%RTN%% 0", stdout)
             output = self.root / "runUTM.out.22"
-            outcomes.append(output.read_text())
+            self.assertEqual(output.read_text(), "11\n22\n-unit\nUnit/case\n-uid\n22\n")
             output.unlink()
-        self.assertEqual(outcomes[0], outcomes[1])
-        self.assertEqual(outcomes[0], outcomes[2])
-        self.assertEqual(outcomes[0], "11\n22\n-unit\nUnit/case\n-uid\n22\n")
 
     def test_scratch_cleanup_preserves_symlink_target_and_keep_list(self):
         other = self.root / "outside"

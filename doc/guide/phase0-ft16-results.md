@@ -65,7 +65,7 @@ The full reference has 59 regular-file hashes. Compact evidence contains 54 hash
 The full and compact audits pass. Thirteen offline tests reject corruption, a rehashed false complete-preservation claim, fabricated pre-dispatch execution, duplicate launches, acknowledgement while unreachable, premature lease release, stale-owner release, backend identity drift, a baseline substituted for output, missing partial stdout even with an internally consistent archive/index, missing cleanup observations and a fabricated live-GPU claim. The previous FT15 compact audit also passes unchanged.
 
 - [Runner](../../validation/phase0/legacy/run_ft16.py)
-- [Validation-only worker supervisor](../../validation/phase0/legacy/ft16/worker.py)
+- [Validation-only worker supervisor](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft16/worker.py)
 - [Long-running C fixture](../../validation/phase0/legacy/ft16/wait.c)
 - [Full/compact auditor](../../validation/phase0/legacy/verify_ft16.py)
 - [Offline contradiction tests](../../validation/phase0/legacy/test_verify_ft16.py)

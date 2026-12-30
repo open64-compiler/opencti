@@ -1,5 +1,35 @@
 # Phase 0 review and closeout
 
+## Current-source qualification
+
+Use the tip of the integration branch for a current run. The command reads
+the committed tree, records each tracked path, mode and blob ID, and checks
+the controller and validation sources before and after execution. Run in a
+clean checkout with Node and the contract requirements installed in a
+Python 3.10+ virtual environment.
+
+```sh
+python3 -m pip install -r validation/phase0/contracts/requirements.txt
+python3 -B validation/phase0/current.py --output /tmp/opencti-phase0-current.json
+```
+
+On a pull request this checks the candidate merge tree. A push to master
+qualifies the merged revision. Record the Open64 compiler separately since
+its revision and worker identity belong to the test packet. This run checks
+the live contracts, session CLI, dashboard links, interpreter boundary and
+documentation. It does not alter the approved Phase 0 measurement.
+
+## Captured evidence
+
+
+The original capture runners and interpreter-dependent tools are archived.
+The complete pre-cutover byte inventories reference source versions that have
+since changed. Use the [offline audit](../perl-retirement/README.md#historical-comparisons)
+to run the evidence integrity and mutation checks in a disposable location.
+All original checksums are preserved. The reproduction notes below describe
+the historical capture environment.
+
+
 Shin (`shinmingliu`) approved the evidence at `c6e06a8` on December 1, 2026 for the measured local CPU reference and Git-owned scope. This directory's evidence and catalogs record the status at the time of the pinned audit. Historical campaigns, live SVN and organization deployments are outside the measured local CPU scope. The H20 pilot supplies separate evidence for live Slurm execution. [Phase 0 signoff](../../doc/guide/phase0-readiness.md#current-decision)
 
 Review inputs are `coverage.json`, `adoption-inventory.json`, `adoption-fixtures.json`, the prepared `adoption-fixtures/` inputs, `repository-authority.json`, `runtime-inventory.json`, `maintainer-decisions.json`, `discrepancies.json` and the ten proposed schemas/examples under `contracts/`. The existing framework and `cti-session/v1` format are unchanged. The 266-entry source inventory reconciles original identities and the three previously introduced presentation changes; it is not a full-package deployment audit.

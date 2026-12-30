@@ -1,15 +1,9 @@
-# Legacy deployment configurator parity
+# Classic configuration
 
-From the repository root, run the isolated comparison with Python 3.9 or newer and a Perl interpreter that can load the legacy CTI modules.
+Run `python3 -B validation/perl-retirement/check_configure.py` in the
+[qualification image](../perl-retirement/README.md) or a clean installation
+with Python 3 and a JDK. The test installs the templates twice in a private
+directory, checks the generated home and dTM endpoints, and checks that
+reconfiguration produces the same bytes.
 
-```sh
-python3 validation/configurator/check.py
-```
-
-The check runs the archived original `configure.pl` and the Python replacement with the same prompt answers, compares every template in the original substitution list, and checks interpreter rewriting, file modes, and default web-link creation. It verifies both the explicit Python interpreter invocation and the executable Python entry point. A Java version probe fixture provides reproducible historical output. To also check a real OpenJDK and the configured Perl schedule and library consumers, use the retained Linux ARM64 dTM image if it is already available locally.
-
-```sh
-python3 validation/configurator/check.py --docker-image opencti:dtm-pilot-isolated
-```
-
-The [compact results](result.json) record the tested entry points and Docker image. The checks use scratch copies and a temporary home. The original framework, live dashboard configuration, and retained captures stay outside the deployment tree under test.
+The original migration comparison is in the [historical archive](../perl-retirement/archive/manifest.json).

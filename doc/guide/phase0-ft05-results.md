@@ -43,7 +43,7 @@ The validation-only preview is a Python unified diff, not a demonstrated legacy 
 
 ## Evidence and repeatability
 
-See the [experiment instructions](../../validation/phase0/legacy/README.md) for the invocation and verification commands. The new tools are [run_ft05.py](../../validation/phase0/legacy/run_ft05.py), the [worker](../../validation/phase0/legacy/ft05/worker.py), the [RCS image extension](../../validation/phase0/legacy/ft05/Dockerfile), and [verify_ft05.py](../../validation/phase0/legacy/verify_ft05.py).
+See the [experiment instructions](../../validation/phase0/legacy/README.md) for the invocation and verification commands. The new tools are [run_ft05.py](../../validation/phase0/legacy/run_ft05.py), the [worker](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft05/worker.py), the [RCS image extension](../../validation/phase0/legacy/ft05/Dockerfile), and [verify_ft05.py](../../validation/phase0/legacy/verify_ft05.py).
 
 | Evidence | Review purpose |
 | --- | --- |

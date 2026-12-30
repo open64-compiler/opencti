@@ -66,7 +66,7 @@ The full reference has 130 regular-file hashes. Compact evidence has 130 hashes 
 Full and compact audits pass, along with twenty offline tests. The tests reject case-folded identities, unsafe native success claims, incorrect compiler/master outcomes, lost execute bits, dereferenced or fabricated links, hidden same-basename overwrite and missing cleanup. Preflight tests cover corrupt/missing objects, duplicate paths, escaping/symlink parents, existing sessions, and independent modes for identical content. The preceding FT16 compact audit also passes unchanged.
 
 - [Runner](../../validation/phase0/legacy/run_ft17.py)
-- [Linux capture/replay worker and fixture sources](../../validation/phase0/legacy/ft17/worker.py)
+- [Linux capture/replay worker and fixture sources](https://github.com/open64-compiler/opencti/blob/e08e0d748afa4cdd493e7a063fd1e333e861418c/validation/phase0/legacy/ft17/worker.py)
 - [Validation-only manifest/object materializer](../../validation/phase0/legacy/ft17/storage.py)
 - [Full/compact auditor](../../validation/phase0/legacy/verify_ft17.py)
 - [Offline tests](../../validation/phase0/legacy/test_verify_ft17.py)

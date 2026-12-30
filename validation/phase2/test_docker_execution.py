@@ -114,7 +114,8 @@ class DockerExecutionTests(HTTPHarness, unittest.TestCase):
 
         def create(name, owner, scope, command, mounts, timeout):
             self.assertEqual((command[0], timeout), ("/bin/bash", 30))
-            self.assertIn("/usr/bin/perl", command)
+            self.assertIn("/usr/bin/python3 /opt/cti/bin/TM.py", " ".join(command))
+            self.assertNotIn("/usr/bin/perl", " ".join(command))
             self.assertEqual([(target, ro) for _, target, ro in mounts],
                              [("/cti-input", True), ("/cti-output", False)])
             entries = archive_entries((mounts[0][0] / "inputs.tar").read_bytes())
