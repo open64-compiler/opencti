@@ -9,14 +9,14 @@ The pilot runs one native C regression suite through the Java dTM scheduler on a
 From the checkout, build the validation image and run the end-to-end check. It uses a read-only checkout, a temporary spool and result store, and a container network with loopback only. The image installs the JDK, Python, GCC and C headers and removes the legacy interpreter.
 
 ```sh
-docker build -t opencti:dtm-native-pilot validation/dtm-native-pilot
+docker build -t opencti:dtm-native-pilot -f validation/dtm-native-pilot/Dockerfile tools
 docker run --rm --network none --read-only \
   --tmpfs /tmp:rw,exec,nosuid \
   --mount "type=bind,source=$(pwd -P),target=/src,readonly" \
   opencti:dtm-native-pilot
 ```
 
-The check builds and starts the actual Java scheduler. It verifies a comparison mismatch, cancellation before launch, cancellation while the C executable is running, and reuse of the freed slot. It collects the mismatch, stops Java, removes the original spool, and runs two independent replays from the stored evidence. A source edit in the first replay leaves the second replay and the stored objects intact. The check prints a compact summary and removes its scratch data. [Recorded Linux ARM64 result](../../validation/dtm-native-pilot/result.json).
+The build removes Perl from a temporary stage, then audits the final filesystem and package database. The check builds and starts the actual Java scheduler. It verifies a comparison mismatch, cancellation before launch, cancellation while the C executable is running, and reuse of the freed slot. It collects the mismatch, stops Java, removes the original spool, and runs two independent replays from the stored evidence. A source edit in the first replay leaves the second replay and the stored objects intact. The check prints a compact summary and removes its scratch data. [Recorded Linux ARM64 result](../../validation/dtm-native-pilot/result.json).
 
 ## Run individual commands
 

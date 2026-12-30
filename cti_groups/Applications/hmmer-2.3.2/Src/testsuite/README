@@ -18,6 +18,10 @@ thread-specific tests from this directory:
 
    % ./sqc 2 exercises-threaded.sqc . ../src
 
+OpenCTI ships the benchmark sources without the upstream CVS release
+infrastructure, license templates or option checker. The HMMER dist and
+optcheck targets and Squid dist target report an error before doing any work.
+
 The separate exercises-pvm.sqc file requires a configured PVM cluster.
 To run only the conversion check from this directory:
 

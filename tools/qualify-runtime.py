@@ -35,8 +35,8 @@ def installed():
     status = Path("/var/lib/dpkg/status")
     if status.is_file():
         for record in status.read_text().split("\n\n"):
-            name = record.partition("\n")[0].removeprefix("Package: ")
-            if (name in {"perl", "perl-base"} or name.startswith(("libperl", "perl-modules-"))) and (
+            name = record.partition("\n")[0].partition(": ")[2]
+            if (name == "perl" or name.startswith(("libperl", "perl-")) or name.endswith("-perl")) and (
                     "Status: install ok installed" in record):
                 yield name
 

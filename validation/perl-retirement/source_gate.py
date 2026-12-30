@@ -45,11 +45,50 @@ def docker_violations(raw):
             yield "interpreter or checksum command"
 
 
+def makefile(path):
+    name = path.name.lower()
+    return (name.split(".", 1)[0] in {"makefile", "gnumakefile", "bsdmakefile"}
+            or path.suffix.lower() in {".mk", ".mak", ".am"})
+
+
+# Match commands rather than bare .pl arguments, which can be configuration aliases.
+MAKE_COMMAND = re.compile(
+    rb"""(?:^|[;&|\x60]|[({]shell\s+|\b(?:do|then|else|exec|env|command|install|cp|ln)\s+)"""
+    rb"""\s*[-+@]*['"]?(?:[^\s;|&'"]*/)?"""
+    rb"""(?:perl[0-9.]*|shasum|[\w.-]+\.(?:pl|pm|plx|perl))(?=$|[\s;|&)'"\x60])"""
+    rb"""|\$[({](?:perl[0-9.]*|shasum)[)}]|@perl@""", re.I
+)
+
+
+def make_violations(raw):
+    # Join physical lines before checking loops and pipelines in template files.
+    prefix = b"\t"
+    for line in re.sub(rb"\\\r?\n", b" ", raw).splitlines():
+        code = line.partition(b"#")[0]
+        if code.startswith(prefix):
+            recipe = code[1:]
+        elif code.startswith(b".RECIPEPREFIX"):
+            prefix = code.partition(b"=")[2].lstrip()[:1] or b"\t"
+            continue
+        elif b"$(shell" in code or b"${shell" in code:
+            recipe = code
+        elif b";" in code:
+            recipe = code.partition(b";")[2]  # target: prerequisites ; command
+        elif b"=" in code:
+            recipe = code.partition(b"=")[2]  # interpreter assigned to a tool variable
+        else:
+            continue
+        if MAKE_COMMAND.search(recipe):
+            yield "interpreter or retired tool in Makefile"
+
+
 def violations(path, raw):
     if path.suffix.lower() in SUFFIXES:
         yield "retired script or module"
     if dockerfile(path):
         yield from docker_violations(raw)
+    if makefile(path):
+        yield from make_violations(raw)
     first = raw.partition(b"\n")[0]
     if first.startswith(b"#!") and INTERPRETER.search(first):
         yield "interpreter directive"
@@ -95,7 +134,7 @@ def checkout():
         elif file.is_file():
             with file.open("rb") as stream:
                 header = stream.read(256)
-                if dockerfile(file) or file.suffix in {".py", ".cgi", ".sh", ".ksh", ".bash", ".php", ".java"} or header.startswith(b"#!"):
+                if makefile(file) or dockerfile(file) or file.suffix in {".py", ".cgi", ".sh", ".ksh", ".bash", ".php", ".java"} or header.startswith(b"#!"):
                     failures.extend(f"{name}: {why}" for why in violations(file, header + stream.read()))
     if failures:
         raise SystemExit("\n".join(failures))

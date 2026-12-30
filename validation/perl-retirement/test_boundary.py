@@ -32,8 +32,25 @@ class Boundary(unittest.TestCase):
             with self.subTest(name=name, recipe=recipe):
                 self.assertTrue(list(gate["violations"](Path(name), recipe)))
 
+    def test_makefiles(self):
+        for filename, recipe in (
+            ("Makefile.in", b"dist:\n\tcp ssdk/rmanprocess.pl ./stage/"),
+            ("Makefile.CTI", b"check:\n\t@/usr/bin/perl5.36 check"),
+            ("Makefile", b".RECIPEPREFIX := >\ncheck:\n>@perl job"),
+            ("GNUmakefile", b"all: ; $(PERL) -w job"),
+            ("tools.mk", b"verify:\n\tfor f in a b; do \\\n  licenseadd.pl $$f; done"),
+            ("Makefile.am", b"check:\n\tcd bin && ./checkoptions.pl --help"),
+            ("Makefile", b"PERL := /usr/bin/perl\n"),
+            ("makefile", b"verify:\n\tcat file | shasum -a 256"),
+            ("rules.mak", b"out := $(shell perl -e 'print 1')"),
+        ):
+            with self.subTest(filename=filename, recipe=recipe):
+                self.assertTrue(list(gate["violations"](Path(filename), recipe)))
+
     def test_names_are_data(self):
-        for filename, data in (("Dockerfile", b"# perl-utils\nRUN apk add python3 && ! command -v perl"),
+        for filename, data in (("Makefile.in", b"# run perl\ncheck:\n\t# old test.pl\n\t./sqc 2 exercises.sqc . ../src"),
+                               ("Makefile.CTI", b"check:\n\tpython3 compare.py --alias=outDiff.pl"),
+                               ("Dockerfile", b"# perl-utils\nRUN apk add python3 && ! command -v perl"),
                                ("worker.Dockerfile", b"RUN rm -f /usr/bin/perl"),
                                ("config.py", b'aliases = {"regression.pl": "regression.py"}'),
                                ("migrate.py", b'assert shutil.which("perl") is None'),

@@ -128,6 +128,10 @@ covers the seven scalar profiles, retained input packets and assembly checks.
 
 ## Release gate for RC3
 
+The host first runs the [source check](../perl-retirement/source_gate.py)
+and its boundary tests against tracked files, including Makefile templates.
+Their diagnostics go to the job log so the release JSON remains machine-readable.
+
 GitHub Actions runs the gate on an ARM64 runner and uploads an artifact named
 `opencti-native-<commit>` after it passes. The gate checks the archive and every
 bundled campaign packet for Perl files and Classic CGI entry points. It verifies
